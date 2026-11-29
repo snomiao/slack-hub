@@ -2,6 +2,7 @@
 // the Router Durable Object behind the Worker. Auth, the handshake, failover (q2), the lane directory (q3), claims.
 import { beforeEach, describe, expect, test } from "vitest";
 import { reset } from "cloudflare:test";
+import { MAX_SOCKETS } from "../src/router/do.ts";
 import { checkT1Frame } from "../src/router/wire.ts";
 import {
   ACME_SECRET, BASE, Machine, S, admin, advance, enroll, keypair, lanes, messageEvent, nextTs, routerSql, slackPost, tickAt,
@@ -77,6 +78,20 @@ describe("auth (aip/1 handshake)", () => {
     expect(m.closed).toBeUndefined();
     await tickAt(t0 + 30 * S);
     expect((await m.closedWith()).code).toBe(4408);
+  });
+
+  test("unauthenticated sockets cannot lock machines out: at the cap the oldest handshake makes room", async () => {
+    const key = await enroll("m1");
+    const pending: Machine[] = [];
+    for (let i = 0; i < MAX_SOCKETS; i++) pending.push(await Machine.open(`x${i}`));
+    const m1 = await Machine.connect("m1", key);
+    expect((await pending[0]!.closedWith()).code).toBe(4408);
+    expect(pending.slice(1).filter((p) => p.closed !== undefined)).toEqual([]);
+    // Authenticated sockets keep their slot: the next newcomers evict handshakes, never m1.
+    await Machine.open("y0");
+    expect((await pending[1]!.closedWith()).code).toBe(4408);
+    expect(m1.closed).toBeUndefined();
+    expect((await admin("GET", "/router/health")).body.machines).toEqual([expect.objectContaining({ machine: "m1", online: true })]);
   });
 
   test("transport: subprotocol aip.v1 is required; a plain GET is 426; an invalid frame gets an error naming the field", async () => {

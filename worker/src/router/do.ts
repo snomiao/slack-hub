@@ -37,8 +37,9 @@ type Attachment = {
 
 /** No auth within this long: close 4408. */
 export const AUTH_TIMEOUT_MS = 30_000;
-/** Sockets at once, authenticated or not (one per machine is the norm). */
-const MAX_SOCKETS = 64;
+/** Sockets at once, authenticated or not (one per machine is the norm). At the cap the oldest socket still in its
+ *  handshake makes room, so unauthenticated sockets cannot lock machines out; authenticated ones are never evicted. */
+export const MAX_SOCKETS = 64;
 const ADMIN_BODY_MAX = 64 * 1024;
 
 const att = (ws: WebSocket): Attachment | null => ws.deserializeAttachment() as Attachment | null;
@@ -147,7 +148,16 @@ export class Router extends DurableObject<Env> {
     if (!offered.includes(LINK_SUBPROTOCOL)) return new Response(`offer subprotocol ${LINK_SUBPROTOCOL}`, { status: 400 });
     const now = this.now();
     this.expireAuth(now);
-    if (this.ctx.getWebSockets().length >= MAX_SOCKETS) return new Response("too many sockets", { status: 503 });
+    const open = this.ctx.getWebSockets().flatMap((ws) => {
+      const s = att(ws);
+      return s && s.state !== "closed" && !this.gone.has(s.nonce) ? [[ws, s] as const] : [];
+    });
+    if (open.length >= MAX_SOCKETS) {
+      // Anyone who knows the URL can open sockets; only authenticated ones keep their slot.
+      const pending = open.filter(([, s]) => s.state === "new").sort((x, y) => x[1].opened - y[1].opened);
+      if (!pending.length) return new Response("too many sockets", { status: 503 });
+      this.closeWs(pending[0]![0], LINK_CLOSE.authTimeout, "room for a newer handshake");
+    }
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
     this.ctx.acceptWebSocket(server);
     const a: Attachment = { nonce: newNonce(), opened: now, state: "new", lastSeen: now, hb: false };
