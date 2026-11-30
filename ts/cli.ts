@@ -135,6 +135,7 @@ import {
   savedDelete,
   savedList,
   savedUpdate,
+  enableReadCache,
 } from "./slack.ts";
 import { isDone, messagePermalink, parseSavedItems, sortTodos, TODO_FILTERS, todoStatus, type TodoFilter, type TodoItem } from "./slackTodos.ts";
 import {
@@ -2687,16 +2688,19 @@ async function cmdSend(token: string, args: SendArgs): Promise<void> {
   const code = safetyCode(channelId, threadTs ?? "", lastText, message, self?.userId ?? "");
 
   if (args.code !== code) {
-    const dest = await destLabel(token, channelId, ref, cookie);
     const from = fromLine(self, { asBot: args.asBot });
     if (threadTs) {
-      const parentLine = await threadParentLine(token, threadTs, threadMsgs, cookie);
       // Preview the tail of the thread (up to 3 most recent messages) so the
       // sender can see what's already been said and avoid repeating it.
+      // The lookups behind these lines are independent: asked together.
       const recent = threadMsgs.slice(-3);
-      const recentLines = recent.length
-        ? await Promise.all(recent.map(async (m) => `  ${await threadMsgLine(token, m, 60, cookie)}`))
-        : ["  (thread context unavailable)"];
+      const [dest, parentLine, recentLines] = await Promise.all([
+        destLabel(token, channelId, ref, cookie),
+        threadParentLine(token, threadTs, threadMsgs, cookie),
+        recent.length
+          ? Promise.all(recent.map(async (m) => `  ${await threadMsgLine(token, m, 60, cookie)}`))
+          : Promise.resolve(["  (thread context unavailable)"]),
+      ]);
       requireCode(args.code, code, [
         `--- Recent messages in thread ----------------`,
         ...recentLines,
@@ -2708,6 +2712,7 @@ async function cmdSend(token: string, args: SendArgs): Promise<void> {
         `--------------------------------────────────`,
       ], recipientTz);
     } else {
+      const dest = await destLabel(token, channelId, ref, cookie);
       requireCode(args.code, code, [
         `--- Last message in channel ------------------`,
         `  ${lastUser}: ${maskSecrets(lastText.split("\n")[0] ?? "").slice(0, 100)}`,
@@ -6119,6 +6124,10 @@ async function main(): Promise<void> {
     if (cookie) opts.cookie = cookie;
     await cmdTodoLs(tok(argv), opts);
   };
+
+  // One command asks the same lookups several times (gate, guards, preview).
+  enableReadCache();
+  if (hubEnv("TIMING") === "1") process.on("exit", () => console.error(`slack-hub timing: ${(performance.now() / 1000).toFixed(2)}s exit`));
 
   // `slack @<who> <command> …`: act as a named identity (ts/identity.ts).
   const { who, rest: cliArgs } = splitWho(hideBin(process.argv));

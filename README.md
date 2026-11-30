@@ -648,6 +648,16 @@ slack auth save --envfile=./.env.local          # export active token + cookie
 
 Chrome supports Linux `v10` cookies and `v11` cookies when `secret-tool` can read the unlocked GNOME keyring. Other Linux keyring backends are not yet supported. Firefox discovery covers native, Snap, and Flatpak profiles. If browser session access is unavailable, use `slack auth token` to add a user token from a Slack app. Treat desktop tokens and browser cookies as credentials; keep profile files and local env files private.
 
+### Timing
+
+`SLACK_HUB_TIMING=1` prints one stderr line per Slack call (seconds since start, method, HTTP status or `cached`, milliseconds) and the exit time. It never prints the token, the arguments or the answer. Run a write without `--code` to time it without posting:
+
+```sh
+SLACK_HUB_TIMING=1 slack reply "<permalink>" "text"
+```
+
+Within one command, `auth.test`, `conversations.info` and `users.info` answers are reused for up to a minute; any write clears them.
+
 ## Development
 
 ```sh
