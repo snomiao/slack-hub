@@ -6147,7 +6147,7 @@ async function main(): Promise<void> {
   }
 
   const rawArgv = process.argv.slice(2);
-  if (rawArgv.includes("--post") && !rawArgv.includes("--help") && !rawArgv.includes("-h")) {
+  if (rawArgv.includes("--async") && !rawArgv.includes("--help") && !rawArgv.includes("-h")) {
     const fs = await import("node:fs");
     const path = await import("node:path");
     const os = await import("node:os");
@@ -6156,13 +6156,13 @@ async function main(): Promise<void> {
     const forwardArgs: string[] = [];
     for (let i = 0; i < rawArgv.length; i++) {
       const a = rawArgv[i]!;
-      if (a === "--post") continue;
-      if (a === "--post-callback" && i + 1 < rawArgv.length) {
+      if (a === "--async") continue;
+      if (a === "--async-callback" && i + 1 < rawArgv.length) {
         callback = rawArgv[++i]!;
         continue;
       }
-      if (a.startsWith("--post-callback=")) {
-        callback = a.slice("--post-callback=".length);
+      if (a.startsWith("--async-callback=")) {
+        callback = a.slice("--async-callback=".length);
         continue;
       }
       forwardArgs.push(a);
