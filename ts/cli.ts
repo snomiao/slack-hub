@@ -6146,6 +6146,76 @@ async function main(): Promise<void> {
     whoKind = r.kind;
   }
 
+  const rawArgv = process.argv.slice(2);
+  if (rawArgv.includes("--post") && !rawArgv.includes("--help") && !rawArgv.includes("-h")) {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const os = await import("node:os");
+    const { spawn } = await import("node:child_process");
+    let callback: string | null = null;
+    const forwardArgs: string[] = [];
+    for (let i = 0; i < rawArgv.length; i++) {
+      const a = rawArgv[i]!;
+      if (a === "--post") continue;
+      if (a === "--post-callback" && i + 1 < rawArgv.length) {
+        callback = rawArgv[++i]!;
+        continue;
+      }
+      if (a.startsWith("--post-callback=")) {
+        callback = a.slice("--post-callback=".length);
+        continue;
+      }
+      forwardArgs.push(a);
+    }
+    const jobId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const jobsDir = path.join(os.homedir(), ".local", "state", "slack-post", "jobs");
+    fs.mkdirSync(jobsDir, { recursive: true });
+    const lastFailedFile = path.join(os.homedir(), ".local", "state", "slack-post", "last-failed.json");
+    let lastFailed: Record<string, unknown> | undefined;
+    if (fs.existsSync(lastFailedFile)) {
+      try { lastFailed = JSON.parse(fs.readFileSync(lastFailedFile, "utf8")); } catch {}
+    }
+    const inFlight: { jobId: string; status: string; target?: string }[] = [];
+    try {
+      for (const f of fs.readdirSync(jobsDir)) {
+        if (!f.endsWith(".json")) continue;
+        try {
+          const j = JSON.parse(fs.readFileSync(path.join(jobsDir, f), "utf8"));
+          if (j.status === "queued" || j.status === "running") {
+            inFlight.push({ jobId: j.jobId, status: j.status, target: j.target });
+          }
+        } catch {}
+      }
+    } catch {}
+    const jobFile = path.join(jobsDir, `${jobId}.json`);
+    const job = {
+      jobId,
+      status: "queued",
+      target: forwardArgs.join(" "),
+      createdAt: new Date().toISOString(),
+      callback,
+      forwardArgs,
+    };
+    fs.writeFileSync(jobFile, JSON.stringify(job, null, 2));
+    const worker = spawn(process.execPath, [process.argv[1]!, "_post-worker", jobFile], {
+      detached: true,
+      stdio: "ignore",
+    });
+    worker.unref();
+    if (forwardArgs.includes("--json")) {
+      console.log(JSON.stringify({ ok: true, queued: true, jobId, statusFile: jobFile, ...(lastFailed ? { lastFailed } : {}), ...(inFlight.length ? { inFlight } : {}) }));
+    } else {
+      if (lastFailed) {
+        console.error(`⚠ Last post failed (job: ${lastFailed.jobId}, target: ${lastFailed.target}): ${lastFailed.error}`);
+      }
+      if (inFlight.length) {
+        console.error(`⏳ In-flight posts (${inFlight.length}): ${inFlight.map((j) => `${j.jobId}[${j.status}]`).join(", ")}`);
+      }
+      console.log(`✓ Queued (job: ${jobId}) · check: slack post-status ${jobId}`);
+    }
+    return;
+  }
+
   await yargs(cliArgs)
     .scriptName("slack")
     // A thrown handler error (e.g. a Slack API failure) is a runtime error, not a usage
