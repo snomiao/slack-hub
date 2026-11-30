@@ -636,8 +636,35 @@ const HANDED_BACK: Route[] = [
   { name: "a mention id a RegExp cannot hold", args: ["search", "q"], fixtures: { "search.messages": page([{ text: "<@U1234567(8>" }]) }, requests: "some" },
 ];
 
+const THREAD_FIXTURES: InlineFixtures = { "conversations.replies": { ok: true, messages: DEPLOY_MATCHES }, ...USERS, ...AUTH };
+const THREAD_CASES: Case[] = [
+  ...["C00000001", "#C00000001", "D00000001", "G00000001"].map(target => ({
+    name: `thread: ${target}`, args: ["thread", target, "1700000000.000100"], fixtures: THREAD_FIXTURES,
+    check: (o: Outcome) => { expect(o.exit).toBe(0); expect(o.stdout).toContain("@alice"); expect(o.requests[0]?.method).toBe("conversations.replies"); },
+  })),
+  ...[["--limit", "3"], ["-n", "0"], ["--limit=5"], ["--as-user"]].map(flags => ({
+    name: `thread: ${flags.join(" ")}`, args: ["thread", "C00000001", "1700000000.000100", ...flags], fixtures: THREAD_FIXTURES,
+  })),
+  { name: "thread: workspace and shared desktop cookie", args: ["thread", "C00000001", "1700000000.000100", "-w", "acme-alice"], files: PROFILES_FILE, env: { SLACK_TOKEN: null }, fixtures: THREAD_FIXTURES },
+  { name: "thread: empty", args: ["thread", "C00000001", "1700000000.000100"], fixtures: { "conversations.replies": { ok: true, messages: [] } } },
+  { name: "thread: non-object messages", args: ["thread", "C00000001", "1700000000.000100"], fixtures: { "conversations.replies": { ok: true, messages: [null, 3, [], "x", {}] } } },
+  ...["missing_scope", "channel_not_found", "invalid_auth"].map(error => ({
+    name: `thread: ${error}`, args: ["thread", "C00000001", "1700000000.000100"], fixtures: { "conversations.replies": { ok: false, error } },
+  })),
+  { name: "thread: rate limit, no wait budget", args: ["thread", "C00000001", "1700000000.000100"], env: { SLACK_RATELIMIT_WAIT_SEC: "0" }, fixtures: { "conversations.replies": { __status: 429, __headers: { "retry-after": "1" }, ok: false } } },
+];
+HANDED_BACK.push(
+  ...[["#general", "1700000000.000100"], ["@alice", "1700000000.000100"], ["C00000001", "2026-01-01T00:00:00.000100"],
+    ["C00000001", "1700000000.000100", "--json"], ["C00000001", "1700000000.000100", "--format", "tsv"],
+    ["C00000001", "1700000000.000100", "--since", "0"], ["C00000001", "1700000000.000100", "-n5"], ["--help"], []
+  ].map(args => ({ name: `thread hand-back: ${args.join(" ")}`, args: ["thread", ...args] })),
+  { name: "thread: no-native override", args: ["thread", "C00000001", "1700000000.000100"], env: { SLACK_HUB_NO_NATIVE: "1" } },
+  { name: "thread: unsupported settings", args: ["thread", "C00000001", "1700000000.000100"], files: { ".config/slack-hub/settings.yml": "x: 1\n" } },
+);
+
 // With a package root — installed from npm — `search` is still served natively.
 const NATIVE_WITH_ROOT: Case[] = [
+  { name: "installed: thread is native", args: ["thread", "C00000001", "1700000000.000100"], fixtures: THREAD_FIXTURES },
   { name: "installed: search is native", args: ["search", "deploy"] },
   { name: "installed: search --json is native", args: ["search", "deploy", "--json", "-n", "3"] },
   { name: "installed: news is native", args: ["news", "-l", "5"], fixtures: NEWS },
@@ -646,7 +673,7 @@ const NATIVE_WITH_ROOT: Case[] = [
 // ─────────────────────────────── tests ───────────────────────────────
 
 describe.skipIf(!ENABLED)("parity: TypeScript against Rust", () => {
-  for (const c of [...SEARCH, ...NEWS_CASES]) {
+  for (const c of [...SEARCH, ...NEWS_CASES, ...THREAD_CASES]) {
     test(c.name, { timeout: 60_000 }, async () => {
       const tsOut = await run(TS_IMPL, c);
       c.check?.(tsOut);

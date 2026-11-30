@@ -18,6 +18,7 @@ mod newlines;
 mod news;
 mod out;
 mod search;
+mod thread;
 mod slack;
 
 /// The package's JavaScript entry, relative to the package root: what the
@@ -40,6 +41,7 @@ fn main() {
         Some("--version") if args.len() == 1 && native() => println!("{}", env!("CARGO_PKG_VERSION")),
         Some("search") if native() => search::run(&args),
         Some("news") if native() => news::run(&args),
+        Some("thread") if native() => thread::run(&args),
         _ => js_fallback::run(JS_ENTRY),
     }
 }
