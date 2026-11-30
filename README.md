@@ -656,6 +656,10 @@ Chrome supports Linux `v10` cookies and `v11` cookies when `secret-tool` can rea
 SLACK_HUB_TIMING=1 slack reply "<permalink>" "text"
 ```
 
+Non-terminal thread previews retain message text and user IDs without fetching
+display names. Identity, destination metadata and context reads overlap rather
+than waiting for each other. `SLACK_TERM_TIMING=1` is also supported.
+
 Within one command, `auth.test`, `conversations.info` and `users.info` answers are reused for up to a minute; any write clears them.
 
 ## Development

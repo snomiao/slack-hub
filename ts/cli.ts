@@ -1467,11 +1467,8 @@ async function selfIdentity(token: string, cookie?: string): Promise<Self | null
  *  needs it for the unreplied guard as well as the gate) — a command must never
  *  pay for more than one lookup. */
 function selfLookup(token: string, cookie?: string): () => Promise<Self | null> {
-  let cache: Self | null | undefined;
-  return async () => {
-    if (cache === undefined) cache = await selfIdentity(token, cookie);
-    return cache;
-  };
+  let pending: Promise<Self | null> | undefined;
+  return () => pending ??= selfIdentity(token, cookie);
 }
 
 /** Who is sending, captured once per write: the Slack `metadata` to attach to
@@ -1533,7 +1530,7 @@ function fromLine(self: Self | null, opts: { asBot?: boolean | undefined; pad?: 
  *  "2026-06-11 08:05 @handle: head…". `headLen` bounds the text preview. */
 async function threadMsgLine(token: string, m: Record<string, Json>, headLen = 60, cookie?: string): Promise<string> {
   const author = typeof m.user === "string"
-    ? await userName(token, m.user, cookie)
+    ? (process.stdout.isTTY ? await userName(token, m.user, cookie) : m.user)
     : typeof m.username === "string"
     ? m.username
     : "?";
@@ -2479,11 +2476,21 @@ async function cmdSend(token: string, args: SendArgs): Promise<void> {
   // Identity of the token that will actually post — the bot token under
   // --as-bot, the user token otherwise.
   const getSelf = selfLookup(token, cookie);
+  const selfPending = getSelf();
 
   let channelId: string;
   if (args.channelId) channelId = args.channelId;
   else if (args.userId) channelId = await openDm(token, args.userId, cookie);
   else channelId = await resolveChannel(token, ref, cookie);
+
+  // Independent metadata and context requests overlap mention processing.
+  // The shared lookup cache collapses DM metadata/identity reads below.
+  const recipientTzPending = recipientTzFor(token, channelId, cookie);
+  const destPending = args.code === undefined ? destLabel(token, channelId, ref, cookie) : undefined;
+  const contextPending = (threadTs
+    ? replies(token, channelId, threadTs, 100, cookie)
+    : history(token, channelId, 1, undefined, undefined, cookie)
+  ).catch(() => null);
 
   // Self-DM footgun: Slack never notifies you about a message you sent, so a DM
   // to yourself is delivered and then silently never surfaces — the worst shape
@@ -2491,7 +2498,7 @@ async function cmdSend(token: string, args: SendArgs): Promise<void> {
   // so it fires however the DM was addressed: @me, a handle, a display name,
   // --user-id, --channel-id, or a permalink. --as-bot is exempt: that posts as
   // the app, a different identity, which does notify you.
-  if (!args.asBot && await isSelfDmChannel(token, channelId, (await getSelf())?.userId, cookie)) {
+  if (!args.asBot && await isSelfDmChannel(token, channelId, (await selfPending)?.userId, cookie)) {
     console.error(
       `Warning: "${args.target}" is a DM to yourself — Slack will NOT notify you of your own message.\n` +
       `  To reach yourself with a notification, send as the bot:  slack send '${args.target}' '...' --as-bot`,
@@ -2558,7 +2565,7 @@ async function cmdSend(token: string, args: SendArgs): Promise<void> {
       // Fetch a generous window and preview its tail. conversations.replies is
       // oldest-first from the parent, so a very long thread's true tail may lie
       // beyond this window — 100 covers essentially all real threads.
-      const resp = (await replies(token, channelId, threadTs, 100, cookie)) as Record<string, Json>;
+      const resp = (await contextPending) as Record<string, Json>;
       threadMsgs = asArray(resp.messages).map(asRecord);
       const lastMsg = threadMsgs[threadMsgs.length - 1];
       // Bind the hash to the thread's most recent message: if someone replies
@@ -2572,7 +2579,7 @@ async function cmdSend(token: string, args: SendArgs): Promise<void> {
     }
   } else {
     try {
-      const ctx = (await history(token, channelId, 1, undefined, undefined, cookie)) as Record<string, Json>;
+      const ctx = (await contextPending) as Record<string, Json>;
       // limit=1 already narrows this to exactly the channel's true last message
       // (subtype or not) — take it raw for the ownership check below. The
       // subtype filter is only for the human-readable preview text/author: it
@@ -2684,18 +2691,17 @@ async function cmdSend(token: string, args: SendArgs): Promise<void> {
   const self = await getSelf();
   // Resolved before the gate so the clock can name the recipient's zone. DM
   // only; null means "unknown" and the label says so rather than guessing.
-  const recipientTz = await recipientTzFor(token, channelId, cookie);
+  const recipientTz = await recipientTzPending;
   const code = safetyCode(channelId, threadTs ?? "", lastText, message, self?.userId ?? "");
 
   if (args.code !== code) {
+    const dest = await (destPending ?? destLabel(token, channelId, ref, cookie));
     const from = fromLine(self, { asBot: args.asBot });
     if (threadTs) {
       // Preview the tail of the thread (up to 3 most recent messages) so the
       // sender can see what's already been said and avoid repeating it.
-      // The lookups behind these lines are independent: asked together.
       const recent = threadMsgs.slice(-3);
-      const [dest, parentLine, recentLines] = await Promise.all([
-        destLabel(token, channelId, ref, cookie),
+      const [parentLine, recentLines] = await Promise.all([
         threadParentLine(token, threadTs, threadMsgs, cookie),
         recent.length
           ? Promise.all(recent.map(async (m) => `  ${await threadMsgLine(token, m, 60, cookie)}`))
@@ -2712,7 +2718,6 @@ async function cmdSend(token: string, args: SendArgs): Promise<void> {
         `--------------------------------────────────`,
       ], recipientTz);
     } else {
-      const dest = await destLabel(token, channelId, ref, cookie);
       requireCode(args.code, code, [
         `--- Last message in channel ------------------`,
         `  ${lastUser}: ${maskSecrets(lastText.split("\n")[0] ?? "").slice(0, 100)}`,

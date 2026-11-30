@@ -2,6 +2,7 @@
 // the mock server and asserts on the confirm gate and the requests it issues.
 
 import { describe, test, expect, beforeAll, afterAll } from "./harness.ts";
+import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -145,7 +146,7 @@ describe("send targeting (CLI)", { timeout: 60_000 }, () => {
     expect(r.exitCode).toBe(1);
     expect(r.stdout).toContain("— THREAD REPLY");
     expect(r.stdout).toContain("#channel-01 (C00000001)");
-    expect(r.stdout).toContain("@Alice A");
+    expect(r.stdout).toContain("@U00000001");
     expect(r.stdout).toContain("hello world");
     expect(r.stderr).toMatch(/--code=[0-9a-f]{4}/);
   });
@@ -1837,3 +1838,69 @@ describe("URL glued to preceding text (CLI)", { timeout: 60_000 }, () => {
   });
 });
 
+
+
+describe("send lookup performance", () => {
+  test("non-TTY thread preview keeps IDs without users.info and reports opt-in timing", async () => {
+    const start = mock.requests.length;
+    const r = await run(["send", "C00000001:1700000000.000100", "a new reply", "--no-mentions"], { env: { SLACK_TERM_TIMING: "1" } });
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout).toContain("@U00000002");
+    expect(r.stderr).toContain("slack-hub timing:");
+    const requests = mock.requests.slice(start);
+    expect(requests.filter(r => r.method === "users.info")).toHaveLength(0);
+    expect(requests.filter(r => r.method === "auth.test")).toHaveLength(1);
+    expect(requests.filter(r => r.method === "chat.postMessage")).toHaveLength(0);
+  });
+
+  test("DM label, timezone and self-DM guard reuse channel and user lookups", async () => {
+    const dm = await startMock({ inline: {
+      ...fixtures,
+      "conversations.info__channel=D00000001": { ok: true, channel: { id: "D00000001", is_im: true, user: "U00000002" } },
+      "conversations.replies__channel=D00000001&limit=100&ts=1700000000.000100": fixtures["conversations.replies__channel=C00000001&limit=100&ts=1700000000.000100"],
+    } });
+    try {
+      const r = await run(["send", "D00000001:1700000000.000100", "a new reply", "--no-mentions"], { baseUrl: dm.baseUrl });
+      expect(r.exitCode).toBe(1);
+      expect(dm.requests.filter(r => r.method === "conversations.info")).toHaveLength(1);
+      expect(dm.requests.filter(r => r.method === "users.info")).toHaveLength(1);
+    } finally { await dm.stop(); }
+  });
+
+  test("thread context starts while auth.test is still pending", async () => {
+    let releaseAuth: (() => void) | undefined;
+    let authPending = false;
+    let overlap = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const server = createServer(async (req, res) => {
+      if (req.url?.includes("auth.test")) {
+        authPending = true;
+        await new Promise<void>(resolve => { releaseAuth = resolve; timer = setTimeout(resolve, 2000); });
+        authPending = false;
+      } else if (req.url?.includes("conversations.replies")) {
+        overlap = authPending;
+        releaseAuth?.();
+      }
+      const upstream = await fetch(`${mock.baseUrl}${req.url}`);
+      res.setHeader("content-type", "application/json");
+      res.end(await upstream.text());
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      const r = await run(["send", "C00000001:1700000000.000100", "new reply", "--no-mentions"], { baseUrl });
+      expect(r.exitCode).toBe(1);
+      expect(overlap).toBe(true);
+    } finally {
+      clearTimeout(timer);
+      releaseAuth?.();
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  test("timing stays off by default", async () => {
+    const r = await run(["send", "C00000001", "a new message"], { env: { SLACK_TERM_TIMING: "0" } });
+    expect(r.stderr).not.toContain("slack-hub timing:");
+  });
+});

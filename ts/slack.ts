@@ -199,8 +199,9 @@ export function enableReadCache(on = true): void {
   readCache.clear();
 }
 
-function readCacheKey(token: string, method: string, qs: string): string {
-  return `${base()}\0${token}\0${method}?${qs}`;
+function readCacheKey(token: string, method: string, qs: string, cookie?: string): string {
+  const effectiveCookie = token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
+  return JSON.stringify([base(), token, effectiveCookie, method, qs]);
 }
 
 function cachedGet(key: string, method: string, load: () => Promise<Json>): Promise<Json> {
@@ -225,7 +226,7 @@ export function timing(method: string, status: number | string, ms: number): voi
 
 function get(token: string, method: string, params: Record<string, string>, cookie?: string): Promise<Json> {
   const qs = new URLSearchParams(params).toString();
-  return cachedGet(readCacheKey(token, method, qs), method, () => call(token, `${method}?${qs}`, { method: "GET" }, cookie));
+  return cachedGet(readCacheKey(token, method, qs, cookie), method, () => call(token, `${method}?${qs}`, { method: "GET" }, cookie));
 }
 
 function post(token: string, method: string, body: Record<string, Json>, cookie?: string): Promise<Json> {
@@ -297,7 +298,7 @@ export async function authScopes(token: string, cookie?: string): Promise<{
   };
   if (body.ok !== true) throw new Error(`Slack error on auth.test: ${body.error ?? "unknown"}`);
   // A later authTest() for the same token is answered from this one.
-  if (readCacheOn) readCache.set(readCacheKey(token, "auth.test", ""), { at: Date.now(), value: Promise.resolve(body as Json) });
+  if (readCacheOn) readCache.set(readCacheKey(token, "auth.test", "", cookie), { at: Date.now(), value: Promise.resolve(body as Json) });
   return {
     userId: body.user_id ?? "",
     // The token owner's @handle (for a bot token, the bot user's name) — lets a

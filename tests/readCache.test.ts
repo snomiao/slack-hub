@@ -66,3 +66,20 @@ describe("read cache", () => {
     expect(count("conversations.info") - before).toBe(1);
   });
 });
+
+
+test("cache keys isolate desktop cookies", async () => {
+  enableReadCache();
+  const before = count("users.info");
+  await userName("xoxc-fake", "U00000002", "xoxd-a");
+  await userName("xoxc-fake", "U00000002", "xoxd-b");
+  expect(count("users.info") - before).toBe(2);
+});
+
+test("failed metadata is retried rather than cached", async () => {
+  enableReadCache();
+  const before = count("users.info");
+  await userName(TOKEN, "U00000009");
+  await userName(TOKEN, "U00000009");
+  expect(count("users.info") - before).toBe(2);
+});
