@@ -1,4 +1,5 @@
 // Slack Web API client (user token, Authorization: Bearer)
+import { hubEnv } from "./brand.ts";
 import { resolveCookie } from "./profiles.ts";
 import { linkifyRichText } from "./urlGuard.ts";
 import { repairMessageText } from "./newlines.ts";
@@ -79,6 +80,7 @@ async function callOnce(token: string, method: string, init: RequestInit, cookie
   cookie = token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
   const extraHeaders: Record<string, string> = {};
   if (cookie) extraHeaders["Cookie"] = `d=${cookie}`;
+  const started = performance.now();
   const res = await fetch(`${base()}/${method}`, {
     ...init,
     headers: {
@@ -87,6 +89,7 @@ async function callOnce(token: string, method: string, init: RequestInit, cookie
       ...extraHeaders,
     },
   });
+  timing(method.replace(/\?.*$/, ""), res.status, performance.now() - started);
   if (res.status === 429) {
     const retryAfter = parseInt(res.headers.get("retry-after") ?? "60", 10);
     throw new RateLimitError(isNaN(retryAfter) ? 60 : retryAfter, method);
@@ -149,6 +152,7 @@ function callSession(token: string, method: string, init: RequestInit, cookie?: 
 async function callSessionOnce(token: string, method: string, init: RequestInit, cookie?: string): Promise<Json> {
   const extraHeaders: Record<string, string> = {};
   if (cookie) extraHeaders["Cookie"] = `d=${cookie}`;
+  const started = performance.now();
   const res = await fetch(`${base()}/${method}`, {
     ...init,
     headers: {
@@ -157,6 +161,7 @@ async function callSessionOnce(token: string, method: string, init: RequestInit,
       ...extraHeaders,
     },
   });
+  timing(method.replace(/\?.*$/, ""), res.status, performance.now() - started);
   if (res.status === 429) {
     const retryAfter = parseInt(res.headers.get("retry-after") ?? "60", 10);
     throw new RateLimitError(isNaN(retryAfter) ? 60 : retryAfter, method);
@@ -192,12 +197,53 @@ function postSession(token: string, method: string, params: Record<string, strin
   }, cookie);
 }
 
+// Lookups one command repeats (11-30: a dry-run `reply` asked conversations.info
+// three times, auth.test twice and users.info five times, one after another, at
+// ~200 ms each). The CLI turns this on for its own process; the answers are
+// kept for a minute, so a long-running watcher still sees renames and joins.
+const READ_CACHE_METHODS = new Set(["auth.test", "conversations.info", "users.info"]);
+const READ_CACHE_MS = 60_000;
+let readCacheOn = false;
+const readCache = new Map<string, { at: number; value: Promise<Json> }>();
+
+/** Reuse auth.test / conversations.info / users.info answers within this process. */
+export function enableReadCache(on = true): void {
+  readCacheOn = on;
+  readCache.clear();
+}
+
+function readCacheKey(token: string, method: string, qs: string, cookie?: string): string {
+  const effectiveCookie = token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
+  return JSON.stringify([base(), token, effectiveCookie, method, qs]);
+}
+
+function cachedGet(key: string, method: string, load: () => Promise<Json>): Promise<Json> {
+  if (!readCacheOn || !READ_CACHE_METHODS.has(method)) return load();
+  const hit = readCache.get(key);
+  if (hit && Date.now() - hit.at < READ_CACHE_MS) {
+    timing(method, "cached", 0);
+    return hit.value;
+  }
+  const value = load();
+  readCache.set(key, { at: Date.now(), value });
+  value.catch(() => { if (readCache.get(key)?.value === value) readCache.delete(key); });
+  return value;
+}
+
+/** SLACK_HUB_TIMING=1: one stderr line per Slack call (method, status, ms) —
+ *  never the token, the arguments or the answer. */
+export function timing(method: string, status: number | string, ms: number): void {
+  if (hubEnv("TIMING") !== "1") return;
+  console.error(`slack-hub timing: ${(performance.now() / 1000).toFixed(2)}s ${method} ${status} ${Math.round(ms)}ms`);
+}
+
 function get(token: string, method: string, params: Record<string, string>, cookie?: string): Promise<Json> {
   const qs = new URLSearchParams(params).toString();
-  return call(token, `${method}?${qs}`, { method: "GET" }, cookie);
+  return cachedGet(readCacheKey(token, method, qs, cookie), method, () => call(token, `${method}?${qs}`, { method: "GET" }, cookie));
 }
 
 function post(token: string, method: string, body: Record<string, Json>, cookie?: string): Promise<Json> {
+  readCache.clear(); // a write may change what the lookups answer
   return call(token, method, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -252,7 +298,9 @@ export async function authScopes(token: string, cookie?: string): Promise<{
   cookie = token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   if (cookie) headers["Cookie"] = `d=${cookie}`;
+  const started = performance.now();
   const res = await fetch(`${base()}/auth.test`, { method: "GET", headers });
+  timing("auth.test", res.status, performance.now() - started);
   if (res.status === 429) {
     const retryAfter = parseInt(res.headers.get("retry-after") ?? "60", 10);
     throw new RateLimitError(isNaN(retryAfter) ? 60 : retryAfter, "auth.test");
@@ -262,6 +310,8 @@ export async function authScopes(token: string, cookie?: string): Promise<{
     ok?: boolean; error?: string; user_id?: string; user?: string; bot_id?: string; team?: string; url?: string;
   };
   if (body.ok !== true) throw new Error(`Slack error on auth.test: ${body.error ?? "unknown"}`);
+  // A later authTest() for the same token is answered from this one.
+  if (readCacheOn) readCache.set(readCacheKey(token, "auth.test", "", cookie), { at: Date.now(), value: Promise.resolve(body as Json) });
   return {
     userId: body.user_id ?? "",
     // The token owner's @handle (for a bot token, the bot user's name) — lets a
