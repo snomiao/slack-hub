@@ -1,0 +1,30 @@
+// slack-hub relay + Router (opt-in). The same Worker as wrangler.jsonc plus the Router Durable Object: Slack Events
+// for several apps at POST /slack/events/<app>, an aip/1 link to one subrouter per machine at GET /router/link, and
+// an admin API under /router/*. The Router stores message text of routed messages until delivery is final, at most
+// 7 days (see README.md, "Router (opt-in)"). The worker tests (vitest.config.ts) run against this file.
+//
+// Nothing is deployed by this file alone. To enable on a deployed relay: add the ROUTER binding and the v2
+// migration below, deploy, then set the secrets:
+//   wrangler secret put ROUTER_ADMIN_TOKEN               # admin bearer for /router/*
+//   wrangler secret put SLACK_SIGNING_SECRET_<APP>       # one per Slack app (<app> upper-cased, "-" -> "_")
+//   wrangler secret put SLACK_TEAM_ID_<APP>              # optional: accept one workspace only for that app
+// and the vars: ROUTER_MODE (shadow | live), ROUTER_BELL_APP (optional), ROUTER_DAYTIME_JST (optional, "8-22").
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "slack-hub-router",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-01",
+  "durable_objects": {
+    "bindings": [
+      { "name": "RELAY", "class_name": "Relay" },
+      { "name": "ROUTER", "class_name": "Router" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Relay"] },
+    { "tag": "v2", "new_sqlite_classes": ["Router"] }
+  ],
+  "vars": { "ROUTER_MODE": "shadow" },
+  // Request bodies carry message text: keep Workers Logs off so nothing about them is persisted by the platform.
+  "observability": { "enabled": false }
+}
