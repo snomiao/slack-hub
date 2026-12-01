@@ -6154,11 +6154,13 @@ async function main(): Promise<void> {
     const { spawn } = await import("node:child_process");
     let callback: string | null = null;
     const forwardArgs: string[] = [];
-    for (let i = 0; i < rawArgv.length; i++) {
-      const a = rawArgv[i]!;
+    // From cliArgs, not the raw argv: the identity is kept apart (job.who) so
+    // the worker acts as the same `@who` however the args are rearranged.
+    for (let i = 0; i < cliArgs.length; i++) {
+      const a = cliArgs[i]!;
       if (a === "--async") continue;
-      if (a === "--async-callback" && i + 1 < rawArgv.length) {
-        callback = rawArgv[++i]!;
+      if (a === "--async-callback" && i + 1 < cliArgs.length) {
+        callback = cliArgs[++i]!;
         continue;
       }
       if (a.startsWith("--async-callback=")) {
@@ -6167,6 +6169,9 @@ async function main(): Promise<void> {
       }
       forwardArgs.push(a);
     }
+    // `-` reads stdin, but the detached worker has none: read it here and
+    // hand it over in the job.
+    const stdin = forwardArgs.includes("-") && !process.stdin.isTTY ? fs.readFileSync(0, "utf8") : undefined;
     const jobId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const jobsDir = path.join(os.homedir(), ".local", "state", "slack-post", "jobs");
     fs.mkdirSync(jobsDir, { recursive: true });
@@ -6195,8 +6200,10 @@ async function main(): Promise<void> {
       createdAt: new Date().toISOString(),
       callback,
       forwardArgs,
+      ...(who ? { who } : {}),
+      ...(stdin !== undefined ? { stdin } : {}),
     };
-    fs.writeFileSync(jobFile, JSON.stringify(job, null, 2));
+    fs.writeFileSync(jobFile, JSON.stringify(job, null, 2), { mode: 0o600 });
     const worker = spawn(process.execPath, [process.argv[1]!, "_post-worker", jobFile], {
       detached: true,
       stdio: "ignore",
@@ -6844,8 +6851,9 @@ async function main(): Promise<void> {
           createdAt: new Date().toISOString(),
           callback: argv.callback ?? null,
           forwardArgs,
+          ...(who ? { who } : {}),
         };
-        fs.writeFileSync(jobFile, JSON.stringify(job, null, 2));
+        fs.writeFileSync(jobFile, JSON.stringify(job, null, 2), { mode: 0o600 });
         const worker = spawn(process.execPath, [process.argv[1]!, "_post-worker", jobFile], {
           detached: true,
           stdio: "ignore",
@@ -6901,7 +6909,12 @@ async function main(): Promise<void> {
         job.status = "running";
         job.startedAt = new Date().toISOString();
         fs.writeFileSync(jobFile, JSON.stringify(job, null, 2));
-        const res = spawnSync(process.execPath, [process.argv[1]!, ...job.forwardArgs], { encoding: "utf8" });
+        // The same identity the job was queued as, and the stdin it was given.
+        const res = spawnSync(process.execPath, [process.argv[1]!, ...(job.who ? [`@${job.who}`] : []), ...job.forwardArgs], {
+          encoding: "utf8",
+          ...(typeof job.stdin === "string" ? { input: job.stdin } : {}),
+        });
+        delete job.stdin; // the message is not kept once it is sent
         job.finishedAt = new Date().toISOString();
         if (res.status === 0) {
           try {
