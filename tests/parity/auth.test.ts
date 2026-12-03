@@ -9,6 +9,7 @@
 // browser, `auth app`, help and usage errors are handed back: the last
 // sections list them.
 import { describe, test, expect } from "../harness.ts";
+import { createServer, type Socket } from "node:net";
 import {
   AUTH, ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL,
   all, exits, handedBack, has, parity, run,
@@ -309,4 +310,26 @@ describe.skipIf(!ENABLED || SELF)("parity: a hand-back after reading stdin gives
       expect(rsOut.requests.length).toBeGreaterThanOrEqual(tsOut.requests.length);
     });
   }
+});
+
+// ─────────────────── relay health that gets no answer ───────────────────
+// A relay that takes the connection and never answers: after 10 s both say
+// bun's "The operation timed out." (The mock always answers.) Both run at once.
+
+describe.skipIf(!ENABLED)("parity: relay health without an answer in 10 s", () => {
+  test("relay health: timed out", { timeout: 60_000 }, async () => {
+    const sockets: Socket[] = [];
+    const server = createServer((s) => { sockets.push(s); });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as { port: number };
+    try {
+      const c: Case = { name: "timed out", args: ["relay", "health", "--url", `http://127.0.0.1:${port}`, "--token", "t"] };
+      const [tsOut, rsOut] = await Promise.all([run(TS_IMPL, c), run(RS_IMPL, c)]);
+      expect(tsOut.stderr).toBe(`slack relay health: cannot reach http://127.0.0.1:${port}/health: The operation timed out.\n`);
+      expect(rsOut).toEqual(tsOut);
+    } finally {
+      for (const s of sockets) s.destroy();
+      server.close();
+    }
+  });
 });

@@ -59,7 +59,8 @@ Options:\n\
 const TOKEN: Opt = Opt { names: &["--token"], kind: Kind::Name };
 const NAME: Opt = Opt { names: &["--name"], kind: Kind::Name };
 const ENVFILE: Opt = Opt { names: &["--envfile"], kind: Kind::Name };
-const GLOBAL_FLAG: Opt = Opt { names: &["-g"], kind: Kind::Flag };
+/// `auth use -g`: the global lockfile.
+const GLOBAL_LOCK: Opt = Opt { names: &["-g"], kind: Kind::Flag };
 const YES: Opt = Opt { names: &["--yes"], kind: Kind::Flag };
 const FROM_DESKTOP: Opt = Opt { names: &["--from-desktop"], kind: Kind::Flag };
 const FROM_CHROME: Opt = Opt { names: &["--from-chrome"], kind: Kind::Flag };
@@ -177,7 +178,7 @@ struct NameOpts {
 
 fn parse_name(args: &[String], with_g: bool) -> Option<NameOpts> {
     let p = if with_g {
-        cli::parse(args, &[&GLOBAL[0], &GLOBAL[1], &GLOBAL_FLAG], 1)?
+        cli::parse(args, &[&GLOBAL[0], &GLOBAL[1], &GLOBAL_LOCK], 1)?
     } else {
         cli::parse(args, &[&GLOBAL[0], &GLOBAL[1]], 1)?
     };
@@ -228,10 +229,6 @@ fn fail(message: &str) -> ! {
     cli::fail(message)
 }
 
-fn load(workspace: Option<&str>) -> Result<Config, HandBack> {
-    Config::load(workspace)
-}
-
 /// ts/profiles.ts resolveToken, thrown as the handler's error.
 fn resolve_token(cfg: &Config, workspace: Option<&str>) -> Result<String, HandBack> {
     Ok(cfg.resolve_token(workspace)?.unwrap_or_else(|message| fail(&message)))
@@ -265,7 +262,7 @@ fn field(profile: &Map<String, Value>, key: &str) -> String {
 /// it out off a terminal (80 columns; on one, the terminal's width) and in
 /// English (y18n picks the strings from LC_ALL, LC_MESSAGES, LANG, LANGUAGE).
 fn help(o: WorkspaceOpts) -> Result<i32, HandBack> {
-    let cfg = load(o.workspace.as_deref())?;
+    let cfg = Config::load(o.workspace.as_deref())?;
     if std::io::stdout().is_terminal() {
         return Err(HandBack);
     }
@@ -284,7 +281,7 @@ fn help(o: WorkspaceOpts) -> Result<i32, HandBack> {
 
 /// `auth token`: the active token, or with `--token` the token saved.
 fn token(o: TokenOpts) -> Result<i32, HandBack> {
-    let cfg = load(o.workspace.as_deref())?;
+    let cfg = Config::load(o.workspace.as_deref())?;
     match o.token.as_deref() {
         None => {
             let t = resolve_token(&cfg, o.workspace.as_deref())?;
@@ -381,7 +378,7 @@ fn slugify(s: &str) -> String {
 /// `auth env`: the active credentials as single-quoted dotenv lines.
 fn env(o: WorkspaceOpts) -> Result<i32, HandBack> {
     let ws = o.workspace.as_deref();
-    let cfg = load(ws)?;
+    let cfg = Config::load(ws)?;
     let token = resolve_token(&cfg, ws)?;
     let cookie = if token.starts_with("xoxc-") { cfg.resolve_cookie(ws) } else { None };
     let mut entries = vec![("SLACK_TOKEN", token)];
@@ -402,7 +399,7 @@ fn env(o: WorkspaceOpts) -> Result<i32, HandBack> {
 /// `auth tokens`: ts/auth.ts cmdAuthTokens.
 fn tokens(o: WorkspaceOpts) -> Result<i32, HandBack> {
     let ws = o.workspace.as_deref();
-    let cfg = load(ws)?;
+    let cfg = Config::load(ws)?;
     let format = |name: &str, value: &str| -> String {
         if value.contains(['\r', '\n']) {
             fail(&format!("Invalid newline in {name}."));
@@ -425,7 +422,7 @@ fn tokens(o: WorkspaceOpts) -> Result<i32, HandBack> {
 
 /// `auth ls` (`status`).
 fn ls(o: WorkspaceOpts) -> Result<i32, HandBack> {
-    let cfg = load(o.workspace.as_deref())?;
+    let cfg = Config::load(o.workspace.as_deref())?;
     let profiles = listed(&cfg)?;
     if profiles.is_empty() {
         out::out("No workspaces configured. Run: slack auth login");
@@ -445,7 +442,7 @@ fn save(o: SaveOpts) -> Result<i32, HandBack> {
         return Err(HandBack);
     }
     let ws = o.workspace.as_deref();
-    let cfg = load(ws)?;
+    let cfg = Config::load(ws)?;
     let profiles = listed(&cfg)?;
     let selected = match ws {
         Some(w) => profiles.iter().find(|p| p.name == w),
@@ -475,7 +472,7 @@ fn use_(o: NameOpts) -> Result<i32, HandBack> {
     if !cfg!(unix) {
         return Err(HandBack);
     }
-    let cfg = load(o.workspace.as_deref())?;
+    let cfg = Config::load(o.workspace.as_deref())?;
     let store = Store::load(&cfg.home())?;
     let known = store.has(&o.name)?;
     if !o.global {
@@ -495,7 +492,7 @@ fn logout(o: NameOpts) -> Result<i32, HandBack> {
     if !cfg!(unix) {
         return Err(HandBack);
     }
-    let cfg = load(o.workspace.as_deref())?;
+    let cfg = Config::load(o.workspace.as_deref())?;
     let mut store = Store::load(&cfg.home())?;
     if !store.has(&o.name)? {
         fail(&format!("Profile not found: {}", o.name));
@@ -513,7 +510,7 @@ fn login(o: LoginOpts) -> Result<i32, HandBack> {
     if !cfg!(unix) {
         return Err(HandBack);
     }
-    let cfg = load(o.workspace.as_deref())?;
+    let cfg = Config::load(o.workspace.as_deref())?;
     let existing = listed(&cfg)?;
     if !existing.is_empty() {
         out::out_held("Currently logged in:");
