@@ -47,6 +47,9 @@ jobs:
       # runs, with a `security` stub), so the suite runs there as well.
       # Windows still hands those commands back.
       parity-platforms: '["linux-x64", "darwin-arm64"]'
+      # Close to 3,000 cases, two runs each: some 18 minutes on a developer
+      # machine, more on a hosted runner.
+      parity-timeout-minutes: 60
       # `--version`, every `--help`, usage errors, the middleware, `search`,
       # `news`, `thread`, `auth`, `login` and `relay` are answered by the
       # binary itself; the parity job covers those that need a token and

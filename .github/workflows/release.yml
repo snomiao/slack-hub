@@ -84,6 +84,9 @@ jobs:
       # Keychain there): a release is cut only when both pass.
       parity: bun install --frozen-lockfile && bun test tests/parity.test.ts tests/parity/ --timeout 90000
       parity-platforms: '["linux-x64", "darwin-arm64"]'
+      # Close to 3,000 cases, two runs each: some 18 minutes on a developer
+      # machine, more on a hosted runner.
+      parity-timeout-minutes: 60
       smoke: slack --version
       smoke-extra: |
         slack --help => slack <command>
