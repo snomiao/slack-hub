@@ -86,3 +86,22 @@ jobs:
       # recursive mkdirp spun forever in native code. Fixed at the test, so the
       # gate is enforced again.
       - run: timeout --signal=INT 300 node node_modules/vitest/vitest.mjs run --coverage
+
+  worker:
+    # The Worker suite: the relay and the opt-in Router Durable Object inside workerd (miniflare, via
+    # @cloudflare/vitest-plugin), against worker/wrangler.router.jsonc. Fully local: no Cloudflare account, nothing
+    # deployed. Its own job, so it reports whatever the TypeScript job's steps do; miniflare needs Node >= 22.12.
+    name: Worker
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: bun install
+      - run: bun run typecheck:worker
+      - run: timeout --signal=INT 300 bun run test:worker

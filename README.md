@@ -192,9 +192,11 @@ slack ask --pending                    # last 7 days; --since 2h, --channel, --j
 # Push instead of waiting to be asked: each answer goes to the agent that asked
 # (`ay send` to its pid from the sent-log, or a parent ay knows), then a decision
 # is collected (✅, off the list); a free-text reply is pushed once and the
-# question stays open. A gone asker's answer goes to the newest live agent in the
-# same directory (a restarted lane); with none, it stays listed.
+# question stays open. A gone asker's answer goes to the unique live process in the
+# same directory; with no unambiguous successor, it stays listed.
 slack ask --pending --push
+# Long answers arrive through an owner-only local file, so ay receives a short
+# pointer without truncating the full answer or question.
 # The sweep: answers that have reached nobody yet.
 slack ask --pending --undelivered
 # As a service: a pass every --interval (min), and one per question as soon as
@@ -231,6 +233,19 @@ slack tail "#general" --thread=<ts> # follow a single thread
 slack tail "#general" --me          # only messages that mention you
 slack tail "@bob" --exit-on-message --timeout 30m   # wait for a reply, then exit
 ```
+
+### --async — send in the background
+
+Add `--async` to any command to queue it and return at once with a job id. A worker runs it in the background with the same `@who` identity and, for `-`, the same piped stdin. A write still needs its `--code`: get it from a run without `--async` first.
+
+```sh
+slack @deploy-bot reply "<permalink>" - --code=1a2b --async < note.md
+# ✓ Queued (job: m4x2k-9f3a) · check: slack jobs m4x2k-9f3a
+slack jobs                 # recent jobs: time, id, status, permalink or last error line
+slack jobs m4x2k-9f3a      # one job: status, times, permalink, the command's output on failure
+```
+
+`--async-callback '<shell>'` runs a command when the job ends (`SLACK_POST_JOB_ID`, `SLACK_POST_STATUS`, `SLACK_POST_TS`, `SLACK_POST_PERMALINK`, `SLACK_POST_ERROR` set). Jobs live in `~/.local/state/slack-post/jobs/` (owner-only files).
 
 ### todo — task tracking on reactions
 
@@ -647,6 +662,20 @@ slack auth save --envfile=./.env.local          # export active token + cookie
 `--from-all` attaches a cookie only when exactly one browser session is found. If several are found, the desktop token is saved without a cookie; use `slack auth chrome -w <name>` or `slack auth firefox -w <name>` to select the matching profile. These commands also ask before reading browser profiles, and accept `--yes` for scripts. Select the saved workspace with `slack auth use -g <name>`. `auth tokens` prints the active `SLACK_TOKEN`, optional `SLACK_COOKIE`, and optional `SLACK_BOT_TOKEN` to stdout; treat its output as secret. `auth save` requires a cookie, writes `SLACK_TOKEN` and `SLACK_COOKIE`, and makes the env file owner-readable only on Unix. `--workspace <name>` selects a specific profile.
 
 Chrome supports Linux `v10` cookies and `v11` cookies when `secret-tool` can read the unlocked GNOME keyring. Other Linux keyring backends are not yet supported. Firefox discovery covers native, Snap, and Flatpak profiles. If browser session access is unavailable, use `slack auth token` to add a user token from a Slack app. Treat desktop tokens and browser cookies as credentials; keep profile files and local env files private.
+
+### Timing
+
+`SLACK_HUB_TIMING=1` prints one stderr line per Slack call (seconds since start, method, HTTP status or `cached`, milliseconds) and the exit time. It never prints the token, the arguments or the answer. Run a write without `--code` to time it without posting:
+
+```sh
+SLACK_HUB_TIMING=1 slack reply "<permalink>" "text"
+```
+
+Non-terminal thread previews retain message text and user IDs without fetching
+display names. Identity, destination metadata and context reads overlap rather
+than waiting for each other. `SLACK_TERM_TIMING=1` is also supported.
+
+Within one command, `auth.test`, `conversations.info` and `users.info` answers are reused for up to a minute; any write clears them.
 
 ## Development
 

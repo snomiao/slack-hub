@@ -49,6 +49,12 @@ export default defineConfig({
       // `ts/slack-app.ts` is already in `coverage.exclude`, so this costs no
       // measured coverage, and `bun run test` still runs the file.
       "tests/slack-app.test.ts",
+      // Bun-only, as slack-app.test.ts: the Router's state machine runs on bun:sqlite
+      // (tests/router-harness.ts). The worker code is outside `coverage.include`, so
+      // this costs no measured coverage; `bun run test` runs both files, and the
+      // worker suite (`bun run test:worker`) runs the Router inside workerd.
+      "tests/router-core.test.ts",
+      "tests/router-lanes.test.ts",
       "node_modules/**",
     ],
     testTimeout: 30_000,

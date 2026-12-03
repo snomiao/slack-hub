@@ -1,0 +1,138 @@
+{
+  "about": "aip/1 machine link golden frames. The same file is tested by the tier-1 router (slack-hub, worker/test/fixtures/link-frames.json) and the tier-2 subrouter (sytaku, thread-route/fixtures/link-frames.json). Placeholder ids only. signing: an RFC 8032 test key (section 7.1, TEST 1), public test data.",
+  "signing": {
+    "machine": "m1",
+    "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "input": "aip/1 link\nm1\nAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "seed": "nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A",
+    "pubkey": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+    "sig": "CdellymrzvQlFMnWFRQinIRS5xjp68b0ZIlUxpBnwSDisYQ9RNX0ZV5JWDN49Pc1knUYbm7y2G_2NshfhOzOAQ"
+  },
+  "t1": {
+    "valid": [
+      { "v": 1, "op": "challenge", "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", "epoch": "e1" },
+      { "v": 1, "op": "welcome", "machine": "m1", "epoch": "e1", "mode": "shadow", "lanes": [{ "lane": "alpha", "cwd": "/w/alpha" }, { "lane": "beta" }], "now": 1700000000000 },
+      {
+        "v": 1,
+        "op": "deliver",
+        "envelope": {
+          "v": 1,
+          "key": "slack:T00000001/D00000001/1700000000.000200#b1",
+          "id": "slack:T00000001/D00000001/1700000000.000200",
+          "to": "lane:alpha",
+          "role": "worker",
+          "label": "b1",
+          "attempt": 1,
+          "src": { "kind": "slack", "workspace": "T00000001", "app": "acme", "channel": "D00000001", "ts": "1700000000.000200", "thread_ts": "1700000000.000100", "user": { "id": "U00000001", "human": true } },
+          "text": "hello",
+          "ack": { "token": "tok-1" },
+          "future_field": { "ignored": true }
+        }
+      },
+      {
+        "v": 1,
+        "op": "deliver",
+        "late": true,
+        "envelope": {
+          "v": 1,
+          "key": "slack:T00000001/C00000001/1700000000.000300#cc:gamma",
+          "id": "slack:T00000001/C00000001/1700000000.000300",
+          "to": "lane:gamma@abc123",
+          "role": "observer",
+          "label": "cc:gamma",
+          "attempt": 2,
+          "src": { "kind": "slack", "workspace": "T00000001", "channel": "C00000001", "ts": "1700000000.000300", "user": { "id": "U00000002", "human": true } },
+          "text": "fyi",
+          "files": ["notes.txt"]
+        }
+      },
+      { "v": 1, "op": "cancel", "key": "slack:T00000001/D00000001/1700000000.000200#b2", "why": "b1 answered" },
+      { "v": 1, "op": "directory", "lanes": [] },
+      { "v": 1, "op": "result", "ref": "r1", "ok": true },
+      { "v": 1, "op": "result", "ref": "r2", "ok": false, "error": "thread claimed", "owner": "lane:beta" },
+      { "v": 1, "op": "alert", "alert": { "kind": "job.late", "subject": "m1/answers", "state": "open", "since": 1700000000000, "detail": "no ok beat for 6 min" } },
+      { "v": 1, "op": "error", "error": "auth failed" }
+    ],
+    "invalid": [
+      { "frame": { "v": 2, "op": "challenge", "nonce": "n", "epoch": "e" }, "error": "unsupported version 2" },
+      { "frame": { "v": 1, "op": "hello" }, "error": "frame.op" },
+      { "frame": { "v": 1, "op": "welcome", "machine": "M 1", "epoch": "e1", "mode": "shadow", "lanes": [], "now": 1 }, "error": ".machine" },
+      { "frame": { "v": 1, "op": "welcome", "machine": "m1", "epoch": "e1", "mode": "dry", "lanes": [], "now": 1 }, "error": ".mode" },
+      {
+        "frame": {
+          "v": 1,
+          "op": "deliver",
+          "envelope": { "v": 2, "key": "k", "id": "i", "to": "lane:alpha", "role": "worker", "label": "b1", "attempt": 1, "src": {}, "text": "x" }
+        },
+        "error": "unsupported version 2"
+      },
+      {
+        "frame": {
+          "v": 1,
+          "op": "deliver",
+          "envelope": {
+            "v": 1,
+            "key": "k",
+            "id": "i",
+            "to": "ay://m1/abc123",
+            "role": "worker",
+            "label": "b1",
+            "attempt": 1,
+            "src": { "kind": "slack", "workspace": "T00000001", "channel": "D00000001", "ts": "1700000000.000200", "user": { "id": "U00000001", "human": true } },
+            "text": "x",
+            "ack": { "token": "t" }
+          }
+        },
+        "error": "envelope.to"
+      },
+      {
+        "frame": {
+          "v": 1,
+          "op": "deliver",
+          "envelope": {
+            "v": 1,
+            "key": "k",
+            "id": "i",
+            "to": "lane:alpha",
+            "role": "worker",
+            "label": "b1",
+            "attempt": 1,
+            "src": { "kind": "slack", "workspace": "T00000001", "channel": "D00000001", "ts": "1700000000.000200", "user": { "id": "U00000001", "human": true } },
+            "text": "x"
+          }
+        },
+        "error": "receipt token"
+      },
+      { "frame": { "v": 1, "op": "alert", "alert": { "kind": "disk.full", "subject": "m1", "state": "open", "since": 1 } }, "error": ".kind" }
+    ]
+  },
+  "t2": {
+    "valid": [
+      { "v": 1, "op": "auth", "machine": "m1", "sig": "CdellymrzvQlFMnWFRQinIRS5xjp68b0ZIlUxpBnwSDisYQ9RNX0ZV5JWDN49Pc1knUYbm7y2G_2NshfhOzOAQ", "version": "0.1.0" },
+      { "v": 1, "op": "heartbeat", "lanes": [{ "lane": "alpha", "cwd": "/w/alpha", "health": "ready", "agents": 1 }, { "lane": "beta", "health": "limited", "agents": 2 }], "jobs": [{ "job": "answers", "ok": true, "at": 1700000000000, "every_s": 120 }] },
+      { "v": 1, "op": "heartbeat", "lanes": [] },
+      { "v": 1, "op": "beat", "job": "answers", "ok": false, "at": 1700000000000, "every_s": 120, "detail": "exit 1" },
+      { "v": 1, "op": "receipt", "receipt": { "v": 1, "key": "slack:T00000001/D00000001/1700000000.000200#b1", "endpoint": "ay://m1/abc123", "status": "accepted", "at": 1700000000000 } },
+      { "v": 1, "op": "receipt", "receipt": { "v": 1, "key": "slack:T00000001/D00000001/1700000000.000200#b1", "endpoint": "lane:alpha", "status": "unreachable", "at": 1700000000000, "detail": "no live agent", "shadow": true } },
+      { "v": 1, "op": "ack", "ack": { "v": 1, "token": "tok-1", "kind": "done", "by": "ay://m1/abc123", "at": 1700000000000 } },
+      { "v": 1, "op": "claim", "id": "c1", "lane": "alpha", "thread": { "channel": "D00000001", "thread_ts": "1700000000.000100" } },
+      { "v": 1, "op": "claim", "id": "c2", "lane": "alpha", "thread": { "channel": "C00000001", "thread_ts": "1700000000.000100" }, "to": { "b2": "lane:beta" }, "cc": ["lane:gamma"] },
+      { "v": 1, "op": "placement", "id": "p1", "lane": "delta", "cwd": "/w/delta", "move": true },
+      { "v": 1, "op": "placement", "id": "p2", "lane": "delta" }
+    ],
+    "invalid": [
+      { "frame": { "v": 1, "op": "deliver" }, "error": "frame.op" },
+      { "frame": { "v": 1, "op": "auth", "machine": "m1", "sig": 5, "version": "0.1.0" }, "error": ".sig" },
+      { "frame": { "v": 1, "op": "heartbeat", "lanes": [{ "lane": "alpha", "health": "sleepy", "agents": 1 }] }, "error": ".health" },
+      { "frame": { "v": 1, "op": "heartbeat", "lanes": [{ "lane": "alpha", "health": "ready", "agents": -1 }] }, "error": ".agents" },
+      { "frame": { "v": 1, "op": "beat", "job": "Answers!", "ok": true, "at": 1, "every_s": 120 }, "error": ".job" },
+      { "frame": { "v": 1, "op": "beat", "job": "answers", "ok": true, "at": 1, "every_s": 0 }, "error": ".every_s" },
+      { "frame": { "v": 1, "op": "receipt", "receipt": { "v": 1, "key": "k", "endpoint": "e", "status": "sent", "at": 1 } }, "error": "receipt.status" },
+      { "frame": { "v": 1, "op": "ack", "ack": { "v": 1, "token": "t", "kind": "ok", "by": "x", "at": 1 } }, "error": "ack.kind" },
+      { "frame": { "v": 1, "op": "claim", "id": "c1", "lane": "alpha", "thread": { "channel": "D00000001", "thread_ts": "123" } }, "error": ".thread_ts" },
+      { "frame": { "v": 1, "op": "claim", "id": "c1", "lane": "alpha", "thread": { "channel": "D00000001", "thread_ts": "1700000000.000100" }, "to": { "b": "lane:beta" } }, "error": "label" },
+      { "frame": { "v": 1, "op": "claim", "id": "c1", "lane": "alpha", "thread": { "channel": "D00000001", "thread_ts": "1700000000.000100" }, "cc": ["lane:$root"] }, "error": ".cc" },
+      { "frame": { "v": 1, "op": "placement", "id": "p1", "lane": "Delta" }, "error": ".lane" }
+    ]
+  }
+}

@@ -59,3 +59,15 @@ jobs:
         slack news --help => slack news
         slack auth ls => No workspaces configured
         slack sent => No sent messages match
+
+  # The parity suites run on darwin-arm64 in the build above, against the
+  # binary that ships (parity-platforms). The Rust's own unit tests have
+  # macOS branches too (the zone tables of rs/src/*_macos.rs): they run here.
+  cargo-test-macos:
+    name: Rust unit tests on macOS
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked --manifest-path rs/Cargo.toml

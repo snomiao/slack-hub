@@ -169,6 +169,7 @@ pub fn fail(message: &str) -> ! {
 /// JavaScript.
 pub fn serve(ready: &Ready, answer: impl FnOnce(&Api, &str, Option<&str>) -> Result<Vec<String>, Fail>) -> ! {
     let Some(token) = ready.token.as_deref() else { out::hand_back() };
+    ready.cfg.prepare_cli_token(ready.workspace.as_deref());
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
     match answer(&api, token, ready.cookie.as_deref()) {
         Ok(lines) => {

@@ -87,7 +87,8 @@ export async function verifySlack(
 
 // Housekeeping that is never a person talking. message_changed is dropped too:
 // `slack stream` does not re-emit edits, so ringing for one would only cost a scan.
-const SKIP_SUBTYPES = new Set([
+// (The router's intake, router/intake.ts, skips the same subtypes.)
+export const SKIP_SUBTYPES: ReadonlySet<string> = new Set([
   "message_changed", "message_deleted", "channel_join", "channel_leave", "group_join", "group_leave",
   "channel_topic", "channel_purpose", "channel_name", "pinned_item", "unpinned_item",
   // A hidden update to a thread parent: its outer ts names the update, not a
@@ -101,7 +102,7 @@ const USER = /^[UW][A-Z0-9]{2,}$/;
 
 /** The receiving app's bot user id when this event is that bot's own post:
  *  the sender is the authorized bot user, or the post carries this app's id. */
-function selfPost(p: { api_app_id?: unknown; authorizations?: unknown }, e: Record<string, unknown>): string | undefined {
+export function selfPost(p: { api_app_id?: unknown; authorizations?: unknown }, e: Record<string, unknown>): string | undefined {
   const auth = Array.isArray(p.authorizations) ? p.authorizations[0] as Record<string, unknown> | undefined : undefined;
   const botUser = auth && auth.is_bot === true && typeof auth.user_id === "string" && USER.test(auth.user_id) ? auth.user_id : undefined;
   if (!botUser) return undefined;

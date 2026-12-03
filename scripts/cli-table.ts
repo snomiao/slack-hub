@@ -212,7 +212,7 @@ async function child(): Promise<void> {
           mw ??= tag({ ...argv });
         }, true);
       } else if (UNSUPPORTED.includes(m)) {
-        if (!(m === "help" && a.length === 0)) problems.add(`.${m}(${a.map((x) => JSON.stringify(x)).join(", ")})`);
+        if (!(m === "help" && a.length === 0) && !(m === "version" && a.length === 1 && a[0] === version)) problems.add(`.${m}(${a.map((x) => JSON.stringify(x)).join(", ")})`);
         y[m](...a);
       } else {
         y[m](...a);

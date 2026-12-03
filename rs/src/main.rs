@@ -266,6 +266,10 @@ fn main() {
     if std::env::var_os("YARGS_MIN_NODE_VERSION").is_some() {
         out::hand_back()
     }
+    // Queueing is owned by the TypeScript worker; preserve raw arguments.
+    if args.iter().take_while(|a| a.as_str() != "--").any(|a| a == "--async" || a.starts_with("--async-callback")) {
+        out::hand_back()
+    }
     // main() up to yargs: the dotenv files, then `@who`.
     let pre = middleware::prelude(args).unwrap_or_else(|stop| stop.finish());
     // yargs' own text is answered only as it was generated (English, 80 columns).
@@ -342,7 +346,9 @@ fn usage_error(fail: Fail, as_generated: bool) -> ! {
 /// `--version`: the version in the package.json of the npm package this
 /// binary was installed with (yargs prints its package's), else the binary's.
 fn version() -> String {
-    let Some(root) = js_fallback::package_root() else { return env!("CARGO_PKG_VERSION").to_string() };
+    let Some(root) = js_fallback::package_root() else {
+        return serde_json::from_str::<serde_json::Value>(include_str!("../../package.json")).ok().and_then(|p| p.get("version").and_then(|v| v.as_str()).map(str::to_string)).unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    };
     let text = std::fs::read_to_string(root.join("package.json")).unwrap_or_default();
     match serde_json::from_str::<serde_json::Value>(&text).ok().as_ref().and_then(|p| p.get("version")) {
         Some(serde_json::Value::String(v)) if !v.is_empty() => v.clone(),

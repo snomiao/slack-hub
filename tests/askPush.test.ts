@@ -1,6 +1,7 @@
 import { describe, test, expect } from "./harness.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { mkdtempSync, readFileSync, statSync, rmSync } from "node:fs";
 import { askPushMessage, askPushTag, laneAgent, notifyAgent, PUSH_MAX } from "../ts/askPush.ts";
 
 const LINK = "https://acme.slack.com/archives/C00000001/p1700000000000100";
@@ -11,9 +12,10 @@ describe("askPushMessage", () => {
     expect(m).toBe(`[ask-answer] ${LINK} → no (リアクション 2️⃣) — collected ✅. Q: <@U00000001> ok? 1. yes`);
   });
 
-  test("stays under ay's limit however long the question", () => {
+  test("keeps a long answer and question for file delivery", () => {
     const m = askPushMessage({ link: LINK, answer: "a".repeat(2000), how: "reply", question: "q".repeat(5000), freeText: true });
-    expect(m.length).toBeLessThanOrEqual(PUSH_MAX);
+    expect(m).toContain("a".repeat(2000));
+    expect(m).toContain("q".repeat(5000));
     expect(m).toContain("not a choice");
   });
 });
@@ -37,9 +39,9 @@ describe("askPushTag", () => {
 
 describe("laneAgent", () => {
   const up = () => true;
-  test("the newest live agent in the same directory", () => {
+  test("only a unique live successor in the same directory", () => {
     const a = [{ pid: 1, cwd: "/w/x", started_at: 1 }, { pid: 2, cwd: "/w/x", started_at: 2 }, { pid: 3, cwd: "/w/y", started_at: 3 }];
-    expect(laneAgent("/w/x", a, up)).toBe(2);
+    expect(laneAgent("/w/x", a, up)).toBeUndefined();
     expect(laneAgent("/w/x", a, (p) => p === 1)).toBe(1);
     expect(laneAgent("/w/z", a, up)).toBeUndefined();
   });
@@ -52,6 +54,23 @@ describe("laneAgent", () => {
 });
 
 describe("notifyAgent", () => {
+  test("spills long messages without truncation into private files", () => {
+    const state = mkdtempSync(join(tmpdir(), "ask-spill-"));
+    try {
+      const message = "山田の長い回答\n".repeat(400);
+      let delivery = "";
+      expect(notifyAgent(300, message, (_cmd, args) => {
+        delivery = args[3]!;
+        return { status: 0, stdout: "sent to pid 300", stderr: "" };
+      }, () => 0, state)).toBe(300);
+      expect(delivery.length).toBeLessThanOrEqual(PUSH_MAX);
+      const file = JSON.parse(delivery.slice(delivery.indexOf(": ") + 2)) as string;
+      expect(readFileSync(file, "utf8")).toBe(message);
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+      expect(statSync(state).mode & 0o777).toBe(0o700);
+    } finally { rmSync(state, { recursive: true, force: true }); }
+  });
+
   const parents: Record<number, number> = { 300: 200, 200: 100, 100: 1 };
   test("walks up to the parent ay knows", () => {
     const tried: string[] = [];
