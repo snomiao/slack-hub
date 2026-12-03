@@ -52,6 +52,7 @@ mod cli_table;
 mod config;
 mod conversations;
 mod dotenv;
+mod drafts;
 mod dump;
 mod escapes;
 mod gate;
@@ -62,6 +63,7 @@ mod js;
 mod js_fallback;
 mod jsre;
 mod legacy;
+mod lists;
 mod locales;
 mod mentions;
 mod middleware;
@@ -79,10 +81,12 @@ mod scope;
 mod search;
 mod send;
 mod sentlog;
+mod session;
 mod settings;
 mod slack;
 mod target;
 mod thread;
+mod todos;
 mod tz;
 mod tznames;
 mod unicode;
@@ -156,6 +160,21 @@ const NATIVE: &[(&str, Native)] = &[
     ("inbox ls", Native::Handler(inbox::ls)),
     ("inbox nudge", Native::Handler(inbox::nudge)),
     ("done", Native::Handler(inbox::done)),
+    ("todos ls", Native::Handler(todos::ls)),
+    ("todos add", Native::Handler(todos::add)),
+    ("todos done", Native::Handler(todos::done)),
+    ("todos edit", Native::Handler(todos::edit)),
+    ("todos rm", Native::Handler(todos::rm)),
+    ("drafts ls", Native::Handler(drafts::ls)),
+    ("drafts new", Native::Handler(drafts::new)),
+    ("drafts get", Native::Handler(drafts::get)),
+    ("drafts edit", Native::Handler(drafts::edit)),
+    ("drafts delete", Native::Handler(drafts::delete)),
+    ("lists $0", Native::Handler(lists::read)),
+    ("lists create", Native::Handler(lists::create)),
+    ("lists add", Native::Handler(lists::add)),
+    ("lists set", Native::Handler(lists::set)),
+    ("lists share", Native::Handler(lists::share)),
 ];
 
 /// `SLACK_HUB_NO_NATIVE=1` hands every command back to the JavaScript: the
