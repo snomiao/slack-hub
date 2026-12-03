@@ -297,6 +297,37 @@ const THREAD: Case[] = [
   { name: "thread #nope", args: ["thread", "#nope", "1700000000.000100"], fixtures: THREADS, check: has("stderr", "channel not found: #nope") },
 ];
 
+// ─────────────────────────── no answer, or no JSON ───────────────────────────
+// ts/slack.ts fetchOrSay and jsonOrSay report these in their own words, so
+// they are native: on reads, and after conversations.open has been sent.
+
+const NOT_JSON = { __raw: "<html>bad gateway</html>" };
+const FAILURES: Case[] = [
+  { name: "no JSON: channel ls", args: ["channel", "ls"], fixtures: { [LIST]: NOT_JSON }, check: all(exits(1), has("stderr", "Slack error on conversations.list?limit=200&types=public_channel%2Cprivate_channel%2Cim%2Cmpim: the answer (HTTP 200) is not JSON")) },
+  { name: "no JSON: channel ls, a 502", args: ["channel", "ls"], fixtures: { [LIST]: { ...NOT_JSON, __status: 502 } }, check: has("stderr", "(HTTP 502) is not JSON") },
+  { name: "no JSON: channel ls, an empty body", args: ["channel", "ls"], fixtures: { [LIST]: { __raw: "" } } },
+  { name: "no JSON: channel ls, the second page", args: ["channel", "ls"], fixtures: { [LIST]: page("channels", CHANNELS.slice(0, 2), "p2"), [after(LIST, "p2")]: NOT_JSON } },
+  { name: "no JSON: channel get #general", args: ["channel", "get", "#general"], fixtures: { ...WORLD, [NAMED]: NOT_JSON } },
+  { name: "no JSON: channel get, conversations.info", args: ["channel", "get", "C00000001"], fixtures: { ...WORLD, "conversations.info": NOT_JSON }, check: has("stderr", "Slack error on conversations.info?channel=C00000001: the answer (HTTP 200) is not JSON") },
+  { name: "no JSON: channel get @nobody, a partner's users.info is skipped", args: ["channel", "get", "@nobody"], fixtures: { ...WORLD, [info("U0000000E")]: NOT_JSON }, check: has("stderr", "2 DM partner profile(s) could not be read") },
+  { name: "no JSON: user ls", args: ["user", "ls"], fixtures: { [USERS_LIST]: NOT_JSON }, check: exits(1) },
+  { name: "no JSON: user ls --external skips what it cannot read", args: ["user", "ls", "--external"], fixtures: { ...EXT, [k("conversations.members", { channel: "C00000011", limit: "200" })]: NOT_JSON, [info("U0000000E")]: NOT_JSON } },
+  { name: "no JSON: user get, auth.test", args: ["user", "get", "alice"], fixtures: { ...WORLD, "auth.test": NOT_JSON }, check: has("stderr", "Slack error on auth.test?: the answer (HTTP 200) is not JSON") },
+  { name: "no JSON: thread, conversations.replies", args: ["thread", "#general", "1700000000.000100"], fixtures: { ...THREADS, "conversations.replies": NOT_JSON } },
+  { name: "no JSON: thread, an author's users.info is the id", args: ["thread", "C00000001", "1700000000.000100"], fixtures: { ...THREADS, [info("U00000001")]: NOT_JSON } },
+  { name: "no answer: channel ls, nothing listening", args: ["channel", "ls"], env: { SLACK_API_BASE: "http://127.0.0.1:1/api" }, check: all(exits(1), has("stderr", "Slack request failed on conversations.list?limit=200&types=public_channel%2Cprivate_channel%2Cim%2Cmpim: no answer from http://127.0.0.1:1")) },
+  { name: "no answer: user get, an empty SLACK_API_BASE", args: ["user", "get", "alice"], env: { SLACK_API_BASE: "" }, check: has("stderr", "no answer from /auth.test?") },
+  { name: "no answer: thread, a base that is not a URL", args: ["thread", "@alice", "1700000000.000100"], env: { SLACK_API_BASE: "not a url" }, check: has("stderr", "no answer from not a url/auth.test?") },
+  // After the write: what the TypeScript prints, exactly.
+  {
+    name: "after the write: conversations.open answers with something that is not JSON", args: ["channel", "get", "@me"], fixtures: { ...NO_SELF_DM, "conversations.open": NOT_JSON },
+    check: all(exits(1), has("stderr", "Slack error on conversations.open: the answer (HTTP 200) is not JSON"), requested("conversations.open", 1)),
+  },
+  { name: "after the write: a 502 from conversations.open", args: ["thread", "@me", "1700000000.000100"], fixtures: { ...NO_SELF_DM, "conversations.open": { ...NOT_JSON, __status: 502 }, "conversations.replies": REPLIES }, check: has("stderr", "(HTTP 502)") },
+  { name: "after the write: conversations.info is not JSON", args: ["channel", "get", "@me"], fixtures: { ...NO_SELF_DM, [chInfo("C00000099")]: NOT_JSON }, check: has("stderr", "Slack error on conversations.info?channel=C00000099: the answer (HTTP 200) is not JSON") },
+  { name: "after the write: conversations.replies is not JSON", args: ["thread", "@me", "1700000000.000100"], fixtures: { ...NO_SELF_DM, "conversations.replies": NOT_JSON }, check: exits(1) },
+];
+
 // ─────────────────────────────── settings.yml and @who ───────────────────────────────
 // main()'s steps before the handler are rs/src/middleware.rs's: these only
 // show that the commands go through them (tests/parity/global.test.ts holds
@@ -337,7 +368,10 @@ const HANDED_BACK: Route[] = [
   // States and answers the TypeScript would meet in its runtime's words.
   { name: "hand-back: channel ls with an `updated` that is not a number", args: ["channel", "ls"], fixtures: { [LIST]: page("channels", [{ id: "C1", is_member: true, updated: "soon" }, { id: "C2", is_member: true }]) }, requests: "some" },
   { name: "hand-back: channel ls with `channels` a string", args: ["channel", "ls"], fixtures: { [LIST]: { ok: true, channels: "ab" } }, requests: "some" },
-  { name: "hand-back: channel ls, a body that is not JSON", args: ["channel", "ls"], fixtures: { [LIST]: { __raw: "<html>" } }, requests: "some" },
+  { name: "hand-back: channel ls, JSON bun reads and serde does not (a lone surrogate)", args: ["channel", "ls"], fixtures: { [LIST]: { __raw: String.raw`{"ok":true,"channels":[{"id":"C1","is_member":true,"name":"\ud800"}]}` } }, requests: "some" },
+  { name: "hand-back: channel ls, a number past f64", args: ["channel", "ls"], fixtures: { [LIST]: { __raw: '{"ok":true,"channels":[{"id":"C1","is_member":true,"updated":1e400}]}' } }, requests: "some" },
+  { name: "hand-back: user ls, a null answer", args: ["user", "ls"], fixtures: { [USERS_LIST]: { __raw: "null" } }, requests: "some" },
+  { name: "hand-back: a base URL bun answers itself", args: ["channel", "ls"], env: { SLACK_API_BASE: "file:///nonexistent-slack-hub/api" } },
   { name: "hand-back: channel get #x, a null among the channels", args: ["channel", "get", "#x"], fixtures: { ...WORLD, [NAMED]: page("channels", [null]) }, requests: "some" },
   { name: "hand-back: channel get @x, a handle that is not a string", args: ["channel", "get", "@x"], fixtures: { ...WORLD, [USERS_LIST]: page("members", [{ id: "U1", name: 5 }]) }, requests: "some" },
   { name: "hand-back: channel get #σ…, a capital sigma to decide", args: ["channel", "get", "#σταθησ-team"], fixtures: WORLD, requests: "some" },
@@ -369,20 +403,22 @@ parity("parity: user ls", USER_LS);
 parity("parity: user get, and resolveUserId", USER_GET);
 parity("parity: thread by every target form", THREAD);
 parity("parity: channel/user/thread with settings.yml and @who", SETTINGS);
+parity("parity: channel/user/thread, no answer or no JSON", FAILURES);
 handedBack("parity: channel/user/thread shapes handed back", HANDED_BACK);
 onATerminal("parity: channel/user on a terminal", TERMINAL);
 nativeWithRoot("parity: channel/user/thread installed from npm", INSTALLED);
 
 // conversations.open is a write: once it is sent, the binary cannot hand the
-// invocation back (the JavaScript would send it again). A failure the
-// TypeScript reports in bun's own words (here: an answer that is not JSON)
-// ends the command natively instead, saying how to see that report. A known
-// difference, which the mock can only produce on purpose.
+// invocation back (the JavaScript would send it again). Its failures are the
+// TypeScript's own texts (FAILURES above); what is still only bun's to say —
+// here a `null` answer, whose `.ok` is a TypeError — ends the command
+// natively, saying how to see that report. A known difference, which only an
+// answer made on purpose produces.
 describe.skipIf(!ENABLED || SELF)("parity: after a write, nothing is handed back", () => {
-  test("conversations.open answers with something that is not JSON", { timeout: 60_000 }, async () => {
+  test("conversations.open answers `null`", { timeout: 60_000 }, async () => {
     const root = pkg();
     try {
-      const out = await run(RS_IMPL, { args: ["channel", "get", "@me"], fixtures: { ...NO_SELF_DM, "conversations.open": { __raw: "<html>" } } }, { SLACK_HUB_PACKAGE_ROOT: root });
+      const out = await run(RS_IMPL, { args: ["channel", "get", "@me"], fixtures: { ...NO_SELF_DM, "conversations.open": { __raw: "null" } } }, { SLACK_HUB_PACKAGE_ROOT: root });
       expect(out.requests.filter((r) => r.method === "conversations.open").length).toBe(1);
       expect({ stdout: out.stdout, exit: out.exit }).toEqual({ stdout: "", exit: 1 });
       expect(out.stderr).toBe("slack: conversations.open was sent, but what followed can only be reported by the JavaScript; to see that report, run the command again with SLACK_HUB_NO_NATIVE=1\n");
