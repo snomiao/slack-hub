@@ -456,7 +456,9 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
         Some(_) => guards::thread_participants(&thread_msgs),
         None => gate::im_counterpart(api, token, &channel_id, cookie).into_iter().collect(),
     };
-    if let Some(found) = mentions::find_untagged_mentions(api, &a.mention_token, &message, a.mention_cookie.as_deref())? {
+    // `args.mentionToken ?? token`: without mentions, the sending token.
+    let (lint_token, lint_cookie) = if a.mentions { (a.mention_token.as_str(), a.mention_cookie.as_deref()) } else { (token, None) };
+    if let Some(found) = mentions::find_untagged_mentions(api, lint_token, &message, lint_cookie)? {
         for u in found {
             if notified.contains(&u.user_id) {
                 continue;

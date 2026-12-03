@@ -96,6 +96,7 @@ const GATE: Case[] = [
   { name: "gate: a channel_join is not the last message shown", args: ["send", "#general", "hi"], fixtures: { ...BASE, "conversations.history": HISTORY([{ type: "message", subtype: "channel_join", user: "U00000002", ts: "1.000001", text: "joined" }]) } },
   { name: "gate: a long last message with a secret", args: ["send", "#general", "hi"], fixtures: { ...BASE, "conversations.history": HISTORY([{ type: "message", username: "x", ts: "1.000001", text: `${"word ".repeat(30)}key 0123456789abcdef0123456789abcdef0123` }]) } },
   { name: "gate: a thread reply previews the thread", args: ["send", "#general:1700000000.000100", "a thread reply"], fixtures: THREAD, check: all(exits(1), has("stdout", "THREAD REPLY"), has("stdout", "--- Recent messages in thread")) },
+  { name: "gate: a thread of people, each named", args: ["send", "#general:1700000000.000100", "x"], fixtures: { ...BASE, "conversations.replies": HISTORY([{ user: "U00000001", ts: "1700000000.000100", text: "root" }, { user: "U00000002", ts: "1700000001.000100", text: "two" }, { user: "U00000003", ts: "1700000002.000100", text: "" }, { user: "U00000005", ts: "1700000003.000100", text: "four" }]) }, check: has("stdout", "@Ca$&rol $$ $` $'") },
   { name: "gate: a thread nobody could read", args: ["send", "#general:1700000000.000100", "x"], fixtures: BASE, check: has("stdout", "(thread context unavailable)") },
   { name: "gate: a message permalink is that message's thread", args: ["send", "https://acme.slack.com/archives/C00000001/p1700000100000100?thread_ts=1700000000.000100&cid=C00000001", "x"], fixtures: THREAD, check: has("stdout", "thread of") },
   { name: "gate: an ISO thread ts", args: ["send", "#general:2023-11-14T22:13:20.000100", "x"], fixtures: THREAD, check: has("stdout", "THREAD REPLY") },
@@ -135,6 +136,7 @@ const SENT: Case[] = [
   { name: "sent: no permalink", args: ["send", "#general", "hello"], fixtures: { ...BASE, "chat.getPermalink": { ok: false, error: "nope" } }, check: has("stdout", "✓ Sent (ts: 1700000000.000100)\n") },
   { name: "sent: a thread reply with --broadcast", args: ["send", "#general:1700000000.000100", "hello", "--broadcast"], fixtures: THREAD, check: body('"thread_ts":"1700000000.000100","reply_broadcast":true') },
   { name: "sent: --broadcast at top level is not sent", args: ["send", "#general", "hello", "--broadcast"], fixtures: BASE, check: body('"blocks":[{"type":"markdown","text":"hello"}]}') },
+  { name: "sent: every kind of character in the body", args: ["send", "#general", "q\" b\\\\ ctl\u0001\u001f del\u007f ls\u2028 😀 </script> é\\t"], fixtures: BASE, check: body('ctl\\u0001\\u001f') },
   { name: "sent: Slack refuses the post", args: ["send", "#general", "hello"], fixtures: { ...BASE, "chat.postMessage": { ok: false, error: "not_in_channel" } }, check: all(exits(1), has("stderr", "Slack error on chat.postMessage: not_in_channel")) },
   { name: "sent: Slack refuses the post, friendly", args: ["send", "#general", "hello"], fixtures: { ...BASE, "chat.postMessage": { ok: false, error: "missing_scope" } }, check: has("stderr", "lacks the chat:write scope") },
   { name: "sent: the answer is not JSON", args: ["send", "#general", "hello"], fixtures: { ...BASE, "chat.postMessage": { __raw: "<html>oops</html>", __status: 502 } }, check: has("stderr", "Slack error on chat.postMessage: the answer (HTTP 502) is not JSON") },
@@ -151,6 +153,7 @@ const TEXT: Case[] = [
   { name: "url guard: in code it is fine", args: ["send", "#general", "`a:https://x.example` and <https://y.example|y>:z"], fixtures: BASE, check: exits(1) },
   { name: "url guard: after an escape", args: ["send", "#general", "a\\nb:https://x.example"], fixtures: BASE, check: has("stderr", "glued to") },
   { name: "mentions: @alice resolves", args: ["send", "#general", "hi @alice and @Bob."], fixtures: BASE, check: all(has("stdout", "--- Mentions"), has("stdout", "  ✓ @alice → @Alice (U00000001) — will notify"), has("stdout", "Message: hi <@U00000001> and <@U00000002>.")) },
+  { name: "mentions: @here is looked up like a name", args: ["send", "#general", "@here deploy is done"], fixtures: { ...BASE, "conversations.members": { ok: true, members: [] } }, check: has("stderr", "@here matched no one") },
   { name: "mentions: by email", args: ["send", "#general", "cc @alice@example.com"], fixtures: BASE },
   { name: "mentions: no one, and ambiguous", args: ["send", "#general", "@nobody @sam"], fixtures: { ...BASE, "conversations.members": { ok: true, members: ["U00000001"] } }, check: all(has("stderr", "⚠ @nobody matched no one"), has("stderr", "⚠ @sam matches multiple people")) },
   { name: "mentions: a Slack Connect guest from the channel's members", args: ["send", "#general", "hi @guest"], fixtures: { ...BASE, "conversations.members": { ok: true, members: ["U00000001", "U00000088"] }, "users.info__user=U00000088": user("U00000088", "guest", { profile: { display_name: "Guest" } }) }, check: has("stdout", "<@U00000088>") },
@@ -163,6 +166,7 @@ const TEXT: Case[] = [
   { name: "lint: a greeting and a salutation", args: ["send", "#general", "Hi alice\nBob, see this"], fixtures: BASE, check: has("stderr", "possible untagged mention: alice") },
   { name: "lint: not for the DM's other member", args: ["send", "D00000001", "hi alice"], fixtures: { ...BASE, "conversations.info__channel=D00000001": { ok: true, channel: { id: "D00000001", is_im: true, user: "U00000001" } } } },
   { name: "lint: not for a thread's participants", args: ["send", "#general:1700000000.000100", "hi bob"], fixtures: THREAD },
+  { name: "lint: without mentions, with the bot's token", args: ["send", "#general", "Hi alice", "--no-mentions", "--as-bot"], env: { SLACK_BOT_TOKEN: "xoxb-bot" }, fixtures: BASE, check: (o) => expect(o.requests.find((r) => r.method === "users.list")?.auth).toBe("Bearer xoxb-bot") },
   { name: "lint: a tagged name is not linted", args: ["send", "#general", "hi bob <@U00000002>"], fixtures: BASE },
 ];
 
