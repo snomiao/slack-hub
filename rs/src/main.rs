@@ -7,6 +7,7 @@
 //! https://github.com/snomiao/rustify/blob/main/docs/porting.md.
 
 mod api;
+mod attribution;
 mod bot_intent;
 mod cache;
 mod cli;
@@ -30,6 +31,7 @@ mod out;
 mod quiet;
 mod quiet_zones;
 mod search;
+mod sentlog;
 mod settings;
 mod thread;
 mod slack;
