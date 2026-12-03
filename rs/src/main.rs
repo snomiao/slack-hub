@@ -10,6 +10,7 @@ mod api;
 mod cache;
 mod cli;
 mod config;
+mod dotenv;
 mod js;
 mod js_fallback;
 mod legacy;

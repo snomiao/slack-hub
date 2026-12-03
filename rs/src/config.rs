@@ -5,17 +5,19 @@
 //!
 //! Some states make the JavaScript fail with its runtime's own words (a
 //! profiles.json that is not JSON, a lockfile that is a directory) or depend on
-//! files this port does not read (settings.yml, the .env files bun itself loads
-//! from the working directory). For those, `Config::load` returns `HandBack`:
-//! the invocation goes to the JavaScript, which is exact by definition.
+//! what this port does not read (bunfig.toml, a .env form bun's parser has not
+//! been shown to read like rs/src/dotenv.rs). For those, `Config::load`
+//! returns `HandBack`: the invocation goes to the JavaScript, which is exact
+//! by definition. So, for now, does any settings.yml.
 
+use crate::dotenv::{self, cli_line as env_line};
 use crate::js;
 use serde_json::{Map, Value};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 /// The invocation has to be answered by the JavaScript.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct HandBack;
 
 /// `process.env`: the environment, then the dotenv files' values for keys it
@@ -51,6 +53,19 @@ impl Env {
     fn has(&self, key: &str) -> bool {
         PROTO_KEYS.contains(&key) || self.vars.iter().any(|(k, _)| Env::same(k, key))
     }
+
+    /// `process.env[key] = value`.
+    pub fn set(&mut self, key: &str, value: &str) {
+        match self.vars.iter_mut().find(|(k, _)| Env::same(k, key)) {
+            Some(slot) => slot.1 = value.to_string(),
+            None => self.vars.push((key.to_string(), value.to_string())),
+        }
+    }
+
+    /// `delete process.env[key]`.
+    pub fn remove(&mut self, key: &str) {
+        self.vars.retain(|(k, _)| !Env::same(k, key));
+    }
 }
 
 /// Names every JavaScript object inherits. Looking one of them up in a parsed
@@ -58,13 +73,6 @@ impl Env {
 const PROTO_KEYS: &[&str] = &[
     "__proto__", "constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString",
     "toString", "valueOf", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__",
-];
-
-/// Files bun loads from the working directory before any script runs, with its
-/// own parser (variable expansion, `export`, multi-line values).
-const BUN_ENV_FILES: &[&str] = &[
-    ".env", ".env.local", ".env.development", ".env.production", ".env.test",
-    ".env.development.local", ".env.production.local", ".env.test.local", "bunfig.toml",
 ];
 
 /// Proxy and certificate settings. bun's fetch and Rust's HTTP client do not
@@ -84,12 +92,17 @@ pub struct Profile {
 }
 
 pub struct Config {
-    /// The environment the process started with (before the dotenv files).
+    /// `process.env` as the script starts: the environment, and what bun read
+    /// from the working directory's .env files (before ts/cli.ts's own).
     pub start_env: Env,
     pub env: Env,
     pub cwd: PathBuf,
     /// `os.homedir()`.
     homedir: PathBuf,
+    /// ts/cli.ts dotenvSource: which of its dotenv files set a key.
+    dotenv_source: Vec<(String, String)>,
+    /// ts/cli.ts globalDotenvValue: every value a global dotenv file holds.
+    global_dotenv_values: Vec<(String, String, String)>,
     /// Profiles in the order `Object.keys` lists them.
     profiles: Vec<(String, Profile)>,
     /// profiles.json's `users`: identity → shared cookie.
@@ -114,21 +127,6 @@ fn unreadable(path: &Path) -> bool {
 
 fn proto_key(name: &str) -> bool {
     PROTO_KEYS.contains(&name)
-}
-
-/// KEY=value lines as both dotenv readers split them; `None` for a line they skip.
-fn env_line(raw: &str) -> Option<(&str, &str)> {
-    let line = js::trim(raw);
-    if line.is_empty() || line.starts_with('#') {
-        return None;
-    }
-    let eq = line.find('=')?;
-    let key = js::trim(&line[..eq]);
-    let mut val = js::trim(&line[eq + 1..]);
-    if (val.starts_with('"') && val.ends_with('"')) || (val.starts_with('\'') && val.ends_with('\'')) {
-        val = if val.len() >= 2 { &val[1..val.len() - 1] } else { "" };
-    }
-    Some((key, val))
 }
 
 /// ts/profiles.ts readEnvFile: every read error is "no values"; a key seen
@@ -159,28 +157,37 @@ fn prefer_existing(path: PathBuf, legacy: PathBuf) -> PathBuf {
     if !exists(&path) && exists(&legacy) { legacy } else { path }
 }
 
+/// `String(path)` of a dotenv path as ts/cli.ts builds it.
+fn path_text(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
 impl Config {
-    pub fn load(workspace: Option<&str>) -> Result<Config, HandBack> {
-        let start_env = Env::from_process();
+    /// ts/cli.ts main() before yargs: the environment bun gives the script,
+    /// then loadDotenvFiles. `HandBack` for what only the JavaScript can answer.
+    pub fn load() -> Result<Config, HandBack> {
+        let mut start_env = Env::from_process();
         // Options bun reads before the script: they can change what runs.
         if start_env.get("BUN_OPTIONS").is_some() {
             return Err(HandBack);
         }
         let homedir = if cfg!(windows) { start_env.truthy("USERPROFILE") } else { start_env.truthy("HOME") }.map(PathBuf::from).ok_or(HandBack)?;
         let cwd = std::env::current_dir().map_err(|_| HandBack)?;
-        if BUN_ENV_FILES.iter().any(|f| exists(&cwd.join(f))) {
+        if exists(&cwd.join("bunfig.toml")) {
             return Err(HandBack);
         }
+        let from_bun = {
+            let shell = &start_env;
+            dotenv::bun_env(&cwd, &|k| shell.get(k).map(str::to_string))?
+        };
+        start_env.vars.extend(from_bun);
         let mut env = Env { vars: start_env.vars.clone() };
         // ts/cli.ts loadDotenvFiles: the global files, then the project's; the
         // first value of a key wins, and the process's own value beats them all.
-        let dotenvs = [
-            homedir.join(".slack-cli").join(".env.local"),
-            homedir.join(".config/slack-cli").join(".env"),
-            cwd.join(".slack-cli").join(".env.local"),
-            cwd.join(".env.local"),
-            cwd.join(".env"),
-        ];
+        let global = [homedir.join(".slack-cli").join(".env.local"), homedir.join(".config/slack-cli").join(".env")];
+        let dotenvs = [global[0].clone(), global[1].clone(), cwd.join(".slack-cli").join(".env.local"), cwd.join(".env.local"), cwd.join(".env")];
+        let mut dotenv_source = Vec::new();
+        let mut global_dotenv_values = Vec::new();
         for path in &dotenvs {
             if !exists(path) {
                 continue;
@@ -188,8 +195,12 @@ impl Config {
             let text = read_text(path)?;
             for raw in text.split('\n') {
                 if let Some((k, v)) = env_line(raw) {
+                    if global.contains(path) {
+                        global_dotenv_values.push((k.to_string(), path_text(path), v.to_string()));
+                    }
                     if !env.has(k) {
                         env.vars.push((k.to_string(), v.to_string()));
+                        dotenv_source.push((k.to_string(), path_text(path)));
                     }
                 }
             }
@@ -202,6 +213,8 @@ impl Config {
             env,
             cwd,
             homedir,
+            dotenv_source,
+            global_dotenv_values,
             profiles: Vec::new(),
             users: Map::new(),
             warned: Cell::new(false),
@@ -214,9 +227,6 @@ impl Config {
                 return Err(HandBack);
             }
         }
-        if let Some(w) = workspace {
-            cfg.lookup(w)?;
-        }
         let cache = cfg.home().join(".config").join("slack-cli").join("cache.json");
         if exists(&cache) {
             if let Ok(text) = read_text(&cache) {
@@ -224,6 +234,28 @@ impl Config {
             }
         }
         Ok(cfg)
+    }
+
+    /// `os.homedir()`.
+    pub fn homedir(&self) -> &Path {
+        &self.homedir
+    }
+
+    /// Where SLACK_BOT_TOKEN came from, as ts/cli.ts's middleware names it for
+    /// botIntentRefusal: the dotenv file that set it, else a global dotenv
+    /// file holding the same value, else "shell".
+    pub fn bot_token_source(&self, bot: &str) -> String {
+        self.dotenv_source
+            .iter()
+            .find(|(k, _)| k == "SLACK_BOT_TOKEN")
+            .map(|(_, p)| p.clone())
+            .or_else(|| self.global_dotenv_values.iter().find(|(k, _, v)| k == "SLACK_BOT_TOKEN" && v == bot).map(|(_, p, _)| p.clone()))
+            .unwrap_or_else(|| "shell".into())
+    }
+
+    /// ts/cli.ts GLOBAL_DOTENVS.
+    pub fn global_dotenvs(&self) -> [String; 2] {
+        [path_text(&self.homedir.join(".slack-cli").join(".env.local")), path_text(&self.homedir.join(".config/slack-cli").join(".env"))]
     }
 
     /// `process.env.HOME || homedir()`.
@@ -413,6 +445,11 @@ impl Config {
             )));
         }
         Ok(Err("No Slack token found.\n  Run one of:\n    slack auth login          — interactive wizard (desktop / browser / token / new app)\n    slack auth login chrome   — import workspaces from Chrome (all platforms)\n    slack auth cookie         — attach the xoxd cookie from Chrome (macOS/Windows)\n    slack auth firefox        — attach the xoxd cookie from Firefox (all platforms)\n    slack auth token --token xoxp-...   — paste an existing token\n  Or set SLACK_TOKEN=xoxp-... in .slack-hub/.env.local".into()))
+    }
+
+    /// ts/profiles.ts resolveBotToken.
+    pub fn resolve_bot_token(&self) -> Option<String> {
+        self.env.get("SLACK_BOT_TOKEN").filter(|t| t.starts_with("xoxb-")).map(str::to_string)
     }
 
     /// ts/profiles.ts cookieFor: the profile's own cookie, else its identity's.

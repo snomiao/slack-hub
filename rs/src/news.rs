@@ -94,7 +94,7 @@ pub fn run(args: &[String]) -> ! {
     let Some(p) = cli::parse(&args[1..], &[&LIMIT, &GLOBAL[0], &GLOBAL[1]], 0) else { out::hand_back() };
     let Some(limit) = p.values[0].as_deref().map_or(Some(20usize), |v| v.parse().ok()) else { out::hand_back() };
     let ws = p.values[1].as_deref();
-    let cfg = cli::hand_back_on(Config::load(ws));
+    let cfg = cli::hand_back_on(Config::load());
     cli::hand_back_on(check_time_zone(&cfg));
     let token = match cli::hand_back_on(cfg.resolve_token(ws)) {
         Ok(t) => t,

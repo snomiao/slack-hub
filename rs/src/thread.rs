@@ -39,7 +39,7 @@ fn parse(args: &[String]) -> Option<Opts> {
 
 pub fn run(args: &[String]) -> ! {
     let Some(opts) = parse(&args[1..]) else { out::hand_back() };
-    let cfg = cli::hand_back_on(Config::load(opts.workspace.as_deref()));
+    let cfg = cli::hand_back_on(Config::load());
     let token = match cli::hand_back_on(cfg.resolve_token(opts.workspace.as_deref())) {
         Ok(t) => t,
         Err(message) => cli::fail(&message),

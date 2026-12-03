@@ -359,12 +359,7 @@ const HANDED_BACK: Route[] = [
   { name: "profiles.json that is a directory", args: ["search", "q"], files: { ".config/slack-cli/profiles.json/": "" } },
   { name: "a lockfile that is a directory", args: ["search", "q"], files: { ...PROFILES_FILE, "work/.slack-cli/workspace/": "" } },
   { name: "a dotenv file that is a directory", args: ["search", "q"], files: { ".config/slack-cli/.env/": "" } },
-  // Bun reads these from the cwd before the CLI starts, with its own parser.
-  { name: "a .env in the cwd", args: ["search", "q"], files: { "work/.env": "SLACK_TOKEN=xoxp-x\n" } },
-  { name: "a .env.local in the cwd", args: ["search", "q"], files: { "work/.env.local": "X=1\n" } },
-  { name: "a .env.development in the cwd", args: ["search", "q"], files: { "work/.env.development": "X=1\n" } },
-  { name: "a .env.production.local in the cwd", args: ["search", "q"], files: { "work/.env.production.local": "X=1\n" } },
-  { name: "a .env.test in the cwd", args: ["search", "q"], files: { "work/.env.test": "X=1\n" } },
+  // The .env files bun loads from the cwd are read natively (rs/src/dotenv.rs).
   { name: "a bunfig.toml in the cwd", args: ["search", "q"], files: { "work/bunfig.toml": "" } },
   { name: "BUN_OPTIONS", args: ["search", "q"], env: { BUN_OPTIONS: "--smol" } },
   { name: "a cache.json that is not JSON", args: ["search", "q"], files: { ".config/slack-cli/cache.json": "{nope" } },
