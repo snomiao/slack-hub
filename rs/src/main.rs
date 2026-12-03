@@ -30,6 +30,7 @@ mod search;
 mod settings;
 mod thread;
 mod slack;
+mod urlguard;
 mod yaml;
 
 /// The package's JavaScript entry, relative to the package root: what the
