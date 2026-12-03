@@ -300,10 +300,22 @@ export function jstNow(text: string, t0: number, t1: number): string {
 
 /** SLACK_HUB_TIMING=1's stderr lines (ts/slack.ts timing, and main()'s at
  *  exit): the seconds since the process started and a call's milliseconds
- *  are the run's own. What was called, its status, and where the lines fall
- *  among the rest are compared. */
+ *  are the run's own. What was called and its status are compared, and
+ *  where the lines fall among the rest; within a run of consecutive timing
+ *  lines, not their order: the TypeScript prints one as each answer comes
+ *  in, and answers to requests sent side by side come in as the network
+ *  decides. */
 export function timings(text: string): string {
-  return text.replace(/slack-hub timing: \d+\.\d{2}s (\S+)(?: (\S+) \d+ms)?/g, (_m, what: string, status?: string) => `slack-hub timing: <s>s ${what}${status === undefined ? "" : ` ${status} <ms>ms`}`);
+  const lines = text.split("\n").map((l) => l.replace(/slack-hub timing: \d+\.\d{2}s (\S+)(?: (\S+) \d+ms)?/g, (_m, what: string, status?: string) => `slack-hub timing: <s>s ${what}${status === undefined ? "" : ` ${status} <ms>ms`}`));
+  const out: string[] = [];
+  let run: string[] = [];
+  for (const l of lines) {
+    if (l.includes("slack-hub timing: ")) { run.push(l); continue; }
+    out.push(...run.sort(), l);
+    run = [];
+  }
+  out.push(...run.sort());
+  return out.join("\n");
 }
 
 /** The `mask` of a case, as one function for a whole run: a value keeps its
