@@ -1,19 +1,54 @@
 //! slack-hub's `slack` command.
 //!
 //! Installed from npm, this binary is the command users run. Every command
-//! line is read as ts/cli.ts reads it (yargs.rs, driven by the command table
-//! generated from ts/cli.ts), so what yargs answers on its own (`--help` for
-//! every command, `--version`, usage errors) is answered here. A command
-//! runs here once it has been ported and the parity suites (tests/parity.test.ts,
-//! tests/parity/) show it behaves like the TypeScript; until then it is handed
-//! back to the JavaScript the package still ships, so nothing changes for
-//! users. See https://github.com/snomiao/rustify/blob/main/docs/porting.md.
+//! line goes through the steps ts/cli.ts main() takes, in its order:
+//!
+//! 1. `middleware::prelude`: the dotenv files, then `slack @<who> …` (its
+//!    errors exit 2 before anything is parsed);
+//! 2. `yargs::parse`: the command line read as yargs reads it, driven by the
+//!    command table generated from ts/cli.ts; `--help`, `--version` and
+//!    "Not enough non-option arguments" stop here;
+//! 3. `middleware::run`: the global middleware (token, refusals), with the
+//!    argv yargs gives it;
+//! 4. `Pending::validate`: the rest of yargs' usage errors;
+//! 5. the command's handler, from [`NATIVE`] if it is ported, else the
+//!    JavaScript the package still ships (the hand-back), so nothing changes
+//!    for users.
+//!
+//! A command runs here once the parity suites (tests/parity.test.ts,
+//! tests/parity/) show it behaves like the TypeScript. See
+//! https://github.com/snomiao/rustify/blob/main/docs/porting.md.
+//!
+//! # Adding a command
+//!
+//! Write its handler as a [`Handler`]: `pub fn run(ready: &Ready, argv: &Argv) -> !`.
+//! `argv` holds every option under all its names, as yargs gives it to the
+//! TypeScript's handler (`argv.str("target")`, `argv.get("limit")`, and the
+//! helpers in cli.rs: `cli::count`, `cli::workspace`, `cli::boolean`);
+//! `ready` is what main() has by then: the config with any `@who` applied
+//! (`ready.cfg`), the token the middleware resolved (`ready.token`, `None`
+//! for the commands that need none), `ready.cookie`, `ready.bot_token`,
+//! `ready.who`/`ready.kind`. It exits with `out::exit`, fails like a thrown
+//! error with `cli::fail`, and hands back with `out::hand_back()` (only
+//! before anything reached stdout). Then add one line to [`NATIVE`] under
+//! the command's level key (`"channel ls"`, `"auth login $0"`; see
+//! rs/src/cli_table.rs), and parity cases.
+//!
+//! A handler written the old way, `pub fn run(args: &[String]) -> !` that
+//! parses with `cli::parse` and calls `middleware::ready`, can be listed as
+//! it is with [`Native::Legacy`]; moving it to [`Native::Handler`] means
+//! taking its options from `argv` instead of `cli::parse`, and `ready`
+//! instead of `middleware::ready(…)`.
 
 mod api;
+mod auth;
+mod bot_intent;
 mod cache;
 mod cli;
 mod cli_table;
 mod config;
+mod dotenv;
+mod identity;
 mod js;
 mod js_fallback;
 mod legacy;
@@ -22,45 +57,67 @@ mod msgfmt;
 mod newlines;
 mod news;
 mod out;
+mod profiles_write;
+mod relay_init;
 mod search;
+mod settings;
 mod thread;
 mod slack;
+mod yaml;
 mod yargs;
 
-use middleware::Gate;
-use yargs::{Argv, Fail, Outcome, Validated};
+use middleware::{Prelude, Ready};
+use serde_json::Value;
+use yargs::{Argv, Fail, Outcome, Pending, Validated};
 
 /// The package's JavaScript entry, relative to the package root: what the
 /// published `slack` runs today. That is `bin` (ts/cli.ts, under bun), not
 /// `publishConfig.bin` (the bundle dist/cli.js), which npm does not apply.
 pub const JS_ENTRY: &str = "ts/cli.ts";
 
-/// A ported command handler: it gets the argv yargs would give the
-/// TypeScript's handler, and ends the process (or hands back).
-type Handler = fn(&Argv) -> !;
+/// A ported command handler: see "Adding a command" above.
+pub type Handler = fn(&Ready, &Argv) -> !;
 
-/// The commands answered here, by yargs level key (`"channel ls"`; a `$0`
-/// default command goes by its first alias, `"todos ls"`, or by `"lists $0"`).
-/// Every other command's handler is the JavaScript's.
-const NATIVE: &[(&str, Handler)] = &[
-    ("search", search::run),
-    ("news", news::run),
-    ("thread", thread::run),
+/// How a command is answered here.
+#[allow(dead_code)] // `Legacy` is for handlers on their way here.
+pub enum Native {
+    Handler(Handler),
+    /// A handler from before yargs.rs: `run(args)` with the arguments as
+    /// given (`@who` included), which parses them itself and runs main()'s
+    /// steps itself (`middleware::ready`). It is called when yargs finds
+    /// nothing wrong and the command line starts with the command as typed
+    /// (what the old main()'s match on the first word let through); else
+    /// the command line is handed back. A usage error is answered here,
+    /// after the middleware, as for any command.
+    Legacy(fn(&[String]) -> !),
+}
+
+/// The commands answered here, by yargs level key: the handler keys from the
+/// top (`"channel ls"`; a `$0` default command is `"auth login $0"`, or its
+/// first alias, `"todos ls"`). Every other command's handler is the
+/// JavaScript's.
+const NATIVE: &[(&str, Native)] = &[
+    ("search", Native::Handler(search::run)),
+    ("news", Native::Handler(news::run)),
+    ("thread", Native::Handler(thread::run)),
+    ("auth $0", Native::Handler(auth::help)),
+    ("auth token", Native::Handler(auth::token)),
+    ("auth env", Native::Handler(auth::env)),
+    ("auth tokens", Native::Handler(auth::tokens)),
+    ("auth save", Native::Handler(auth::save)),
+    ("auth ls", Native::Handler(auth::ls)),
+    ("auth use", Native::Handler(auth::use_)),
+    ("auth logout", Native::Handler(auth::logout)),
+    ("auth login $0", Native::Handler(auth::login)),
+    ("login", Native::Handler(auth::login)),
+    ("relay init", Native::Handler(relay_init::init)),
+    ("relay health", Native::Handler(relay_init::health)),
 ];
 
 /// `SLACK_HUB_NO_NATIVE=1` hands every command back to the JavaScript: the
 /// way out for a user if a ported command misbehaves.
 fn native() -> bool {
     std::env::var_os("SLACK_HUB_NO_NATIVE").is_none()
-}
-
-/// ts/identity.ts splitWho: `slack @<who> …` acts as a named identity.
-fn identity(word: &str) -> bool {
-    let Some(name) = word.strip_prefix('@') else { return false };
-    let b = name.as_bytes();
-    (1..=64).contains(&b.len())
-        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
-        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-'))
 }
 
 fn main() {
@@ -72,20 +129,17 @@ fn main() {
     }
     // bun drops a `--` that comes right after the script: ts/cli.ts never sees it.
     let args = if args.first().is_some_and(|a| a == "--") { &args[1..] } else { &args[..] };
-    // An identity is applied before yargs runs: not ported yet.
-    if args.first().is_some_and(|a| identity(a)) {
-        out::hand_back()
-    }
     // yargs-parser refuses to load on a node older than this says.
     if std::env::var_os("YARGS_MIN_NODE_VERSION").is_some() {
         out::hand_back()
     }
-    let Ok(env) = config::startup_env() else { out::hand_back() };
+    // main() up to yargs: the dotenv files, then `@who`.
+    let pre = middleware::prelude(args).unwrap_or_else(|stop| stop.finish());
     // yargs' own text is answered only as it was generated (English, 80 columns).
-    let as_generated = || yargs::text_as_generated(|k| env.get(k).map(str::to_string));
-    match yargs::parse(args) {
+    let as_generated = yargs::text_as_generated(|k| pre.cfg.env.get(k).map(str::to_string));
+    match yargs::parse(&pre.rest) {
         Outcome::Help(text) => {
-            if !as_generated() {
+            if !as_generated {
                 out::hand_back()
             }
             out::out(text);
@@ -95,21 +149,44 @@ fn main() {
             out::out(&version());
             out::exit(0)
         }
-        Outcome::Fail(fail) => usage_error(fail, as_generated()),
+        Outcome::Fail(fail) => usage_error(fail, as_generated),
         Outcome::HandBack => out::hand_back(),
-        Outcome::Pending(pending) => {
-            let Ok(argv) = pending.argv() else { out::hand_back() };
-            // The global middleware, then yargs' validation, then the handler.
-            let gate = middleware::run(&argv);
-            match (gate, pending.validate()) {
-                (_, Validated::HandBack) => out::hand_back(),
-                (Gate::Pass, Validated::Fail(fail)) => usage_error(fail, as_generated()),
-                (Gate::Pass, Validated::Nothing) => out::exit(0),
-                (_, Validated::Run(run)) => match NATIVE.iter().find(|(path, _)| *path == run.path) {
-                    Some((_, handler)) => handler(&run.argv),
-                    None => out::hand_back(),
-                },
-                (Gate::NotPorted, _) => out::hand_back(),
+        Outcome::Pending(pending) => dispatch(args, pre, *pending, as_generated),
+    }
+}
+
+/// The global middleware, yargs' validation, then the handler.
+fn dispatch(args: &[String], pre: Prelude, pending: Pending, as_generated: bool) -> ! {
+    let Ok(before) = pending.argv() else { out::hand_back() };
+    let native = NATIVE.iter().find(|(path, _)| *path == pending.path()).map(|(_, n)| n);
+    let typed = pending.typed().to_vec();
+    // yargs validates after the middleware; it reads nothing the middleware
+    // changes, so it can be worked out first (and printed after).
+    let validated = pending.validate();
+    if let (Some(Native::Legacy(run)), Validated::Run(_)) = (native, &validated) {
+        if pre.rest.starts_with(&typed) {
+            run(args)
+        }
+        out::hand_back()
+    }
+    let mut argv = Value::Object(before.0.clone());
+    let ready = middleware::run(pre, &mut argv).unwrap_or_else(|stop| stop.finish());
+    match validated {
+        Validated::HandBack => out::hand_back(),
+        Validated::Fail(fail) => usage_error(fail, as_generated),
+        Validated::Nothing => out::exit(0),
+        Validated::Run(mut run) => {
+            // What the middleware set (`@bot`: --as-bot) the handler sees too.
+            if let Value::Object(after) = argv {
+                for (k, v) in after {
+                    if before.get(&k) != Some(&v) {
+                        run.argv.0.insert(k, v);
+                    }
+                }
+            }
+            match native {
+                Some(Native::Handler(handler)) => handler(&ready, &run.argv),
+                _ => out::hand_back(),
             }
         }
     }

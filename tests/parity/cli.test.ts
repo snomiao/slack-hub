@@ -1,13 +1,13 @@
 // Parity: the command line, read as yargs reads it (rs/src/yargs.rs).
 //
 // What yargs answers before any command handler runs is the binary's to
-// answer: --help for every command path, --version, the usage errors yargs
+// answer: --help for every command path, --version, the usage error yargs
 // finds before the global middleware ("Not enough non-option arguments") and,
-// for the commands whose middleware lets everything through (none named,
-// auth, login, agent, sent, relay), every other usage error. These cases
-// compare it with the TypeScript; the hand-back cases list what still has to
-// reach the JavaScript (a usage error that the middleware decides on, another
-// language, a narrow terminal, …).
+// once the middleware (rs/src/middleware.rs) has run and let the command line
+// through, every other usage error, for every command: the middleware's own
+// output and exits come first, as in the TypeScript. These cases compare it
+// with the TypeScript; the hand-back cases list what still has to reach the
+// JavaScript (commands not ported, another language, a narrow terminal, …).
 //
 // The command table and the help texts are generated from ts/cli.ts into
 // rs/src/cli_table.rs by scripts/cli-table.ts; the first test fails while that
@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "../harness.ts";
 import {
   AUTH, DEPLOY_MATCHES, ENABLED, HAVE_PTY, PTY, ROOT, RS_IMPL, SELF, USERS, all, ch, exits, handedBack, has, onATerminal, page,
-  parity, pkg, run, type InlineFixtures, type Route,
+  parity, pkg, PROFILES_FILE, run, type InlineFixtures, type Route,
 } from "./runner.ts";
 
 // ─────────────────────────────── the table ───────────────────────────────
@@ -191,6 +191,62 @@ parity("cli: option shapes the native commands take", [
   { name: "thread --no-json", args: ["thread", "C00000001", "1700000000.000100", "--no-json"], fixtures: THREAD },
 ]);
 
+// ─────────────────── usage errors after the global middleware ───────────────────
+
+const OPS_BOT = { ".config/slack-hub/settings.yml": "identities:\n  ops-bot: {kind: bot, env: OPS_TOKEN}\n" };
+const LEGACY_TOKEN = { env: { SLACK_TOKEN: null, SLACK_MCP_XOXP_TOKEN: "xoxp-legacy" }, files: { ...PROFILES_FILE, ".slack-cli/workspace": "other" } };
+
+parity("cli: usage errors after the global middleware", [
+  { name: "an unknown command", args: ["bogus"], check: fails("Unknown argument: bogus\n\nslack <command>") },
+  { name: "an unknown command, no token: the middleware's error", args: ["bogus"], env: { SLACK_TOKEN: null }, check: all(exits(1), has("stderr", "No Slack token found")) },
+  { name: "help is not a command (search, a command name, is not unknown)", args: ["help", "search"], check: fails("Unknown argument: help\n") },
+  { name: "search with an unknown option", args: ["search", "q", "--bogus"], check: fails("Unknown argument: bogus\n\nslack search <query>") },
+  { name: "search with two queries", args: ["search", "a", "b"], check: fails("Unknown argument: b") },
+  { name: "search with an unknown option, no token", args: ["search", "q", "--bogus"], env: { SLACK_TOKEN: null }, check: has("stderr", "No Slack token found") },
+  { name: "news with an argument", args: ["news", "x"], check: fails("Unknown argument: x") },
+  { name: "news --json", args: ["news", "--json"], check: fails("Unknown argument: json") },
+  { name: "thread with three positionals", args: ["thread", "C00000001", "1700000000.000100", "x"], check: fails("Unknown argument: x") },
+  { name: "thread --format with no such format", args: ["thread", "C00000001", "1700000000.000100", "--format", "xml"], check: fails("Argument: format, Given: \"xml\", Choices: \"text\", \"jsonl\", \"tsv\"") },
+  { name: "channel without a subcommand: the message null", args: ["channel"], check: (o) => expect(o.stderr.startsWith("null\n\nslack channel\n")).toBe(true) },
+  { name: "ch, typed as an alias", args: ["ch"], check: has("stderr", "null\n\nslack channel\n\nChannel commands\n\nCommands:\n  slack ch ls") },
+  { name: "user without a subcommand", args: ["user"], check: has("stderr", "null") },
+  { name: "schedule without a subcommand", args: ["schedule"], check: has("stderr", "null") },
+  { name: "files without a subcommand", args: ["files"], check: has("stderr", "null") },
+  { name: "channel with an unknown subcommand", args: ["channel", "bogus"], check: fails("Unknown argument: bogus") },
+  { name: "todo without a subcommand", args: ["todo"], check: fails("Specify a todo subcommand (ls, set, flag, doctor)") },
+  { name: "pinlog without a subcommand", args: ["pinlog"], check: fails("Pick one: ls | get | new | set | note") },
+  { name: "alias without a subcommand", args: ["alias"], check: fails("alias needs a subcommand") },
+  { name: "inbox without a subcommand", args: ["inbox"], check: fails("inbox needs a subcommand") },
+  { name: "outbox without a subcommand", args: ["outbox"], check: fails("outbox needs a subcommand") },
+  { name: "mytodo without a subcommand", args: ["mytodo"], check: fails("Specify a mytodo subcommand (ls)") },
+  { name: "read --format with no such format", args: ["read", "#general", "--format", "xml"], check: fails("Invalid values:") },
+  { name: "todo ls --state with no such state", args: ["todo", "ls", "--state", "closed"], check: fails("Argument: state, Given: \"closed\"") },
+  { name: "todos (its $0) with an unknown option", args: ["todos", "--bogus"], check: fails("Unknown argument: bogus\n\nslack todos") },
+  { name: "todos edit --todo --saved: conflicting options", args: ["todos", "edit", "x", "--todo", "--saved"], check: fails("Arguments todo and saved are mutually exclusive") },
+  { name: "alias import without its options", args: ["alias", "import", "x"], check: fails("Missing required arguments: channel, lane-dir") },
+  { name: "stream without --grep", args: ["stream"], check: fails("Missing required argument: grep") },
+  { name: "send with an unknown option", args: ["send", "#general", "hi", "--bogus"], check: fails("Unknown argument: bogus") },
+  { name: "the middleware's warning, then the usage error", args: ["search", "q", "--bogus"], ...LEGACY_TOKEN, check: all(has("stderr", "Warning: SLACK_MCP_XOXP_TOKEN"), has("stderr", "Unknown argument: bogus")) },
+  { name: "a refusal comes before the usage error", args: ["send", "#general", "hi", "--bogus"], env: { SLACK_TOKEN: null, SLACK_BOT_TOKEN: "xoxb-exported" }, files: { ...PROFILES_FILE, ".slack-cli/workspace": "other" }, check: all(exits(2), has("stderr", "refusing to act as YOU")) },
+  { name: "--to-string with no token: the middleware's error comes first", args: ["search", "q", "--to-string"], env: { SLACK_TOKEN: null }, check: has("stderr", "No Slack token found") },
+]);
+
+// ─────────────────────────────── slack @<who> ───────────────────────────────
+
+parity("cli: an identity, then the command line", [
+  { name: "@bot --help", args: ["@ops-bot", "--help"], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT, check: has("stdout", "slack <command>") },
+  { name: "@bot search --help", args: ["@ops-bot", "search", "--help"], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT, check: exits(0) },
+  { name: "@bot with a usage error", args: ["@ops-bot", "search", "q", "--bogus"], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT, check: fails("Unknown argument: bogus") },
+  { name: "@bot without its positionals", args: ["@ops-bot", "thread"], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT, check: fails("need at least 2") },
+  { name: "@bot --version", args: ["@ops-bot", "--version"], env: { OPS_TOKEN: "xoxb-ops", ...WITH_ROOT }, files: OPS_BOT, check: exits(0) },
+  { name: "@unknown before --help: the identity's error first", args: ["@nobody", "--help"], files: OPS_BOT, check: all(exits(2), has("stderr", "unknown identity @nobody")) },
+  { name: "@unknown, no identities at all", args: ["@alice", "--help"], check: exits(2) },
+  { name: "@bot, a bad env: the identity's error before the usage error", args: ["@ops-bot", "search"], files: OPS_BOT, check: exits(2) },
+  { name: "@bot: auth token prints the identity's token", args: ["@ops-bot", "auth", "token"], env: { OPS_TOKEN: "xoxb-ops", SLACK_TOKEN: null }, files: OPS_BOT, check: exits(0) },
+  { name: "@bot: auth ls", args: ["@ops-bot", "auth", "ls"], env: { OPS_TOKEN: "xoxb-ops" }, files: { ...OPS_BOT, ...PROFILES_FILE }, check: exits(0) },
+  { name: "a .env in the cwd, then --help", args: ["--help"], files: { "work/.env": "X=1\n" }, check: exits(0) },
+]);
+
 // ─────────────────────────────── on a terminal ───────────────────────────────
 
 onATerminal("cli: on a terminal", [
@@ -199,6 +255,9 @@ onATerminal("cli: on a terminal", [
   { name: "terminal: a usage error is red", args: ["search"], check: has("stdout", "\x1b[31mNot enough non-option arguments") },
   { name: "terminal: an unknown argument", args: ["sent", "--bogus"], check: exits(1) },
   { name: "terminal: NO_COLOR=1", args: ["sent", "--bogus"], env: { NO_COLOR: "1" }, check: (o) => expect(o.stdout).not.toContain("\x1b[") },
+  { name: "terminal: the message null is yellow", args: ["channel"], check: has("stdout", "\x1b[33mnull") },
+  { name: "terminal: the message null, NO_COLOR=1", args: ["user"], env: { NO_COLOR: "1" }, check: has("stdout", "null\r\n") },
+  { name: "terminal: the middleware's error, red", args: ["bogus"], env: { SLACK_TOKEN: null }, check: has("stdout", "\x1b[31mNo Slack token found") },
 ]);
 
 // yargs wraps its help at the terminal's width when that is under 80
@@ -227,20 +286,11 @@ describe.skipIf(!ENABLED || SELF || !HAVE_PTY)("cli: terminal width", () => {
 // ─────────────────────────────── handed back ───────────────────────────────
 
 const HANDED_BACK: Route[] = [
-  // The global middleware runs before these errors; it is not ported.
-  { name: "an unknown command", args: ["bogus"] },
-  { name: "help is not a command", args: ["help", "search"] },
-  { name: "agent run: --help after -- is the command's", args: ["agent", "run", "x", "--", "--help"] },
-  { name: "search with an unknown flag", args: ["search", "q", "--bogus"] },
-  { name: "channel without a subcommand (its message is null)", args: ["channel"] },
-  { name: "read --format xml", args: ["read", "#general", "--format", "xml"] },
-  { name: "todos (its $0) with an unknown option", args: ["todos", "--bogus"] },
-  { name: "todos edit --todo --saved (conflicts)", args: ["todos", "edit", "x", "--todo", "--saved"] },
-  { name: "alias import without its options", args: ["alias", "import", "x"] },
-  // Commands not ported.
+  // Commands not ported: they pass the middleware and yargs, then go.
   { name: "read", args: ["read", "#general"] },
   { name: "sent", args: ["sent", "q"] },
-  { name: "auth ls", args: ["auth", "ls"] },
+  { name: "agent run: --help after -- is the command's", args: ["agent", "run", "x", "--", "--help"] },
+  { name: "an identity before a command not ported", args: ["@ops-bot", "read", "#general"], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT },
   // Values the native commands do not take.
   { name: "search --count NaN", args: ["search", "q", "--count", "abc"] },
   { name: "search --count Infinity", args: ["search", "q", "--count", "Infinity"] },
@@ -258,9 +308,8 @@ const HANDED_BACK: Route[] = [
   { name: "--help with it", args: ["search", "--help", "--value-of"] },
   // Hidden options shown (`--undefined`, yargs' lost `--show-hidden`).
   { name: "todo ls --help --undefined", args: ["todo", "ls", "--help", "--undefined"] },
-  // What runs before yargs: an identity, files bun reads itself.
-  { name: "an identity", args: ["@alice", "--help"] },
-  { name: "a .env in the cwd", args: ["--help"], files: { "work/.env": "X=1\n" } },
+  // What runs before yargs: files bun or ts/cli.ts cannot read as the Rust does.
+  { name: "a .env form bun's parser is not proven to read alike", args: ["--help"], files: { "work/.env": "X=$Y\nY=1\n" } },
   { name: "a dotenv file that is a directory", args: ["--help"], files: { ".config/slack-cli/.env/": "" } },
   { name: "HOME unset", args: ["--help"], env: { HOME: null } },
   { name: "BUN_OPTIONS", args: ["--help"], env: { BUN_OPTIONS: "--smol" } },

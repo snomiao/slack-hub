@@ -11,6 +11,7 @@ use crate::cache::Cache;
 use crate::cli;
 use crate::config::{Config, HandBack};
 use crate::msgfmt::Fmt;
+use crate::middleware::Ready;
 use crate::yargs::Argv;
 use crate::{js, out};
 use chrono::{Datelike, TimeZone};
@@ -90,17 +91,13 @@ fn check_time_zone(cfg: &Config) -> Result<(), HandBack> {
     }
 }
 
-pub fn run(argv: &Argv) -> ! {
-    // `cmdNews(tok(argv), argv.limit)`
-    let (Some(limit), Some(ws)) = (cli::count(argv, "limit"), cli::workspace(argv)) else { out::hand_back() };
-    let ws = ws.as_deref();
-    let cfg = cli::hand_back_on(Config::load(ws));
-    cli::hand_back_on(check_time_zone(&cfg));
-    let token = match cli::hand_back_on(cfg.resolve_token(ws)) {
-        Ok(t) => t,
-        Err(message) => cli::fail(&message),
-    };
-    let api = match Api::new(&cfg) {
+/// The handler: `cmdNews(tok(argv), argv.limit)`.
+pub fn run(ready: &Ready, argv: &Argv) -> ! {
+    let (Some(limit), Some(_)) = (cli::count(argv, "limit"), cli::workspace(argv)) else { out::hand_back() };
+    let cfg = &ready.cfg;
+    cli::hand_back_on(check_time_zone(cfg));
+    let Some(token) = ready.token.clone() else { out::hand_back() };
+    let api = match Api::new(cfg) {
         Ok(a) => a,
         Err(_) => out::hand_back(),
     };

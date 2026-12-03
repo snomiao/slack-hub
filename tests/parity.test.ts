@@ -9,7 +9,8 @@
 //   - every request the mock received (method, query, body, Authorization and
 //     Cookie headers);
 //   - every file left behind under HOME (cache.json's `expires` is the only
-//     thing normalised: it is "now + 1 hour", so it is checked to be that).
+//     thing normalised: it is "now + 1 hour", so it is checked to be that),
+//     and the mode of every file and directory there.
 //
 // Then the routing cases check the binary's hand-back: an invocation the Rust
 // does not implement (other commands, option values and configuration it does
@@ -300,22 +301,17 @@ const NEWS_CASES: Case[] = [
 // fails.
 const HANDED_BACK: Route[] = [
   { name: "another command", args: ["read", "#general"] },
-  { name: "news with an argument", args: ["news", "x"] },
   { name: "news --limit abc", args: ["news", "--limit", "abc"] },
   { name: "news --limit twice", args: ["news", "-l", "1", "--limit", "2"] },
-  { name: "news --json", args: ["news", "--json"] },
   { name: "news: TZ in POSIX form", args: ["news"], env: { TZ: "EST5EDT" } },
   { name: "news: TZ naming no zone", args: ["news"], env: { TZ: "Foo/Bar" } },
   { name: "news: an empty TZ", args: ["news"], env: { TZ: "" } },
   { name: "news: TZ with a leading colon", args: ["news"], env: { TZ: ":Asia/Tokyo" } },
   { name: "news: TZ from a dotenv file", args: ["news"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=America/New_York\n" } },
-  { name: "news: a settings.yml", args: ["news"], files: { ".config/slack-hub/settings.yml": "x: 1\n" } },
   { name: "news: SLACK_HUB_NO_NATIVE=1", args: ["news"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   { name: "news: a message from before 1970", args: ["news"], fixtures: { "search.messages": page([{ ts: "-86400.000000", text: "old" }]) }, requests: "some" },
   { name: "news: a body that is not JSON", args: ["news"], fixtures: { "search.messages": { __raw: "<html>" } }, requests: "some" },
   { name: "a write command", args: ["send", "#general", "hi"] },
-  { name: "search with two queries", args: ["search", "a", "b"] },
-  { name: "search with an unknown flag", args: ["search", "q", "--bogus"] },
   { name: "search --count abc", args: ["search", "q", "--count", "abc"] },
   { name: "search --count -1", args: ["search", "q", "--count", "-1"] },
   { name: "search --count 1.5", args: ["search", "q", "--count", "1.5"] },
@@ -323,16 +319,8 @@ const HANDED_BACK: Route[] = [
   { name: "search -w with no value", args: ["search", "q", "-w"] },
   { name: "search -w with an empty value", args: ["search", "q", "-w", ""] },
   { name: "search -w that names an Object.prototype key", args: ["search", "q", "-w", "constructor"] },
-  { name: "an identity", args: ["@alice", "search", "q"] },
   { name: "SLACK_HUB_NO_NATIVE=1", args: ["search", "q"], env: { SLACK_HUB_NO_NATIVE: "1" } },
 
-  // Configuration the Rust does not read: identities and prefixes in settings.yml.
-  { name: "a global settings.yml", args: ["search", "q"], files: { ".config/slack-hub/settings.yml": "prefix: \"[x]\"\n" } },
-  { name: "a legacy global settings.yml", args: ["search", "q"], files: { ".config/slack-term/settings.yml": "x: 1\n" } },
-  { name: "SLACK_HUB_HOME's settings.yml", args: ["search", "q"], env: { SLACK_HUB_HOME: "{home}/hub" }, files: { "hub/settings.yml": "x: 1\n" } },
-  { name: "SLACK_HUB_HOME is a file", args: ["search", "q"], env: { SLACK_HUB_HOME: "{home}/hub" }, files: { hub: "not a dir" } },
-  { name: "a settings.yml in the nearest .slack-hub/", args: ["search", "q"], files: { "work/.slack-hub/settings.yml": "x: 1\n" } },
-  { name: "a settings.yml in a parent's .slack-term/", args: ["search", "q"], files: { ".slack-term/settings.yml": "x: 1\n" } },
   // Files the JavaScript would fail to read, with the runtime's own message.
   { name: "profiles.json that is not JSON", args: ["search", "q"], files: { ".config/slack-cli/profiles.json": "{nope" } },
   { name: "profiles.json without `profiles`", args: ["search", "q"], files: { ".config/slack-cli/profiles.json": "{}" } },
@@ -340,12 +328,8 @@ const HANDED_BACK: Route[] = [
   { name: "profiles.json that is a directory", args: ["search", "q"], files: { ".config/slack-cli/profiles.json/": "" } },
   { name: "a lockfile that is a directory", args: ["search", "q"], files: { ...PROFILES_FILE, "work/.slack-cli/workspace/": "" } },
   { name: "a dotenv file that is a directory", args: ["search", "q"], files: { ".config/slack-cli/.env/": "" } },
-  // Bun reads these from the cwd before the CLI starts, with its own parser.
-  { name: "a .env in the cwd", args: ["search", "q"], files: { "work/.env": "SLACK_TOKEN=xoxp-x\n" } },
-  { name: "a .env.local in the cwd", args: ["search", "q"], files: { "work/.env.local": "X=1\n" } },
-  { name: "a .env.development in the cwd", args: ["search", "q"], files: { "work/.env.development": "X=1\n" } },
-  { name: "a .env.production.local in the cwd", args: ["search", "q"], files: { "work/.env.production.local": "X=1\n" } },
-  { name: "a .env.test in the cwd", args: ["search", "q"], files: { "work/.env.test": "X=1\n" } },
+  // settings.yml, identities and the .env files bun loads from the cwd are
+  // read natively now: tests/parity/global.test.ts.
   { name: "a bunfig.toml in the cwd", args: ["search", "q"], files: { "work/bunfig.toml": "" } },
   { name: "BUN_OPTIONS", args: ["search", "q"], env: { BUN_OPTIONS: "--smol" } },
   { name: "a cache.json that is not JSON", args: ["search", "q"], files: { ".config/slack-cli/cache.json": "{nope" } },
@@ -397,7 +381,6 @@ HANDED_BACK.push(
     ["C00000001", "1700000000.000100", "--since", "0"]
   ].map(args => ({ name: `thread hand-back: ${args.join(" ")}`, args: ["thread", ...args] })),
   { name: "thread: no-native override", args: ["thread", "C00000001", "1700000000.000100"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-  { name: "thread: unsupported settings", args: ["thread", "C00000001", "1700000000.000100"], files: { ".config/slack-hub/settings.yml": "x: 1\n" } },
 );
 
 // With a package root — installed from npm — `search` is still served natively.

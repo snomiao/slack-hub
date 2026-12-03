@@ -3,7 +3,7 @@
 use crate::api::{Api, Fail};
 use crate::cache::Cache;
 use crate::cli;
-use crate::config::Config;
+use crate::middleware::Ready;
 use crate::msgfmt::Fmt;
 use crate::yargs::Argv;
 use crate::{js, newlines, out};
@@ -12,12 +12,12 @@ struct Opts {
     channel: String,
     ts: String,
     limit: String,
-    workspace: Option<String>,
 }
 
 /// `cmdThread(tok(argv), argv.target, argv.ts, argv.limit, format, ck(argv), argv.since)`
 /// for a channel ID and a Slack ts, in text format; `None` hands it back.
 fn opts(argv: &Argv) -> Option<Opts> {
+    cli::workspace(argv)?;
     if cli::boolean(argv, "json")? || argv.str("format")? != "text" || argv.has("since") {
         return None;
     }
@@ -36,19 +36,16 @@ fn opts(argv: &Argv) -> Option<Opts> {
         channel: channel.to_string(), ts: ts.to_string(),
         // `limit` goes into the query string as String(limit) does.
         limit: cli::count(argv, "limit")?.to_string(),
-        workspace: cli::workspace(argv)?,
     })
 }
 
-pub fn run(argv: &Argv) -> ! {
+/// The handler, for the channel IDs and arguments `opts` takes.
+pub fn run(ready: &Ready, argv: &Argv) -> ! {
     let Some(opts) = opts(argv) else { out::hand_back() };
-    let cfg = cli::hand_back_on(Config::load(opts.workspace.as_deref()));
-    let token = match cli::hand_back_on(cfg.resolve_token(opts.workspace.as_deref())) {
-        Ok(t) => t,
-        Err(message) => cli::fail(&message),
-    };
-    let cookie = cfg.resolve_cookie(opts.workspace.as_deref());
-    let api = match Api::new(&cfg) { Ok(a) => a, Err(_) => out::hand_back() };
+    let cfg = &ready.cfg;
+    let Some(token) = ready.token.clone() else { out::hand_back() };
+    let cookie = ready.cookie.clone();
+    let api = match Api::new(cfg) { Ok(a) => a, Err(_) => out::hand_back() };
     let mut resp = match api.get(&token, "conversations.replies", &[
         ("channel", opts.channel.as_str()), ("ts", opts.ts.as_str()), ("limit", opts.limit.as_str()),
     ], cookie.as_deref()) {
@@ -78,8 +75,7 @@ mod tests {
     fn supported_values() {
         let p = |a: &[&str]| handler_argv(&[&["thread"], a].concat()).and_then(|argv| opts(&argv));
         let o = p(&["#C00000001", "1700000000.000100", "-n", "5", "-w", "acme"]).unwrap();
-        assert_eq!((o.channel.as_str(), o.ts.as_str(), o.limit.as_str(), o.workspace.as_deref()),
-            ("C00000001", "1700000000.000100", "5", Some("acme")));
+        assert_eq!((o.channel.as_str(), o.ts.as_str(), o.limit.as_str()), ("C00000001", "1700000000.000100", "5"));
         assert_eq!(p(&["C00000001", "1700000000.000100", "--limit=050"]).unwrap().limit, "50");
         for bad in [&["#general", "1700000000.000100"][..], &["C00000001", "bad"],
             &["C00000001", "1700000000.000100", "--json"], &["C00000001", "1700000000.000100", "--since", "0"],

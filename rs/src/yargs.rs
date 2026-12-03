@@ -1233,8 +1233,6 @@ pub enum Validated {
 /// A command handler about to run.
 #[derive(Debug)]
 pub struct Run {
-    /// The command's level key: `"search"`, `"channel ls"`, `"todos ls"`.
-    pub path: &'static str,
     /// What the handler gets; `argv._` starts with the commands as typed.
     pub argv: Argv,
 }
@@ -1292,12 +1290,23 @@ impl Pending {
         to_argv(&self.argv)
     }
 
+    /// The command's level key (`""` when no command was named): the key of
+    /// main.rs' NATIVE table.
+    pub fn path(&self) -> &'static str {
+        self.level.key
+    }
+
+    /// The commands as typed (`["ch", "list"]`); a `$0` default adds none.
+    pub fn typed(&self) -> &[String] {
+        &self.typed
+    }
+
     /// yargs' validation (kRunValidation), then what it does just before
     /// the handler.
     pub fn validate(self) -> Validated {
         match self.finish() {
-            Finished::Run(level, argv) => match to_argv(&argv) {
-                Ok(argv) => Validated::Run(Run { path: level.key, argv }),
+            Finished::Run(argv) => match to_argv(&argv) {
+                Ok(argv) => Validated::Run(Run { argv }),
                 Err(Unsupported) => Validated::HandBack,
             },
             Finished::Fail(message, Some(help)) => Validated::Fail(Fail { message, help }),
@@ -1333,7 +1342,7 @@ impl Pending {
                 }
             }
         }
-        Finished::Run(self.level, argv)
+        Finished::Run(argv)
     }
 
     /// The first failing check's message (`Some(None)`: the message `null`);
@@ -1471,7 +1480,7 @@ impl Pending {
 }
 
 enum Finished {
-    Run(&'static Level, Obj),
+    Run(Obj),
     Fail(Option<String>, Option<&'static str>),
     Nothing,
     Crash,
@@ -1715,6 +1724,10 @@ pub fn text_as_generated(env: impl Fn(&str) -> Option<String>) -> bool {
         return false;
     }
     let raw = truthy("LC_ALL").or_else(|| truthy("LC_MESSAGES")).or_else(|| truthy("LANG")).or_else(|| truthy("LANGUAGE")).unwrap_or_else(|| "en_US".into());
+    // `locale.replace(/[.:].*/, "")`: its `.` stops at a line break.
+    if raw.contains(line_terminator) {
+        return false;
+    }
     let locale = raw.split(['.', ':']).next().unwrap_or("").to_string();
     english(&locale) && wide_enough()
 }

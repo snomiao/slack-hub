@@ -38,8 +38,9 @@ fn outcome(args: &[String]) -> Value {
         Outcome::HandBack => json!({ "kind": "handback" }),
         Outcome::Pending(p) => {
             let mw = tagged(&V::Obj(p.argv.clone()));
+            let level = p.path();
             match p.finish() {
-                Finished::Run(level, argv) => json!({ "kind": "run", "level": level.key, "argv": tagged(&V::Obj(argv)), "mw": mw }),
+                Finished::Run(argv) => json!({ "kind": "run", "level": level, "argv": tagged(&V::Obj(argv)), "mw": mw }),
                 Finished::Fail(msg, Some(help)) => json!({ "kind": "fail", "msg": msg, "help": help_index(help), "mw": true }),
                 Finished::Fail(_, None) | Finished::Crash => json!({ "kind": "handback" }),
                 Finished::Nothing => json!({ "kind": "none" }),

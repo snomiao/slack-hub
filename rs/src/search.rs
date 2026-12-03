@@ -10,7 +10,7 @@
 use crate::api::{Api, Fail};
 use crate::cache::Cache;
 use crate::cli;
-use crate::config::Config;
+use crate::middleware::Ready;
 use crate::msgfmt::Fmt;
 use crate::yargs::Argv;
 use crate::{js, out};
@@ -20,17 +20,17 @@ struct Opts {
     query: String,
     count: usize,
     json: bool,
-    workspace: Option<String>,
 }
 
-/// The handler's arguments (`argv.query`, `argv.count`, `argv.json`, the
-/// workspace); `None` hands the invocation back.
+/// The handler's arguments (`argv.query`, `argv.count`, `argv.json`); `None`
+/// hands the invocation back, as does a workspace the middleware took that
+/// this port has not been shown to answer alike (empty, or given twice).
 fn opts(argv: &Argv) -> Option<Opts> {
+    cli::workspace(argv)?;
     Some(Opts {
         query: argv.str("query")?.to_string(),
         count: cli::count(argv, "count")?,
         json: cli::boolean(argv, "json")?,
-        workspace: cli::workspace(argv)?,
     })
 }
 
@@ -70,16 +70,13 @@ fn search_all(api: &Api, token: &str, query: &str, max: usize, cookie: Option<&s
     Ok(last)
 }
 
-pub fn run(argv: &Argv) -> ! {
+/// The handler: `cmdSearch(tok(argv), argv.query, argv.count, argv.json, ck(argv))`.
+pub fn run(ready: &Ready, argv: &Argv) -> ! {
     let Some(opts) = opts(argv) else { out::hand_back() };
-    let cfg = cli::hand_back_on(Config::load(opts.workspace.as_deref()));
-    let ws = opts.workspace.as_deref();
-    let token = match cli::hand_back_on(cfg.resolve_token(ws)) {
-        Ok(t) => t,
-        Err(message) => cli::fail(&message),
-    };
-    let cookie = cfg.resolve_cookie(ws);
-    let api = match Api::new(&cfg) {
+    let cfg = &ready.cfg;
+    let Some(token) = ready.token.clone() else { out::hand_back() };
+    let cookie = ready.cookie.clone();
+    let api = match Api::new(cfg) {
         Ok(a) => a,
         Err(_) => out::hand_back(),
     };
@@ -131,7 +128,7 @@ mod tests {
 
     fn p(args: &[&str]) -> Option<(String, usize, bool, Option<String>)> {
         let argv = handler_argv(&[&["search"], args].concat())?;
-        opts(&argv).map(|o| (o.query, o.count, o.json, o.workspace))
+        opts(&argv).map(|o| (o.query, o.count, o.json, argv.str("workspace").map(str::to_string)))
     }
 
     #[test]

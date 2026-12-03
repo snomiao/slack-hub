@@ -41,6 +41,40 @@ function base(): string {
   return (process.env.SLACK_API_BASE ?? "https://slack.com/api").replace(/\/$/, "");
 }
 
+/** Where a request went, for an error message: the URL's origin, or the text
+ *  itself when it is not a URL. */
+function originOf(url: string): string {
+  return URL.canParse(url) ? new URL(url).origin : url;
+}
+
+/** `fetch`, except that getting no answer at all is reported in words of our
+ *  own rather than the runtime's: `Slack request failed on <what>: no answer
+ *  from <origin>`. The same on every runtime and in the Rust port, which has
+ *  to print exactly what this prints once a write has gone out. */
+export async function fetchOrSay(what: string, url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch {
+    throw new Error(`Slack request failed on ${what}: no answer from ${originOf(url)}`);
+  }
+}
+
+/** The body of an answer as JSON, or an error of our own when it is not JSON
+ *  (an HTML error page from a proxy, a cut-off body). */
+export async function jsonOrSay(what: string, res: Response): Promise<unknown> {
+  let text: string;
+  try {
+    text = await res.text();
+  } catch {
+    throw new Error(`Slack request failed on ${what}: the answer (HTTP ${res.status}) was cut off`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`Slack error on ${what}: the answer (HTTP ${res.status}) is not JSON`);
+  }
+}
+
 /** How long one call may spend waiting out 429s before it throws
  *  RateLimitError (seconds, summed over its retries). A 429 means Slack
  *  rejected the request unprocessed, so retrying it — even a write — cannot
@@ -79,7 +113,7 @@ async function callOnce(token: string, method: string, init: RequestInit, cookie
   cookie = token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
   const extraHeaders: Record<string, string> = {};
   if (cookie) extraHeaders["Cookie"] = `d=${cookie}`;
-  const res = await fetch(`${base()}/${method}`, {
+  const res = await fetchOrSay(method, `${base()}/${method}`, {
     ...init,
     headers: {
       ...(init.headers ?? {}),
@@ -91,7 +125,7 @@ async function callOnce(token: string, method: string, init: RequestInit, cookie
     const retryAfter = parseInt(res.headers.get("retry-after") ?? "60", 10);
     throw new RateLimitError(isNaN(retryAfter) ? 60 : retryAfter, method);
   }
-  const body = (await res.json()) as { ok?: boolean; error?: string } & Record<string, Json>;
+  const body = (await jsonOrSay(method, res)) as { ok?: boolean; error?: string } & Record<string, Json>;
   if (body.ok !== true) {
     const err = body.error ?? "unknown";
     if (err === "ratelimited") throw new RateLimitError(60, method);
@@ -136,7 +170,7 @@ function callSession(token: string, method: string, init: RequestInit, cookie?: 
 async function callSessionOnce(token: string, method: string, init: RequestInit, cookie?: string): Promise<Json> {
   const extraHeaders: Record<string, string> = {};
   if (cookie) extraHeaders["Cookie"] = `d=${cookie}`;
-  const res = await fetch(`${base()}/${method}`, {
+  const res = await fetchOrSay(method, `${base()}/${method}`, {
     ...init,
     headers: {
       ...(init.headers ?? {}),
@@ -148,7 +182,7 @@ async function callSessionOnce(token: string, method: string, init: RequestInit,
     const retryAfter = parseInt(res.headers.get("retry-after") ?? "60", 10);
     throw new RateLimitError(isNaN(retryAfter) ? 60 : retryAfter, method);
   }
-  const body = (await res.json()) as { ok?: boolean; error?: string } & Record<string, Json>;
+  const body = (await jsonOrSay(method, res)) as { ok?: boolean; error?: string } & Record<string, Json>;
   if (body.ok !== true) {
     const err = body.error ?? "unknown";
     if (err === "ratelimited") throw new RateLimitError(60, method);
@@ -239,13 +273,13 @@ export async function authScopes(token: string, cookie?: string): Promise<{
   cookie = token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   if (cookie) headers["Cookie"] = `d=${cookie}`;
-  const res = await fetch(`${base()}/auth.test`, { method: "GET", headers });
+  const res = await fetchOrSay("auth.test", `${base()}/auth.test`, { method: "GET", headers });
   if (res.status === 429) {
     const retryAfter = parseInt(res.headers.get("retry-after") ?? "60", 10);
     throw new RateLimitError(isNaN(retryAfter) ? 60 : retryAfter, "auth.test");
   }
   const scopesHeader = res.headers.get("x-oauth-scopes") ?? "";
-  const body = (await res.json()) as {
+  const body = (await jsonOrSay("auth.test", res)) as {
     ok?: boolean; error?: string; user_id?: string; user?: string; bot_id?: string; team?: string; url?: string;
   };
   if (body.ok !== true) throw new Error(`Slack error on auth.test: ${body.error ?? "unknown"}`);
@@ -1301,7 +1335,7 @@ export async function uploadFile(
 
   // Step 2: ファイルデータを外部URLへ PUT
   const fileData = readFileSync(filePath);
-  const putResp = await fetch(uploadUrl, {
+  const putResp = await fetchOrSay("the upload", uploadUrl, {
     method: "POST",
     headers: { "Content-Type": "application/octet-stream" },
     body: fileData,
