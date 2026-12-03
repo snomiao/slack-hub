@@ -57,6 +57,7 @@ const INIT: Case[] = [
   },
   { name: "init: a registry that has it already is left alone", args: ["init", "w"], files: { [REGISTRY]: "# mine\n{home}/work/w/.slack-hub\n" }, check: file(REGISTRY, "# mine\n<tmp>/home/work/w/.slack-hub\n") },
   { name: "init: SLACK_HUB_HOME holds the registry", args: ["init"], env: { SLACK_HUB_HOME: "{home}/hub" }, check: file("hub/scopes", "<tmp>/home/work/.slack-hub\n") },
+  { name: "init: SLACK_HUB_HOME empty: the registry in the working directory", args: ["init"], env: { SLACK_HUB_HOME: "" }, check: file("work/scopes", "<tmp>/home/work/.slack-hub\n") },
   { name: "init: the global scope itself is not registered", args: ["init"], env: { SLACK_HUB_HOME: "{home}/work/.slack-hub" }, check: (o) => expect(o.files["work/.slack-hub/scopes"]).toBeUndefined() },
   { name: "init: a stale lock on the registry is taken over", args: ["init"], files: { [`${REGISTRY}.lock`]: "" }, ages: { [`${REGISTRY}.lock`]: 60_000 }, check: all(exits(0), (o) => expect(o.files[`${REGISTRY}.lock`]).toBeUndefined()) },
   { name: "init: a held lock on the registry, after 5 s", args: ["init"], files: { [`${REGISTRY}.lock`]: "" }, check: all(exits(1), has("stderr", "scopes.lock is held by another writer")) },
@@ -217,6 +218,7 @@ const INBOX_LS: Case[] = [
   { name: "inbox ls: no inbox", args: ["inbox", "ls"], check: all(exits(0), (o) => expect(o.stdout + o.stderr).toBe("")) },
   { name: "inbox ls: entries by ts, others skipped", args: ["inbox", "ls"], files: ENTRIES, check: has("stdout", "multi\\nline\\twith \\\\ backslash\t[files: 2]") },
   { name: "inbox list --json", args: ["inbox", "list", "--json"], files: ENTRIES },
+  { name: "inbox ls: inbox/ is a file", args: ["inbox", "ls"], files: { [`${SCOPE}/inbox`]: "x" }, check: exits(0) },
   { name: "inbox ls: a parent's scope", args: ["inbox", "ls", "--json"], files: { [".slack-hub/inbox/C1-1.yml"]: "ts: '1'\nchannel: C1\ntext: hi\nfile: shadowed\n2: two\n" } },
 ];
 
@@ -240,6 +242,7 @@ const INBOX_NUDGE: Case[] = [
   { name: "inbox nudge --eyes: as_bot without a bot token", args: ["inbox", "nudge", "--eyes"], files: { ...NUDGED_ONLY, [`${SCOPE}/settings.yml`]: "as_bot: true\n" }, check: all(exits(1), has("stderr", "Error: as_bot needs a bot token (SLACK_BOT_TOKEN)")) },
   { name: "inbox nudge --eyes --no-as-bot: the user's token", args: ["inbox", "nudge", "--eyes", "--no-as-bot"], files: { ...NUDGED_ONLY, [`${SCOPE}/settings.yml`]: "as_bot: true\n" }, ages: { [inboxFile("1700000000.000500")]: OLD }, check: exits(1) },
   { name: "inbox nudge --eyes --as-bot with a bot token", args: ["inbox", "nudge", "--eyes", "--as-bot"], env: { SLACK_BOT_TOKEN: "xoxb-bot" }, files: NUDGED_ONLY, ages: { [inboxFile("1700000000.000500")]: OLD }, check: exits(1) },
+  { name: "inbox nudge --eyes: @bot turns --no-as-bot into the bot", args: ["@deploy-bot", "inbox", "nudge", "--eyes", "--no-as-bot"], env: { DEPLOY_TOKEN: "xoxb-deploy" }, files: { ...IDS, ...NUDGED_ONLY }, ages: { [inboxFile("1700000000.000500")]: OLD }, check: all(exits(1), has("stdout", "👀")) },
   { name: "inbox nudge: refused with SLACK_BOT_TOKEN exported", args: ["inbox", "nudge"], env: { SLACK_TOKEN: null, SLACK_BOT_TOKEN: "xoxb-exported" }, files: { ".config/slack-cli/profiles.json": JSON.stringify({ profiles: { other: { token: "xoxp-other", team: "Other" } } }), ".slack-cli/workspace": "other" }, check: all(exits(2), has("stderr", "refusing to act as YOU")) },
   { name: "inbox nudge: refused inside an agent with two identities", args: ["inbox", "nudge"], env: { CLAUDECODE: "1" }, files: IDS, check: exits(2) },
 ];
@@ -250,6 +253,7 @@ const DONE: Case[] = [
     args: ["done", "1700000000.000300", "a-first-by-name.yml", "C00000001-1700000000.000100", "{home}/work/.slack-hub/inbox/no-text.yml", "nope", "1700000000.000999"],
     files: ENTRIES, check: all(exits(2), has("stdout", "archived <tmp>/home/work/.slack-hub/archived/C00000001-1700000000.000300.yml"), has("stderr", "not in <tmp>/home/work/.slack-hub/inbox: nope")),
   },
+  { name: "done: by the end of its path", args: ["done", "inbox/C00000001-1700000000.000100.yml", "x/C00000001-1700000000.000300"], files: ENTRIES, check: exits(2) },
   { name: "done: twice the same", args: ["done", "1700000000.000100", "1700000000.000100"], files: ENTRIES, check: exits(2) },
   { name: "done: no archived/", args: ["done", "1700000000.000100"], files: { [inboxFile("1700000000.000100")]: entry("1700000000.000100") }, check: all(exits(1), has("stderr", "ENOENT: no such file or directory, rename '")) },
   { name: "done: an empty inbox", args: ["done", "x"], check: all(exits(2), has("stderr", "not in <tmp>/home/.config/slack-hub/inbox: x")) },
