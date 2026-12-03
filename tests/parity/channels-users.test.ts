@@ -271,6 +271,32 @@ const USER_GET: Case[] = [
   { name: "user get: TZ=UTC and a UTC person", args: ["user", "get", "U0000000X"], env: { TZ: "UTC" }, fixtures: { ...WORLD, [info("U0000000X")]: { ok: true, user: { name: "x", tz: "UTC" } } } },
 ];
 
+// ─────────────────────────────── thread, every target ───────────────────────────────
+
+const REPLIES = { ok: true, messages: [{ type: "message", user: "U00000001", ts: "1700000000.000100", text: "parent" }, { type: "message", user: "U00000002", ts: "1700000001.000200", text: "a reply", thread_ts: "1700000000.000100" }] };
+const THREADS: InlineFixtures = { ...WORLD, "conversations.replies": REPLIES };
+const replyChannel = (channel: string, ts = "1700000000.000100") => (o: Outcome) => expect(o.requests.find((r) => r.method === "conversations.replies")?.params).toEqual({ channel, ts, limit: "100" });
+
+const THREAD: Case[] = [
+  { name: "thread #general: a channel name", args: ["thread", "#general", "1700000000.000100"], fixtures: THREADS, check: all(exits(0), replyChannel("C00000001")) },
+  { name: "thread general: a bare name is not a target", args: ["thread", "general", "1700000000.000100"], fixtures: THREADS, check: has("stderr", "Target must start with # or @") },
+  { name: "thread @alice: the DM", args: ["thread", "@alice", "1700000000.000100"], fixtures: THREADS, check: replyChannel("D00000001") },
+  { name: "thread @me", args: ["thread", "@me", "1700000000.000100"], fixtures: THREADS, check: replyChannel("D00000009") },
+  { name: "thread @me without a DM: opened first", args: ["thread", "@me", "1700000000.000100", "-n", "5"], fixtures: { ...NO_SELF_DM, "conversations.replies": REPLIES }, check: has("stdout", "parent") },
+  { name: "thread U00000001: a bare user id is the DM", args: ["thread", "U00000001", "1700000000.000100"], fixtures: THREADS, check: replyChannel("D00000001") },
+  { name: "thread U00000002: no DM", args: ["thread", "U00000002", "1700000000.000100"], fixtures: THREADS, check: exits(1) },
+  { name: "thread @erin: from the DM scan", args: ["thread", "@erin", "1700000000.000100"], fixtures: THREADS, check: replyChannel("D0000000E") },
+  { name: "thread @nobody", args: ["thread", "@nobody", "1700000000.000100"], fixtures: THREADS, check: exits(1) },
+  { name: "thread <permalink>", args: ["thread", "https://acme.slack.com/archives/C00000002/p1700000000000100", "1700000000.000100"], fixtures: THREADS, check: replyChannel("C00000002") },
+  { name: "thread C00000001 <ISO stamp>", args: ["thread", "C00000001", "2023-11-14T22:13:20.000100"], fixtures: THREADS, check: replyChannel("C00000001") },
+  { name: "thread #general <ISO stamp before 1970>", args: ["thread", "#general", "1969-12-31T23:59:59.000001"], fixtures: THREADS, check: replyChannel("C00000001", "-1.000001") },
+  { name: "thread C00000001 <ISO stamp on the 31st of February>", args: ["thread", "C00000001", "2026-02-31T00:00:00.000000"], fixtures: THREADS },
+  { name: "thread #general <a date that is not one>", args: ["thread", "#general", "2026-13-01T00:00:00.000100"], fixtures: THREADS, check: all(exits(1), has("stderr", 'Cannot parse date in "2026-13-01T00:00:00.000100"')) },
+  { name: "thread C00000001 <an ISO stamp without microseconds>", args: ["thread", "C00000001", "2026-01-01T00:00:00Z"], fixtures: THREADS, check: has("stderr", "Invalid message timestamp") },
+  { name: "thread C00000001 <any other ts, as typed>", args: ["thread", "C00000001", "0x10"], fixtures: THREADS, check: replyChannel("C00000001", "0x10") },
+  { name: "thread #nope", args: ["thread", "#nope", "1700000000.000100"], fixtures: THREADS, check: has("stderr", "channel not found: #nope") },
+];
+
 // ─────────────────────────────── hand-back ───────────────────────────────
 
 const HANDED_BACK: Route[] = [
@@ -316,12 +342,14 @@ const TERMINAL: Case[] = [
 const INSTALLED: Case[] = [
   { name: "installed: channel ls is native", args: ["channel", "ls"], fixtures: CH },
   { name: "installed: user get is native", args: ["user", "get", "erin"], fixtures: WORLD },
+  { name: "installed: thread @alice is native", args: ["thread", "@alice", "1700000000.000100"], fixtures: THREADS },
 ];
 
 parity("parity: channel ls", CHANNEL_LS);
 parity("parity: channel get, and resolveChannel", CHANNEL_GET);
 parity("parity: user ls", USER_LS);
 parity("parity: user get, and resolveUserId", USER_GET);
+parity("parity: thread by every target form", THREAD);
 handedBack("parity: channel/user/thread shapes handed back", HANDED_BACK);
 onATerminal("parity: channel/user on a terminal", TERMINAL);
 nativeWithRoot("parity: channel/user/thread installed from npm", INSTALLED);

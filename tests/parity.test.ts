@@ -411,8 +411,8 @@ const THREAD_CASES: Case[] = [
   { name: "thread: rate limit, no wait budget", args: ["thread", "C00000001", "1700000000.000100"], env: { SLACK_RATELIMIT_WAIT_SEC: "0" }, fixtures: { "conversations.replies": { __status: 429, __headers: { "retry-after": "1" }, ok: false } } },
 ];
 HANDED_BACK.push(
-  ...[["#general", "1700000000.000100"], ["@alice", "1700000000.000100"], ["C00000001", "2026-01-01T00:00:00.000100"],
-    ["C00000001", "1700000000.000100", "--json"], ["C00000001", "1700000000.000100", "--format", "tsv"],
+  // Targets other than an id, and ISO stamps, are native now: tests/parity/channels-users.test.ts.
+  ...[["C00000001", "1700000000.000100", "--json"], ["C00000001", "1700000000.000100", "--format", "tsv"],
     ["C00000001", "1700000000.000100", "--since", "0"], ["C00000001", "1700000000.000100", "-n5"], ["--help"], []
   ].map(args => ({ name: `thread hand-back: ${args.join(" ")}`, args: ["thread", ...args] })),
   { name: "thread: no-native override", args: ["thread", "C00000001", "1700000000.000100"], env: { SLACK_HUB_NO_NATIVE: "1" } },
