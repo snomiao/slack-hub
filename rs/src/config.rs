@@ -163,6 +163,17 @@ fn path_text(p: &Path) -> String {
 }
 
 impl Config {
+    /// `load`, then the check for commands that name a workspace without the
+    /// middleware (auth, relay): a `-w` the profile lookup cannot answer as the
+    /// JavaScript does is handed back.
+    pub fn load_for(workspace: Option<&str>) -> Result<Config, HandBack> {
+        let cfg = Config::load()?;
+        if let Some(w) = workspace {
+            cfg.lookup(w)?;
+        }
+        Ok(cfg)
+    }
+
     /// ts/cli.ts main() before yargs: the environment bun gives the script,
     /// then loadDotenvFiles. `HandBack` for what only the JavaScript can answer.
     pub fn load() -> Result<Config, HandBack> {

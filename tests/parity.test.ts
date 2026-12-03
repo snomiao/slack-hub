@@ -9,7 +9,8 @@
 //   - every request the mock received (method, query, body, Authorization and
 //     Cookie headers);
 //   - every file left behind under HOME (cache.json's `expires` is the only
-//     thing normalised: it is "now + 1 hour", so it is checked to be that).
+//     thing normalised: it is "now + 1 hour", so it is checked to be that),
+//     and the mode of every file and directory there.
 //
 // Then the routing cases check the binary's hand-back: an invocation the Rust
 // does not implement (usage errors, --help, other commands, configuration it

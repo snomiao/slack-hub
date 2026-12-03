@@ -7,6 +7,7 @@
 //! https://github.com/snomiao/rustify/blob/main/docs/porting.md.
 
 mod api;
+mod auth;
 mod bot_intent;
 mod cache;
 mod cli;
@@ -21,6 +22,8 @@ mod msgfmt;
 mod newlines;
 mod news;
 mod out;
+mod profiles_write;
+mod relay_init;
 mod search;
 mod settings;
 mod thread;
@@ -50,6 +53,10 @@ fn main() {
         Some("search") if native() => search::run(&args),
         Some("news") if native() => news::run(&args),
         Some("thread") if native() => thread::run(&args),
+        // Not after `@<who>` yet: the identity would have to be applied first.
+        Some("auth") if who.is_none() && native() => auth::run(&args),
+        Some("login") if who.is_none() && native() => auth::run_login(&args),
+        Some("relay") if who.is_none() && native() => relay_init::run(&args),
         // An identity's errors come before any command is parsed.
         _ if who.is_some() && native() => match middleware::prelude(&args) {
             Ok(_) => js_fallback::run(JS_ENTRY),
