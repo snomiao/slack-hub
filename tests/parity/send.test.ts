@@ -12,10 +12,11 @@
 // with the runner normalising what changes per run (the clock's minute, the
 // pid in the metadata, sent.sqlite as rows).
 import { describe, test, expect } from "../harness.ts";
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  AUTH, ENABLED, HERE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, run, user,
+  ENABLED, HERE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, run, user,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 import { bunGives } from "./write-text.ts";
@@ -347,12 +348,21 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("parity: stdin
     const tsOut = await run(TS_IMPL, c);
     expect(tsOut.stdout).toContain("Message: piped message\n");
     const rsOut = await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
-    expect(rsOut.stderr).toStartWith("rustify: handed back to the JavaScript\n");
+    expect(rsOut.stderr.startsWith("rustify: handed back to the JavaScript\n")).toBe(true);
     expect({ stdout: rsOut.stdout, stderr: rsOut.stderr.replace("rustify: handed back to the JavaScript\n", ""), exit: rsOut.exit }).toEqual({ stdout: tsOut.stdout, stderr: tsOut.stderr, exit: tsOut.exit });
   });
 });
 
 // ─────────────────────────────── the corpus ───────────────────────────────
+
+// The zones the quiet-hours clock accepts, and its clock in each, were
+// recorded under bun; this bun must still say the same.
+describe("parity: the quiet-hours zones recorded from bun", () => {
+  test("rs/quiet.gen.mjs --check", { timeout: 120_000 }, () => {
+    const r = spawnSync(process.execPath, [join(ROOT, "rs", "quiet.gen.mjs"), "--check"], { encoding: "utf8" });
+    expect({ status: r.status, stderr: r.status === 0 ? "" : r.stderr }).toEqual({ status: 0, stderr: "" });
+  });
+});
 
 describe("write-text corpus", () => {
   test("bun gives write-text.json's records", { timeout: 60_000 }, () => {
