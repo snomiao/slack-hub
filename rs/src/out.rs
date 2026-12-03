@@ -19,10 +19,13 @@ const EPIPE_EXIT: i32 = 141;
 struct State {
     /// Lines for stderr not written yet; `None` once committed.
     held: Option<Vec<String>>,
+    /// The Slack method of the write that was sent, if one was: from then on
+    /// nothing may be handed back, or the JavaScript would send it again.
+    wrote: Option<String>,
 }
 
 thread_local! {
-    static STATE: RefCell<State> = const { RefCell::new(State { held: Some(Vec::new()) }) };
+    static STATE: RefCell<State> = const { RefCell::new(State { held: Some(Vec::new()), wrote: None }) };
 }
 
 /// The error's code as Node names it (`err.code`): the errno's symbol.
@@ -116,10 +119,31 @@ pub fn exit(code: i32) -> ! {
     std::process::exit(code)
 }
 
+/// About to send a write (`method`): commits, and from here on a hand-back
+/// is impossible. A failure the JavaScript would report in its runtime's own
+/// words (no connection, a body that is not JSON) then ends the command with
+/// `WRITE_FAILED` instead: a known difference, never a second write.
+pub fn commit_write(method: &str) {
+    commit();
+    crate::js_fallback::commit();
+    STATE.with(|s| s.borrow_mut().wrote = Some(method.to_string()));
+}
+
+/// What a native command says, after a write, where the JavaScript's report
+/// would come from its runtime.
+pub fn write_failed(method: &str) -> String {
+    format!("slack: {method} was sent, but what followed can only be reported by the JavaScript; to see that report, run the command again with SLACK_HUB_NO_NATIVE=1")
+}
+
 /// Hand this invocation to the JavaScript, unchanged. Only before anything
 /// reached stdout. What stderr held is dropped, since the JavaScript prints it
-/// again; lines already written (a rate-limit wait) will appear twice.
+/// again; lines already written (a rate-limit wait) will appear twice. After
+/// a write (`commit_write`) it ends the command with exit code 1 instead.
 pub fn hand_back() -> ! {
+    if let Some(method) = STATE.with(|s| s.borrow().wrote.clone()) {
+        err(&write_failed(&method));
+        exit(1);
+    }
     STATE.with(|s| s.borrow_mut().held = None);
     crate::js_fallback::run(crate::JS_ENTRY)
 }

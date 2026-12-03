@@ -1,15 +1,18 @@
-//! Native text-mode thread reads by channel ID. Unsupported target/argument
-//! forms stay with TypeScript until their own parity cases are implemented.
+//! `slack thread <target> <ts>` in text mode: ts/cli.ts cmdThread. The
+//! target goes through resolveChannel (rs/src/resolve.rs: ids, `#name`,
+//! `@name`, `@me`, `U…`, permalinks), the ts through parseInputTs (a Slack ts,
+//! or the ISO stamp `read` prints). `--format`, `--json` and `--since` stay
+//! with the TypeScript until their own parity cases exist.
 use crate::api::{Api, Fail};
 use crate::cache::Cache;
 use crate::cli::{self, Kind, Opt, GLOBAL};
 use crate::msgfmt::Fmt;
-use crate::{identity, js, middleware, newlines, out};
+use crate::{js, newlines, out, resolve, target};
 
 const LIMIT: Opt = Opt { names: &["--limit", "-n"], kind: Kind::Number };
 
 struct Opts {
-    channel: String,
+    target: String,
     ts: String,
     limit: String,
     workspace: Option<String>,
@@ -17,51 +20,34 @@ struct Opts {
 
 fn parse(args: &[String]) -> Option<Opts> {
     let p = cli::parse(args, &[&LIMIT, &GLOBAL[0], &GLOBAL[1]], 2)?;
-    if p.positionals.len() != 2 { return None; }
-    let target = &p.positionals[0];
-    let channel = target.strip_prefix('#').unwrap_or(target);
-    if channel.len() < 9 || !matches!(channel.as_bytes()[0], b'C' | b'D' | b'G')
-        || !channel.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) {
+    if p.positionals.len() != 2 {
         return None;
     }
-    let ts = &p.positionals[1];
-    let (secs, micros) = ts.split_once('.')?;
-    if secs.len() != 10 || micros.len() != 6 || !secs.bytes().chain(micros.bytes()).all(|b| b.is_ascii_digit()) {
-        return None;
-    }
+    let mut pos = p.positionals.into_iter();
     Some(Opts {
-        channel: channel.to_string(), ts: ts.clone(),
+        target: pos.next()?,
+        ts: pos.next()?,
         limit: p.values[0].clone().unwrap_or_else(|| "100".into()),
         workspace: p.values[1].clone(),
     })
 }
 
-/// `args`: the arguments, `@who` included.
-pub fn run(args: &[String]) -> ! {
-    let Some(opts) = parse(&identity::split_who(args).1[1..]) else { out::hand_back() };
-    let ready = middleware::ready(args, &["thread"], opts.workspace.as_deref());
-    let cfg = &ready.cfg;
-    let Some(token) = ready.token.clone() else { out::hand_back() };
-    let cookie = ready.cookie.clone();
-    let api = match Api::new(cfg) { Ok(a) => a, Err(_) => out::hand_back() };
-    let mut resp = match api.get(&token, "conversations.replies", &[
-        ("channel", opts.channel.as_str()), ("ts", opts.ts.as_str()), ("limit", opts.limit.as_str()),
-    ], cookie.as_deref()) {
-        Ok(r) => r,
-        Err(Fail::HandBack) => out::hand_back(),
-        Err(e) => cli::fail(&e.message()),
-    };
-    cli::hand_back_on(newlines::repair_messages(&mut resp));
+/// cmdThread for the text format: the lines, worked out before any is printed.
+fn answer(api: &Api, token: &str, cookie: Option<&str>, o: &Opts) -> Result<Vec<String>, Fail> {
+    let channel = resolve::resolve_channel(api, token, &o.target, cookie)?;
+    let ts = target::parse_input_ts(&o.ts).map_err(Fail::Error)?;
+    let mut resp = api.get(token, "conversations.replies", &[("channel", channel.as_str()), ("ts", ts.as_str()), ("limit", o.limit.as_str())], cookie)?;
+    newlines::repair_messages(&mut resp).map_err(|_| Fail::HandBack)?;
     // cmdThread maps non-object array entries through asRecord, yielding {}.
-    let messages: Vec<_> = js::array(js::get(Some(&resp), "messages")).iter().map(|m| {
-        if m.is_object() { m.clone() } else { serde_json::json!({}) }
-    }).collect();
+    let messages: Vec<_> = js::array(js::get(Some(&resp), "messages")).iter().map(|m| if m.is_object() { m.clone() } else { serde_json::json!({}) }).collect();
     cli::check_mentions(&messages);
-    let mut fmt = Fmt::new(&api, Cache::new(cfg.home().join(".config/slack-cli/cache.json")));
-    for m in &messages {
-        out::out(&fmt.line(&token, m, None, cookie.as_deref()));
-    }
-    out::exit(0)
+    let mut fmt = Fmt::new(api, Cache::new(api.cfg().home().join(".config/slack-cli/cache.json")));
+    Ok(messages.iter().map(|m| fmt.line(token, m, None, cookie)).collect())
+}
+
+pub fn run(args: &[String]) -> ! {
+    let Some(o) = parse(&args[1..]) else { out::hand_back() };
+    cli::serve(o.workspace.as_deref(), |api, token, cookie| answer(api, token, cookie, &o))
 }
 
 #[cfg(test)]
@@ -71,10 +57,12 @@ mod tests {
     fn supported_shapes() {
         let p = |a: &[&str]| parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         let o = p(&["#C00000001", "1700000000.000100", "-n", "5", "-w", "acme"]).unwrap();
-        assert_eq!((o.channel.as_str(), o.ts.as_str(), o.limit.as_str(), o.workspace.as_deref()),
-            ("C00000001", "1700000000.000100", "5", Some("acme")));
-        for bad in [&[][..], &["#general", "1700000000.000100"], &["C00000001", "bad"],
-            &["C00000001", "1700000000.000100", "--json"], &["C00000001", "1700000000.000100", "--since", "0"]] {
+        assert_eq!((o.target.as_str(), o.ts.as_str(), o.limit.as_str(), o.workspace.as_deref()),
+            ("#C00000001", "1700000000.000100", "5", Some("acme")));
+        assert_eq!(p(&["#general", "2026-05-11T06:01:04.000100"]).unwrap().target, "#general");
+        for bad in [&[][..], &["#general"], &["a", "b", "c"],
+            &["C00000001", "1700000000.000100", "--json"], &["C00000001", "1700000000.000100", "--since", "0"],
+            &["C00000001", "1700000000.000100", "--format", "text"], &["C00000001", "1700000000.000100", "-n5"]] {
             assert!(p(bad).is_none(), "{bad:?}");
         }
     }

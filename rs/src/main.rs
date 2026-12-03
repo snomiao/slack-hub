@@ -10,6 +10,7 @@ mod api;
 mod attribution;
 mod bot_intent;
 mod cache;
+mod channel;
 mod cli;
 mod config;
 mod dotenv;
@@ -30,12 +31,18 @@ mod news;
 mod out;
 mod quiet;
 mod quiet_zones;
+mod resolve;
 mod search;
 mod sentlog;
 mod settings;
-mod thread;
 mod slack;
+mod target;
+mod thread;
+mod tz;
+mod tznames;
+mod unicode;
 mod urlguard;
+mod user;
 #[cfg(test)]
 mod write_text;
 mod yaml;
@@ -62,7 +69,9 @@ fn main() {
         Some("--version") if args.len() == 1 && native() => println!("{}", env!("CARGO_PKG_VERSION")),
         Some("search") if native() => search::run(&args),
         Some("news") if native() => news::run(&args),
-        Some("thread") if native() => thread::run(&args),
+        Some("thread") if native() => thread::run(rest),
+        Some("channel" | "channels" | "ch") if native() => channel::run(rest),
+        Some("user" | "usr") if native() => user::run(rest),
         // An identity's errors come before any command is parsed.
         _ if who.is_some() && native() => match middleware::prelude(&args) {
             Ok(_) => js_fallback::run(JS_ENTRY),

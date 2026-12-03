@@ -257,6 +257,26 @@ impl Config {
         [path_text(&self.homedir.join(".slack-cli").join(".env.local")), path_text(&self.homedir.join(".config/slack-cli").join(".env"))]
     }
 
+    /// A configuration with exactly these environment variables and nothing
+    /// on disk, for unit tests.
+    #[cfg(test)]
+    pub fn for_tests(vars: &[(&str, &str)]) -> Config {
+        let vars: Vec<(String, String)> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let nowhere = PathBuf::from("/nonexistent-slack-hub-test");
+        Config {
+            start_env: Env { vars: vars.clone() },
+            env: Env { vars },
+            cwd: nowhere.clone(),
+            homedir: nowhere,
+            dotenv_source: Vec::new(),
+            global_dotenv_values: Vec::new(),
+            profiles: Vec::new(),
+            users: Map::new(),
+            warned: Cell::new(false),
+            cookie_memo: RefCell::new(None),
+        }
+    }
+
     /// `process.env.HOME || homedir()`.
     pub fn home(&self) -> PathBuf {
         self.env.truthy("HOME").map(PathBuf::from).unwrap_or_else(|| self.homedir.clone())
