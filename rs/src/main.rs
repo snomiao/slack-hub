@@ -13,6 +13,7 @@ mod cli;
 mod config;
 mod dotenv;
 mod escapes;
+mod gate;
 mod identity;
 mod js;
 mod js_fallback;
