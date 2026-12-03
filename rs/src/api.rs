@@ -79,7 +79,17 @@ impl<'a> Api<'a> {
         } else {
             None
         };
-        let mut req = self.client.get(format!("{}/{method}", self.base())).header("Authorization", format!("Bearer {token}"));
+        let mut req = self.client.get(format!("{}/{method}", self.base()));
+        // bun's fetch sends a header's characters up to U+00FF as one byte
+        // each (latin1), where a &str header would be UTF-8.
+        let bearer = format!("Bearer {token}");
+        req = match bearer.chars().map(|c| u8::try_from(u32::from(c)).ok()).collect::<Option<Vec<u8>>>() {
+            Some(bytes) if said && !bearer.is_ascii() => match reqwest::header::HeaderValue::from_bytes(&bytes) {
+                Ok(v) => req.header("Authorization", v),
+                Err(_) => return Err(Fail::HandBack),
+            },
+            _ => req.header("Authorization", bearer),
+        };
         if let Some(c) = cookie.as_deref().filter(|c| !c.is_empty()) {
             req = req.header("Cookie", format!("d={c}"));
         }

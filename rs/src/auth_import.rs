@@ -488,14 +488,16 @@ fn cmd_login_chrome(cfg: &Config, profile: Option<&str>) -> Result<i32, HandBack
 
 // ─────────────────────────────── saving a token ───────────────────────────────
 
-/// The token as bun's fetch sends it in `Authorization`: `Err` with what
-/// fetchOrSay reports when fetch refuses it (a character past U+00FF),
-/// `Ok(None)` for a control character, whose fate this port does not know.
+/// Whether bun's fetch sends the token in `Authorization` as api.rs does:
+/// `Err` when fetch refuses it (a character past U+00FF: fetchOrSay's "no
+/// answer"), `Ok(false)` for a control character or DEL, whose fate this
+/// port does not know (C1 controls included). Tab, printable ASCII and
+/// U+00A0 to U+00FF go, one byte each.
 fn header_ok(token: &str) -> Result<bool, ()> {
     if token.chars().any(|c| u32::from(c) > 0xFF) {
         return Err(());
     }
-    Ok(token.chars().all(|c| c == '\t' || (' '..='~').contains(&c)))
+    Ok(token.chars().all(|c| c == '\t' || (' '..='~').contains(&c) || ('\u{A0}'..='\u{FF}').contains(&c)))
 }
 
 /// ts/auth.ts saveToken with a readline (after a prompt): verify with
