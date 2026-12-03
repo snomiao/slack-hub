@@ -201,6 +201,11 @@ export async function startMock(
           respond({ ok: true });
           return;
         }
+        // ask/poll seed their pills, and collect/void/close swap them.
+        if (method === "reactions.add" || method === "reactions.remove") {
+          respond({ ok: true });
+          return;
+        }
         if (method === "conversations.open") {
           respond({ ok: true, channel: { id: "C00000099" } });
           return;

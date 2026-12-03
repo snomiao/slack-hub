@@ -42,6 +42,7 @@
 
 mod alias;
 mod api;
+mod ask;
 mod attribution;
 mod auth;
 mod bot_intent;
@@ -51,9 +52,12 @@ mod cli;
 mod cli_table;
 mod config;
 mod conversations;
+mod delete;
+mod doctor;
 mod dotenv;
 mod drafts;
 mod dump;
+mod edit;
 mod escapes;
 mod gate;
 mod guards;
@@ -71,12 +75,16 @@ mod msgfmt;
 mod newlines;
 mod news;
 mod out;
+mod postat_zones;
 mod profiles_write;
 mod quiet;
 mod quiet_zones;
+mod react;
 mod read;
 mod relay_init;
+mod reply;
 mod resolve;
+mod schedule;
 mod scope;
 mod search;
 mod send;
@@ -133,6 +141,15 @@ const NATIVE: &[(&str, Native)] = &[
     ("news", Native::Handler(news::run)),
     ("read", Native::Handler(read::run)),
     ("send", Native::Handler(send::run)),
+    ("reply", Native::Handler(reply::run)),
+    ("edit", Native::Handler(edit::edit)),
+    ("tick", Native::Handler(edit::tick)),
+    ("delete", Native::Handler(delete::run)),
+    ("react", Native::Handler(react::run)),
+    ("schedule send", Native::Handler(schedule::send)),
+    ("schedule ls", Native::Handler(schedule::ls)),
+    ("schedule rm", Native::Handler(schedule::rm)),
+    ("doctor", Native::Handler(doctor::run)),
     ("thread", Native::Handler(thread::run)),
     ("dump", Native::Handler(dump::run)),
     ("channel ls", Native::Handler(channel::ls)),

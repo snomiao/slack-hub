@@ -56,7 +56,7 @@ const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /// Zones whose rules in jiff's tz database are not those of bun's ICU (the
 /// `cargo test` below finds them): their clock is left to the JavaScript.
-const DISAGREE: [&str; 2] = ["Africa/Casablanca", "Africa/El_Aaiun"];
+pub const DISAGREE: [&str; 2] = ["Africa/Casablanca", "Africa/El_Aaiun"];
 
 /// `new Intl.DateTimeFormat("en-GB", { timeZone, hour12: false, weekday:
 /// "short", year: "numeric", month: "2-digit", day: "2-digit", hour:

@@ -112,10 +112,15 @@ fn hold(fd: i32, line: &str) -> bool {
     })
 }
 
+/// The held fd of a line written to stderr as it is (`process.stderr.write`).
+const PLAIN_STDERR: i32 = 3;
+
 fn write_line(fd: i32, line: &str) {
     if fd == 1 {
         STATE.with(|s| s.borrow_mut().printed = true);
         write_all(1, format!("{line}\n").as_bytes());
+    } else if fd == PLAIN_STDERR {
+        write_all(2, format!("{line}\n").as_bytes());
     } else {
         write_all(2, stderr_text(line).as_bytes());
     }
@@ -125,6 +130,13 @@ fn write_line(fd: i32, line: &str) {
 pub fn err(line: &str) {
     if !hold(2, line) {
         write_line(2, line);
+    }
+}
+
+/// `process.stderr.write(line + "\n")`: stderr, never coloured.
+pub fn err_plain(line: &str) {
+    if !hold(PLAIN_STDERR, line) {
+        write_line(PLAIN_STDERR, line);
     }
 }
 

@@ -363,28 +363,24 @@ impl Op {
     }
 }
 
-/// ts/cli.ts parsePostAt, as far as it is ported here: a Unix ts (10 or
-/// more digits), or a text with no digit at all (never a date). `Ok(None)`:
-/// `Cannot parse time`.
-fn parse_post_at(at: &str) -> Result<Option<f64>, HandBack> {
-    if at.len() >= 10 && at.bytes().all(|b| b.is_ascii_digit()) {
-        return Ok(Some(js::parse_int(at)));
-    }
-    if !at.bytes().any(|b| b.is_ascii_digit()) {
-        return Ok(None);
-    }
-    Err(HandBack)
+/// ts/cli.ts parsePostAt (schedule.rs's port). `Ok(None)`: `Cannot parse
+/// time`.
+fn parse_post_at(cfg: &Config, at: &str) -> Result<Option<f64>, HandBack> {
+    Ok(match crate::schedule::parse_post_at(cfg, at)? {
+        crate::schedule::PostAt::At(s) => Some(s),
+        crate::schedule::PostAt::Unparsable => None,
+    })
 }
 
-/// ts/cli.ts fmtPostAt: not ported here yet.
-fn fmt_post_at(_cfg: &Config, _post_at: f64) -> Result<String, HandBack> {
-    Err(HandBack)
+/// ts/cli.ts fmtPostAt (schedule.rs's port).
+fn fmt_post_at(cfg: &Config, post_at: f64) -> Result<String, HandBack> {
+    crate::schedule::fmt_post_at(cfg, post_at)
 }
 
 /// ts/cli.ts todoDue on `argv.due`: epoch seconds, or the error and exit 2.
-fn todo_due(v: &Value) -> f64 {
+fn todo_due(cfg: &Config, v: &Value) -> f64 {
     let parsed = match v {
-        Value::String(s) => hand_back_on(parse_post_at(s)),
+        Value::String(s) => hand_back_on(parse_post_at(cfg, s)),
         // An array (the option given twice) has no `replace`: the
         // TypeError lands in the same catch.
         _ => None,
@@ -413,7 +409,7 @@ fn opt_bool(argv: &Argv, key: &str) -> Option<Option<bool>> {
 /// `slack todos add <target>`.
 pub fn add(ready: &Ready, argv: &Argv) -> ! {
     let Some(saved) = bool_of(argv, "saved") else { out::hand_back() };
-    let due = argv.get("due").map(todo_due).filter(|d| *d != 0.0);
+    let due = argv.get("due").map(|v| todo_due(&ready.cfg, v)).filter(|d| *d != 0.0);
     write(ready, argv, Op::Add { due, saved })
 }
 
@@ -429,7 +425,7 @@ pub fn edit(ready: &Ready, argv: &Argv) -> ! {
     let due = match argv.get("due") {
         None => None,
         Some(Value::String(s)) if s == "none" => Some(0.0),
-        Some(v) => Some(todo_due(v)),
+        Some(v) => Some(todo_due(&ready.cfg, v)),
     };
     let todo = if todo == Some(true) {
         Some(true)
@@ -637,8 +633,5 @@ mod tests {
         assert_eq!(Op::Done { undo: true }.json(), r#"{"kind":"done","undo":true}"#);
         assert_eq!(Op::Rm.json(), r#"{"kind":"rm"}"#);
         assert_eq!(Op::Done { undo: true }.find_order()[0], "completed");
-        assert_eq!(parse_post_at("1800000000").ok(), Some(Some(1_800_000_000.0)));
-        assert_eq!(parse_post_at("tomorrow").ok(), Some(None));
-        assert!(parse_post_at("2026-11-01T18:00").is_err());
     }
 }

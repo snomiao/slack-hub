@@ -446,7 +446,7 @@ fn table_lower(c: char) -> Option<&'static str> {
 }
 
 /// Whether the table's Unicode assigns `c`.
-fn assigned(c: char) -> bool {
+pub fn assigned(c: char) -> bool {
     let code = c as u32;
     let at = unicode::ASSIGNED.partition_point(|&(from, _)| from <= code);
     at > 0 && code <= unicode::ASSIGNED[at - 1].1

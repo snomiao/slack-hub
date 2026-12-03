@@ -61,6 +61,9 @@ export type Setup = {
   /** Written to the command's stdin, which is then closed. Without it stdin
    *  is /dev/null (not a terminal, and at its end at once). */
   stdin?: string;
+  /** The mock remembers what chat.update stored and answers later reads
+   *  of that message with it (H10), as a read-back check needs. */
+  rememberEdits?: boolean;
   /** Values that differ from run to run by design (`relay init`'s random
    *  RELAY_TOKEN): each match becomes `<masked N>` in stdout, stderr and the
    *  files, N numbering the run's distinct matches in order of appearance,
@@ -244,7 +247,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
   const home = join(base, "home");
   const cwd = join(home, "work");
   mkdirSync(cwd, { recursive: true });
-  const mock = await startMock(c.fixtures === "recorded" ? {} : { inline: c.fixtures ?? DEPLOY });
+  const mock = await startMock({ ...(c.fixtures === "recorded" ? {} : { inline: c.fixtures ?? DEPLOY }), rememberEdits: c.rememberEdits === true });
   const subst = (s: string): string => s.replaceAll("{home}", home).replaceAll("{base}", base).replaceAll("{mock}", mock.baseUrl);
   try {
     writeFiles(home, c.files, subst, c.modes, c.ages);

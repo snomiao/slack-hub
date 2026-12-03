@@ -108,12 +108,12 @@ fn raw_args() -> Vec<String> {
 }
 
 /// A hand-back from here: stdin first put back if it was read.
-fn hand_back() -> ! {
+pub fn hand_back() -> ! {
     escapes::give_back_stdin();
     out::hand_back()
 }
 
-fn hand_back_on<T>(r: Result<T, HandBack>) -> T {
+pub fn hand_back_on<T>(r: Result<T, HandBack>) -> T {
     r.unwrap_or_else(|HandBack| hand_back())
 }
 
@@ -149,7 +149,7 @@ impl From<HandBack> for Stop {
 }
 
 /// parseTargetThread(s), its throw an Error.
-fn target_thread(cfg: &Config, s: &str) -> Result<Ref, Stop> {
+pub fn target_thread(cfg: &Config, s: &str) -> Result<Ref, Stop> {
     match target::parse_target_thread(cfg, s, true)? {
         Ok(r) => Ok(r),
         Err(message) => Err(Stop::Error(message)),
@@ -295,19 +295,21 @@ pub fn post_message(api: &Api, token: &str, p: Post, cookie: Option<&str>) -> Re
             body.insert("reply_broadcast".into(), Value::Bool(true));
         }
     }
-    let resp = match p.metadata {
-        None => api.post(token, "chat.postMessage", &Value::Object(body), cookie)?,
-        Some(md) => {
-            let mut with = body.clone();
-            with.insert("metadata".into(), md);
-            match api.post(token, "chat.postMessage", &Value::Object(with), cookie) {
-                Ok(r) => r,
-                Err(e) if is_metadata_error(&e) => api.post(token, "chat.postMessage", &Value::Object(body), cookie)?,
-                Err(e) => return Err(e),
-            }
-        }
-    };
+    let resp = post_with_metadata(api, token, "chat.postMessage", body, p.metadata, cookie)?;
     Ok(js::coalesce(js::get(Some(&resp), "ts"), None).cloned().unwrap_or_else(|| Value::String(String::new())))
+}
+
+/// ts/slack.ts postWithMetadata: `body` with the metadata, posted once more
+/// without it when Slack refuses the metadata itself.
+pub fn post_with_metadata(api: &Api, token: &str, method: &str, body: Map<String, Value>, metadata: Option<Value>, cookie: Option<&str>) -> Result<Value, Fail> {
+    let Some(md) = metadata else { return api.post(token, method, &Value::Object(body), cookie) };
+    let mut with = body.clone();
+    with.insert("metadata".into(), md);
+    match api.post(token, method, &Value::Object(with), cookie) {
+        Ok(r) => Ok(r),
+        Err(e) if is_metadata_error(&e) => api.post(token, method, &Value::Object(body), cookie),
+        Err(e) => Err(e),
+    }
 }
 
 /// isMetadataError: `/: (invalid_metadata\w*|metadata_\w+)$/`.
@@ -323,38 +325,6 @@ pub fn is_metadata_error(e: &Fail) -> bool {
 pub fn get_permalink(api: &Api, token: &str, channel: &str, ts: &str, cookie: Option<&str>) -> Result<Value, Fail> {
     let resp = api.get(token, "chat.getPermalink", &[("channel", channel), ("message_ts", ts)], cookie)?;
     Ok(js::coalesce(js::get(Some(&resp), "permalink"), None).cloned().unwrap_or_else(|| Value::String(String::new())))
-}
-
-/// ts/botdoctor.ts diagnoseBotMessaging + formatDiagnosis(…, compact): what
-/// is said on stderr after a bot DM. `None` when the diagnosis failed.
-fn bot_dm_note(api: &Api, token: &str, target_s: &str) -> Option<Vec<String>> {
-    let a = api.auth_scopes(token, None).ok()?;
-    let mut app_id = Value::String(String::new());
-    if js::truthy(Some(&a.bot_id)) {
-        let bot = js::to_string(Some(&a.bot_id));
-        if let Ok(resp) = api.get(token, "bots.info", &[("bot", &bot)], None) {
-            app_id = js::coalesce(js::get(js::get(Some(&resp), "bot"), "app_id"), None).cloned().unwrap_or_else(|| Value::String(String::new()));
-        }
-    }
-    let has = |s: &str| a.scopes.iter().any(|x| x == s);
-    let missing_send: Vec<&str> = ["chat:write", "im:write"].into_iter().filter(|s| !has(s)).collect();
-    let missing_reply: Vec<&str> = ["im:history", "im:read"].into_iter().filter(|s| !has(s)).collect();
-    let app_url = if js::truthy(Some(&app_id)) { format!("https://api.slack.com/apps/{}", js::to_string(Some(&app_id))) } else { "https://api.slack.com/apps".into() };
-    if missing_send.is_empty() && missing_reply.is_empty() {
-        return Some(vec![format!("Note: if {target_s} can't reply (app messaging may be off), enable Messages Tab: {app_url} → App Home.")]);
-    }
-    let mut lines = Vec::new();
-    if !missing_send.is_empty() {
-        lines.push(format!("⚠ This bot CANNOT send DMs — missing scope(s): {}.", missing_send.join(", ")));
-    } else {
-        lines.push("⚠ This bot can send DMs, but the user's replies will NOT be readable.".into());
-    }
-    lines.push("  Make escalation DMs two-way:".into());
-    lines.push(format!("  1. {app_url} → App Home → enable \"Messages Tab\" and check"));
-    lines.push("     \"Allow users to send Slash commands and messages\".".into());
-    lines.push(format!("  2. OAuth & Permissions → add Bot Token Scopes: {}", [missing_send, missing_reply].concat().join(", ")));
-    lines.push("  3. Reinstall the app to apply the new scopes.".into());
-    Some(lines)
 }
 
 /// cmdSend. Returns after the post; the confirm gate exits itself.
@@ -579,7 +549,7 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
     }
 
     if a.as_bot && channel_id.starts_with('D') {
-        if let Some(lines) = bot_dm_note(api, token, a.target) {
+        if let Some(lines) = crate::doctor::bot_dm_note(api, token, a.target) {
             for line in lines {
                 out::err(&line);
             }
@@ -596,19 +566,10 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     if cfg!(not(unix)) && escapes::is_stdin_arg(Some(&o.message), &args) {
         out::hand_back();
     }
-    let as_bot = o.as_bot;
     let cfg = &ready.cfg;
     let Some(user_token) = ready.token.clone() else { out::hand_back() };
-    // ck(argv) as given to a call, and as runSend keeps it (only when truthy).
     let ck = ready.cookie.clone();
-    let user_cookie = ck.clone().filter(|c| !c.is_empty());
     let Ok(api) = Api::new(cfg) else { out::hand_back() };
-    let fail = |e: Stop| -> ! {
-        match e {
-            Stop::HandBack => hand_back(),
-            Stop::Error(m) => cli::fail(&gate::friendly_slack_error(&m)),
-        }
-    };
 
     // The command's own check of --to, before runSend.
     if let Some(to) = o.to.as_deref().filter(|t| !t.is_empty()) {
@@ -623,11 +584,38 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
             }
         }
     }
+    run_send(ready, &o, &args)
+}
 
-    // runSend.
+/// runSend's catch: a thrown error as friendlySlackError words it, exit 1.
+pub fn fail(e: Stop) -> ! {
+    match e {
+        Stop::HandBack => hand_back(),
+        Stop::Error(m) => cli::fail(&gate::friendly_slack_error(&m)),
+    }
+}
+
+/// `process.argv.slice(2)`, for isStdinArg.
+pub fn process_args() -> Vec<String> {
+    raw_args()
+}
+
+/// ts/cli.ts runSend, shared by `send` and `reply`: stdin, the empty
+/// message, --fix-urls, --as-bot, then cmdSend. `o` is the argv runSend is
+/// given (its `to` and `any_thread` are not read here); `args` the process
+/// arguments, for isStdinArg.
+pub fn run_send(ready: &Ready, o: &Opts, args: &[String]) -> ! {
+    let as_bot = o.as_bot;
+    let cfg = &ready.cfg;
+    let Some(user_token) = ready.token.clone() else { hand_back() };
+    // ck(argv) as given to a call, and as runSend keeps it (only when truthy).
+    let ck = ready.cookie.clone();
+    let user_cookie = ck.clone().filter(|c| !c.is_empty());
+    let Ok(api) = Api::new(cfg) else { hand_back() };
+
     let packs = hand_back_on(Packs::new(cfg));
     let mut message = o.message.clone();
-    if escapes::is_stdin_arg(Some(&message), &args) {
+    if escapes::is_stdin_arg(Some(&message), args) {
         message = escapes::stdin_text();
     }
     if js::trim(&message).is_empty() {
