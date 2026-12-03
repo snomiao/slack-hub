@@ -317,7 +317,7 @@ const HANDED_BACK: Route[] = [
   { name: "news: TZ from a dotenv file", args: ["news"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=America/New_York\n" } },
   { name: "news: SLACK_HUB_NO_NATIVE=1", args: ["news"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   { name: "news: a message from before 1970", args: ["news"], fixtures: { "search.messages": page([{ ts: "-86400.000000", text: "old" }]) }, requests: "some" },
-  { name: "a write command not served natively", args: ["react", "#general:1700000000.000100", "eyes"] },
+  { name: "a write command in a state not served natively", args: ["react", "#general:1700000000.000100", "eyes", "--channel-id", "C00000001", "--channel-id", "C00000002"] },
   { name: "search --count abc", args: ["search", "q", "--count", "abc"] },
   { name: "search --count -1", args: ["search", "q", "--count", "-1"] },
   { name: "search --count 1.5", args: ["search", "q", "--count", "1.5"] },

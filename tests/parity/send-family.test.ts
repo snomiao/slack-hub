@@ -11,11 +11,14 @@
 // with the runner normalising what changes per run.
 import { describe, test, expect } from "../harness.ts";
 import { spawnSync } from "node:child_process";
+import { readlinkSync } from "node:fs";
 import { join } from "node:path";
 import {
-  ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, run, user,
+  ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, onATerminal, run, user,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
+import { askBuildResolvedText, askBuildText, askBuildVoidText } from "../../ts/ask.ts";
+import { pollBuildText } from "../../ts/poll.ts";
 
 const QUIET = { SLACK_QUIET_TZ: "Invalid/Zone", SLACK_HUB_ATTRIBUTION: "off" };
 const q = (c: Case): Case => ({ ...c, env: { ...QUIET, ...c.env } });
@@ -165,6 +168,14 @@ const DELETED: Case[] = [
 // ─────────────────────────────── schedule ───────────────────────────────
 
 const AT = "2026-12-25T10:00";
+const LOCALTIME_LINKED = ((): boolean => {
+  try {
+    readlinkSync("/etc/localtime");
+    return true;
+  } catch {
+    return false;
+  }
+})();
 const SCHED: InlineFixtures = {
   ...BASE,
   "chat.scheduledMessages.list": { ok: true, scheduled_messages: [
@@ -188,7 +199,8 @@ const SCHEDULE: Case[] = [
   { name: "schedule send: in Kolkata", args: ["schedule", "send", "#general", "x", "--at", AT], env: { TZ: "Asia/Calcutta" }, fixtures: SCHED, check: has("stdout", "GMT+5:30") },
   { name: "schedule send: in UTC", args: ["schedule", "send", "#general", "x", "--at", AT], env: { TZ: "UTC" }, fixtures: SCHED, check: has("stdout", "10:00:00 UTC (local)") },
   { name: "schedule send: in the Azores", args: ["schedule", "send", "#general", "x", "--at", "2026-12-25T10:00Z"], env: { TZ: "Atlantic/Azores" }, fixtures: SCHED },
-  { name: "schedule send: the machine's own zone", args: ["schedule", "send", "#general", "x", "--at", AT], env: { TZ: null }, fixtures: SCHED },
+  // Without TZ the zone is the one /etc/localtime links to (where it is a link).
+  ...(LOCALTIME_LINKED ? [{ name: "schedule send: the machine's own zone", args: ["schedule", "send", "#general", "x", "--at", AT], env: { TZ: null }, fixtures: SCHED }] : []),
   { name: "schedule send: --at=", args: ["schedule", "send", "#general", "x", "--at="], fixtures: SCHED, check: all(exits(1), has("stderr", "Cannot parse time: \n")) },
   { name: "schedule send: in a thread", args: ["schedule", "send", `#general:${TS1}`, "x", "--at", AT], fixtures: SCHED, check: has("stdout", `  To:      #general (thread ${TS1})\n`) },
   { name: "schedule send: a permalink's thread", args: ["schedule", "send", "https://acme.slack.com/archives/C00000001/p1700000100000100?thread_ts=1700000000.000100&cid=C00000001", "x", "--at", AT], fixtures: SCHED, check: has("stdout", "  To:      C00000001 (thread 1700000000.000100)") },
@@ -231,6 +243,7 @@ const SCHEDULE_LS: Case[] = [
   { name: "schedule ls: refused", args: ["schedule", "ls"], fixtures: { ...BASE, "chat.scheduledMessages.list": { ok: false, error: "missing_scope" } }, check: all(exits(1), has("stderr", "Slack error on chat.scheduledMessages.list?: missing_scope")) },
   { name: "schedule ls: --as-bot", args: ["schedule", "ls", "--as-bot"], env: { SLACK_BOT_TOKEN: BOT }, fixtures: { ...BOT_FX, "chat.scheduledMessages.list": SCHED["chat.scheduledMessages.list"] }, check: (o) => expect(o.requests[0]?.auth).toBe(`Bearer ${BOT}`) },
   { name: "schedule ls: --as-bot --target @alice", args: ["schedule", "ls", "--as-bot", "--target", "@alice"], env: { SLACK_BOT_TOKEN: BOT }, fixtures: { ...BOT_FX, "chat.scheduledMessages.list": SCHED["chat.scheduledMessages.list"] }, check: called("conversations.open") },
+  { name: "schedule ls: --as-bot --channel-id opens no DM", args: ["schedule", "ls", "--asBot", "--target", "@alice", "--channel-id", "D00000001"], env: { SLACK_BOT_TOKEN: BOT }, fixtures: BOT_FX, check: notCalled("conversations.open") },
   { name: "schedule ls: --as-bot --target @nobody", args: ["schedule", "ls", "--as-bot", "--target", "@nobody"], env: { SLACK_BOT_TOKEN: BOT }, fixtures: BOT_FX, check: all(exits(1), has("stderr", "User not found: @nobody")) },
   { name: "schedule ls: --as-bot without a bot token", args: ["schedule", "ls", "--as-bot"], fixtures: BASE, check: all(exits(1), noRequests) },
 ];
@@ -303,12 +316,89 @@ const REPLY: Case[] = [
   { name: "reply: settings' as_bot", args: ["reply", `#general:${TS1}`, "on it"], env: { SLACK_BOT_TOKEN: BOT }, files: scope("as_bot: true\n"), fixtures: BOT_FX, check: has("stdout", "[as bot]") },
   { name: "reply: settings' as_bot without a bot token", args: ["reply", `#general:${TS1}`, "on it"], files: scope("as_bot: true\n"), fixtures: REPLY_FX, check: all(exits(1), has("stderr", "--as-bot needs a bot token")) },
   { name: "reply: a settings file that cannot be read", args: ["reply", `#general:${TS1}`, "x"], files: { "work/.slack-hub/settings.yml/": "" }, fixtures: REPLY_FX, check: all(exits(1), has("stderr", "EISDIR")) },
+  { name: "reply: --fix-urls and --no-mentions", args: ["reply", `#general:${TS1}`, "see:https://x.example/内 @alice", "--fix-urls", "--no-mentions"], fixtures: REPLY_FX, check: has("stdout", "  Message: see:<https://x.example/>内 @alice\n") },
+  { name: "reply: a glued URL, --allowUrlAdjacent", args: ["reply", `#general:${TS1}`, "see:https://x.example", "--allowUrlAdjacent"], fixtures: REPLY_FX, check: has("stderr", "⚠ Warning: Ambiguous URL boundary") },
+  { name: "reply: a glued URL", args: ["reply", `#general:${TS1}`, "see:https://x.example"], fixtures: REPLY_FX, check: all(exits(1), has("stderr", "Ambiguous URL boundary")) },
+  { name: "reply: --anyThread", args: ["reply", `#random:${TS1}`, "on it", "--to", LINK1, "--anyThread"], fixtures: REPLY_FX, check: exits(1) },
   { name: "reply: --code twice", args: ["reply", `#general:${TS1}`, "x", "--code", "a", "--code", "b"], fixtures: REPLY_FX, check: has("stderr", "Code mismatch (got a,b,") },
 ];
 const REPLIED: Case[] = [
   { name: "replied: posted with the prefix", args: ["reply", `#general:${TS1}`, "on it"], files: scope("prefix: \"[ops]\"\n"), fixtures: REPLY_FX, check: all(exits(0), bodyOf("chat.postMessage", `{"channel":"C00000001","text":"[ops] on it","blocks":[{"type":"markdown","text":"[ops] on it"}],"thread_ts":"${TS1}"}`)) },
   { name: "replied: --json", args: ["reply", "--to", LINK1, "on it", "--json"], fixtures: REPLY_FX, check: has("stdout", `{"ok":true,"channel":"C00000001","ts":"1700000000.000100","thread_ts":"${TS1}","permalink":`) },
   { name: "replied: --broadcast", args: ["reply", `#general:${TS1}`, "on it", "--broadcast"], fixtures: REPLY_FX, check: bodyOf("chat.postMessage", '"reply_broadcast":true') },
+];
+
+
+// ─────────────────────────────── edit, tick ───────────────────────────────
+
+const ASK_OPEN = askBuildText("Ship it?", "Background.", ["yes", "no"], [], true, "en");
+const ASK_OPEN_2 = askBuildText("Ship it today?", "Background.", ["yes", "no"], [], true, "en");
+const ASK_DONE = askBuildResolvedText("Ship it?", { answer: "yes", how: "reaction" }, "alice", "en");
+const ASK_VOID = askBuildVoidText("Ship it?", "not needed", "en");
+const POLL = pollBuildText("Lunch?", "", ["sushi", "ramen"]);
+const ON = (text: string, ts = TS1): InlineFixtures => ({ ...BASE, "conversations.replies": HISTORY([{ type: "message", user: ME, ts, text }]) });
+const WHO = { SLACK_HUB_ATTRIBUTION: null, SLACK_HUB_AGENT_CLI: "test-cli", SLACK_HUB_AGENT_PID: "4242", SLACK_HUB_AGENT_SESSION: "sess-1", SLACK_HUB_IDENTITY: "me" };
+const EDIT: Case[] = [
+  { name: "edit: the gate", args: ["edit", `#general:${TS1}`, "the new text"], fixtures: BASE, check: all(exits(1), has("stdout", "--- Editing as -------------------------------\n  From: @me (U00000009) — Acme\n--- Original message -------------------------\n  the original\n  second line\n--- Replacing with ---------------------------\n  the new text\n"), notCalled("chat.update")) },
+  { name: "edit: a wrong code", args: ["edit", `#general:${TS1}`, "x", "--code", "zzzz"], fixtures: BASE, check: has("stderr", "Code mismatch (got zzzz, expected ") },
+  { name: "edit: the lane tag is kept", args: ["edit", `#general:${TS2}`, "status: done"], files: scope("prefix: \"[ops]\"\n"), fixtures: BASE, check: has("stdout", "  [ops] status: done\n") },
+  { name: "edit: a new tag replaces none without a lane prefix", args: ["edit", `#general:${TS2}`, "status: done"], fixtures: BASE, check: has("stdout", "--- Replacing with ---------------------------\n  status: done\n") },
+  { name: "edit: mentions", args: ["edit", `#general:${TS1}`, "cc @alice and @nobody"], fixtures: BASE, check: all(has("stdout", "  cc <@U00000001> and @nobody\n"), has("stderr", "warn: ")) },
+  { name: "edit: --no-mentions", args: ["edit", `#general:${TS1}`, "cc @alice", "--no-mentions"], fixtures: BASE, check: all(has("stdout", "  cc @alice\n"), notCalled("users.list")) },
+  { name: "edit: no escapes", args: ["edit", `#general:${TS1}`, "a\\nb"], fixtures: BASE, check: has("stdout", "  a\\nb\n") },
+  { name: "edit: several lines", args: ["edit", `#general:${TS1}`, "one\ntwo"], fixtures: BASE, check: has("stdout", "  one\n  two\n") },
+  { name: "edit: a glued URL", args: ["edit", `#general:${TS1}`, "see:https://x.example"], fixtures: BASE, check: all(exits(1), has("stderr", "Ambiguous URL boundary"), notCalled("auth.test")) },
+  { name: "edit: a glued URL, allowed", args: ["edit", `#general:${TS1}`, "see:https://x.example", "--allow-url-adjacent"], fixtures: BASE, check: has("stderr", "⚠ Warning: Ambiguous URL boundary") },
+  { name: "edit: --fix-urls", args: ["edit", `#general:${TS1}`, "see:https://x.example/内", "--fix-urls"], fixtures: BASE, check: has("stdout", "<https://x.example/>") },
+  { name: "edit: a trailing dot is only warned about", args: ["edit", `#general:${TS1}`, "see https://x.example."], fixtures: BASE, check: has("stderr", "⚠ URL ends in punctuation") },
+  { name: "edit: not there", args: ["edit", `#general:1700000999.000100`, "x"], fixtures: BASE, check: all(exits(1), has("stderr", "Message not found at ts=1700000999.000100 in channel C00000001")) },
+  { name: "edit: no ts", args: ["edit", "#general", "x"], fixtures: BASE, check: all(exits(2), noRequests) },
+  { name: "edit: a bad ISO ts", args: ["edit", "#general:2023-11-14T22:13:20", "x"], fixtures: BASE, check: all(exits(1), has("stderr", "Invalid message timestamp")) },
+  { name: "edit: replies refused", args: ["edit", `#general:${TS1}`, "x"], fixtures: { ...BASE, "conversations.replies": { ok: false, error: "missing_scope" } }, check: all(exits(1), has("stderr", "Slack error on conversations.replies")) },
+  { name: "edit: an open ask made plain is refused", args: ["edit", `#general:${TS1}`, "plain now"], fixtures: ON(ASK_OPEN), check: all(exits(1), has("stderr", "Error: this message is a `slack ask` question (open), and the new text would no longer read back as one (collect could not find the question, the pills or the answer).\n  To retire it:  slack ask --void='#general:1700000000.000100' --reason '…'\n  Edit it anyway with --force.\n"), notCalled("auth.test")) },
+  { name: "edit: an open ask made plain, --force", args: ["edit", `#general:${TS1}`, "plain now", "--force"], fixtures: ON(ASK_OPEN), check: has("stdout", "⚠ --force: rewriting a `slack ask` message by hand — collect may no longer read it back\n--- Editing as") },
+  { name: "edit: an open ask edited readably", args: ["edit", `#general:${TS1}`, ASK_OPEN_2], fixtures: ON(ASK_OPEN), check: all(exits(1), has("stdout", "--- Editing as")) },
+  { name: "edit: an answered ask made open again", args: ["edit", `#general:${TS1}`, ASK_OPEN], fixtures: ON(ASK_DONE), check: has("stderr", "a `slack ask` question (answered), and the new text would turn it back into an OPEN question") },
+  { name: "edit: a void ask made plain", args: ["edit", `#general:${TS1}`, "x"], fixtures: ON(ASK_VOID), check: has("stderr", "question (void)") },
+  { name: "edit: an open ask answered by hand", args: ["edit", `#general:${TS1}`, ASK_DONE], fixtures: ON(ASK_OPEN), check: has("stdout", "--- Editing as") },
+  { name: "edit: a poll made plain", args: ["edit", `#general:${TS1}`, "x"], fixtures: ON(POLL), check: has("stderr", "Error: this message is a `slack poll`, and the new text would no longer read back as one (collect could not find the question, the pills or the answer).\n  Edit it anyway with --force.\n") },
+  { name: "edit: a poll made plain, --force", args: ["edit", `#general:${TS1}`, "x", "--force"], fixtures: ON(POLL), check: has("stdout", "rewriting a `slack poll` message") },
+  { name: "edit: --as-bot, @alice's DM with the bot", args: ["edit", `@alice:${TS1}`, "hi @alice", "--as-bot"], env: { SLACK_BOT_TOKEN: BOT }, fixtures: BOT_FX, check: all(has("stdout", "[as bot]"), (o) => expect(o.requests.find((r) => r.method === "users.list")?.auth).toBe("Bearer xoxp-fake")) },
+  { name: "edit: --channel-id", args: ["edit", `#x:${TS1}`, "x", "--channelId", "C00000001"], fixtures: BASE, check: all(exits(1), notCalled("conversations.list")) },
+  { name: "edit: --as-bot without a bot token", args: ["edit", `#general:${TS1}`, "x", "--as-bot"], fixtures: BASE, check: all(exits(1), noRequests) },
+  { name: "edit: restricted, not subscribed", args: ["edit", `#random:${TS1}`, "x"], files: scope(`restrict_to_subscriptions: true\n${SUBS}`), fixtures: BASE, check: all(exits(2), has("stderr", "Error: that message is not in one of <tmp>/home/work/.slack-hub's subscriptions (restrict_to_subscriptions)")) },
+  { name: "edit: restricted, subscribed", args: ["edit", `#general:${TS1}`, "x"], files: scope(`restrict_to_subscriptions: true\n${SUBS}`), fixtures: BASE, check: exits(1) },
+  { name: "edit: restricted, an unknown channel", args: ["edit", `#nope:${TS1}`, "x"], files: scope(`restrict_to_subscriptions: true\n${SUBS}`), fixtures: BASE, check: exits(1) },
+  { name: "edit: restricted, no ts", args: ["edit", "#general", "x"], files: scope(`restrict_to_subscriptions: true\n${SUBS}`), fixtures: BASE, check: all(exits(1), has("stderr", "--to needs a message permalink")) },
+  { name: "edit: a pack override the parsers read", args: ["edit", `#general:${TS1}`, "x"], files: { "work/.slack-hub/locales/en.json": '{"lang":"en"}' }, fixtures: ON(ASK_OPEN), check: exits(1) },
+];
+const EDITED: Case[] = [
+  { name: "edited: chat.update with blocks", args: ["edit", `#general:${TS1}`, "the new text"], fixtures: BASE, check: all(exits(0), has("stdout", "✓ Edited (ts: 1700000000.000100)\n"), bodyOf("chat.update", `{"channel":"C00000001","ts":"${TS1}","text":"the new text","blocks":[{"type":"markdown","text":"the new text"}]}`)) },
+  { name: "edited: an ask goes up plain", args: ["edit", `#general:${TS1}`, ASK_DONE], fixtures: ON(ASK_OPEN), check: (o) => expect(o.requests.find((r) => r.method === "chat.update")?.body).not.toContain("blocks") },
+  { name: "edited: forced, coded for it", args: ["edit", `#general:${TS1}`, "plain", "--force"], fixtures: ON(POLL), check: exits(0) },
+  { name: "edited: refused, in Slack's words", args: ["edit", `#general:${TS1}`, "x"], fixtures: { ...BASE, "chat.update": { ok: false, error: "cant_update_message" } }, check: all(exits(1), has("stderr", "Slack error on chat.update: cant_update_message")) },
+  { name: "edited: no ts back", args: ["edit", `#general:${TS1}`, "x"], fixtures: { ...BASE, "chat.update": { ok: true } }, check: has("stdout", `✓ Edited (ts: ${TS1})`) },
+  { name: "edited: metadata and a sent.sqlite row", args: ["edit", `#general:${TS1}`, "x"], env: WHO, fixtures: BASE, check: all(bodyOf("chat.update", '"metadata":{"event_type":"slack_hub_sent","event_payload":{"kind":"edit"'), (o) => expect(o.files[".config/slack-cli/sent.sqlite"]).toContain('"kind": "edit"')) },
+  { name: "edited: Slack refuses the metadata", args: ["edit", `#general:${TS1}`, "x"], env: WHO, fixtures: { ...BASE, "chat.update": { __whenBodyIncludes: { needle: "metadata", response: { ok: false, error: "invalid_metadata_format" } } } }, check: (o) => expect(o.requests.filter((r) => r.method === "chat.update").length).toBe(2) },
+  { name: "edited: as the bot", args: ["edit", `@alice:${TS1}`, "x", "--as-bot"], env: { ...WHO, SLACK_BOT_TOKEN: BOT }, fixtures: BOT_FX, check: (o) => expect(o.files[".config/slack-cli/sent.sqlite"]).toContain('"as_bot": 1') },
+  { name: "edited: the mock keeps the edit", args: ["edit", `#general:${TS1}`, "kept"], rememberEdits: true, fixtures: BASE, check: exits(0) },
+];
+const TICK: Case[] = [
+  { name: "tick: several open items", args: ["tick", `#general:${TS2}`], fixtures: BASE, check: all(exits(2), has("stderr", "Error: several open items (1, 2): name one, e.g. slack tick <target> 1\n")) },
+  { name: "tick: item 2", args: ["tick", `#general:${TS2}`, "2"], fixtures: BASE, check: all(exits(1), has("stdout", "  [ops] status: ⬜ 1. build\n  ✅ 2. test\n"), notCalled("users.list")) },
+  { name: "tick: already ticked", args: ["tick", `#general:${TS2}`, "3"], fixtures: BASE, check: all(exits(0), has("stdout", "already ticked (3.)\n"), notCalled("auth.test")) },
+  { name: "tick: no such item", args: ["tick", `#general:${TS2}`, "9"], fixtures: BASE, check: all(exits(2), has("stderr", "Error: the message has no ⬜ 9. item")) },
+  { name: "tick: a fraction", args: ["tick", `#general:${TS2}`, "1.5"], fixtures: BASE, check: has("stderr", "no ⬜ 1.5. item") },
+  { name: "tick: nothing to tick", args: ["tick", `#general:${TS1}`], fixtures: BASE, check: all(exits(2), has("stderr", "Error: the message has no ⬜ <n>. item")) },
+  { name: "tick: the one open item", args: ["tick", `#general:${TS1}`], fixtures: ON(":white_large_square: 4. deploy\n✅ 5. done"), check: has("stdout", "  :white_check_mark: 4. deploy\n") },
+  { name: "tick: all done", args: ["tick", `#general:${TS1}`], fixtures: ON("✅ 5. done"), check: has("stdout", "already ticked (5.)") },
+  { name: "tick: a poll is refused", args: ["tick", `#general:${TS1}`, "1"], fixtures: ON(`${POLL}\n⬜ 1. x`), check: exits(1) },
+  { name: "tick: --channel-id", args: ["tick", `#x:${TS2}`, "1", "--channel-id", "C00000001"], fixtures: BASE, check: all(exits(1), notCalled("conversations.list")) },
+  { name: "tick: --as-bot", args: ["tick", `@alice:${TS2}`, "1", "--as-bot"], env: { SLACK_BOT_TOKEN: BOT }, fixtures: BOT_FX, check: has("stdout", "[as bot]") },
+];
+const TICKED: Case[] = [
+  { name: "ticked: chat.update", args: ["tick", `#general:${TS2}`, "1"], fixtures: BASE, check: all(exits(0), bodyOf("chat.update", '"text":"[ops] status: ✅ 1. build\\n⬜ 2. test\\n✅ 3. lint"')) },
+  { name: "ticked: logged as an edit", args: ["tick", `#general:${TS2}`, "2"], env: WHO, fixtures: BASE, check: (o) => expect(o.files[".config/slack-cli/sent.sqlite"]).toContain('"kind": "edit"') },
 ];
 
 familyParity("parity: react", REACT.map(q));
@@ -322,6 +412,16 @@ confirmed("parity: schedule rm, confirmed", SCHEDULE_RMD.map(q));
 familyParity("parity: doctor", DOCTOR.map(q));
 familyParity("parity: reply", REPLY.map(q));
 confirmed("parity: reply, confirmed", REPLIED.map(q));
+familyParity("parity: edit's gate", EDIT.map(q));
+confirmed("parity: edit, confirmed", EDITED.map(q));
+familyParity("parity: tick's gate", TICK.map(q));
+confirmed("parity: tick, confirmed", TICKED.map(q));
+
+// On a terminal bun colours console.error red, but not process.stderr.write,
+// which edit's mention warnings go through.
+onATerminal("parity: edit on a terminal", [
+  { name: "terminal: edit's warnings, plain and red", args: ["edit", `#general:${TS1}`, "cc @nobody"], env: { ...QUIET, SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" }, fixtures: BASE, check: has("stdout", "warn: ") },
+]);
 
 // ─────────────────────────────── hand-backs ───────────────────────────────
 
@@ -336,6 +436,24 @@ const HANDED_BACK: Route[] = [
   { name: "hand-back: delete --channel-id given twice", args: ["delete", `#general:${TS1}`, "--channel-id", "C1", "--channel-id", "C2"], env: QUIET },
 ];
 handedBack("parity: the send family's states handed back", HANDED_BACK);
+
+// A hand-back after reply read stdin: the binary puts the text back where
+// the JavaScript reads it. The real package answers, so only what it prints
+// is compared (its requests come after the binary's own reads).
+describe.skipIf(!ENABLED || SELF || process.platform === "win32")("parity: reply's stdin survives a hand-back", () => {
+  test("the text piped in reaches the JavaScript", { timeout: 60_000 }, async () => {
+    const c: Case = {
+      name: "reply stdin hand-back", args: ["reply", `#D00000001:${TS1}`, "-"], stdin: "piped reply\n", env: { SLACK_HUB_ATTRIBUTION: "off" },
+      files: scope("prefix: \"[ops]\"\n"),
+      fixtures: { ...REPLY_FX, ...DM_INFO("D00000001", "U00000001"), "users.info__user=U00000001": user("U00000001", "alice", { tz: "Africa/Casablanca" }) },
+    };
+    const tsOut = await run(TS_IMPL, c);
+    expect(tsOut.stdout).toContain("Message: [ops] piped reply\n");
+    const rsOut = await run(RS_IMPL, c, NATIVE_ENV);
+    expect(rsOut.stderr.startsWith("rustify: handed back to the JavaScript\n")).toBe(true);
+    expect({ stdout: rsOut.stdout, stderr: rsOut.stderr.replace("rustify: handed back to the JavaScript\n", ""), exit: rsOut.exit }).toEqual({ stdout: tsOut.stdout, stderr: tsOut.stderr, exit: tsOut.exit });
+  });
+});
 
 // ─────────────────────────────── the corpus ───────────────────────────────
 
