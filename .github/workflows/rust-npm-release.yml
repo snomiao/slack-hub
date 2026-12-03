@@ -1,0 +1,71 @@
+# Builds the Rust `slack` binary for every platform, packs it together with
+# the JavaScript the package still ships, and checks on Linux, macOS and
+# Windows (x64 and arm64) that `bun i -g` / `npm i -g` gives a working command.
+#
+# It does not publish. Releases still go through release.yml.
+#
+# The pipeline lives in https://github.com/snomiao/rustify.
+
+name: rust-npm-release
+
+on:
+  pull_request:
+    paths:
+      - "rs/**"
+      - "package.json"
+      - ".github/workflows/rust-npm-release.yml"
+      # The proof that the binary behaves like the TypeScript, and what it runs on.
+      # A change to the TypeScript can break parity as well as one to the Rust.
+      - "ts/**"
+      - "tests/parity.test.ts"
+      - "tests/parity/**"
+      - "tests/mock.ts"
+      - "tests/slack-markdown.ts"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build, without a leading v (default: the version in rs/Cargo.toml)"
+        required: false
+        type: string
+
+jobs:
+  build:
+    uses: snomiao/rustify/.github/workflows/rust-npm-build.yml@releases/v1
+    with:
+      manifest: rs/Cargo.toml
+      bins: slack
+      version: ${{ inputs.version }}
+      js-build: bun install --frozen-lockfile && bun run build
+      # Every command the binary answers itself must behave exactly like the
+      # TypeScript: tests/parity.test.ts and tests/parity/ (one file per
+      # command group) run both against a mock Slack and compare everything
+      # they print, send and leave behind. They run against the binary just
+      # built ($RUSTIFY_BIN_DIR/slack) and have to pass.
+      parity: bun install --frozen-lockfile && bun test tests/parity.test.ts tests/parity/ --timeout 90000
+      # `--version`, every `--help`, usage errors, the middleware, `search`,
+      # `news`, `thread`, `auth`, `login` and `relay` are answered by the
+      # binary itself; the parity job covers those that need a token and
+      # Slack. Every other command is still handed back to the JavaScript:
+      # `sent` checks that here.
+      smoke: slack --version
+      smoke-extra: |
+        slack --help => slack <command>
+        slack search --help => slack search <query>
+        slack news --help => slack news
+        slack auth ls => No workspaces configured
+        slack sent => No sent messages match
+
+  parity-macos:
+    name: Native parity on macOS
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: dtolnay/rust-toolchain@stable
+      - run: bun install --frozen-lockfile
+      - run: cargo test --locked --manifest-path rs/Cargo.toml
+      - run: cargo build --release --locked --manifest-path rs/Cargo.toml
+      - run: bun test tests/parity.test.ts tests/parity/ --timeout 90000

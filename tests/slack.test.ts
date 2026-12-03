@@ -1108,3 +1108,24 @@ describe("RateLimitError.method", () => {
     expect(e.retryAfter).toBe(60);
   });
 });
+
+// A failure to get an answer, or an answer that is not JSON, is reported in
+// words of slack-hub's own, never the runtime's: the Rust port prints the same.
+describe("transport failures in our own words", () => {
+  test("no answer at all", async () => {
+    await expect(slack.fetchOrSay("chat.postMessage", "http://127.0.0.1:1/api/chat.postMessage")).rejects.toThrow(
+      "Slack request failed on chat.postMessage: no answer from http://127.0.0.1:1",
+    );
+  });
+  test("a URL that is not one", async () => {
+    await expect(slack.fetchOrSay("auth.test", "/auth.test")).rejects.toThrow("Slack request failed on auth.test: no answer from /auth.test");
+  });
+  test("an answer that is not JSON", async () => {
+    await expect(slack.jsonOrSay("chat.postMessage", new Response("<html>bad gateway</html>", { status: 502 }))).rejects.toThrow(
+      "Slack error on chat.postMessage: the answer (HTTP 502) is not JSON",
+    );
+  });
+  test("JSON is parsed as before", async () => {
+    expect(await slack.jsonOrSay("x", new Response('{"ok":true,"n":1.0}'))).toEqual({ ok: true, n: 1 });
+  });
+});

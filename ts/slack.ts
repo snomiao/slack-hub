@@ -1,4 +1,5 @@
 // Slack Web API client (user token, Authorization: Bearer)
+import { hubEnv } from "./brand.ts";
 import { resolveCookie } from "./profiles.ts";
 import { linkifyRichText } from "./urlGuard.ts";
 import { repairMessageText } from "./newlines.ts";
@@ -41,6 +42,40 @@ function base(): string {
   return (process.env.SLACK_API_BASE ?? "https://slack.com/api").replace(/\/$/, "");
 }
 
+/** Where a request went, for an error message: the URL's origin, or the text
+ *  itself when it is not a URL. */
+function originOf(url: string): string {
+  return URL.canParse(url) ? new URL(url).origin : url;
+}
+
+/** `fetch`, except that getting no answer at all is reported in words of our
+ *  own rather than the runtime's: `Slack request failed on <what>: no answer
+ *  from <origin>`. The same on every runtime and in the Rust port, which has
+ *  to print exactly what this prints once a write has gone out. */
+export async function fetchOrSay(what: string, url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch {
+    throw new Error(`Slack request failed on ${what}: no answer from ${originOf(url)}`);
+  }
+}
+
+/** The body of an answer as JSON, or an error of our own when it is not JSON
+ *  (an HTML error page from a proxy, a cut-off body). */
+export async function jsonOrSay(what: string, res: Response): Promise<unknown> {
+  let text: string;
+  try {
+    text = await res.text();
+  } catch {
+    throw new Error(`Slack request failed on ${what}: the answer (HTTP ${res.status}) was cut off`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`Slack error on ${what}: the answer (HTTP ${res.status}) is not JSON`);
+  }
+}
+
 /** How long one call may spend waiting out 429s before it throws
  *  RateLimitError (seconds, summed over its retries). A 429 means Slack
  *  rejected the request unprocessed, so retrying it — even a write — cannot
@@ -79,7 +114,8 @@ async function callOnce(token: string, method: string, init: RequestInit, cookie
   cookie = token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
   const extraHeaders: Record<string, string> = {};
   if (cookie) extraHeaders["Cookie"] = `d=${cookie}`;
-  const res = await fetch(`${base()}/${method}`, {
+  const started = performance.now();
+  const res = await fetchOrSay(method, `${base()}/${method}`, {
     ...init,
     headers: {
       ...(init.headers ?? {}),
@@ -87,11 +123,12 @@ async function callOnce(token: string, method: string, init: RequestInit, cookie
       ...extraHeaders,
     },
   });
+  timing(method.replace(/\?.*$/, ""), res.status, performance.now() - started);
   if (res.status === 429) {
     const retryAfter = parseInt(res.headers.get("retry-after") ?? "60", 10);
     throw new RateLimitError(isNaN(retryAfter) ? 60 : retryAfter, method);
   }
-  const body = (await res.json()) as { ok?: boolean; error?: string } & Record<string, Json>;
+  const body = (await jsonOrSay(method, res)) as { ok?: boolean; error?: string } & Record<string, Json>;
   if (body.ok !== true) {
     const err = body.error ?? "unknown";
     if (err === "ratelimited") throw new RateLimitError(60, method);
@@ -121,9 +158,22 @@ async function callOnce(token: string, method: string, init: RequestInit, cookie
         `  Or import your Slack desktop session:  slack auth login`,
       );
     }
-    throw new Error(`Slack error on ${method}: ${err}`);
+    throw new Error(`Slack error on ${method}: ${err}${authSourceHint(err, token)}`);
   }
   return body as Json;
+}
+
+// Which credential the CLI is using, by NAME only ("SLACK_TOKEN", `profile "acme"`).
+// Set by cli.ts once the token is resolved, so an auth failure can say which
+// source failed — a revoked exported SLACK_TOKEN otherwise looks like a broken profile.
+let authSourceLabel: string | undefined;
+export function setAuthSourceLabel(label: string | undefined): void { authSourceLabel = label; }
+const AUTH_ERRORS = new Set(["invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive"]);
+export function authSourceHint(err: string, token = ""): string {
+  if (!AUTH_ERRORS.has(err)) return "";
+  // Bot tokens only ever come from SLACK_BOT_TOKEN (or an identity's env).
+  if (token.startsWith("xoxb-")) return ` (bot token from ${process.env.SLACK_HUB_IDENTITY ? `identity @${process.env.SLACK_HUB_IDENTITY}` : "SLACK_BOT_TOKEN"})`;
+  return authSourceLabel ? ` (token from ${authSourceLabel})` : "";
 }
 
 // Internal Slack API caller — does NOT reject xoxc tokens.
@@ -136,7 +186,8 @@ function callSession(token: string, method: string, init: RequestInit, cookie?: 
 async function callSessionOnce(token: string, method: string, init: RequestInit, cookie?: string): Promise<Json> {
   const extraHeaders: Record<string, string> = {};
   if (cookie) extraHeaders["Cookie"] = `d=${cookie}`;
-  const res = await fetch(`${base()}/${method}`, {
+  const started = performance.now();
+  const res = await fetchOrSay(method, `${base()}/${method}`, {
     ...init,
     headers: {
       ...(init.headers ?? {}),
@@ -144,11 +195,12 @@ async function callSessionOnce(token: string, method: string, init: RequestInit,
       ...extraHeaders,
     },
   });
+  timing(method.replace(/\?.*$/, ""), res.status, performance.now() - started);
   if (res.status === 429) {
     const retryAfter = parseInt(res.headers.get("retry-after") ?? "60", 10);
     throw new RateLimitError(isNaN(retryAfter) ? 60 : retryAfter, method);
   }
-  const body = (await res.json()) as { ok?: boolean; error?: string } & Record<string, Json>;
+  const body = (await jsonOrSay(method, res)) as { ok?: boolean; error?: string } & Record<string, Json>;
   if (body.ok !== true) {
     const err = body.error ?? "unknown";
     if (err === "ratelimited") throw new RateLimitError(60, method);
@@ -164,7 +216,7 @@ async function callSessionOnce(token: string, method: string, init: RequestInit,
         `Attach it with:  slack auth firefox   (Linux/macOS/Windows)   or   slack auth chrome   (macOS/Linux)`,
       );
     }
-    throw new Error(`Slack error on ${method}: ${err}`);
+    throw new Error(`Slack error on ${method}: ${err}${authSourceHint(err, token)}`);
   }
   return body as Json;
 }
@@ -179,12 +231,53 @@ function postSession(token: string, method: string, params: Record<string, strin
   }, cookie);
 }
 
+// Lookups one command repeats (11-30: a dry-run `reply` asked conversations.info
+// three times, auth.test twice and users.info five times, one after another, at
+// ~200 ms each). The CLI turns this on for its own process; the answers are
+// kept for a minute, so a long-running watcher still sees renames and joins.
+const READ_CACHE_METHODS = new Set(["auth.test", "conversations.info", "users.info"]);
+const READ_CACHE_MS = 60_000;
+let readCacheOn = false;
+const readCache = new Map<string, { at: number; value: Promise<Json> }>();
+
+/** Reuse auth.test / conversations.info / users.info answers within this process. */
+export function enableReadCache(on = true): void {
+  readCacheOn = on;
+  readCache.clear();
+}
+
+function readCacheKey(token: string, method: string, qs: string, cookie?: string): string {
+  const effectiveCookie = token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
+  return JSON.stringify([base(), token, effectiveCookie, method, qs]);
+}
+
+function cachedGet(key: string, method: string, load: () => Promise<Json>): Promise<Json> {
+  if (!readCacheOn || !READ_CACHE_METHODS.has(method)) return load();
+  const hit = readCache.get(key);
+  if (hit && Date.now() - hit.at < READ_CACHE_MS) {
+    timing(method, "cached", 0);
+    return hit.value;
+  }
+  const value = load();
+  readCache.set(key, { at: Date.now(), value });
+  value.catch(() => { if (readCache.get(key)?.value === value) readCache.delete(key); });
+  return value;
+}
+
+/** SLACK_HUB_TIMING=1: one stderr line per Slack call (method, status, ms) —
+ *  never the token, the arguments or the answer. */
+export function timing(method: string, status: number | string, ms: number): void {
+  if (hubEnv("TIMING") !== "1") return;
+  console.error(`slack-hub timing: ${(performance.now() / 1000).toFixed(2)}s ${method} ${status} ${Math.round(ms)}ms`);
+}
+
 function get(token: string, method: string, params: Record<string, string>, cookie?: string): Promise<Json> {
   const qs = new URLSearchParams(params).toString();
-  return call(token, `${method}?${qs}`, { method: "GET" }, cookie);
+  return cachedGet(readCacheKey(token, method, qs, cookie), method, () => call(token, `${method}?${qs}`, { method: "GET" }, cookie));
 }
 
 function post(token: string, method: string, body: Record<string, Json>, cookie?: string): Promise<Json> {
+  readCache.clear(); // a write may change what the lookups answer
   return call(token, method, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -239,16 +332,20 @@ export async function authScopes(token: string, cookie?: string): Promise<{
   cookie = token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   if (cookie) headers["Cookie"] = `d=${cookie}`;
-  const res = await fetch(`${base()}/auth.test`, { method: "GET", headers });
+  const started = performance.now();
+  const res = await fetchOrSay("auth.test", `${base()}/auth.test`, { method: "GET", headers });
+  timing("auth.test", res.status, performance.now() - started);
   if (res.status === 429) {
     const retryAfter = parseInt(res.headers.get("retry-after") ?? "60", 10);
     throw new RateLimitError(isNaN(retryAfter) ? 60 : retryAfter, "auth.test");
   }
   const scopesHeader = res.headers.get("x-oauth-scopes") ?? "";
-  const body = (await res.json()) as {
+  const body = (await jsonOrSay("auth.test", res)) as {
     ok?: boolean; error?: string; user_id?: string; user?: string; bot_id?: string; team?: string; url?: string;
   };
   if (body.ok !== true) throw new Error(`Slack error on auth.test: ${body.error ?? "unknown"}`);
+  // A later authTest() for the same token is answered from this one.
+  if (readCacheOn) readCache.set(readCacheKey(token, "auth.test", "", cookie), { at: Date.now(), value: Promise.resolve(body as Json) });
   return {
     userId: body.user_id ?? "",
     // The token owner's @handle (for a bot token, the bot user's name) — lets a
@@ -650,7 +747,23 @@ export async function reactionAdd(
   name: string,
   cookie?: string,
 ): Promise<void> {
-  await post(token, "reactions.add", { channel, timestamp: ts, name }, cookie);
+  const params = { channel, timestamp: ts, name };
+  try {
+    await post(token, "reactions.add", params, cookie);
+  } catch (e) {
+    // chat:write.public can post without membership, but cannot seed answer
+    // pills there. Only recover a bot's membership error; joining a public
+    // channel needs channels:join and cannot invite a bot to a private one.
+    if (!token.startsWith("xoxb-") || !channel.startsWith("C") ||
+        !(e instanceof Error) || e.message !== "Slack error on reactions.add: not_in_channel") throw e;
+    try {
+      await post(token, "conversations.join", { channel }, cookie);
+    } catch (joinError) {
+      throw new Error(`Could not join channel to add reaction: ${joinError instanceof Error ? joinError.message : String(joinError)}\n  Invite the bot to the channel, or grant channels:join for public channels.`);
+    }
+    // Retry once: a failed join or retry still reaches the caller's warning.
+    await post(token, "reactions.add", params, cookie);
+  }
 }
 
 // Read the reactions currently on a message. Returns one entry per emoji with
@@ -1301,7 +1414,7 @@ export async function uploadFile(
 
   // Step 2: ファイルデータを外部URLへ PUT
   const fileData = readFileSync(filePath);
-  const putResp = await fetch(uploadUrl, {
+  const putResp = await fetchOrSay("the upload", uploadUrl, {
     method: "POST",
     headers: { "Content-Type": "application/octet-stream" },
     body: fileData,
