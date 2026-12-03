@@ -49,6 +49,7 @@ mod channel;
 mod cli;
 mod cli_table;
 mod config;
+mod delete;
 mod doctor;
 mod dotenv;
 mod escapes;
@@ -66,11 +67,15 @@ mod msgfmt;
 mod newlines;
 mod news;
 mod out;
+mod postat_zones;
 mod profiles_write;
 mod quiet;
 mod quiet_zones;
+mod react;
 mod relay_init;
+mod reply;
 mod resolve;
+mod schedule;
 mod search;
 mod send;
 mod sentlog;
@@ -122,6 +127,12 @@ const NATIVE: &[(&str, Native)] = &[
     ("search", Native::Handler(search::run)),
     ("news", Native::Handler(news::run)),
     ("send", Native::Handler(send::run)),
+    ("reply", Native::Handler(reply::run)),
+    ("delete", Native::Handler(delete::run)),
+    ("react", Native::Handler(react::run)),
+    ("schedule send", Native::Handler(schedule::send)),
+    ("schedule ls", Native::Handler(schedule::ls)),
+    ("schedule rm", Native::Handler(schedule::rm)),
     ("doctor", Native::Handler(doctor::run)),
     ("thread", Native::Handler(thread::run)),
     ("channel ls", Native::Handler(channel::ls)),

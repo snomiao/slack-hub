@@ -88,7 +88,9 @@ pub fn stdin_text() -> String {
     // An unreadable stdin reads as empty, as bun's does.
     let _ = std::io::stdin().lock().read_to_end(&mut bytes);
     let text = String::from_utf8_lossy(&bytes).into_owned();
-    READ.with(|r| *r.borrow_mut() = Some(bytes));
+    // Read twice (`reply` with `-` as its text from stdin), the JavaScript
+    // would read all of it the first time too.
+    READ.with(|r| r.borrow_mut().get_or_insert_with(Vec::new).extend_from_slice(&bytes));
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
     text.trim_end_matches(js::is_space).to_string()
 }
