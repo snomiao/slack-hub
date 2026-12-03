@@ -1479,6 +1479,7 @@ dependencies = [
  "chrono",
  "clap",
  "dotenvy",
+ "hyper",
  "icu_normalizer",
  "jiff",
  "libc",

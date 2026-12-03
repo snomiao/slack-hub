@@ -14,6 +14,8 @@ dotenvy = "0.15"
 clap = { version = "4", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "query", "rustls"] }
+# reqwest's own: its ReasonPhrase is the status line's phrase (fetch's statusText).
+hyper = { version = "1", default-features = false, features = ["http1", "client"] }
 ring = "0.17"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 yaml-rust2 = { version = "0.13", default-features = false }
