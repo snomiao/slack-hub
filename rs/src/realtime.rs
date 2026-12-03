@@ -141,11 +141,13 @@ pub fn catch(sigs: &[i32], action: Option<fn(i32)>) {
             // SAFETY: reading one byte into a valid buffer.
             let n = unsafe { libc::read(r, (&mut b as *mut u8).cast(), 1) };
             if n == 1 {
-                ring();
+                // The action first: one that exits must not let a woken
+                // main thread do one more thing.
                 let action = *ACTION.lock().unwrap_or_else(|p| p.into_inner());
                 if let Some(f) = action {
                     f(i32::from(b));
                 }
+                ring();
             } else if n == 0 {
                 return;
             }
