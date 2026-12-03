@@ -53,6 +53,7 @@ mod config;
 mod delete;
 mod doctor;
 mod dotenv;
+mod edit;
 mod escapes;
 mod gate;
 mod guards;
@@ -129,6 +130,8 @@ const NATIVE: &[(&str, Native)] = &[
     ("news", Native::Handler(news::run)),
     ("send", Native::Handler(send::run)),
     ("reply", Native::Handler(reply::run)),
+    ("edit", Native::Handler(edit::edit)),
+    ("tick", Native::Handler(edit::tick)),
     ("delete", Native::Handler(delete::run)),
     ("react", Native::Handler(react::run)),
     ("schedule send", Native::Handler(schedule::send)),
