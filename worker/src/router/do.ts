@@ -199,7 +199,7 @@ export class Router extends DurableObject<Env> {
     const good = f !== undefined && pub !== null && (await verifyLinkSignature(pub, f.machine, a.nonce, f.sig));
     // The socket may have closed, or another auth frame raced this one, while the signature was checked.
     const cur = att(ws);
-    if (!cur || cur.state !== "new" || this.gone.has(cur.nonce)) return;
+    if (!cur || cur.state !== "new" || this.gone.has(cur.nonce) || ws.readyState !== 1 /* OPEN */) return;
     if (!good || !f) {
       this.sendTo(ws, { v: AIP_VERSION, op: "error", error: "auth failed" });
       return this.closeWs(ws, LINK_CLOSE.authFailed, "auth failed");
@@ -224,7 +224,15 @@ export class Router extends DurableObject<Env> {
 
   private async closed(ws: WebSocket, code: number): Promise<void> {
     const a = att(ws);
-    if (a) this.gone.add(a.nonce);
+    if (a) {
+      this.gone.add(a.nonce);
+      // Also on the socket itself: `gone` is pruned, and an auth still verifying must not revive this socket.
+      try {
+        ws.serializeAttachment({ ...a, state: "closed" } satisfies Attachment);
+      } catch {
+        /* closed already */
+      }
+    }
     try {
       ws.close(code, "bye");
     } catch {
