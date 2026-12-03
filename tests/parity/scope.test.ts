@@ -8,10 +8,8 @@
 // are aged with `ages` so `inbox nudge` measures the same waits.
 //
 // Usage errors and --help are answered natively by yargs.rs before a
-// handler runs; the cases below include some. `inbox listen`, `inbox nudge
-// --eyes` with something to react to (a POST whose failure text is the write
-// pipeline's), and files the YAML reader does not prove are handed back: the
-// last section lists them.
+// handler runs; the cases below include some. `inbox listen` and files the
+// YAML reader does not prove are handed back: the last section lists them.
 //
 // yaml-stringify.ts holds a corpus of values; the test at the bottom checks
 // that bun still writes each as yaml-stringify.json records, which is what the
@@ -285,7 +283,31 @@ const NUDGE_FILES = {
 const NUDGE_AGES = { [inboxFile("1700000000.000300")]: OLD, [inboxFile("1700000000.000100")]: 5.25 * MIN, [`${INBOX}/a-first-by-name.yml`]: 90.25 * MIN, [inboxFile("1700000000.000500")]: 31.25 * MIN, [inboxFile("1700000000.000600")]: 600.25 * MIN };
 const NUDGED_ONLY = { ...SCOPE_DIRS, [inboxFile("1700000000.000500")]: entry("1700000000.000500", { nudged_at: "2026-01-02T03:04:05.678Z" }) };
 
+const EYES_FILES = {
+  ...SCOPE_DIRS,
+  [inboxFile("1700000000.000100")]: entry("1700000000.000100"),
+  [inboxFile("1700000000.000200")]: entry("1700000000.000200", { nudged_at: "2026-01-02T03:04:05.678Z" }),
+  [inboxFile("1700000000.000300")]: entry("1700000000.000300", { channel: "D00000001", nudged_at: "" }),
+  [inboxFile("1700000000.000400")]: entry("1700000000.000400"),
+};
+const EYES_AGES = { [inboxFile("1700000000.000100")]: OLD, [inboxFile("1700000000.000200")]: OLD, [inboxFile("1700000000.000300")]: 50.25 * MIN, [inboxFile("1700000000.000400")]: 2.25 * MIN };
+const reacted = (n: number) => (o: Outcome) => expect(o.requests.filter((r) => r.method === "reactions.add").length).toBe(n);
+const eyes = (fixtures: InlineFixtures, extra: Partial<Case> = {}): Partial<Case> => ({ files: EYES_FILES, ages: EYES_AGES, fixtures, ...extra });
+
 const INBOX_NUDGE: Case[] = [
+  { name: "inbox nudge --eyes: 👀 on what waits, and nudged_at recorded", args: ["inbox", "nudge", "--eyes"], ...eyes({ "reactions.add": { ok: true } }), check: all(exits(1), reacted(2), has("stdout", "1700000000.000100\t45 min\thttps://acme.slack.com/archives/C00000001/p1700000000000100\t👀")) },
+  { name: "inbox nudge --eyes --json", args: ["inbox", "nudge", "--eyes", "--json"], ...eyes({ "reactions.add": { ok: true } }), check: has("stdout", '"nudged_at":"<now>"') },
+  { name: "inbox nudge --eyes: already_reacted counts as done", args: ["inbox", "nudge", "--eyes"], ...eyes({ "reactions.add": { __sequence: [{ ok: false, error: "already_reacted" }, { ok: true }] } }), check: reacted(2) },
+  {
+    name: "inbox nudge --eyes: what Slack refuses is said, and not recorded", args: ["inbox", "nudge", "--eyes"],
+    ...eyes({ "reactions.add": { __sequence: [{ ok: false, error: "missing_scope" }, { ok: false, error: "not_in_channel" }] } }),
+    check: all(exits(1), has("stderr", "⚠ C00000001:1700000000.000100: could not add 👀: Error: token lacks the reactions:write scope"), has("stderr", "Slack error on reactions.add: not_in_channel")),
+  },
+  { name: "inbox nudge --eyes: channel_not_found", args: ["inbox", "nudge", "--eyes", "--json"], ...eyes({ "reactions.add": { ok: false, error: "channel_not_found" } }), check: has("stderr", "Error: channel not found — check the target.") },
+  { name: "inbox nudge --eyes: the user's session, with its cookie", args: ["inbox", "nudge", "--eyes"], ...eyes({ "reactions.add": { ok: true } }, { env: { SLACK_TOKEN: "xoxc-session", SLACK_COOKIE: "xoxd-session" } }), check: all((o) => expect(o.requests[0]?.auth).toBe("Bearer xoxc-session"), (o) => expect(o.requests[0]?.cookie).toContain("xoxd-session")) },
+  { name: "inbox nudge --eyes --as-bot: the bot token, no cookie", args: ["inbox", "nudge", "--eyes", "--as-bot"], ...eyes({ "reactions.add": { ok: true } }, { env: { SLACK_BOT_TOKEN: "xoxb-bot", SLACK_COOKIE: "xoxd-session" } }), check: all((o) => expect(o.requests[0]?.auth).toBe("Bearer xoxb-bot"), (o) => expect(o.requests[0]?.cookie).toBeNull()) },
+  { name: "inbox nudge --eyes: settings' as_bot", args: ["inbox", "nudge", "--eyes"], ...eyes({ "reactions.add": { ok: true } }, { env: { SLACK_BOT_TOKEN: "xoxb-bot" }, files: { ...EYES_FILES, [`${SCOPE}/settings.yml`]: "as_bot: true\nnudge_after_min: 40\n" } }), check: all(reacted(2), (o) => expect(o.requests[0]?.auth).toBe("Bearer xoxb-bot")) },
+  { name: "inbox nudge --eyes: @bot with --no-as-bot", args: ["@deploy-bot", "inbox", "nudge", "--eyes", "--no-as-bot"], ...eyes({ "reactions.add": { ok: true } }, { env: { DEPLOY_TOKEN: "xoxb-deploy" }, files: { ...IDS, ...EYES_FILES } }), check: (o) => expect(o.requests[0]?.auth).toBe("Bearer xoxb-deploy") },
   { name: "inbox nudge: nothing waiting", args: ["inbox", "nudge"], files: ENTRIES, check: all(exits(0), (o) => expect(o.stdout).toBe("")) },
   { name: "inbox nudge: what waited 30 min", args: ["inbox", "nudge"], files: NUDGE_FILES, ages: NUDGE_AGES, check: all(exits(1), has("stdout", "1700000000.000300\t45 min\thttps://acme.slack.com/archives/C00000001/p1700000000000300\n")) },
   { name: "inbox nudge --json", args: ["inbox", "nudge", "--json"], files: NUDGE_FILES, ages: NUDGE_AGES, check: has("stdout", '"waiting_min":600') },
@@ -336,7 +358,6 @@ const HANDED_BACK: Route[] = [
   { name: "init: the registry is a directory", args: ["init"], files: { [`${REGISTRY}/`]: "" } },
   { name: "inbox ls: an inbox file the reader does not prove", args: ["inbox", "ls"], files: { [inboxFile("1")]: "ts: !!str 1\nchannel: C\ntext: x\n" } },
   { name: "inbox ls: ts that are not numbers", args: ["inbox", "ls"], files: { [inboxFile("1")]: "ts: a\nchannel: C\ntext: x\n", [inboxFile("2")]: "ts: b\nchannel: C\ntext: x\n" } },
-  { name: "inbox nudge --eyes: one to put 👀 on", args: ["inbox", "nudge", "--eyes"], files: { [inboxFile("1700000000.000100")]: entry("1700000000.000100") }, ages: { [inboxFile("1700000000.000100")]: OLD } },
   { name: "done: an inbox file the reader does not prove", args: ["done", "1700000000.000100"], files: { [inboxFile("1700000000.000100")]: entry("1700000000.000100"), [inboxFile("2")]: "a: [b\n" } },
   { name: "alias unset: subscriptions that are a list", args: ["alias", "unset", "0"], files: { [`${SCOPE}/settings.local.yml`]: "subscriptions: [{channel: C1}]\n" } },
 ];
