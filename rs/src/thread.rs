@@ -11,7 +11,7 @@ use crate::conversations::{records, replies, whole_thread};
 use crate::middleware::Ready;
 use crate::msgfmt::Fmt;
 use crate::yargs::Argv;
-use crate::{js, out, resolve, target, writers};
+use crate::{gate, js, out, resolve, target, writers};
 
 /// cmdThread's `format`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,7 +71,7 @@ pub fn cmd_thread(api: &Api, token: &str, target: &str, ts: &str, limit: f64, fo
         // compare as NaN and drop every reply.
         let after = js::string_to_number(&target::parse_input_ts(since).map_err(Fail::Error)?);
         if !after.is_finite() {
-            return Err(Fail::Error(format!("--since needs a message ts (1700000000.000100) or ISO stamp (got {})", writers::strip_terminal_controls(since))));
+            return Err(Fail::Error(format!("--since needs a message ts (1700000000.000100) or ISO stamp (got {})", gate::strip_terminal_controls(since))));
         }
         msgs.retain(|m| js::to_number(js::get(Some(m), "ts")) > after);
     }

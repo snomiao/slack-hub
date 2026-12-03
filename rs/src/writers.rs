@@ -1,12 +1,12 @@
 //! The TypeScript's output writers, for any command that prints what they
 //! print: a message slimmed for a jsonl line (ts/cli.ts slimMsg, slimFiles),
 //! a message as a tsv line (tsvLine), times as text (formatYmdHmsUtc;
-//! ts/format.ts formatYmdHm, formatHm), sizes (fmtSize) and text made safe
-//! for a terminal (stripTerminalControls).
+//! ts/format.ts formatYmdHm, formatHm) and sizes (fmtSize).
 //!
 //! The other writers are elsewhere: `JSON.stringify` compact and pretty, and
 //! `String(x)` of any JSON value, are rs/src/js.rs's (`stringify`,
-//! `stringify_pretty`, `to_string`); UTF-16 `slice`/`padEnd` are js.rs's too.
+//! `stringify_pretty`, `to_string`); UTF-16 `slice`/`padEnd` are js.rs's too;
+//! stripTerminalControls and maskSecrets are rs/src/gate.rs's.
 
 use crate::config::HandBack;
 use crate::{js, msgfmt, tz};
@@ -143,39 +143,6 @@ pub fn fmt_size(n: f64) -> String {
     }
 }
 
-/// ts/cli.ts stripTerminalControls: CSI sequences (`ESC [ params
-/// intermediates final`), then every C0 and C1 control (newlines and tabs
-/// too), then the bidi controls.
-pub fn strip_terminal_controls(s: &str) -> String {
-    let c: Vec<char> = s.chars().collect();
-    let mut no_csi = Vec::with_capacity(c.len());
-    let mut i = 0;
-    while i < c.len() {
-        if c[i] == '\u{1b}' && c.get(i + 1) == Some(&'[') {
-            // The three classes are disjoint, so the regex never backtracks
-            // into a shorter match.
-            let mut j = i + 2;
-            while j < c.len() && matches!(c[j], '0'..='9' | ';' | ':' | '?') {
-                j += 1;
-            }
-            while j < c.len() && (' '..='/').contains(&c[j]) {
-                j += 1;
-            }
-            if j < c.len() && ('@'..='~').contains(&c[j]) {
-                i = j + 1;
-                continue;
-            }
-        }
-        no_csi.push(c[i]);
-        i += 1;
-    }
-    no_csi
-        .into_iter()
-        .filter(|&ch| !matches!(ch, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}'))
-        .filter(|&ch| !matches!(ch, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,11 +178,5 @@ mod tests {
         assert_eq!(fmt_size(512.0), "512 B");
         assert_eq!(fmt_size(1280.0), "1.3 KB");
         assert_eq!(fmt_size(5_242_880.0), "5.0 MB");
-    }
-
-    #[test]
-    fn terminal_controls() {
-        assert_eq!(strip_terminal_controls("\u{1b}[31mred\u{1b}[0m\tx\ny\u{202e}z\u{1b}[?25h\u{1b}[1"), "redxyz[1");
-        assert_eq!(strip_terminal_controls("\u{85}a\u{9f}"), "a");
     }
 }
