@@ -77,6 +77,8 @@ pub struct Prelude {
     /// The arguments yargs parses: everything after `@who` (`ask`'s
     /// `--choices` taken out).
     pub rest: Vec<String>,
+    /// Everything after `@who`, as given: what `--async` queues.
+    pub who_rest: Vec<String>,
     /// `ask --choices "A|B"`: the choices the flags named.
     pub ask_choices: Vec<String>,
 }
@@ -162,7 +164,7 @@ pub fn prelude(args: &[String]) -> Result<Prelude, Stop> {
             Err(e) => return Err(Stop::Exit { code: 2, message: format!("Error: {e}") }),
         }
     }
-    Ok(Prelude { cfg, who, kind, rest, ask_choices })
+    Ok(Prelude { cfg, who, kind, rest, who_rest, ask_choices })
 }
 
 /// What a command handler gets.

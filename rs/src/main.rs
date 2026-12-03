@@ -68,6 +68,7 @@ mod gitleaks;
 mod guards;
 mod identity;
 mod inbox;
+mod jobs;
 mod js;
 mod js_fallback;
 mod jsre;
@@ -234,6 +235,8 @@ const NATIVE: &[(&str, Native)] = &[
     ("outbox ls", Native::Handler(outbox::ls)),
     ("outbox flush", Native::Handler(outbox::flush)),
     ("sent", Native::Handler(sent::run)),
+    ("jobs", Native::Handler(jobs::jobs)),
+    ("_post-worker", Native::Handler(jobs::worker)),
     ("pinlog new", Native::Handler(pinlog::new)),
     ("pinlog set", Native::Handler(pinlog::set)),
     ("pinlog note", Native::Handler(pinlog::note)),
@@ -267,12 +270,14 @@ fn main() {
     if std::env::var_os("YARGS_MIN_NODE_VERSION").is_some() {
         out::hand_back()
     }
-    // Queueing is owned by the TypeScript worker; preserve raw arguments.
-    if args.iter().take_while(|a| a.as_str() != "--").any(|a| a == "--async" || a.starts_with("--async-callback")) {
-        out::hand_back()
-    }
     // main() up to yargs: the dotenv files, `ask --choices`, then `@who`.
     let pre = middleware::prelude(args).unwrap_or_else(|stop| stop.finish());
+    // `--async` (any command): queued for the worker, before yargs.
+    match jobs::async_command_args(&pre.who_rest) {
+        Err(message) => cli::fail(&message),
+        Ok(q) if q.enabled => jobs::queue(&pre.cfg, pre.who.as_deref(), q),
+        Ok(_) => {}
+    }
     // yargs' own text is answered only as it was generated (English, 80 columns).
     let as_generated = yargs::text_as_generated(|k| pre.cfg.env.get(k).map(str::to_string));
     match yargs::parse(&pre.rest) {
