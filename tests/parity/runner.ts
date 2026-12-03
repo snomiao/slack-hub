@@ -53,6 +53,9 @@ export type Setup = {
   env?: Env;
   /** The mock's fixtures (default: DEPLOY); "recorded": tests/fixtures/mock/. */
   fixtures?: InlineFixtures | "recorded";
+  /** Written to the command's stdin, which is then closed. Without it stdin
+   *  is /dev/null (not a terminal, and at its end at once). */
+  stdin?: string;
 };
 export type Case = Setup & {
   name: string;
@@ -142,7 +145,12 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
     }
     const t0 = Date.now();
     const res = await new Promise<{ exit: number | null; signal: string | null; stdout: Buffer; stderr: Buffer }>((resolve, reject) => {
-      const child = spawn(impl.cmd, [...impl.args, ...c.args], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(impl.cmd, [...impl.args, ...c.args], { cwd, env, stdio: [c.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+      if (c.stdin !== undefined) {
+        // A command may end without reading it all.
+        child.stdin!.on("error", () => {});
+        child.stdin!.end(c.stdin);
+      }
       const out: Buffer[] = [];
       const err: Buffer[] = [];
       child.stdout.on("data", (d: Buffer) => out.push(d));
