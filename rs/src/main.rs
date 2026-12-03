@@ -62,6 +62,7 @@ mod drafts;
 mod dump;
 mod edit;
 mod escapes;
+mod files;
 mod gate;
 mod guards;
 mod identity;
@@ -161,6 +162,9 @@ const NATIVE: &[(&str, Native)] = &[
     ("channel invite", Native::Handler(channel_write::invite)),
     ("channel create", Native::Handler(channel_write::create)),
     ("channel rename", Native::Handler(channel_write::rename)),
+    ("files ls", Native::Handler(files::ls)),
+    ("download", Native::Handler(files::download)),
+    ("upload", Native::Handler(files::upload)),
     ("user ls", Native::Handler(user::ls)),
     ("user get", Native::Handler(user::get)),
     ("ask", Native::Handler(ask::run)),
