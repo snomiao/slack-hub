@@ -67,7 +67,7 @@ pub fn edit_plain(api: &Api, token: &str, channel: &str, ts: &Value, text: &str,
 /// reactionAdd.
 pub fn reaction_add(api: &Api, token: &str, channel: &str, ts: &Value, name: &str, cookie: Option<&str>) -> Result<(), Fail> {
     out::commit_write("reactions.add");
-    api.post(token, "reactions.add", &json!({ "channel": channel, "timestamp": ts, "name": name }), cookie).map(|_| ())
+    api.reaction_add(token, channel, ts, name, cookie).map(|_| ())
 }
 
 /// reactionRemove.

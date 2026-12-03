@@ -1,10 +1,11 @@
 //! `ask --pending --push`: ts/cli.ts askPushAll and ts/askPush.ts. Each
 //! answer goes to the agent that asked it (`ay send <pid> --force <msg>`, to
 //! the pid in the sent log or up to three of its parents; a gone asker's to
-//! the newest live agent in its directory), then a decision is collected
-//! with the asker's own `--waitFor` line, run as a child: this binary
-//! itself, where the TypeScript runs `bun ts/cli.ts`. One pass at a time per
-//! machine (`$XDG_STATE_HOME/slack-hub/ask-push.lock`).
+//! the one live agent in its directory), then a decision is collected with
+//! the asker's own `--waitFor` line, run as a child: this binary itself,
+//! where the TypeScript runs `bun ts/cli.ts`. One pass at a time per
+//! machine (`$XDG_STATE_HOME/slack-hub/ask-push.lock`). A message longer
+//! than ay takes is written to a private file, and the agent is told where.
 
 use super::pending::Item;
 use super::Ctx;
@@ -18,24 +19,9 @@ use serde_json::Value;
 use std::ffi::OsStr;
 
 /// PUSH_MAX: ay rejects messages over 1024 chars.
-const PUSH_MAX: usize = 1000;
+const PUSH_MAX: usize = 850;
 /// PUSH_LATE_MS: an answer this much older than its push is labelled late.
 const PUSH_LATE_MS: f64 = 60.0 * 60_000.0;
-
-/// clip: whitespace runs as one space, at most `n` UTF-16 units (`…` last).
-fn clip(s: &str, n: i64) -> Vec<u16> {
-    let one = s.split(js::is_space).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
-    if n <= 1 {
-        return Vec::new();
-    }
-    let u: Vec<u16> = one.encode_utf16().collect();
-    if u.len() as i64 <= n {
-        return u;
-    }
-    let mut out = u[..(n - 1) as usize].to_vec();
-    out.push('…' as u16);
-    out
-}
 
 /// `new Date(ms).toISOString()`'s first 16 characters with `T` as a space,
 /// and ` UTC`; a time past the Date range is the RangeError's message.
@@ -76,10 +62,10 @@ pub struct PushMessage<'a> {
     pub tag: &'a str,
 }
 
-/// askPushMessage: the one line the asker receives.
+/// askPushMessage: the one line the asker receives, whole (the answer as
+/// given, the question's whitespace runs as one space).
 pub fn push_message(p: &PushMessage) -> String {
-    let head: Vec<u16> = format!("{} {} →", p.tag, p.link).encode_utf16().collect();
-    let ans = clip(p.answer, 300);
+    let head = format!("{} {} →", p.tag, p.link);
     let mut tail = if p.how.is_empty() { String::new() } else { format!(" ({})", p.how) };
     if p.free_text {
         tail += " — a free-text reply, not a choice: the question stays open";
@@ -89,17 +75,8 @@ pub fn push_message(p: &PushMessage) -> String {
     if let Some(g) = p.gone_asker.filter(|g| *g != 0.0 && !g.is_nan()) {
         tail += &format!(" — asked by pid {}, now gone: sent to this lane by its directory", js::num_to_string(g));
     }
-    let tail: Vec<u16> = tail.encode_utf16().collect();
-    let room = PUSH_MAX as i64 - head.len() as i64 - ans.len() as i64 - tail.len() as i64 - 8;
-    let q = clip(p.question, room);
-    let mut msg = head;
-    msg.push(u16::from(b' '));
-    msg.extend(ans);
-    msg.extend(tail);
-    msg.extend(". Q: ".encode_utf16());
-    msg.extend(q);
-    msg.truncate(PUSH_MAX);
-    String::from_utf16_lossy(&msg)
+    let q = p.question.split(js::is_space).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    format!("{head} {}{tail}. Q: {q}", p.answer)
 }
 
 /// `hubEnv("AY") || "ay"`.
@@ -132,31 +109,99 @@ pub fn parent_pid(cfg: &Config, pid: f64) -> f64 {
     }
 }
 
+/// notifyAgent's state directory: `$XDG_STATE_HOME/slack-hub/ask-inbox`
+/// (`~/.local/state` without it), as `path.join` writes it.
+fn inbox_dir(cfg: &Config) -> String {
+    let base = match cfg.env.truthy("XDG_STATE_HOME") {
+        Some(b) => b.to_string(),
+        None => settings::join(&cfg.homedir().to_string_lossy(), ".local/state"),
+    };
+    settings::join(&base, "slack-hub/ask-inbox")
+}
+
+/// `mkdtempSync(prefix)`: a new directory `prefix` + six random letters and
+/// digits, private (0700).
+fn mkdtemp(prefix: &str) -> Option<String> {
+    const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()) ^ u128::from(std::process::id());
+    for _ in 0..100 {
+        let suffix: String = (0..6)
+            .map(|_| {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                char::from(CHARS[((seed >> 64) % CHARS.len() as u128) as usize])
+            })
+            .collect();
+        let dir = format!("{prefix}{suffix}");
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        match b.create(&dir) {
+            Ok(()) => return Some(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+/// A file made private: `writeFileSync(path, text, { mode: 0o600 })`.
+fn write_private(path: &str, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(path)?.write_all(text.as_bytes())
+}
+
+/// What notifyAgent sends: the message, or for one longer than PUSH_MAX the
+/// path of a private file holding it (`None` where the TypeScript would
+/// throw: a directory or file it cannot make).
+fn delivery(cfg: &Config, msg: &str) -> Result<Option<String>, ()> {
+    if msg.encode_utf16().count() <= PUSH_MAX {
+        return Ok(Some(msg.to_string()));
+    }
+    let dir = inbox_dir(cfg);
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(&dir).map_err(|_| ())?;
+    #[cfg(unix)]
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).map_err(|_| ())?;
+    let answer = mkdtemp(&settings::join(&dir, "answer-")).ok_or(())?;
+    let file = settings::join(&answer, "message.txt");
+    write_private(&file, msg).map_err(|_| ())?;
+    let d = format!("[ask-answer] Full answer and question: {}", js::stringify(&Value::String(file)));
+    Ok((d.encode_utf16().count() <= PUSH_MAX).then_some(d))
+}
+
 /// notifyAgent: `ay send <pid> --force <msg>` to the agent at `pid`, then up
-/// to three of its parents. The pid that took it, or `None`.
-pub fn notify_agent(cfg: &Config, mut pid: f64, msg: &str) -> Option<f64> {
+/// to three of its parents. The pid that took it, or `None`; `Err` where
+/// the TypeScript throws (the private file could not be written).
+pub fn notify_agent(cfg: &Config, mut pid: f64, msg: &str) -> Result<Option<f64>, ()> {
+    let Some(msg) = delivery(cfg, msg)? else { return Ok(None) };
     let program = ay(cfg);
     let mut i = 0;
     while i < 4 && pid > 1.0 {
-        let r = spawn_sync(cfg, OsStr::new(&program), &["send".into(), js::num_to_string(pid), "--force".into(), msg.into()], 60_000, false);
+        let r = spawn_sync(cfg, OsStr::new(&program), &["send".into(), js::num_to_string(pid), "--force".into(), msg.clone()], 60_000, false);
         if r.error {
-            return None; // no ay on this machine
+            return Ok(None); // no ay on this machine
         }
         let out = format!("{}{}", r.stdout, r.stderr);
         if !out.to_ascii_lowercase().contains("no agent matched") && (r.status == Some(0) || ["QUEUED", "sent to pid", "NOT SUBMITTED"].iter().any(|s| out.contains(s))) {
-            return Some(pid);
+            return Ok(Some(pid));
         }
         i += 1;
         pid = parent_pid(cfg, pid);
     }
-    None
+    Ok(None)
 }
 
 /// One agent `ay ls --json` lists.
 pub struct Agent {
     pub pid: f64,
     pub cwd: String,
-    pub started_at: Option<f64>,
 }
 
 /// liveAgents: the agents ay knows; none when ay is missing or says
@@ -173,7 +218,6 @@ pub fn live_agents(cfg: &Config) -> Vec<Agent> {
             (Some(Value::Number(p)), Some(Value::String(cwd))) if a.is_object() => Some(Agent {
                 pid: p.as_f64().unwrap_or(f64::NAN),
                 cwd: cwd.clone(),
-                started_at: a.get("started_at").and_then(Value::as_f64),
             }),
             _ => None,
         })
@@ -190,8 +234,9 @@ fn tmpdir(cfg: &Config) -> String {
     }
 }
 
-/// laneAgent: the live agent that took over a gone asker's lane (the newest
-/// in the same directory); none for a shared directory (temp, home).
+/// laneAgent: the live agent that took over a gone asker's lane, when it is
+/// the only one in that directory (two leave the answer undelivered); none
+/// for a shared directory (temp, home).
 pub fn lane_agent(cfg: &Config, cwd: &str, agents: &[Agent]) -> Option<f64> {
     let home = cfg.homedir().to_string_lossy().into_owned();
     let dir = resolve(&cfg.cwd, cwd);
@@ -204,12 +249,11 @@ pub fn lane_agent(cfg: &Config, cwd: &str, agents: &[Agent]) -> Option<f64> {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", js::substitution(&home, p, 0, "~")),
         _ => p.to_string(),
     };
-    let mut here: Vec<&Agent> = agents.iter().filter(|a| resolve(&cfg.cwd, &expand(&a.cwd)) == dir && pid_alive(a.pid)).collect();
-    here.sort_by(|a, b| {
-        let d = b.started_at.unwrap_or(0.0) - a.started_at.unwrap_or(0.0);
-        d.partial_cmp(&0.0).unwrap_or(std::cmp::Ordering::Equal)
-    });
-    here.first().map(|a| a.pid)
+    let here: Vec<&Agent> = agents.iter().filter(|a| resolve(&cfg.cwd, &expand(&a.cwd)) == dir && pid_alive(a.pid)).collect();
+    match here[..] {
+        [one] => Some(one.pid),
+        _ => None,
+    }
 }
 
 /// The push lock's path, its directory made (`mkdirSync(…, { recursive:
@@ -293,7 +337,8 @@ fn push_each(cfg: &Config, items: &mut [Item], self_args: &[String], problems: &
                 gone_asker: (!it.alive).then_some(asker),
                 tag: &tag,
             });
-            let Some(took) = notify_agent(cfg, target, &msg) else {
+            // A file that could not be written is the runtime's own error.
+            let Some(took) = notify_agent(cfg, target, &msg).unwrap_or_else(|()| crate::out::hand_back()) else {
                 let why = format!("pid {} did not take the push over ay — tried again next pass", js::num_to_string(target));
                 problems.push(format!("{}: {why}", it.link));
                 it.undelivered = Some(why);
@@ -346,15 +391,12 @@ mod tests {
         assert_eq!(push_tag(now - 2.0 * PUSH_LATE_MS, None, now).unwrap(), "[ask-answer, late: asked 2027-01-15 06:00 UTC, pressed since]");
         assert_eq!(push_tag(0.0, Some(now - 2.0 * PUSH_LATE_MS), now).unwrap(), "[ask-answer, late: answered 2027-01-15 06:00 UTC]");
         assert_eq!(push_tag(f64::NAN, None, now), Err("Invalid Date".into()));
+        // The answer as given; the question's whitespace runs as one space.
         let m = push_message(&PushMessage { link: "L", answer: "yes\n  please", how: "1️⃣", question: "Ship  it?", free_text: false, collected: true, gone_asker: None, tag: "[ask-answer]" });
-        assert_eq!(m, "[ask-answer] L → yes please (1️⃣) — collected ✅. Q: Ship it?");
+        assert_eq!(m, "[ask-answer] L → yes\n  please (1️⃣) — collected ✅. Q: Ship it?");
+        // Nothing is cut: a long one goes to a file (notify_agent).
         let long = "x".repeat(2000);
         let m = push_message(&PushMessage { link: "L", answer: &long, how: "", question: &long, free_text: true, collected: false, gone_asker: Some(42.0), tag: "[t]" });
-        // As bun gives it: 998 units, the room for the question kept 8 short.
-        assert_eq!(m.encode_utf16().count(), 998);
-        assert!(m.contains("x… — a free-text reply, not a choice: the question stays open — asked by pid 42, now gone"));
-        assert!(m.ends_with("xxx…"));
-        assert_eq!(clip("a b", 1), Vec::<u16>::new());
-        assert_eq!(String::from_utf16_lossy(&clip("abcdef", 4)), "abc…");
+        assert_eq!(m.encode_utf16().count(), 4000 + "[t] L → ".encode_utf16().count() + " — a free-text reply, not a choice: the question stays open — asked by pid 42, now gone: sent to this lane by its directory. Q: ".encode_utf16().count());
     }
 }

@@ -199,7 +199,12 @@ fn cmd_nudge(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
             None | Some(Value::Null) => settings::read_settings(&scope)?.as_bot.unwrap_or(false),
             given => js::truthy(given),
         };
-        let token = if as_bot { ready.bot_token.clone() } else { ready.token.clone() };
+        let token = if as_bot {
+            ready.bot_token.clone()
+        } else {
+            ready.tok();
+            ready.token.clone()
+        };
         let Some(token) = token else {
             out::err("Error: as_bot needs a bot token (SLACK_BOT_TOKEN)");
             return Ok(1);
@@ -207,9 +212,8 @@ fn cmd_nudge(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
         let cookie = if as_bot { None } else { ready.cookie.clone() };
         let api = Api::new(&ready.cfg).map_err(|_| Fail::HandBack)?;
         for i in items.iter_mut().filter(|i| !truthy(i.entry.get("nudged_at"))) {
-            let body = json!({ "channel": i.str("channel"), "timestamp": i.str("ts"), "name": "eyes" });
             out::commit_write("reactions.add");
-            match api.post(&token, "reactions.add", &body, cookie.as_deref()) {
+            match api.reaction_add(&token, i.str("channel"), &json!(i.str("ts")), "eyes", cookie.as_deref()) {
                 Ok(_) => {}
                 // What only the JavaScript's runtime would put in words.
                 Err(api::Fail::HandBack) => out::hand_back(),

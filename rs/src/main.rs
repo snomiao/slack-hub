@@ -254,6 +254,7 @@ fn native() -> bool {
 }
 
 fn main() {
+    out::start_clock();
     let Ok(args) = std::env::args_os().skip(1).map(|a| a.into_string()).collect::<Result<Vec<String>, _>>() else {
         js_fallback::run(JS_ENTRY)
     };
@@ -270,7 +271,7 @@ fn main() {
     if args.iter().take_while(|a| a.as_str() != "--").any(|a| a == "--async" || a.starts_with("--async-callback")) {
         out::hand_back()
     }
-    // main() up to yargs: the dotenv files, then `@who`.
+    // main() up to yargs: the dotenv files, `ask --choices`, then `@who`.
     let pre = middleware::prelude(args).unwrap_or_else(|stop| stop.finish());
     // yargs' own text is answered only as it was generated (English, 80 columns).
     let as_generated = yargs::text_as_generated(|k| pre.cfg.env.get(k).map(str::to_string));

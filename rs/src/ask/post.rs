@@ -330,7 +330,7 @@ pub fn cmd_ask(c: &Ctx, token: &str, a: &AskArgs) -> Result<(), Stop> {
         out::out(&resume_command(&shown, a.as_bot, None));
         return Ok(());
     }
-    out::err(&format!("  Waiting for an answer (up to {}s)… Ctrl-C to stop", js::num_to_string(a.timeout)));
+    out::err(&format!("  Waiting for an answer (up to {})… Ctrl-C to stop", super::ask_format_timeout(a.timeout)));
     let ctx = WaitCtx {
         channel_id,
         ts: ts.clone(),

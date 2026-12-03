@@ -257,6 +257,55 @@ fn reason_of(argv: &Argv) -> String {
     js::trim(&escapes::unescape_arg(&raw)).to_string()
 }
 
+/// ts/ask.ts parseAskTimeout: plain seconds, a duration (90s / 30m / 2h /
+/// 1d), or forever|never|inf|infinity (= Infinity); `None` for anything
+/// else.
+pub fn parse_ask_timeout(v: Option<&Value>) -> Option<f64> {
+    let t = match v {
+        None | Some(Value::Null) => String::new(),
+        v => js::to_string(v),
+    };
+    let t = js::trim(&t).to_lowercase();
+    if ["forever", "never", "inf", "infinity"].contains(&t.as_str()) {
+        return Some(f64::INFINITY);
+    }
+    // `^\d+(\.\d+)?$`, then an optional unit.
+    let (num, unit) = match t.char_indices().last() {
+        Some((i, c @ ('s' | 'm' | 'h' | 'd'))) => (&t[..i], Some(c)),
+        _ => (t.as_str(), None),
+    };
+    let (int, frac) = match num.split_once('.') {
+        Some((a, b)) => (a, Some(b)),
+        None => (num, None),
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(int) || frac.is_some_and(|f| !digits(f)) {
+        return None;
+    }
+    let n = js::string_to_number(num);
+    Some(match unit {
+        None => n,
+        Some('s') => n,
+        Some('m') => n * 60.0,
+        Some('h') => n * 3600.0,
+        _ => n * 86400.0,
+    })
+}
+
+/// ts/ask.ts askFormatTimeout: "3600s" reads badly for the long waits.
+pub fn ask_format_timeout(sec: f64) -> String {
+    if !sec.is_finite() {
+        return "forever".into();
+    }
+    if sec >= 3600.0 && sec % 3600.0 == 0.0 {
+        return format!("{}h", js::num_to_string(sec / 3600.0));
+    }
+    if sec >= 60.0 && sec % 60.0 == 0.0 {
+        return format!("{}m", js::num_to_string(sec / 60.0));
+    }
+    format!("{}s", js::num_to_string(sec))
+}
+
 /// The handler of `slack ask`: the lifecycle flags and verbs first, then
 /// the question.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
@@ -275,6 +324,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     // askTokenFor: the user's token (and cookie), or the bot's.
     let token_for = |as_bot: bool| -> (String, Option<String>) {
         if !as_bot {
+            ready.tok();
             return (user_token.clone(), user_cookie.clone());
         }
         match ready.bot_token.clone() {
@@ -289,6 +339,8 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
         Some(Value::Array(a)) => a.iter().map(|v| js::to_string(Some(v))).collect(),
         Some(_) => out::hand_back(),
     };
+    // `--choices "A|B"` (taken out before yargs) after the positional ones.
+    choices.extend(ready.ask_choices.iter().cloned());
     // Positionals after a lifecycle flag are the new question and choices.
     let new_question = target.clone().filter(|t| t != "void" && t != "collect");
     let new_choices: Vec<String> = question.iter().cloned().chain(choices.iter().cloned()).collect();
@@ -409,10 +461,13 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
         wait_for = question.take().unwrap_or_default();
         target = None;
     }
-    let timeout = js::to_number(argv.get("timeout"));
-    if !timeout.is_finite() || timeout < 0.0 || (timeout == 0.0 && wait_for.is_empty()) {
-        die("Error: --timeout must be a positive number of seconds", EXIT_ERROR);
-    }
+    let timeout = match parse_ask_timeout(argv.get("timeout")) {
+        Some(t) if t != 0.0 || !wait_for.is_empty() => t,
+        _ => die(
+            &format!("Error: --timeout must be a positive number of seconds, a duration (90s, 30m, 2h, 1d) or `forever` (got {})", gate::strip_terminal_controls(&js::to_string(argv.get("timeout")))),
+            EXIT_ERROR,
+        ),
+    };
     let given = |v: &Option<String>| v.as_deref().is_some_and(|s| !s.is_empty());
     if !wait_for.is_empty() {
         if given(&target) || given(&question) || !choices.is_empty() {
@@ -477,6 +532,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
         args.as_bot = true;
         bot
     } else {
+        ready.tok();
         args.mention_token = user_token.clone();
         args.cookie = user_cookie.clone();
         args.mention_cookie = user_cookie.clone();
@@ -496,6 +552,8 @@ fn lists(ready: &Ready, argv: &Argv) -> ! {
     }
     let cfg = &ready.cfg;
     let some = |v: &Option<String>| v.clone().filter(|t| !t.is_empty());
+    // `try { return tok(argv) } catch {}`.
+    ready.tok();
     let tokens = Tokens { user: some(&ready.token), bot: some(&ready.bot_token), cookie: some(&ready.cookie) };
     let Ok(mut api) = Api::new(cfg) else { out::hand_back() };
     let packs = hand_back_on(Packs::new(cfg));

@@ -205,6 +205,7 @@ fn cmd_set(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
     let note = if truthy(argv, "note") { Some(required(argv, "note")?) } else { None };
     let shared = truthy(argv, "shared");
     let token = ready.token.clone().ok_or(Fail::HandBack)?;
+    ready.tok();
     let cookie = ready.cookie.as_deref();
     let scope = scope_of(cfg, argv)?;
     // What would hand back at the write, decided before the first request.

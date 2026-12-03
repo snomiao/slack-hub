@@ -164,6 +164,7 @@ fn run_ls(ready: &Ready, argv: &Argv, mine: bool) -> ! {
     let from = truthy_opt(argv, "from");
     let cookie = ready.cookie.clone().filter(|c| !c.is_empty());
     let Some(token) = ready.token.clone() else { out::hand_back() };
+    ready.tok();
     let Ok(api) = Api::new(cfg) else { out::hand_back() };
     let Ok(c) = load_todo_config(cfg) else { out::hand_back() };
     let query = build_todo_query(&state, &c, !mine, in_.as_deref(), from.as_deref());
@@ -244,6 +245,9 @@ fn reactions_get(api: &Api, token: &str, channel: &str, ts: &str, cookie: Option
 
 fn react(api: &Api, token: &str, method: &str, channel: &str, ts: &str, emoji: &str, cookie: Option<&str>) -> Result<Value, Fail> {
     out::commit_write(method);
+    if method == "reactions.add" {
+        return api.retry(method, || api.reaction_add(token, channel, &json!(ts), emoji, cookie));
+    }
     api.retry(method, || api.post(token, method, &json!({ "channel": channel, "timestamp": ts, "name": emoji }), cookie))
 }
 
@@ -297,6 +301,7 @@ fn write_cmd(ready: &Ready, argv: &Argv, run: impl FnOnce(&Api, &mut Lookups, &s
     let channel_id = truthy_opt(argv, "channel-id");
     let cookie = ready.cookie.clone().filter(|c| !c.is_empty());
     let Some(token) = ready.token.clone() else { out::hand_back() };
+    ready.tok();
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
     let mut lookups = Lookups::new(cache(&ready.cfg, argv));
     match run(&api, &mut lookups, &token, channel_id.as_deref(), cookie.as_deref()) {
@@ -501,6 +506,7 @@ pub fn doctor(ready: &Ready, argv: &Argv) -> ! {
     let channel_id = truthy_opt(argv, "channel-id");
     let cookie = ready.cookie.clone().filter(|c| !c.is_empty());
     let Some(token) = ready.token.clone() else { out::hand_back() };
+    ready.tok();
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
     let Ok(c) = load_todo_config(&ready.cfg) else { out::hand_back() };
     let mut lookups = Lookups::new(cache(&ready.cfg, argv));

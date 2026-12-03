@@ -282,6 +282,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
         if given(&target) || given(&question) || !choices.is_empty() {
             die("Error: --results/--close reads an existing poll — do not also pass a target/question/choices.", EXIT_ERROR);
         }
+        ready.tok();
         let a = ResultsArgs {
             link: read_link,
             close: flag("close"),
@@ -333,6 +334,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
         a.as_bot = true;
         bot
     } else {
+        ready.tok();
         a.mention_token = user_token.clone();
         a.cookie = user_cookie.clone();
         a.mention_cookie = user_cookie.clone();

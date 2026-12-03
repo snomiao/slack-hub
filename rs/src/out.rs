@@ -13,8 +13,10 @@
 //!   A command that prints to stdout before its last chance to hand back holds
 //!   those lines as well (`out_held`); both streams keep their order.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io::{IsTerminal, Write};
+use std::sync::OnceLock;
+use std::time::Instant;
 
 const EPIPE_EXIT: i32 = 141;
 
@@ -34,6 +36,47 @@ thread_local! {
     static STATE: RefCell<State> = const { RefCell::new(State { held: Some(Vec::new()), wrote: None, printed: false }) };
     /// What runs when the process ends (`process.once("exit", f)`).
     static AT_EXIT: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// When the process started: bun's `performance.now()` counts from there.
+static STARTED: OnceLock<Instant> = OnceLock::new();
+
+thread_local! {
+    /// SLACK_HUB_TIMING=1 (after the dotenv files): ts/cli.ts main() then
+    /// prints one line per Slack call and one when the process exits.
+    static TIMING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The first thing main() does: the clock `timing` lines count from.
+pub fn start_clock() {
+    STARTED.get_or_init(Instant::now);
+}
+
+/// `hubEnv("TIMING") === "1"`, as main() reads it once the dotenv files are
+/// loaded: from then on every exit says when it happened.
+pub fn set_timing(on: bool) {
+    TIMING.with(|t| t.set(on));
+}
+
+/// `slack-hub timing: <seconds since start>s <what>` on stderr, under
+/// SLACK_HUB_TIMING=1 (ts/slack.ts timing, and main()'s exit line).
+pub fn timing(what: &str) {
+    if TIMING.with(Cell::get) {
+        err(&timing_line(what));
+    }
+}
+
+fn timing_line(what: &str) -> String {
+    let secs = STARTED.get().map_or(0.0, |t| t.elapsed().as_secs_f64());
+    format!("slack-hub timing: {secs:.2}s {what}")
+}
+
+/// main()'s `process.on("exit")` under SLACK_HUB_TIMING=1: registered before
+/// any command's own, so it runs first.
+fn timing_exit() {
+    if TIMING.with(|t| t.replace(false)) {
+        let _ = std::io::stderr().write_all(stderr_text(&timing_line("exit")).as_bytes());
+    }
 }
 
 /// `process.once("exit", f)`: `f` runs when the command ends — `exit`, a
@@ -84,12 +127,14 @@ fn write_all(fd: i32, bytes: &[u8]) {
     };
     if let Err(e) = result {
         if e.kind() == std::io::ErrorKind::BrokenPipe {
+            timing_exit();
             run_at_exit();
             std::process::exit(EPIPE_EXIT);
         }
         if fd != 2 {
             let _ = std::io::stderr().write_all(format!("slack: cannot write output ({}); output is incomplete\n", errno_name(&e)).as_bytes());
         }
+        timing_exit();
         run_at_exit();
         std::process::exit(1);
     }
@@ -192,6 +237,7 @@ pub fn raw(text: &str) {
 /// `process.exit(code)`.
 pub fn exit(code: i32) -> ! {
     commit();
+    timing_exit();
     run_at_exit();
     crate::readline::restore_terminal();
     std::process::exit(code)

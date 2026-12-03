@@ -145,6 +145,10 @@ pub fn read(ready: &Ready, argv: &Argv) -> ! {
     let jsonl = json || format == "jsonl";
     let as_bot = argv.get("asBot") == Some(&Value::Bool(true));
     let Some(token) = ready.token.as_deref() else { out::hand_back() };
+    // --as-bot never touches the user token.
+    if !as_bot {
+        ready.tok();
+    }
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
     let Some(list_id) = parse_list_id(r) else {
         fail(Stop::Error(format!("Not a list ID or list URL: {r}\nExpected F… or https://<ws>.slack.com/lists/<TEAM>/<F-id>")))

@@ -211,10 +211,12 @@ pub fn user_name(api: &Api, token: &str, user_id: &str, cookie: Option<&str>) ->
 }
 
 /// threadMsgLine: `2026-06-11 08:05 @handle: head…` for one thread message,
-/// its first line masked and cut at `head_len` code units.
+/// its first line masked and cut at `head_len` code units. The author is
+/// named (users.info) only on a terminal; off one, the user id stays.
 pub fn thread_msg_line(api: &Api, token: &str, m: &Value, head_len: usize, cookie: Option<&str>) -> String {
     let author = match (string(Some(m), "user"), string(Some(m), "username")) {
-        (Some(u), _) => user_name(api, token, u, cookie),
+        (Some(u), _) if std::io::IsTerminal::is_terminal(&std::io::stdout()) => user_name(api, token, u, cookie),
+        (Some(u), _) => u.to_string(),
         (None, Some(n)) => n.to_string(),
         _ => "?".into(),
     };
@@ -259,16 +261,36 @@ fn is_id_ref(r: &str) -> bool {
     matches!(b.next(), Some(b'C' | b'D' | b'G')) && id.len() >= 9 && b.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
 }
 
+/// Does destLabel read conversations.info for `r` (a raw id, or a target
+/// that is neither `#name` nor `@name`)?
+pub fn dest_needs_info(r: &str) -> bool {
+    is_id_ref(r) || (!r.starts_with('#') && !r.starts_with('@'))
+}
+
 /// destLabel: `#general (C…)` or `@handle (D…)` for a gate; the target as
 /// typed when it already names the place, the id alone when nothing better
 /// can be read.
 pub fn dest_label(api: &Api, token: &str, channel_id: &str, r: &str, cookie: Option<&str>) -> String {
+    dest_label_with(api, token, channel_id, r, None, cookie)
+}
+
+/// destLabel, given the answer of the conversations.info it reads when the
+/// caller has it already (cmdSend's, started beside its other lookups).
+pub fn dest_label_with(api: &Api, token: &str, channel_id: &str, r: &str, info: Option<&Result<Value, Fail>>, cookie: Option<&str>) -> String {
     let mut name = r.to_string();
-    if is_id_ref(r) || (!r.starts_with('#') && !r.starts_with('@')) {
-        name = match conversation_info(api, token, channel_id, cookie) {
+    if dest_needs_info(r) {
+        let fetched;
+        let info = match info {
+            Some(i) => i,
+            None => {
+                fetched = conversation_info(api, token, channel_id, cookie);
+                &fetched
+            }
+        };
+        name = match info {
             Err(_) => channel_id.to_string(),
             Ok(info) => {
-                let ch = js::get(Some(&info), "channel").filter(|v| v.is_object());
+                let ch = js::get(Some(info), "channel").filter(|v| v.is_object());
                 if js::get(ch, "is_im") == Some(&Value::Bool(true)) {
                     match string(ch, "user").filter(|u| !u.is_empty()) {
                         Some(uid) => format!("@{}", user_name(api, token, uid, cookie)),
@@ -290,18 +312,29 @@ pub fn dest_label(api: &Api, token: &str, channel_id: &str, r: &str, cookie: Opt
     }
 }
 
+/// The other member of a 1:1 DM in conversations.info's answer.
+pub fn counterpart_in(info: &Value) -> Option<String> {
+    let ch = js::get(Some(info), "channel").filter(|v| v.is_object());
+    if js::get(ch, "is_im") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    string(ch, "user").map(str::to_string)
+}
+
 /// imCounterpart / dmCounterparty: the other member of a 1:1 DM; `None` for
 /// any other channel or a failed lookup (no request for a non-`D` id).
 pub fn im_counterpart(api: &Api, token: &str, channel_id: &str, cookie: Option<&str>) -> Option<String> {
     if !channel_id.starts_with('D') {
         return None;
     }
-    let info = conversation_info(api, token, channel_id, cookie).ok()?;
-    let ch = js::get(Some(&info), "channel").filter(|v| v.is_object());
-    if js::get(ch, "is_im") != Some(&Value::Bool(true)) {
-        return None;
-    }
-    string(ch, "user").map(str::to_string)
+    counterpart_in(&conversation_info(api, token, channel_id, cookie).ok()?)
+}
+
+/// isSelfDmChannel, given conversations.info's answer.
+pub fn is_self_dm_in(info: &Result<Value, Fail>, self_user_id: Option<&str>) -> bool {
+    let (Some(me), Ok(info)) = (self_user_id.filter(|u| !u.is_empty()), info) else { return false };
+    let ch = js::get(Some(info), "channel").filter(|v| v.is_object());
+    js::get(ch, "is_im") == Some(&Value::Bool(true)) && string(ch, "user") == Some(me)
 }
 
 /// isSelfDmChannel: is `channel_id` the token owner's DM with themselves?

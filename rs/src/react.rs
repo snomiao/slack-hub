@@ -27,7 +27,11 @@ fn cmd_react(api: &Api, token: &str, target_s: &str, emoji: &str, remove: bool, 
     };
     let method = if remove { "reactions.remove" } else { "reactions.add" };
     out::commit_write(method);
-    api.post(token, method, &json!({ "channel": channel_id, "timestamp": ts, "name": emoji }), cookie)?;
+    if remove {
+        api.post(token, method, &json!({ "channel": channel_id, "timestamp": ts, "name": emoji }), cookie)?;
+    } else {
+        api.reaction_add(token, &channel_id, &json!(ts), emoji, cookie)?;
+    }
     if remove {
         out::out(&format!("✓ Removed :{emoji}: (ts: {ts})"));
     } else {
@@ -41,6 +45,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     let (Some(target_s), Some(emoji)) = (argv.str("target"), argv.str("emoji")) else { out::hand_back() };
     let Ok(channel_id) = truthy_str(argv, "channel-id") else { out::hand_back() };
     let Some(token) = ready.token.as_deref() else { out::hand_back() };
+    ready.tok();
     let cookie = ready.cookie.clone().filter(|c| !c.is_empty());
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
     match cmd_react(&api, token, target_s, emoji, js::truthy(argv.get("remove")), channel_id.as_deref(), cookie.as_deref()) {

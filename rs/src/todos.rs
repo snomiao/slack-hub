@@ -209,6 +209,7 @@ pub fn ls(ready: &Ready, argv: &Argv) -> ! {
     };
     let (Some(filter), Some(json)) = (argv.str("filter"), cli::boolean(argv, "json")) else { out::hand_back() };
     let Some(token) = ready.token.as_deref() else { out::hand_back() };
+    ready.tok();
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
     match cmd_todos(&api, &ready.cfg, token, ready.cookie.as_deref(), filter, limit, json) {
         Ok(()) => out::exit(0),
@@ -446,6 +447,7 @@ fn write(ready: &Ready, argv: &Argv, op: Op) -> ! {
     let Some(target) = argv.str("target") else { out::hand_back() };
     let Some(code) = session::given_code(argv) else { out::hand_back() };
     let Some(token) = ready.token.as_deref() else { out::hand_back() };
+    ready.tok();
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
     match cmd_todos_write(&api, &ready.cfg, token, ready.cookie.as_deref(), target, &op, code.as_ref()) {
         Ok(()) => out::exit(0),

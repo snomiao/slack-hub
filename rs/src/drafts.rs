@@ -92,6 +92,7 @@ fn fail(e: Stop) -> ! {
 /// The API client, the token and the cookie a drafts handler works with.
 fn client(ready: &Ready) -> (Api<'_>, &str, Option<&str>) {
     let Some(token) = ready.token.as_deref() else { out::hand_back() };
+    ready.tok();
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
     (api, token, ready.cookie.as_deref())
 }

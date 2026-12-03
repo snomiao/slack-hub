@@ -118,6 +118,29 @@ const CLOCK = { SLACK_QUIET_TZ: "Asia/Tokyo", SLACK_QUIET_START: "0", SLACK_QUIE
 
 // ─────────────────────────────── channel invite ───────────────────────────────
 
+// `--as-bot` (channelWriteIdentity): the bot token, no cookie; with -w, its
+// workspace must be -w's (both auth.test at once, the selected one first).
+const BOT = "xoxb-bot";
+const BOT_AUTH = { ok: true, team_id: "T00000001", user_id: "U000000B0", user: "deploy-bot", bot_id: "B000000B0", team: "Acme", url: "https://acme.slack.com/" };
+const AS_BOT_FX = fx({ "auth.test": { __byAuth: { [`Bearer ${BOT}`]: BOT_AUTH, "*": AUTH } } });
+const ELSEWHERE_FX = fx({ "auth.test": { __byAuth: { [`Bearer ${BOT}`]: { ...BOT_AUTH, url: "https://other.slack.com/" }, "*": AUTH } } });
+const ACME_PROFILE = { ".config/slack-cli/profiles.json": JSON.stringify({ profiles: { acme: { token: "xoxp-acme", team: "Acme", teamId: "T00000001", url: "https://acme.slack.com/", user: "me" } } }) };
+const byBot = (o: Outcome) => expect(o.requests.filter((r) => r.method !== "auth.test" || r.auth === `Bearer ${BOT}`).every((r) => r.auth === `Bearer ${BOT}` && r.cookie === null)).toBe(true);
+const AS_BOT: Case[] = [
+  { name: "invite --as-bot: the bot's preview", args: ["channel", "invite", "#general", "@alice", "--as-bot"], env: { SLACK_BOT_TOKEN: BOT }, fixtures: AS_BOT_FX, check: all(exits(1), has("stdout", "  From:    @deploy-bot (U000000B0) — Acme [as bot]\n"), byBot) },
+  { name: "invite --as-bot: no bot token", args: ["channel", "invite", "#general", "@alice", "--as-bot"], fixtures: WORLD, check: all(exits(1), has("stderr", "Error: --as-bot needs a bot token, but no xoxb- token was found."), (o) => expect(o.requests).toEqual([])) },
+  { name: "invite --as-bot -w: the same workspace", args: ["channel", "invite", "#general", "@alice", "--as-bot", "-w", "acme"], env: { SLACK_BOT_TOKEN: BOT }, files: ACME_PROFILE, fixtures: AS_BOT_FX, check: all(exits(1), has("stdout", "[as bot]"), (o) => expect(o.requests.slice(0, 3).map((r) => r.auth)).toEqual(["Bearer xoxp-acme", `Bearer ${BOT}`, `Bearer ${BOT}`])) },
+  { name: "invite --as-bot -w: another workspace", args: ["channel", "invite", "#general", "@alice", "--as-bot", "-w", "acme"], env: { SLACK_BOT_TOKEN: BOT }, files: ACME_PROFILE, fixtures: ELSEWHERE_FX, check: all(exits(2), has("stderr", "Error: --as-bot token belongs to a different workspace than -w; select that workspace's bot token.\n")) },
+  { name: "invite --as-bot -w: the selected auth.test fails", args: ["channel", "invite", "#general", "@alice", "--as-bot", "-w", "acme"], env: { SLACK_BOT_TOKEN: BOT }, files: ACME_PROFILE, fixtures: fx({ "auth.test": { __byAuth: { [`Bearer ${BOT}`]: BOT_AUTH, "*": { ok: false, error: "invalid_auth" } } } }), check: all(exits(1), has("stderr", "Slack error on auth.test: invalid_auth\n")) },
+  { name: "invite --as-bot: @bot identity", args: ["@ops", "channel", "invite", "#general", "@alice"], env: { OPS: BOT }, files: { ".config/slack-hub/settings.yml": "identities:\n  ops: {kind: bot, env: OPS}\n" }, fixtures: AS_BOT_FX, check: has("stdout", "[as bot]") },
+  { name: "create --as-bot: the bot's preview", args: ["channel", "create", "ops", "--as-bot", "--invite", "@alice"], env: { SLACK_BOT_TOKEN: BOT }, fixtures: AS_BOT_FX, check: all(exits(1), has("stdout", "  From:    @deploy-bot (U000000B0) — Acme [as bot]\n"), byBot) },
+  { name: "create --as-bot -w: another workspace", args: ["channel", "create", "ops", "--as-bot", "-w", "acme"], env: { SLACK_BOT_TOKEN: BOT }, files: ACME_PROFILE, fixtures: ELSEWHERE_FX, check: exits(2) },
+];
+const AS_BOT_SENT: Case[] = [
+  { name: "invite --as-bot: invited by the bot", args: ["channel", "invite", "#general", "@alice", "--as-bot"], env: { SLACK_BOT_TOKEN: BOT }, fixtures: AS_BOT_FX, check: all(exits(0), (o) => expect(o.requests.find((r) => r.method === "conversations.invite")?.auth).toBe(`Bearer ${BOT}`)) },
+  { name: "create --as-bot: created and invited by the bot", args: ["channel", "create", "ops", "--as-bot", "--invite", "@alice"], env: { SLACK_BOT_TOKEN: BOT }, fixtures: AS_BOT_FX, check: all(exits(0), byBot) },
+];
+
 const INVITE: Case[] = [
   { name: "invite: the preview", args: ["channel", "invite", "#general", "@alice", "U00000002"], fixtures: WORLD, check: all(exits(1), has("stdout", "  channel: #general (C00000001)\n  users:   U00000001, U00000002\n"), has("stdout", "  From:    @me (U00000009) — Acme"), notCalled("conversations.invite")) },
   { name: "invite: a channel id, labelled from conversations.info", args: ["ch", "invite", "C00000002", "W0ABC"], fixtures: WORLD, check: has("stdout", "  channel: #random (C00000002)") },
@@ -388,6 +411,8 @@ function noRequestsBut(method: string) {
 }
 
 native("parity: channel invite", INVITE);
+native("parity: channel invite and create --as-bot", AS_BOT);
+confirmed("parity: channel invite and create --as-bot, sent", AS_BOT_SENT);
 confirmed("parity: channel invite, sent", INVITE_SENT);
 native("parity: channel create", CREATE);
 confirmed("parity: channel create, sent", CREATE_SENT);

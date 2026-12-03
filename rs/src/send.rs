@@ -252,7 +252,19 @@ struct SelfLookup {
 }
 
 impl SelfLookup {
+    /// `selfPending = getSelf()`: auth.test sent at once, its answer taken in
+    /// as the requests after it go out (`crate::api::land_seed`).
+    fn start(api: &Api, token: &str, cookie: Option<&str>) -> Result<SelfLookup, Stop> {
+        let me = match api.auth_scopes_started(token, cookie) {
+            Ok(a) => Some(SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team).ok_or(Stop::HandBack)?),
+            // selfIdentity: whatever goes wrong is "unknown".
+            Err(_) => None,
+        };
+        Ok(SelfLookup { done: Some(me) })
+    }
+
     fn get(&mut self, api: &Api, token: &str, cookie: Option<&str>) -> Result<Option<SelfId>, Stop> {
+        crate::api::land_seed();
         if let Some(s) = &self.done {
             return Ok(s.clone());
         }
@@ -337,7 +349,9 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
         out::err(&guards::choice_hint(a.target));
     }
 
-    let mut me = SelfLookup { done: None };
+    // Identity of the token that will post: asked first, answered as the
+    // rest goes out (selfPending).
+    let mut me = SelfLookup::start(api, token, cookie)?;
     let channel_id = if let Some(c) = &a.channel_id {
         c.clone()
     } else if let Some(u) = &a.user_id {
@@ -346,9 +360,27 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
         resolve::resolve_channel(api, token, &place.r#ref, cookie)?
     };
 
+    // Three lookups start together (ts/cli.ts cmdSend): the recipient's
+    // conversations.info (a DM), the gate's destination label (without
+    // --code; the same conversations.info, or one of a raw channel id), and
+    // the context — the thread, or the channel's last message. Whoever waits
+    // for the conversations.info shares its one answer.
+    let dm = channel_id.starts_with('D');
+    let info = (dm || (a.code.is_none() && gate::dest_needs_info(&place.r#ref))).then(|| gate::conversation_info(api, token, &channel_id, cookie));
+    let context = match &thread_ts {
+        Some(tt) => api.get(token, "conversations.replies", &[("channel", &channel_id), ("ts", tt), ("limit", "100")], cookie),
+        None => api.get(token, "conversations.history", &[("channel", &channel_id), ("limit", "1")], cookie),
+    };
+    // What follows the DM's conversations.info: the other member named (the
+    // label), then their zone (the clock).
+    let dest = a.code.is_none().then(|| gate::dest_label_with(api, token, &channel_id, &place.r#ref, info.as_ref(), cookie));
+    let counterpart = if dm { info.as_ref().and_then(|i| i.as_ref().ok()).and_then(gate::counterpart_in) } else { None };
+    let mut lookups = Lookups::new(Cache::new(cfg.home().join(".config").join("slack-cli").join("cache.json")));
+    let recipient_tz = counterpart.and_then(|other| gate::user_tz(api, &mut lookups, token, &other, cookie));
+
     if !a.as_bot {
         let self_id = me.get(api, token, cookie)?.map(|s| s.user_id);
-        if gate::is_self_dm_channel(api, token, &channel_id, self_id.as_deref(), cookie) {
+        if dm && info.as_ref().is_some_and(|i| gate::is_self_dm_in(i, self_id.as_deref())) {
             out::err(&guards::self_dm_warning(a.target));
         }
     }
@@ -388,8 +420,8 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
     let mut last_user = "?".to_string();
     let mut thread_msgs: Vec<Value> = Vec::new();
     let (mut last_user_id, mut last_bot_id, mut last_ts) = (None, None, None);
-    if let Some(tt) = &thread_ts {
-        if let Ok(mut resp) = api.get(token, "conversations.replies", &[("channel", &channel_id), ("ts", tt), ("limit", "100")], cookie) {
+    if thread_ts.is_some() {
+        if let Ok(mut resp) = context {
             newlines::repair_messages(&mut resp).map_err(|_| Stop::HandBack)?;
             thread_msgs = js::array(js::get(Some(&resp), "messages")).iter().map(|m| if m.is_object() { m.clone() } else { json!({}) }).collect();
             let last = thread_msgs.last();
@@ -398,7 +430,7 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
             last_bot_id = str_of(last, "bot_id");
             last_ts = str_of(last, "ts");
         }
-    } else if let Ok(mut resp) = api.get(token, "conversations.history", &[("channel", &channel_id), ("limit", "1")], cookie) {
+    } else if let Ok(mut resp) = context {
         newlines::repair_messages(&mut resp).map_err(|_| Stop::HandBack)?;
         let raw: Vec<Value> = js::array(js::get(Some(&resp), "messages")).iter().map(|m| if m.is_object() { m.clone() } else { json!({}) }).collect();
         let last = raw.iter().find(|m| matches!(js::get(Some(m), "subtype"), None | Some(Value::Null)));
@@ -466,13 +498,11 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
     }
 
     let s = me.get(api, token, cookie)?;
-    let mut lookups = Lookups::new(Cache::new(cfg.home().join(".config").join("slack-cli").join("cache.json")));
-    let recipient_tz = gate::recipient_tz(api, &mut lookups, token, &channel_id, cookie);
     let self_user = s.as_ref().map(|s| s.user_id.clone()).unwrap_or_default();
     let code = gate::safety_code(&[&channel_id, thread_ts.as_deref().unwrap_or(""), &last_text, &message, &self_user]);
 
     if !a.code.as_ref().is_some_and(|c| c.matchable && c.text == code) {
-        let dest = gate::dest_label(api, token, &channel_id, &place.r#ref, cookie);
+        let dest = dest.unwrap_or_else(|| gate::dest_label(api, token, &channel_id, &place.r#ref, cookie));
         let from = gate::from_line(s.as_ref(), a.as_bot, None);
         let mut lines: Vec<String> = Vec::new();
         if let Some(tt) = &thread_ts {
@@ -574,6 +604,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     // The command's own check of --to, before runSend.
     if let Some(to) = o.to.as_deref().filter(|t| !t.is_empty()) {
         if !o.any_thread {
+            ready.tok();
             match to_check(&api, cfg, &user_token, ck.as_deref(), &o.target, to) {
                 Ok(None) => {}
                 Ok(Some((code, message))) => {
@@ -640,12 +671,17 @@ pub fn run_send(ready: &Ready, o: &Opts, args: &[String]) -> ! {
         mention_cookie: user_cookie.clone(),
         cookie: None,
     };
+    // `args.mentionToken = tok(argv)`.
+    if a.mentions {
+        ready.tok();
+    }
     let send_token = if as_bot {
         let Some(bot) = ready.bot_token.clone() else {
             out::err("Error: --as-bot needs a bot token, but no xoxb- token was found.\n  Set SLACK_BOT_TOKEN=xoxb-... in ~/.config/slack-cli/.env (or your shell).");
             out::exit(1);
         };
         if a.channel_id.is_none() && a.user_id.is_none() && o.target.starts_with('@') {
+            ready.tok();
             match resolve::resolve_user_id(&api, &user_token, &o.target, ck.as_deref()) {
                 Ok(u) => a.user_id = Some(u),
                 Err(Fail::HandBack) => hand_back(),
@@ -662,6 +698,7 @@ pub fn run_send(ready: &Ready, o: &Opts, args: &[String]) -> ! {
         a.as_bot = true;
         bot
     } else {
+        ready.tok();
         a.cookie = user_cookie.clone();
         user_token.clone()
     };

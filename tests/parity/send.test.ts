@@ -16,7 +16,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  ENABLED, HERE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, run, same, user,
+  ENABLED, HERE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, onATerminal, run, same, user,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 import { bunGives } from "./write-text.ts";
@@ -43,7 +43,6 @@ const q = (c: Case): Case => ({ ...c, env: { ...QUIET, ...c.env } });
 const noRequests = (o: Outcome) => expect(o.requests).toEqual([]);
 const posted = (o: Outcome) => expect(o.requests.some((r) => r.method === "chat.postMessage")).toBe(true);
 const notPosted = (o: Outcome) => expect(o.requests.some((r) => r.method === "chat.postMessage")).toBe(false);
-const noRequestsAfter = (method: string) => (o: Outcome) => expect(o.requests.at(-1)?.method).toBe(method);
 const body = (needle: string) => (o: Outcome) => expect(o.requests.find((r) => r.method === "chat.postMessage")?.body ?? "").toContain(needle);
 
 // ─────────────────────────────── fixtures ───────────────────────────────
@@ -97,7 +96,8 @@ const GATE: Case[] = [
   { name: "gate: a channel_join is not the last message shown", args: ["send", "#general", "hi"], fixtures: { ...BASE, "conversations.history": HISTORY([{ type: "message", subtype: "channel_join", user: "U00000002", ts: "1.000001", text: "joined" }]) } },
   { name: "gate: a long last message with a secret", args: ["send", "#general", "hi"], fixtures: { ...BASE, "conversations.history": HISTORY([{ type: "message", username: "x", ts: "1.000001", text: `${"word ".repeat(30)}key 0123456789abcdef0123456789abcdef0123` }]) } },
   { name: "gate: a thread reply previews the thread", args: ["send", "#general:1700000000.000100", "a thread reply"], fixtures: THREAD, check: all(exits(1), has("stdout", "THREAD REPLY"), has("stdout", "--- Recent messages in thread")) },
-  { name: "gate: a thread of people, each named", args: ["send", "#general:1700000000.000100", "x"], fixtures: { ...BASE, "conversations.replies": HISTORY([{ user: "U00000001", ts: "1700000000.000100", text: "root" }, { user: "U00000002", ts: "1700000001.000100", text: "two" }, { user: "U00000003", ts: "1700000002.000100", text: "" }, { user: "U00000005", ts: "1700000003.000100", text: "four" }]) }, check: has("stdout", "@Ca$&rol $$ $` $'") },
+  // Off a terminal the thread's people stay user ids (no users.info each).
+  { name: "gate: a thread of people, off a terminal by id", args: ["send", "#general:1700000000.000100", "x"], fixtures: { ...BASE, "conversations.replies": HISTORY([{ user: "U00000001", ts: "1700000000.000100", text: "root" }, { user: "U00000002", ts: "1700000001.000100", text: "two" }, { user: "U00000003", ts: "1700000002.000100", text: "" }, { user: "U00000005", ts: "1700000003.000100", text: "four" }]) }, check: all(has("stdout", "  2023-11-14 22:13 @U00000003\n"), (o) => expect(o.requests.some((r) => r.method === "users.info")).toBe(false)) },
   { name: "gate: a thread nobody could read", args: ["send", "#general:1700000000.000100", "x"], fixtures: BASE, check: has("stdout", "(thread context unavailable)") },
   { name: "gate: a message permalink is that message's thread", args: ["send", "https://acme.slack.com/archives/C00000001/p1700000100000100?thread_ts=1700000000.000100&cid=C00000001", "x"], fixtures: THREAD, check: has("stdout", "thread of") },
   { name: "gate: an ISO thread ts", args: ["send", "#general:2023-11-14T22:13:20.000100", "x"], fixtures: THREAD, check: has("stdout", "THREAD REPLY") },
@@ -148,13 +148,15 @@ const SENT: Case[] = [
 // ─────────────────────────── text: escapes, URLs, mentions ───────────────────────────
 
 const TEXT: Case[] = [
-  { name: "url guard: glued before refuses", args: ["send", "#general", "see:https://x.example/a"], fixtures: BASE, check: all(exits(1), has("stderr", "Ambiguous URL boundary"), noRequestsAfter("auth.test")) },
-  { name: "url guard: non-ASCII after refuses", args: ["send", "#general", "見て https://x.example/内容"], fixtures: BASE, check: all(exits(1), has("stderr", "runs into \"内\" after it")) },
+  // A refused URL throws while the context read cmdSend started beside
+  // auth.test may still be on its way (racyTail).
+  { name: "url guard: glued before refuses", args: ["send", "#general", "see:https://x.example/a"], fixtures: BASE, racyTail: true, check: all(exits(1), has("stderr", "Ambiguous URL boundary"), notPosted) },
+  { name: "url guard: non-ASCII after refuses", args: ["send", "#general", "見て https://x.example/内容"], fixtures: BASE, racyTail: true, check: all(exits(1), has("stderr", "runs into \"内\" after it")) },
   { name: "url guard: --allow-url-adjacent warns", args: ["send", "#general", "see:https://x.example/a", "--allow-url-adjacent"], fixtures: BASE, check: all(exits(1), has("stderr", "⚠ Warning: Ambiguous URL boundary")) },
   { name: "url guard: trailing punctuation only warns", args: ["send", "#general", "see https://x.example/a."], fixtures: BASE, check: has("stderr", "⚠ URL ends in punctuation") },
   { name: "url guard: --fix-urls wraps them", args: ["send", "#general", "see:https://x.example/内容.", "--fix-urls"], fixtures: BASE, check: has("stdout", "Message: see:<https://x.example/>内容.") },
   { name: "url guard: in code it is fine", args: ["send", "#general", "`a:https://x.example` and <https://y.example|y>:z"], fixtures: BASE, check: exits(1) },
-  { name: "url guard: after an escape", args: ["send", "#general", "a\\nb:https://x.example"], fixtures: BASE, check: has("stderr", "glued to") },
+  { name: "url guard: after an escape", args: ["send", "#general", "a\\nb:https://x.example"], fixtures: BASE, racyTail: true, check: has("stderr", "glued to") },
   { name: "mentions: @alice resolves", args: ["send", "#general", "hi @alice and @Bob."], fixtures: BASE, check: all(has("stdout", "--- Mentions"), has("stdout", "  ✓ @alice → @Alice (U00000001) — will notify"), has("stdout", "Message: hi <@U00000001> and <@U00000002>.")) },
   { name: "mentions: @here is looked up like a name", args: ["send", "#general", "@here deploy is done"], fixtures: { ...BASE, "conversations.members": { ok: true, members: [] } }, check: has("stderr", "@here matched no one") },
   { name: "mentions: by email", args: ["send", "#general", "cc @alice@example.com"], fixtures: BASE },
@@ -335,7 +337,7 @@ const SHAPES: Case[] = [
     ["send", "#general", "see:https://x.example/内", "--fixUrls"], ["send", "#general", "see:https://x.example", "--allow-url-adjacent", "false"],
     ["send", "#general", "x", "--to"], ["send", "#general", "x", "--any-thread", "--to=#general:1700000100.000100"], ["send", "#general", "x", "-w=other"],
     ["send", "#general", "x", "--workspace", "other", "--as-user", "--json=false"], ["send", "#general", "123"], ["send", "#general", "--", "-x"],
-  ].map((args) => ({ name: `shape: ${args.join(" ")}`, args, files: PROFILES_FILE, fixtures: BASE })),
+  ].map((args) => ({ name: `shape: ${args.join(" ")}`, args, files: PROFILES_FILE, fixtures: BASE, ...(args.includes("see:https://x.example") ? { racyTail: true } : {}) })),
 ];
 
 // What the binary leaves to the JavaScript: argv values it does not carry,
@@ -350,6 +352,12 @@ const HANDED_BACK: Route[] = [
   { name: "hand-back: a recipient in a zone whose rules the binary does not share", args: ["send", "D00000001", "x"], env: { SLACK_HUB_ATTRIBUTION: "off" }, fixtures: { ...DM_OPEN, "users.info__user=U00000001": user("U00000001", "alice", { tz: "Africa/Casablanca" }) }, requests: "some" },
 ];
 sendParity("parity: send's command lines, as yargs reads them", SHAPES.map(q));
+
+// On a terminal the gate names the thread's people (threadMsgLine): the
+// parent's and the last three's users.info, asked together.
+onATerminal("parity: send's gate on a terminal", [
+  { name: "terminal: a thread of people, each named", args: ["send", "#general:1700000000.000100", "x"], fixtures: { ...BASE, "conversations.replies": HISTORY([{ user: "U00000001", ts: "1700000000.000100", text: "root" }, { user: "U00000002", ts: "1700000001.000100", text: "two" }, { user: "U00000003", ts: "1700000002.000100", text: "" }, { user: "U00000005", ts: "1700000003.000100", text: "four" }]) }, check: all(has("stdout", "@Ca$&rol $$ $` $'"), has("stdout", "@Alice: root — THREAD REPLY")) },
+].map(q));
 handedBack("parity: send states handed back", HANDED_BACK);
 
 // A hand-back after stdin was read: the binary puts the message back where

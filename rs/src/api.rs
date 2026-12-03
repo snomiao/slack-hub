@@ -18,8 +18,10 @@
 use crate::config::Config;
 use crate::{js, out};
 use reqwest::blocking::Response;
-use std::{cell::RefCell, collections::HashMap, time::{Duration, Instant}};
 use serde_json::Value;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 pub enum Fail {
     HandBack,
@@ -367,7 +369,45 @@ pub struct Api<'a> {
     /// SLACK_RATELIMIT_WAIT_SEC, read when ts/slack.ts is imported: before the
     /// dotenv files are loaded, so only the process's own environment counts.
     wait_budget: f64,
-    reads: RefCell<HashMap<String, (Instant, Value)>>,
+}
+
+/// ts/slack.ts READ_CACHE_METHODS: the lookups one command repeats (the
+/// gate, the guards, the preview), which ts/cli.ts main() turns the read
+/// cache on for (enableReadCache).
+const READ_CACHE_METHODS: &[&str] = &["auth.test", "conversations.info", "users.info"];
+/// READ_CACHE_MS: an answer is reused for a minute, so a long-running
+/// watcher still sees renames and joins.
+const READ_CACHE: Duration = Duration::from_secs(60);
+
+thread_local! {
+    /// ts/slack.ts readCache: one per process, as the module's own map,
+    /// whichever client asks. An answer is kept with the moment its request
+    /// went out; a failed one is not kept.
+    static READS: RefCell<HashMap<String, (Instant, Value)>> = RefCell::new(HashMap::new());
+    /// An authScopes answer the TypeScript has not taken in yet (see
+    /// `Api::auth_scopes_started`): it reaches the read cache once the next
+    /// request is out, or the answer is waited for.
+    static PENDING_SEED: RefCell<Option<(String, Value)>> = const { RefCell::new(None) };
+}
+
+/// The pending authScopes answer, into the read cache (see
+/// `Api::auth_scopes_started`).
+pub fn land_seed() {
+    if let Some((key, body)) = PENDING_SEED.with(|p| p.borrow_mut().take()) {
+        READS.with(|r| r.borrow_mut().insert(key, (Instant::now(), body)));
+    }
+}
+
+/// ts/slack.ts timing: with SLACK_HUB_TIMING=1, one stderr line per Slack
+/// call (method, status, ms), never the token, the arguments or the answer.
+fn timing(method: &str, status: &str, started: Option<Instant>) {
+    let ms = started.map_or(0.0, |t| t.elapsed().as_secs_f64() * 1000.0);
+    out::timing(&format!("{method} {status} {}ms", ms.round()));
+}
+
+/// `method` without its `?query`.
+fn bare(method: &str) -> &str {
+    method.split_once('?').map_or(method, |(m, _)| m)
 }
 
 impl<'a> Api<'a> {
@@ -385,7 +425,7 @@ impl<'a> Api<'a> {
         }
         let v = cfg.start_env.get("SLACK_RATELIMIT_WAIT_SEC").map_or(f64::NAN, js::string_to_number);
         let wait_budget = if v.is_finite() && v >= 0.0 { v } else { 120.0 };
-        Ok(Api { cfg, client, raw_client: std::cell::OnceCell::new(), wait_budget, reads: RefCell::new(HashMap::new()) })
+        Ok(Api { cfg, client, raw_client: std::cell::OnceCell::new(), wait_budget })
     }
 
     /// ts/slack.ts setRateLimitWait: how long a call may wait out 429s from
@@ -433,7 +473,11 @@ impl<'a> Api<'a> {
     /// ts/slack.ts callOnce; `method` carries `?query` for a GET.
     fn call_once(&self, token: &str, method: &str, how: &How, cookie: Option<&str>) -> Res {
         let cookie = self.public_cookie(token, cookie);
-        let res = self.send(token, method, method, how, cookie.as_deref())?;
+        let started = Instant::now();
+        let res = self.send(token, method, method, how, cookie.as_deref());
+        land_seed();
+        let res = res?;
+        timing(bare(method), res.status().as_str(), Some(started));
         if let Some(e) = rate_limited(&res, method) {
             return Err(e);
         }
@@ -471,7 +515,11 @@ impl<'a> Api<'a> {
     /// and the cookie only as given.
     #[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
     fn call_session_once(&self, token: &str, method: &str, how: &How, cookie: Option<&str>) -> Res {
-        let res = self.send(token, method, method, how, cookie)?;
+        let started = Instant::now();
+        let res = self.send(token, method, method, how, cookie);
+        land_seed();
+        let res = res?;
+        timing(bare(method), res.status().as_str(), Some(started));
         if let Some(e) = rate_limited(&res, method) {
             return Err(e);
         }
@@ -515,30 +563,66 @@ impl<'a> Api<'a> {
         }
     }
 
-    /// ts/slack.ts `get`: the params as a query string.
+    /// ts/slack.ts readCacheKey: the base URL, the token, the cookie a
+    /// desktop token goes out with, the method and the query.
+    fn read_key(&self, token: &str, method: &str, query: &str, cookie: Option<&str>) -> String {
+        let cookie = self.public_cookie(token, cookie);
+        js::stringify(&serde_json::json!([self.base(), token, cookie, method, query]))
+    }
+
+    /// ts/slack.ts `get`: the params as a query string; auth.test,
+    /// conversations.info and users.info answered from the read cache when
+    /// this process asked the same within the minute (cachedGet).
     pub fn get(&self, token: &str, method: &str, params: &[(&str, &str)], cookie: Option<&str>) -> Res {
         let query = query_string(params);
-        let cached = ["auth.test", "conversations.info", "users.info"].contains(&method);
-        let effective_cookie = self.public_cookie(token, cookie);
-        let key = serde_json::to_string(&(token, &effective_cookie, method, &query)).unwrap();
+        let cached = READ_CACHE_METHODS.contains(&method);
+        let key = if cached { self.read_key(token, method, &query, cookie) } else { String::new() };
         if cached {
-            if let Some((at, value)) = self.reads.borrow().get(&key) {
-                if at.elapsed() < Duration::from_secs(60) { return Ok(value.clone()); }
+            let hit = READS.with(|r| r.borrow().get(&key).filter(|(at, _)| at.elapsed() < READ_CACHE).map(|(_, v)| v.clone()));
+            if let Some(v) = hit {
+                timing(method, "cached", None);
+                return Ok(v);
             }
         }
-        let method = format!("{method}?{query}");
-        let started = Instant::now();
-        let value = self.wait(|| self.call_once(token, &method, &How::Get, cookie))?;
-        if cached { self.reads.borrow_mut().insert(key, (started, value.clone())); }
+        let at = Instant::now();
+        let full = format!("{method}?{query}");
+        let value = self.wait(|| self.call_once(token, &full, &How::Get, cookie))?;
+        if cached {
+            READS.with(|r| r.borrow_mut().insert(key, (at, value.clone())));
+        }
         Ok(value)
     }
 
     /// ts/slack.ts `post`: `JSON.stringify(body)` as an application/json
-    /// body. A write calls `out::commit_write` before it.
+    /// body. A write may change what the lookups answer: the read cache is
+    /// emptied first. A write calls `out::commit_write` before it.
     pub fn post(&self, token: &str, method: &str, body: &Value, cookie: Option<&str>) -> Res {
-        self.reads.borrow_mut().clear();
+        READS.with(|r| r.borrow_mut().clear());
         let how = How::Post { content_type: "application/json", body: js::stringify(body) };
         self.wait(|| self.call_once(token, method, &how, cookie))
+    }
+
+    /// ts/slack.ts reactionAdd: reactions.add, and for a bot that is not in
+    /// a public channel (chat:write.public posts there without membership,
+    /// but cannot react), conversations.join and the reaction once more.
+    pub fn reaction_add(&self, token: &str, channel: &str, ts: &Value, name: &str, cookie: Option<&str>) -> Res {
+        let params = serde_json::json!({ "channel": channel, "timestamp": ts, "name": name });
+        match self.post(token, "reactions.add", &params, cookie) {
+            Err(Fail::Error(m)) if token.starts_with("xoxb-") && channel.starts_with('C') && m == "Slack error on reactions.add: not_in_channel" => {
+                match self.post(token, "conversations.join", &serde_json::json!({ "channel": channel }), cookie) {
+                    Ok(_) => {}
+                    Err(Fail::HandBack) => return Err(Fail::HandBack),
+                    Err(e) => {
+                        return Err(Fail::Error(format!(
+                            "Could not join channel to add reaction: {}\n  Invite the bot to the channel, or grant channels:join for public channels.",
+                            e.message()
+                        )))
+                    }
+                }
+                self.post(token, "reactions.add", &params, cookie)
+            }
+            r => r,
+        }
     }
 
     /// ts/slack.ts postSession: `new URLSearchParams({ token, ...params })` as
@@ -560,10 +644,24 @@ impl<'a> Api<'a> {
     /// ts/slack.ts authScopes: auth.test fetched directly, outside
     /// withRateLimitWait (a 429 is thrown at once), with the scopes from its
     /// `x-oauth-scopes` header.
-    #[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
     pub fn auth_scopes(&self, token: &str, cookie: Option<&str>) -> Result<AuthScopes, Fail> {
+        let r = self.auth_scopes_started(token, cookie);
+        land_seed();
+        r
+    }
+
+    /// authScopes started and not waited for yet (cmdSend's `selfPending`,
+    /// which other requests go out beside): its answer reaches the read
+    /// cache as bun would take it in, once the next request is out (after
+    /// a write's emptying of the cache) or when `land_seed` says it is
+    /// waited for.
+    pub fn auth_scopes_started(&self, token: &str, cookie: Option<&str>) -> Result<AuthScopes, Fail> {
         let cookie = self.public_cookie(token, cookie);
-        let res = self.send(token, "auth.test", "auth.test", &How::Get, cookie.as_deref())?;
+        let started = Instant::now();
+        let res = self.send(token, "auth.test", "auth.test", &How::Get, cookie.as_deref());
+        land_seed();
+        let res = res?;
+        timing("auth.test", res.status().as_str(), Some(started));
         if let Some(e) = rate_limited(&res, "auth.test") {
             return Err(e);
         }
@@ -572,6 +670,9 @@ impl<'a> Api<'a> {
         if !ok(&body) {
             return Err(Fail::Error(format!("Slack error on auth.test: {}", slack_error(&body).1)));
         }
+        // A later authTest() for the same token is answered from this one.
+        let key = self.read_key(token, "auth.test", "", cookie.as_deref());
+        PENDING_SEED.with(|p| *p.borrow_mut() = Some((key, body.clone())));
         let field = |k: &str| js::coalesce(js::get(Some(&body), k), None).cloned().unwrap_or_else(|| Value::String(String::new()));
         Ok(AuthScopes {
             user_id: field("user_id"),

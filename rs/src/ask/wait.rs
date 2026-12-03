@@ -798,7 +798,7 @@ pub fn ask_wait_for_answer(c: &Ctx, token: &str, ctx: &WaitCtx) -> ! {
     if ctx.timeout == 0.0 {
         out::err(&format!("No answer yet: {}", ctx.shown));
     } else {
-        out::err(&format!("Error: no answer within {}s (the message is left in place)", js::num_to_string(ctx.timeout)));
+        out::err(&format!("Error: no answer within {} (the message is left in place)", super::ask_format_timeout(ctx.timeout)));
         out::err(&format!("  {}", ctx.shown));
         out::err(&format!("  To collect later:  {}", resume_command(&ctx.shown, ctx.as_bot, after)));
     }
@@ -1002,6 +1002,7 @@ pub fn cmd_ask_wait_for(c: &Ctx, token: &str, a: &WaitForArgs) -> Result<(), Sto
                 die(&format!("Error: this question is addressed to nobody, so valid answerers cannot be determined: {}", strip_terminal_controls(&a.link)), EXIT_ERROR);
             }
             if a.timeout > 0.0 {
+                // `${args.timeout}s`: this one was left as seconds.
                 out::err(&format!("  Waiting for an answer (up to {}s)… Ctrl-C to stop", js::num_to_string(a.timeout)));
             }
             let ctx = WaitCtx {

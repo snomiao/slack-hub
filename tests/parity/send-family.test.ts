@@ -113,6 +113,7 @@ const DM_INFO = (id: string, uid: string) => ({ [`conversations.info__channel=${
 
 // ─────────────────────────────── react ───────────────────────────────
 
+const OPS_ID = { ".config/slack-hub/settings.yml": "identities:\n  ops: {kind: bot, env: OPS}\n" };
 const REACT: Case[] = [
   { name: "react: an emoji on #general:<ts>", args: ["react", `#general:${TS1}`, "eyes"], fixtures: BASE, check: all(exits(0), has("stdout", `✓ Reacted :eyes: (ts: ${TS1})\n`), bodyOf("reactions.add", `{"channel":"C00000001","timestamp":"${TS1}","name":"eyes"}`)) },
   { name: "react: the colons come off", args: ["react", `#general:${TS1}`, ":white_check_mark:"], fixtures: BASE, check: has("stdout", ":white_check_mark: (ts:") },
@@ -131,6 +132,13 @@ const REACT: Case[] = [
   { name: "react: an unknown channel", args: ["react", `#nope:${TS1}`, "eyes"], fixtures: BASE, check: exits(1) },
   { name: "react: an answer that is not JSON", args: ["react", `#general:${TS1}`, "eyes"], fixtures: { ...BASE, "reactions.add": { __raw: "<html>" } }, check: has("stderr", "is not JSON") },
   { name: "react: @alice:<ts> is the DM", args: ["react", `@alice:${TS1}`, "eyes"], fixtures: { ...BASE, "conversations.list__limit=200&types=im": { ok: true, channels: [{ id: "D00000001", user: "U00000001" }] } }, check: bodyOf("reactions.add", '"channel":"D00000001"') },
+  // A bot can post into a public channel it is not in (chat:write.public),
+  // not react there: it joins (conversations.join) and reacts once more.
+  { name: "react: a bot not in the channel joins it", args: ["@ops", "react", `#general:${TS1}`, "eyes"], env: { OPS: "xoxb-ops" }, files: OPS_ID, fixtures: { ...BASE, "reactions.add": { __sequence: [{ ok: false, error: "not_in_channel" }, { ok: true }] }, "conversations.join": { ok: true, channel: { id: "C00000001" } } }, check: all(exits(0), (o) => expect(o.requests.filter((r) => r.http === "POST").map((r) => r.method)).toEqual(["reactions.add", "conversations.join", "reactions.add"])) },
+  { name: "react: a bot that cannot join", args: ["@ops", "react", `#general:${TS1}`, "eyes"], env: { OPS: "xoxb-ops" }, files: OPS_ID, fixtures: { ...BASE, "reactions.add": { ok: false, error: "not_in_channel" }, "conversations.join": { ok: false, error: "method_not_supported_for_channel_type" } }, check: all(exits(1), has("stderr", "Could not join channel to add reaction: Slack error on conversations.join: method_not_supported_for_channel_type")) },
+  { name: "react: a bot that joins, then is refused again", args: ["@ops", "react", `#general:${TS1}`, "eyes"], env: { OPS: "xoxb-ops" }, files: OPS_ID, fixtures: { ...BASE, "reactions.add": { ok: false, error: "not_in_channel" }, "conversations.join": { ok: true } }, check: all(exits(1), (o) => expect(o.requests.filter((r) => r.method === "reactions.add").length).toBe(2)) },
+  { name: "react: a user token is not made to join", args: ["react", `#general:${TS1}`, "eyes"], fixtures: { ...BASE, "reactions.add": { ok: false, error: "not_in_channel" } }, check: notCalled("conversations.join") },
+  { name: "react: a bot in a DM is not made to join", args: ["@ops", "react", `D00000001:${TS1}`, "eyes"], env: { OPS: "xoxb-ops" }, files: OPS_ID, fixtures: { ...BASE, "reactions.add": { ok: false, error: "not_in_channel" } }, check: notCalled("conversations.join") },
   { name: "react: an xoxc profile sends its cookie", args: ["react", `#general:${TS1}`, "eyes", "-w", "acme-alice"], files: { ".config/slack-cli/profiles.json": JSON.stringify({ profiles: { "acme-alice": { token: "xoxc-acme-alice", team: "Acme", teamId: "T00000001", url: "https://acme.slack.com/", user: "alice", identity: "alice@example.com" } }, users: { "alice@example.com": { cookie: "xoxd-shared", source: "chrome:Default" } } }) }, fixtures: BASE, check: (o) => expect(o.requests.at(-1)?.cookie).toBe("d=xoxd-shared") },
 ];
 
@@ -319,7 +327,7 @@ const REPLY: Case[] = [
   { name: "reply: a settings file that cannot be read", args: ["reply", `#general:${TS1}`, "x"], files: { "work/.slack-hub/settings.yml/": "" }, fixtures: REPLY_FX, check: all(exits(1), has("stderr", "EISDIR")) },
   { name: "reply: --fix-urls and --no-mentions", args: ["reply", `#general:${TS1}`, "see:https://x.example/内 @alice", "--fix-urls", "--no-mentions"], fixtures: REPLY_FX, check: has("stdout", "  Message: see:<https://x.example/>内 @alice\n") },
   { name: "reply: a glued URL, --allowUrlAdjacent", args: ["reply", `#general:${TS1}`, "see:https://x.example", "--allowUrlAdjacent"], fixtures: REPLY_FX, check: has("stderr", "⚠ Warning: Ambiguous URL boundary") },
-  { name: "reply: a glued URL", args: ["reply", `#general:${TS1}`, "see:https://x.example"], fixtures: REPLY_FX, check: all(exits(1), has("stderr", "Ambiguous URL boundary")) },
+  { name: "reply: a glued URL", args: ["reply", `#general:${TS1}`, "see:https://x.example"], fixtures: REPLY_FX, racyTail: true, check: all(exits(1), has("stderr", "Ambiguous URL boundary")) },
   { name: "reply: --anyThread", args: ["reply", `#random:${TS1}`, "on it", "--to", LINK1, "--anyThread"], fixtures: REPLY_FX, check: exits(1) },
   { name: "reply: --code twice", args: ["reply", `#general:${TS1}`, "x", "--code", "a", "--code", "b"], fixtures: REPLY_FX, check: has("stderr", "Code mismatch (got a,b,") },
 ];

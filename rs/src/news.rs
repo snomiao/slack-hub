@@ -39,7 +39,7 @@ fn day_label(epoch_sec: f64) -> Result<String, HandBack> {
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
     let (Some(limit), Some(_)) = (cli::count(argv, "limit"), cli::workspace(argv)) else { out::hand_back() };
     let cfg = &ready.cfg;
-    cfg.prepare_cli_token(ready.workspace.as_deref());
+    ready.tok();
     cli::hand_back_on(tz::check_local_clock(cfg));
     let Some(token) = ready.token.clone() else { out::hand_back() };
     let api = match Api::new(cfg) {

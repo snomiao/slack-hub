@@ -183,6 +183,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     }
     let cfg = &ready.cfg;
     let Some(token) = ready.token.clone() else { hand_back() };
+    ready.tok();
     let cookie = ready.cookie.clone();
     let thrown = |e: Stop| -> ! {
         match e {

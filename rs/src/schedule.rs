@@ -327,6 +327,7 @@ pub fn send(ready: &Ready, argv: &Argv) -> ! {
     let token = if js::truthy(argv.get("as-bot")) {
         let bot = require_bot_token(ready);
         if a.channel_id.is_none() && a.user_id.is_none() && a.target.starts_with('@') {
+            ready.tok();
             match resolve::resolve_user_id(&api, &user_token, &a.target, ready.cookie.as_deref()) {
                 Ok(u) => a.user_id = Some(u),
                 Err(Fail::HandBack) => out::hand_back(),
@@ -343,6 +344,7 @@ pub fn send(ready: &Ready, argv: &Argv) -> ! {
         a.as_bot = true;
         bot
     } else {
+        ready.tok();
         a.cookie = ready.cookie.clone().filter(|c| !c.is_empty());
         user_token
     };
@@ -356,6 +358,7 @@ pub fn send(ready: &Ready, argv: &Argv) -> ! {
 /// the bot's.
 fn bot_dm_for_target(api: &Api, ready: &Ready, target_s: &str, bot: &str) -> Result<String, Stop> {
     let Some(user_token) = ready.token.as_deref() else { return Err(Stop::HandBack) };
+    ready.tok();
     let u = resolve::resolve_user_id(api, user_token, target_s, ready.cookie.as_deref())?;
     Ok(resolve::open_dm(api, bot, &u, None)?)
 }
@@ -417,6 +420,7 @@ pub fn ls(ready: &Ready, argv: &Argv) -> ! {
         cmd_schedule_list(&api, &bot, target_s.as_deref(), channel_id.as_deref(), None)
     } else {
         let Some(token) = ready.token.as_deref() else { out::hand_back() };
+        ready.tok();
         cmd_schedule_list(&api, token, target_s.as_deref(), channel_arg.as_deref(), ready.cookie.as_deref())
     };
     match lines {
@@ -485,6 +489,7 @@ pub fn rm(ready: &Ready, argv: &Argv) -> ! {
     } else {
         a.cookie = ready.cookie.clone().filter(|c| !c.is_empty());
         let Some(t) = ready.token.clone() else { out::hand_back() };
+        ready.tok();
         t
     };
     match cmd_schedule_rm(&api, cfg, &token, &a) {

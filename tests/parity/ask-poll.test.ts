@@ -192,6 +192,32 @@ const ARGS: Case[] = [
 askParity("ask: the confirm gate", GATE);
 askParity("ask: arguments", ARGS);
 
+// `--choices "A|B"` (ts/ask.ts askPositionalFlags): taken out before yargs
+// (and before `@who`), after the positional choices; `--question` and
+// `--target` refused. `--timeout` takes a duration or `forever`.
+const FLAGS: Case[] = [
+  { name: "choices: --choices A|B", args: ["ask", "#general", "@alice ship it?", "--choices", "yes|no"], fixtures: BASE, check: has("stdout", "  1️⃣ yes\n  2️⃣ no\n") },
+  { name: "choices: after the positional ones, repeated, split, trimmed", args: ["ask", "#general", "@alice q", "first", "--choices= a | b ||", "--choices=c"], fixtures: BASE, check: has("stdout", "  1️⃣ first\n  2️⃣ a\n  3️⃣ b\n  4️⃣ c\n") },
+  { name: "choices: --choices with no value", args: ["ask", "#general", "@alice q", "--choices"], fixtures: BASE, check: all(exits(3), has("stderr", 'Error: --choices needs a value, e.g. --choices "Yes|No" (or pass the choices as arguments after the question)\n'), noRequests) },
+  { name: "choices: --choices followed by an option", args: ["ask", "#general", "@alice q", "--choices", "--json"], fixtures: BASE, check: exits(3) },
+  { name: "choices: --choices followed by a short option is its value", args: ["ask", "#general", "@alice q", "--choices", "-x|y"], fixtures: BASE, check: has("stdout", "  1️⃣ -x\n") },
+  { name: "choices: --choices= empty", args: ["ask", "#general", "@alice q", "--choices="], fixtures: BASE, check: has("stdout", "(none — free-text reply)") },
+  { name: "choices: --question is no flag", args: ["ask", "#general", "--question", "q"], fixtures: BASE, check: all(exits(3), has("stderr", "Error: --question is not a flag: the question is positional — slack ask <target> \"<question>\" [choice…]\n")) },
+  { name: "choices: --target= is no flag", args: ["ask", "--target=#general", "q"], fixtures: BASE, check: has("stderr", "Error: --target is not a flag") },
+  { name: "choices: before --help", args: ["ask", "--choices", "a|b", "--help"], check: all(exits(0), has("stdout", "slack ask [target] [question] [choices..]")) },
+  { name: "choices: --question before --help", args: ["ask", "--help", "--question"], check: exits(3) },
+  { name: "choices: after --, yargs' (no choices)", args: ["ask", "#general", "@alice q", "--", "--choices", "x"], fixtures: BASE, check: has("stdout", "(none — free-text reply)") },
+  { name: "choices: with @who first", args: ["@ops", "ask", "#general", "@alice q", "--choices", "a|b"], env: { OPS: "xoxb-ops" }, files: { ".config/slack-hub/settings.yml": "identities:\n  ops: {kind: bot, env: OPS}\n" }, fixtures: { ...BASE, "auth.test": { ok: true, user_id: "U000000B0", user: "bot", bot_id: "B000000B0", team: "Acme" } }, check: has("stdout", "  2️⃣ b\n") },
+  { name: "choices: refused before an unknown @who", args: ["@nobody", "ask", "--question"], check: exits(3) },
+  { name: "choices: an option before `ask` hides it (yargs then reads --choices)", args: ["-w", "acme", "ask", "#general", "q", "--choices", "a|b"], files: { ".config/slack-cli/profiles.json": JSON.stringify({ profiles: { acme: { token: "xoxp-acme", team: "Acme" } } }) }, fixtures: BASE },
+  { name: "choices: poll is not ask", args: ["poll", "#general", "q", "a", "b", "--choices", "c"], fixtures: BASE },
+  { name: "timeout: a duration", args: ["ask", "#general", "@alice q", "--wait", "--timeout", "90m"], fixtures: BASE, check: exits(1) },
+  { name: "timeout: forever", args: ["ask", "#general", "@alice q", "--wait", "--timeout", " Forever "], fixtures: BASE, check: exits(1) },
+  { name: "timeout: not a duration", args: ["ask", "#general", "@alice q", "--timeout", "2w"], fixtures: BASE, check: all(exits(3), has("stderr", "Error: --timeout must be a positive number of seconds, a duration (90s, 30m, 2h, 1d) or `forever` (got 2w)\n")) },
+  { name: "timeout: given twice", args: ["ask", "#general", "@alice q", "--timeout", "1", "--timeout", "2"], fixtures: BASE, check: has("stderr", "(got 1,2)") },
+];
+askParity("ask: --choices and --timeout", FLAGS);
+
 // ─────────────────────────── ask: posting ───────────────────────────
 
 const POSTED: Case[] = [
@@ -206,6 +232,8 @@ const POSTED: Case[] = [
   { name: "post: Slack refuses the post, friendly", args: ["ask", "#general", "@alice q"], fixtures: { ...BASE, "chat.postMessage": { ok: false, error: "missing_scope" } }, check: has("stderr", "lacks the chat:write scope") },
   { name: "post: with attribution and the sent log", args: ["ask", "#general", "@alice q", "a"], env: { SLACK_HUB_ATTRIBUTION: null }, fixtures: BASE, check: (o) => expect(Object.keys(o.files)).toContain(".config/slack-cli/sent.sqlite") },
   { name: "post: metadata refused, posted without it", args: ["ask", "#general", "@alice q"], env: { SLACK_HUB_ATTRIBUTION: null }, fixtures: { ...BASE, "chat.postMessage": { __whenBodyIncludes: { needle: '"metadata"', response: { ok: false, error: "invalid_metadata_format" } } } }, check: (o) => expect(calls("chat.postMessage")(o).length).toBe(2) },
+  { name: "post: a bot not in the channel joins it to seed the pills", args: ["ask", "#general", "@alice q", "a", "b", "--as-bot"], env: { SLACK_BOT_TOKEN: "xoxb-bot" }, fixtures: { ...BASE, ...BOT_AUTH, "reactions.add": { __sequence: [{ ok: false, error: "not_in_channel" }, { ok: true }] }, "conversations.join": { ok: true } }, check: (o) => expect(o.requests.filter((r) => r.http === "POST").map((r) => r.method)).toEqual(["chat.postMessage", "reactions.add", "conversations.join", "reactions.add", "reactions.add", "reactions.add"]) },
+  { name: "post: a bot that cannot join", args: ["ask", "#general", "@alice q", "a", "--as-bot"], env: { SLACK_BOT_TOKEN: "xoxb-bot" }, fixtures: { ...BASE, ...BOT_AUTH, "reactions.add": { ok: false, error: "not_in_channel" }, "conversations.join": { ok: false, error: "method_not_supported_for_channel_type" } }, check: has("stderr", "  (could not add reaction one: Could not join channel to add reaction: Slack error on conversations.join: method_not_supported_for_channel_type\n  Invite the bot to the channel, or grant channels:join for public channels.)") },
   { name: "post: a 1:1 DM", args: ["ask", "D00000001", "ship it?", "yes", "no"], fixtures: { ...DM, "chat.getPermalink": PERMALINK(TS0, "D00000001") }, check: posted },
 ];
 confirmed("ask: posting", POSTED);
@@ -222,6 +250,9 @@ const WAIT: Case[] = [
   { name: "wait: a free-text reply, --json", args: ["ask", "#general", "@alice ship it?", "yes", "no", "--wait", "--json"], fixtures: { ...BASE, ...LOOK(msg(ASKED, { reply_count: 1 })), "conversations.replies": HISTORY([{ user: "U00000001", ts: "1700000001.000100", text: "hm" }]) }, check: has("stdout", '"status":"freetext"') },
   { name: "wait: a free-text question answered", args: ["ask", "#general", "@alice ship it?", "--wait"], fixtures: { ...BASE, ...LOOK(msg(ASKED_FREE, { reply_count: 1 })), "conversations.replies": HISTORY([{ user: "U00000002", ts: "1700000001.000500", text: "not asked" }, { user: "U00000001", ts: "1700000001.000100", text: "go\nahead" }]) }, check: all(exits(0), has("stdout", "go\nahead\n"), reacted("reactions.remove", ["question"])) },
   { name: "wait: an ambiguous reply, then the deadline", args: ["ask", "#general", "@alice ship it?", "yes", "yes", "--wait", "--timeout", "0.001"], fixtures: { ...BASE, ...SLOW_LOOK(msg(ASKED, { reply_count: 1 })), "conversations.replies": HISTORY([{ user: "U00000001", ts: "1700000001.000100", text: "Yes!" }]) }, check: all(exits(4), has("stderr", "  Reply: \"Yes!\"")) },
+  { name: "wait: --timeout 2h reads as 2h", args: ["ask", "#general", "@alice ship it?", "yes", "no", "--wait", "--timeout", "2h"], fixtures: { ...BASE, ...LOOK(msg(ASKED, { reactions: [{ name: "one", users: ["U00000001"] }] })) }, check: all(exits(0), has("stderr", "  Waiting for an answer (up to 2h)… Ctrl-C to stop\n")) },
+  { name: "wait: --timeout forever", args: ["ask", "#general", "@alice ship it?", "yes", "no", "--wait", "--timeout", "forever"], fixtures: { ...BASE, ...LOOK(msg(ASKED, { reactions: [{ name: "one", users: ["U00000001"] }] })) }, check: has("stderr", "(up to forever)") },
+  { name: "wait: --timeout 90s, a minute and a half", args: ["ask", "#general", "@alice ship it?", "yes", "no", "--wait", "--timeout", "90s"], fixtures: { ...BASE, ...LOOK(msg(ASKED, { reactions: [{ name: "one", users: ["U00000001"] }] })) }, check: has("stderr", "(up to 90s)") },
   { name: "wait: nobody, then the deadline", args: ["ask", "#general", "@alice ship it?", "--wait", "--timeout", "0.001", "--json"], fixtures: { ...BASE, ...SLOW_LOOK(msg(ASKED_FREE)) }, check: all(exits(2), has("stderr", "Error: no answer within 0.001s (the message is left in place)"), has("stdout", '"status":"timeout"')) },
   { name: "wait: two pills by one person", args: ["ask", "#general", "@alice ship it?", "yes", "no", "--wait", "--timeout", "0.001"], fixtures: { ...BASE, ...SLOW_LOOK(msg(ASKED, { reactions: [{ name: "one", users: ["U00000001"] }, { name: "two", users: ["U00000001"] }] })) }, check: all(exits(2), has("stderr", "1️⃣ / 2️⃣ are pressed at once"), updated("keep only one: <@U00000001>_")) },
   { name: "wait: two people split", args: ["ask", "#general", "@here ship it?", "yes", "no", "--wait", "--timeout", "0.001"], fixtures: { ...BASE, ...SLOW_LOOK(msg(ASKED, { reactions: [{ name: "one", users: ["U00000001"] }, { name: "two", users: ["U00000002"] }, { name: "heavy_plus_sign", users: ["U00000003"] }] })) }, check: all(has("stderr", "(answers are split: 1️⃣ / 2️⃣"), has("stderr", "(<@U00000003> pressed ➕ other; waiting for their reply)")) },

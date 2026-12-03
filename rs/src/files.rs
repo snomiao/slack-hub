@@ -213,6 +213,7 @@ pub fn download(ready: &Ready, argv: &Argv) -> ! {
     }
     let (Some(r), Some(dest)) = (argv.str("ref").map(str::to_string), cli::opt_str(argv, "dest")) else { out::hand_back() };
     let Some(token) = ready.token.as_deref() else { out::hand_back() };
+    ready.tok();
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
     match cmd_download(&api, token, ready.cookie.as_deref(), &r, dest.as_deref()) {
         Ok(()) => out::exit(0),
@@ -317,6 +318,7 @@ pub fn upload(ready: &Ready, argv: &Argv) -> ! {
         }
     } else {
         let Some(t) = ready.token.clone() else { out::hand_back() };
+        ready.tok();
         (t, ready.cookie.clone().filter(|c| !c.is_empty()))
     };
     match cmd_upload(&api, ready, &token, cookie.as_deref(), &a) {

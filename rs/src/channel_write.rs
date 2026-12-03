@@ -55,7 +55,35 @@ fn resolvable(r: &str) -> bool {
 /// The token and cookie the channel commands act with (`tok`, `ck`).
 fn tokens(ready: &Ready) -> (String, Option<&str>) {
     let Some(t) = ready.token.clone() else { out::hand_back() };
+    ready.tok();
     (t, ready.cookie.as_deref())
+}
+
+/// ts/cli.ts channelWriteIdentity: under --as-bot the bot token, no cookie,
+/// and with -w the check that the bot is of that workspace (auth.test of
+/// both at once, the selected one first); otherwise `tok`, `ck`.
+fn write_identity<'r>(ready: &'r Ready, argv: &Argv, api: &Api) -> (String, Option<&'r str>, bool) {
+    if argv.get("as-bot") != Some(&Value::Bool(true)) {
+        let (t, c) = tokens(ready);
+        return (t, c, false);
+    }
+    let bot = crate::delete::require_bot_token(ready);
+    if ready.workspace.as_deref().is_some_and(|w| !w.is_empty()) {
+        let (user, cookie) = tokens(ready);
+        let selected = api.auth_scopes(&user, cookie);
+        let theirs = api.auth_scopes(&bot, None);
+        // Promise.all: the first to fail is what is thrown.
+        let (selected, theirs) = match (selected, theirs) {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(Fail::HandBack), _) | (_, Err(Fail::HandBack)) => out::hand_back(),
+            (Err(e), _) | (_, Err(e)) => crate::cli::fail(&e.message()),
+        };
+        if !js::strict_eq(Some(&selected.url), Some(&theirs.url)) {
+            out::err("Error: --as-bot token belongs to a different workspace than -w; select that workspace's bot token.");
+            out::exit(2)
+        }
+    }
+    (bot, None, true)
 }
 
 /// selfIdentity, its hand-back taken.
@@ -86,8 +114,8 @@ pub fn invite(ready: &Ready, argv: &Argv) -> ! {
     if !users.iter().filter(|r| !looks_like_user_id(r)).all(|r| resolvable(r)) {
         out::hand_back()
     }
-    let (token, cookie) = tokens(ready);
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let (token, cookie, as_bot) = write_identity(ready, argv, &api);
     let resolved = resolve::resolve_channel(&api, &token, &channel_ref, cookie).and_then(|channel| {
         let mut ids = Vec::new();
         for r in &users {
@@ -110,7 +138,7 @@ pub fn invite(ready: &Ready, argv: &Argv) -> ! {
     if !confirms(code.as_ref(), &expected) {
         let lines = [
             "--- Inviting to a channel --------------------".to_string(),
-            gate::from_line(me.as_ref(), false, Some(9)),
+            gate::from_line(me.as_ref(), as_bot, Some(9)),
             format!("  channel: {label}"),
             format!("  users:   {}", ids.join(", ")),
             FOOTER.to_string(),
@@ -147,15 +175,15 @@ pub fn create(ready: &Ready, argv: &Argv) -> ! {
     if !invites.iter().filter(to_resolve).all(|r| resolvable(r)) {
         out::hand_back()
     }
-    let (token, cookie) = tokens(ready);
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let (token, cookie, as_bot) = write_identity(ready, argv, &api);
     let me = me(&api, &token, cookie);
     let mark = if is_private { "🔒 " } else { "#" };
     let expected = gate::safety_code(&[&name, if is_private { "true" } else { "false" }, &invites.join(","), me.as_ref().map_or("", |m| m.user_id.as_str())]);
     if !confirms(code.as_ref(), &expected) {
         let mut lines = vec![
             "--- Creating channel -------------------------".to_string(),
-            gate::from_line(me.as_ref(), false, Some(9)),
+            gate::from_line(me.as_ref(), as_bot, Some(9)),
             format!("  name:    {mark}{name}"),
             format!("  private: {is_private}"),
         ];

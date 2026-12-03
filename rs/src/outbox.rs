@@ -306,6 +306,7 @@ fn plan_flush(ready: &Ready, argv: &Argv) -> Result<Next, Fail> {
     let as_bot = given.or(settings.as_bot).unwrap_or(false);
     let code = alias::string(argv, "code")?;
     let Some(look_tok) = ready.token.clone() else { return Err(Fail::HandBack) };
+    ready.tok();
     let look_ck = ready.cookie.clone();
     let (send_tok, send_ck) = if as_bot {
         let Some(b) = ready.bot_token.clone() else {

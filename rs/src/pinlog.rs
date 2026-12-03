@@ -318,6 +318,7 @@ fn pick(api: &Api, ready: &Ready, argv: &Argv) -> Picked {
     if js::truthy(argv.get("as-bot")) {
         let bot = require_bot_token(ready);
         if let Some(Value::String(w)) = argv.get("workspace") {
+            ready.tok();
             // Promise.all: both are asked, then the first failure counts.
             let (u, b) = match (api.auth_scopes(&user_token, ready.cookie.as_deref()), api.auth_scopes(&bot, None)) {
                 (Ok(u), Ok(b)) => (u.url, b.url),
@@ -335,6 +336,7 @@ fn pick(api: &Api, ready: &Ready, argv: &Argv) -> Picked {
         }
         return Picked { token: bot, cookie: None, as_bot: true };
     }
+    ready.tok();
     Picked { token: user_token, cookie: ready.cookie.clone().filter(|c| !c.is_empty()), as_bot: false }
 }
 

@@ -207,6 +207,7 @@ fn run_edit(ready: &Ready, argv: &Argv, tick: Option<Option<f64>>) -> ! {
     let scope = settings::find_scope(cfg).map_err(settings_stop).unwrap_or_else(|e| thrown(e));
     let settings = settings::read_settings(&scope).map_err(settings_stop).unwrap_or_else(|e| thrown(e));
     if settings.restrict_to_subscriptions {
+        ready.tok();
         let check = || -> Result<bool, Stop> {
             let place = send::message_place(&api, cfg, &user_token, &target_s, ready.cookie.as_deref())?;
             let aliases = settings::list_aliases(&scope).map_err(settings_stop)?;
@@ -251,6 +252,7 @@ fn run_edit(ready: &Ready, argv: &Argv, tick: Option<Option<f64>>) -> ! {
         a.mention_cookie = ready.cookie.clone().filter(|c| !c.is_empty());
         bot
     } else {
+        ready.tok();
         a.cookie = ready.cookie.clone().filter(|c| !c.is_empty());
         user_token
     };

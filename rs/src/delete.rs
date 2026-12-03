@@ -64,6 +64,8 @@ pub fn require_bot_token(ready: &Ready) -> String {
 /// `--channel-id`) the bot's DM with that person — the handle resolved on the
 /// user token, the DM opened (conversations.open, a write) on the bot's.
 pub fn as_bot_target(api: &Api, ready: &Ready, target_s: &str, known_channel_id: Option<&str>) -> Result<(String, Option<String>), Stop> {
+    // `asBotTarget(args.target, tok(argv), …)`: the user token first.
+    ready.tok();
     let bot = require_bot_token(ready);
     if known_channel_id.is_some_and(|c| !c.is_empty()) {
         return Ok((bot, None));
@@ -174,8 +176,9 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
         a.as_bot = true;
         bot
     } else {
-        a.cookie = ready.cookie.clone().filter(|c| !c.is_empty());
         let Some(t) = ready.token.clone() else { out::hand_back() };
+        ready.tok();
+        a.cookie = ready.cookie.clone().filter(|c| !c.is_empty());
         t
     };
     match cmd_delete(&api, cfg, &token, &a) {

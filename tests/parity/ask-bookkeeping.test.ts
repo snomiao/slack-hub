@@ -336,6 +336,13 @@ const ANSWERED = ASKED(T1, pill(T1));
 /** Asked five minutes before this file loaded: a push of it is not late. */
 const fresh = (ts: string, o: Partial<Row> = {}): Row => row(ts, { sent_at: NOW - 5 * 60_000, ...o });
 
+/** A free-text answer and a question too long for one ay message. */
+const LONG_Q = Q(`<@${ALICE}> ${"why ".repeat(300)}`, []);
+const LONG: Pick<Case, "mask" | "build" | "fixtures"> = {
+  mask: [/answer-[A-Za-z0-9]{6}/],
+  build: seed([row(T2, { pid: ALIVE, text: LONG_Q })]),
+  fixtures: { ...BASE, ...ASKED(T2, msg(T2, LONG_Q, { reply_count: 1 })), ...THREAD(T2, [{ type: "message", user: ALICE, ts: later(T2), text: "🎉".repeat(400) }]) },
+};
 const PUSH: Case[] = [
   { name: "push: to the asker, then collected", args: ["ask", "--pending", "--push"], build: seed([fresh(T1, { pid: ALIVE, session_id: "sess-1" })]), fixtures: { ...BASE, ...ANSWERED }, check: all(exits(0), has("stdout", `    pushed to pid ${ALIVE}, collected ✅`), logged("ay.log", `send ${ALIVE} --force [ask-answer] ${C}:${T1} → yes`), inLog('"pushed_answer": "yes"'), inLog('"answer_exit": 0'), called("chat.update", 1)) },
   { name: "push: --json", args: ["ask", "--pending", "--push", "--json"], build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED }, check: has("stdout", `"pushed":{"pid":${ALIVE},"collected":true}`) },
@@ -356,7 +363,11 @@ const PUSH: Case[] = [
   { name: "push: settled questions are marked", args: ["ask", "--pending", "--push"], build: seed([row(T4, { text: BOARD[1]!.text }), row(T5, { text: BOARD[2]!.text })]), fixtures: PENDING_SLACK, check: all(inLog('"answer_exit": 6'), has("stderr", "1 ✅ already collected, 1 voided")) },
   { name: "push: late, a pill pressed since", args: ["ask", "--pending", "--push"], build: seed([row(T1, { pid: ALIVE, sent_at: NOW - 30 * HOUR })]), fixtures: { ...BASE, ...ANSWERED }, check: logged("ay.log", "[ask-answer, late: asked ") },
   { name: "push: late, a reply given long ago", args: ["ask", "--pending", "--push"], build: seed([row(T2, { pid: ALIVE })]), fixtures: { ...BASE, ...PENDING_SLACK }, check: logged("ay.log", "[ask-answer, late: answered 2023-11-14 22:13 UTC]") },
-  { name: "push: a long answer and question are clipped", args: ["ask", "--pending", "--push"], build: seed([row(T2, { pid: ALIVE, text: Q(`<@${ALICE}> ${"why ".repeat(300)}`, []) })]), fixtures: { ...BASE, ...ASKED(T2, msg(T2, Q(`<@${ALICE}> ${"why ".repeat(300)}`, []), { reply_count: 1 })), ...THREAD(T2, [{ type: "message", user: ALICE, ts: later(T2), text: "🎉".repeat(400) }]) }, check: logged("ay.log", "…") },
+  // Longer than ay takes (850): the whole message goes to a private file
+  // (mkdtemp's name masked), and the agent is told where.
+  { name: "push: a long answer and question go whole to a private file", args: ["ask", "--pending", "--push"], ...LONG, check: all(logged("ay.log", '[ask-answer] Full answer and question: "<tmp>/home/.local/state/slack-hub/ask-inbox/<masked 1>/message.txt"'), (o) => expect(o.files[".local/state/slack-hub/ask-inbox/<masked 1>/message.txt"]).toContain(`→ ${"🎉".repeat(400)} (reply)`), (o) => expect(o.modes[".local/state/slack-hub/ask-inbox/<masked 1>/"]).toBe("700"), (o) => expect(o.modes[".local/state/slack-hub/ask-inbox/<masked 1>/message.txt"]).toBe("600")) },
+  { name: "push: a long one under XDG_STATE_HOME", args: ["ask", "--pending", "--push"], ...LONG, env: { XDG_STATE_HOME: "{home}/xdg" }, check: logged("ay.log", "/xdg/slack-hub/ask-inbox/<masked 1>/message.txt") },
+  { name: "push: two live agents in a gone asker's lane: it stays undelivered", args: ["ask", "--pending", "--push", "--json"], env: { FAKE_AY_LS: JSON.stringify([{ pid: ALIVE, cwd: "/srv/lane-a", started_at: 5 }, { pid: PARENT, cwd: "/srv/lane-a", started_at: 9 }]) }, build: seed([fresh(T1)]), fixtures: { ...BASE, ...ANSWERED }, check: has("stdout", `"undelivered":"the asker (pid ${DEAD}) is gone and no live agent runs in /srv/lane-a"`) },
   { name: "push: the collect resumes after the last delivery", args: ["ask", "--pending", "--push"], build: seed([fresh(T1, { pid: ALIVE, delivered_answer: "hm", delivered_cursor: later(T1) })]), fixtures: { ...BASE, ...ANSWERED }, check: all(has("stdout", `collect: slack ask --waitFor='${C}:${T1}' --after=${later(T1)}`), has("stdout", "collected ✅")) },
   { name: "push: the lock held by a live pass", args: ["ask", "--pending", "--push"], files: { ".local/state/slack-hub/ask-push.lock": String(ALIVE) }, build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED }, check: all(has("stderr", "another `ask --pending --push` pass is running: nothing pushed by this one"), (o) => expect(o.files[".local/state/slack-hub/ask-push.lock"]).toBe(String(ALIVE))) },
   { name: "push: a dead pass's lock is taken over", args: ["ask", "--pending", "--push"], files: { ".local/state/slack-hub/ask-push.lock": `${DEAD}\n` }, build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED }, check: all(has("stdout", "collected ✅"), (o) => expect(o.files[".local/state/slack-hub/ask-push.lock"]).toBeUndefined()) },
