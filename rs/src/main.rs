@@ -12,6 +12,7 @@ mod cache;
 mod cli;
 mod config;
 mod dotenv;
+mod escapes;
 mod identity;
 mod js;
 mod js_fallback;
