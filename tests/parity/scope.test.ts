@@ -1,5 +1,5 @@
-// Parity: the `.slack-hub/` scope commands — `init`, `alias ls|unset|who|
-// import`, `inbox ls|nudge` and `done` — served by the Rust binary
+// Parity: the `.slack-hub/` scope commands — `init`, `alias ls|set|unset|
+// who|import`, `inbox ls|nudge` and `done` — served by the Rust binary
 // (rs/src/alias.rs, rs/src/inbox.rs), which writes through rs/src/scope.rs
 // (ts/scope.ts's writers) and rs/src/yaml.rs's emitter. See
 // tests/parity.test.ts for what a case compares; here the files under HOME
@@ -7,8 +7,8 @@
 // `nudged_at` are `<now>` in both runs (runner.ts isoNow), and inbox files
 // are aged with `ages` so `inbox nudge` measures the same waits.
 //
-// `alias set` (it resolves its target with Slack), `inbox listen`, `inbox
-// nudge --eyes` with something to react to, and every shape not parsed
+// `inbox listen`, `inbox nudge --eyes` with something to react to (a POST
+// whose failure text is the write pipeline's), and every shape not parsed
 // natively are handed back: the last section lists them.
 //
 // yaml-stringify.ts holds a corpus of values; the test at the bottom checks
@@ -17,7 +17,7 @@
 import { describe, test, expect } from "../harness.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HERE, all, exits, handedBack, has, parity, type Case, type Outcome, type Route } from "./runner.ts";
+import { HERE, all, exits, handedBack, has, parity, type Case, type InlineFixtures, type Outcome, type Route } from "./runner.ts";
 import { bunWrites } from "./yaml-stringify.ts";
 
 const noRequests = (o: Outcome) => expect(o.requests).toEqual([]);
@@ -109,6 +109,41 @@ const ALIAS_LS: Case[] = [
   { name: "alias ls: the global scope", args: ["alias", "ls", "--json"], files: { ".config/slack-hub/settings.local.yml": "subscriptions: {g: {channel: C00000001, thread_ts: '1700000000.000100'}}\n" } },
   { name: "alias ls: a settings.local.yml that is a directory", args: ["alias", "ls"], files: { [`${SCOPE}/settings.local.yml/`]: "" }, check: all(exits(1), has("stderr", "settings.local.yml: EISDIR")) },
   { name: "alias ls: no token", args: ["alias", "ls"], env: { SLACK_TOKEN: null }, check: exits(1) },
+];
+
+// ─────────────────────────────── alias set ───────────────────────────────
+
+const replies = (channel: string, ts: string) => `conversations.replies__channel=${channel}&limit=1&ts=${ts}`;
+const SLACK: InlineFixtures = {
+  "conversations.list": { ok: true, channels: [{ id: "C00000001", name: "general" }, { id: "C00000002", name: "random" }] },
+  [replies("C00000001", "1700000000.000100")]: { ok: true, messages: [{ ts: "1700000000.000100", thread_ts: "1700000000.000100", reply_count: 2, text: "root" }] },
+  [replies("C00000001", "1700000000.000200")]: { ok: true, messages: [{ ts: "1700000000.000100", text: "root" }, { ts: "1700000000.000200", thread_ts: "1700000000.000100", text: "a reply" }] },
+  [replies("C00000001", "1700000000.000300")]: { ok: false, error: "thread_not_found" },
+  [replies("C00000001", "1700000000.000400")]: { ok: false, error: "channel_not_found" },
+  [replies("C00000001", "1700000000.000500")]: { ok: true, messages: [] },
+};
+const set = (target: string, ...rest: string[]): string[] => ["alias", "set", "board", target, ...rest];
+
+const ALIAS_SET: Case[] = [
+  { name: "alias set: a channel id, into the global scope", args: set("C00000001"), fixtures: SLACK, check: all(exits(0), has("stdout", "board → C00000001 -  [<tmp>/home/.config/slack-hub]"), noRequests) },
+  { name: "alias set: #name", args: set("#random"), fixtures: SLACK, files: { [`${SCOPE}/`]: "" }, check: has("stdout", "board → C00000002 -") },
+  { name: "alias set: #chan:<ts> of a root, with a note", args: set("#general:1700000000.000100", "--note", "the board: #1"), fixtures: SLACK, files: { [`${SCOPE}/`]: "" }, check: has("stdout", "board → C00000001 1700000000.000100  [") },
+  { name: "alias set: a reply's permalink names its root", args: set("https://acme.slack.com/archives/C00000001/p1700000000000200"), fixtures: SLACK, files: { [`${SCOPE}/`]: "" }, check: has("stdout", "(1700000000.000200 is a reply: named its thread root)") },
+  { name: "alias set: a permalink's thread_ts settles it", args: set("https://acme.slack.com/archives/C00000001/p1700000000000200?thread_ts=1700000000.000150&cid=C00000002"), fixtures: SLACK, files: { [`${SCOPE}/`]: "" }, check: (o) => expect(o.requests.map((r) => r.method)).toEqual([]) },
+  { name: "alias set: a message nobody answered", args: set("C00000001:1700000000.000300"), fixtures: SLACK, files: { [`${SCOPE}/`]: "" }, check: all(exits(0), has("stdout", "board → C00000001 1700000000.000300  [")) },
+  { name: "alias set: replies with no messages", args: set("#general:1700000000.000500"), fixtures: SLACK, files: { [`${SCOPE}/`]: "" } },
+  { name: "alias set: an alias of a thread as the target", args: ["alias", "set", "copy", "board"], fixtures: SLACK, files: ALIASES, check: has("stdout", "copy → C00000001 1700000000.000100") },
+  { name: "alias set: replacing one says what it was", args: set("#random"), fixtures: SLACK, files: ALIASES, check: has("stdout", "(was C00000001 1700000000.000100)") },
+  { name: "alias set: the same place again", args: ["alias", "set", "b-2", "C00000004"], fixtures: SLACK, files: ALIASES, check: (o) => expect(o.stdout).toBe("b-2 → C00000004 -  [<tmp>/home/work/.slack-hub]\n") },
+  { name: "alias set --shared: into settings.yml, its comments kept", args: set("#general:1700000000.000100", "--shared"), fixtures: SLACK, files: ALIASES },
+  { name: "alias set --dir: another tree's scope", args: [...set("C00000002"), "--dir", "{home}/lane"], fixtures: SLACK, files: { "lane/.slack-hub/": "" }, check: has("stdout", "[<tmp>/home/lane/.slack-hub]") },
+  { name: "alias set: a restricted scope refuses", args: set("C00000001"), fixtures: SLACK, files: { [`${SCOPE}/settings.yml`]: "restrict_to_subscriptions: true\n" }, check: all(exits(2), has("stderr", "is restricted (restrict_to_subscriptions in settings.yml)")) },
+  { name: "alias set --shared: restricted, owned elsewhere", args: set("C00000001", "--shared"), fixtures: SLACK, files: { [`${SCOPE}/settings.yml`]: "restrict_to_subscriptions: true\nowner: /nowhere\n" }, check: all(exits(2), has("stderr", "is owned by /nowhere")) },
+  { name: "alias set: an invalid name, after resolving", args: ["alias", "set", "Bad", "#random"], fixtures: SLACK, check: all(exits(1), has("stderr", 'invalid alias name "Bad"'), (o) => expect(o.requests.length).toBe(1)) },
+  { name: "alias set: a channel Slack does not know", args: set("#nope"), fixtures: SLACK, check: exits(1) },
+  { name: "alias set: Slack's error on the thread", args: set("#general:1700000000.000400"), fixtures: SLACK, check: all(exits(1), has("stderr", "channel_not_found")) },
+  { name: "alias set: an ISO ts that is no date", args: set("#general:2026-13-01T00:00:00.000000"), fixtures: SLACK, check: all(exits(1), noRequests) },
+  { name: "alias set: a permalink without a ts but a thread_ts", args: set("https://app.slack.com/client/T00000001/C00000001?thread_ts=1700000000.000100"), fixtures: SLACK, check: all(exits(1), has("stderr", "--to needs a message permalink")) },
 ];
 
 // ─────────────────────────────── alias unset ───────────────────────────────
@@ -261,6 +296,7 @@ const DONE: Case[] = [
 
 parity("parity: init", INIT);
 parity("parity: alias ls", ALIAS_LS);
+parity("parity: alias set", ALIAS_SET);
 parity("parity: alias unset", ALIAS_UNSET);
 parity("parity: alias who", ALIAS_WHO);
 parity("parity: alias import", ALIAS_IMPORT);
@@ -271,8 +307,8 @@ parity("parity: done", DONE);
 // ─────────────────────────────── hand-backs ───────────────────────────────
 
 const HANDED_BACK: Route[] = [
-  { name: "alias set: its target is resolved with Slack", args: ["alias", "set", "board", "#general"] },
-  { name: "alias set: even a channel id", args: ["alias", "set", "board", "C00000001"] },
+  { name: "alias set: subscriptions that are a list", args: ["alias", "set", "board", "C00000001"], files: { [`${SCOPE}/settings.local.yml`]: "subscriptions: [{channel: C1}]\n" } },
+  { name: "alias set: three words", args: ["alias", "set", "a", "b", "c"] },
   { name: "alias: no subcommand", args: ["alias"] },
   { name: "inbox: no subcommand", args: ["inbox"] },
   { name: "inbox listen", args: ["inbox", "listen", "--timeout", "0"] },
