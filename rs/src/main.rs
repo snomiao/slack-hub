@@ -40,6 +40,7 @@
 //! taking its options from `argv` instead of `cli::parse`, and `ready`
 //! instead of `middleware::ready(…)`.
 
+mod agent;
 mod alias;
 mod api;
 mod ask;
@@ -86,6 +87,7 @@ mod quiet_zones;
 mod react;
 mod read;
 mod readline;
+mod realtime;
 mod redact;
 mod relay_init;
 mod reply;
@@ -210,6 +212,8 @@ const NATIVE: &[(&str, Native)] = &[
     ("outbox ls", Native::Handler(outbox::ls)),
     ("outbox flush", Native::Handler(outbox::flush)),
     ("sent", Native::Handler(sent::run)),
+    ("agent status", Native::Handler(agent::status)),
+    ("agent run", Native::Handler(agent::run)),
 ];
 
 /// `SLACK_HUB_NO_NATIVE=1` hands every command back to the JavaScript: the
