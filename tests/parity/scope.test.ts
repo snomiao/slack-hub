@@ -7,9 +7,11 @@
 // `nudged_at` are `<now>` in both runs (runner.ts isoNow), and inbox files
 // are aged with `ages` so `inbox nudge` measures the same waits.
 //
-// `inbox listen`, `inbox nudge --eyes` with something to react to (a POST
-// whose failure text is the write pipeline's), and every shape not parsed
-// natively are handed back: the last section lists them.
+// Usage errors and --help are answered natively by yargs.rs before a
+// handler runs; the cases below include some. `inbox listen`, `inbox nudge
+// --eyes` with something to react to (a POST whose failure text is the write
+// pipeline's), and files the YAML reader does not prove are handed back: the
+// last section lists them.
 //
 // yaml-stringify.ts holds a corpus of values; the test at the bottom checks
 // that bun still writes each as yaml-stringify.json records, which is what the
@@ -67,6 +69,11 @@ const INIT: Case[] = [
   { name: "init: no token", args: ["init"], env: { SLACK_TOKEN: null }, check: all(exits(1), has("stderr", "No Slack token found")) },
   { name: "init: @bot turns --as-bot on", args: ["@deploy-bot", "init", "--no-as-bot"], env: { DEPLOY_TOKEN: "xoxb-deploy" }, files: IDS, check: has("stdout", "created") },
   { name: "init: @bot without --as-bot", args: ["@deploy-bot", "init"], env: { DEPLOY_TOKEN: "xoxb-deploy" }, files: IDS },
+  { name: "init: --asBot", args: ["init", "--asBot"], check: has("stdout", "created") },
+  { name: "init: an empty --prefix is none", args: ["init", "--prefix", "", "--channel="] },
+  { name: "init: --prefix twice is a list", args: ["init", "--prefix", "a", "--prefix", "b"] },
+  { name: "init: two directories", args: ["init", "a", "b"], check: all(exits(1), has("stderr", "Unknown argument: b")) },
+  { name: "init --help", args: ["init", "--help"], check: exits(0) },
   { name: "init: @user with --as-bot", args: ["@alice", "init", "--as-bot"], env: { ALICE_TOKEN: "xoxp-alice" }, files: IDS, check: all(exits(2), has("stderr", "is a user identity")) },
   { name: "init: a settings.yml the middleware cannot read", args: ["init"], files: { [`${ID_SETTINGS}/`]: "" }, check: all(exits(1), has("stderr", "EISDIR")) },
 ];
@@ -109,6 +116,8 @@ const ALIAS_LS: Case[] = [
   { name: "alias ls: the global scope", args: ["alias", "ls", "--json"], files: { ".config/slack-hub/settings.local.yml": "subscriptions: {g: {channel: C00000001, thread_ts: '1700000000.000100'}}\n" } },
   { name: "alias ls: a settings.local.yml that is a directory", args: ["alias", "ls"], files: { [`${SCOPE}/settings.local.yml/`]: "" }, check: all(exits(1), has("stderr", "settings.local.yml: EISDIR")) },
   { name: "alias ls: no token", args: ["alias", "ls"], env: { SLACK_TOKEN: null }, check: exits(1) },
+  { name: "alias: no subcommand", args: ["alias"], check: all(exits(1), has("stderr", "alias needs a subcommand: ls, set, unset, who, import")) },
+  { name: "alias ls: an unknown option", args: ["alias", "ls", "--bogus"], check: all(exits(1), has("stderr", "Unknown argument: bogus")) },
 ];
 
 // ─────────────────────────────── alias set ───────────────────────────────
@@ -143,6 +152,9 @@ const ALIAS_SET: Case[] = [
   { name: "alias set: a channel Slack does not know", args: set("#nope"), fixtures: SLACK, check: exits(1) },
   { name: "alias set: Slack's error on the thread", args: set("#general:1700000000.000400"), fixtures: SLACK, check: all(exits(1), has("stderr", "channel_not_found")) },
   { name: "alias set: an ISO ts that is no date", args: set("#general:2026-13-01T00:00:00.000000"), fixtures: SLACK, check: all(exits(1), noRequests) },
+  { name: "alias set: three words", args: ["alias", "set", "a", "b", "c"], fixtures: SLACK, check: all(exits(1), has("stderr", "Unknown argument: c")) },
+  { name: "alias set: no target", args: ["alias", "set", "a"], fixtures: SLACK, check: all(exits(1), has("stderr", "Not enough non-option arguments")) },
+  { name: "alias set: an empty --note is none", args: set("C00000001", "--note="), fixtures: SLACK, files: { [`${SCOPE}/`]: "" } },
   { name: "alias set: a permalink without a ts but a thread_ts", args: set("https://app.slack.com/client/T00000001/C00000001?thread_ts=1700000000.000100"), fixtures: SLACK, check: all(exits(1), has("stderr", "--to needs a message permalink")) },
 ];
 
@@ -219,6 +231,11 @@ const ALIAS_IMPORT: Case[] = [
   { name: "alias import: a lane given twice takes the later dir", args: ["alias", "import", "t.tsv", "--channel", "C1", "--lane-dir", "x=a", "--lane-dir", "x=b"], files: { "work/t.tsv": "1700000000.000100\tx\n" } },
   { name: "alias import: an empty lane dir", args: ["alias", "import", "t.tsv", "--channel", "C1", "--lane-dir", "x="], files: { "work/t.tsv": "1700000000.000100\tx\n" }, check: has("stderr", "skipped 1 line(s)") },
   { name: "alias import: nothing to import", args: ["alias", "import", "t.tsv", "--channel", "C1", "--lane-dir", "x=a"], files: { "work/t.tsv": "" }, check: has("stdout", "imported 0") },
+  { name: "alias import: --lane-dir takes the words after it", args: ["alias", "import", "t.tsv", "--channel", "C1", "--lane-dir", "x=a", "y=b"], files: { "work/t.tsv": "1700000000.000100\tx\n1700000000.000200\ty\n" }, check: has("stdout", "imported 2") },
+  { name: "alias import: the tsv taken by --lane-dir", args: ["alias", "import", "--channel", "C1", "--lane-dir", "x=a", "t.tsv"], check: all(exits(1), has("stderr", "Not enough non-option arguments")) },
+  { name: "alias import: no --channel", args: ["alias", "import", "t.tsv", "--lane-dir", "x=a"], check: all(exits(1), has("stderr", "Missing required argument: channel")) },
+  { name: "alias import: an empty --channel", args: ["alias", "import", "t.tsv", "--channel", "", "--lane-dir", "x=a"], files: { "work/t.tsv": "1700000000.000100\tx\n" } },
+  { name: "alias import: an empty --lane-dir", args: ["alias", "import", "t.tsv", "--channel", "C1", "--lane-dir", ""], check: all(exits(2), has("stderr", "Error: --lane-dir : want <lane>=<dir>")) },
   { name: "alias import: a --lane-dir without =", args: ["alias", "import", "t.tsv", "--channel", "C1", "--lane-dir", "x=a", "--lane-dir", "=b"], check: all(exits(2), has("stderr", "Error: --lane-dir =b: want <lane>=<dir>")) },
   { name: "alias import: no such file", args: ["alias", "import", "missing.tsv", "--channel", "C1", "--lane-dir", "x=a"], check: all(exits(1), has("stderr", "ENOENT: no such file or directory, open 'missing.tsv'")) },
   { name: "alias import: the file is a directory", args: ["alias", "import", "d", "--channel", "C1", "--lane-dir", "x=a"], files: { "work/d/": "" }, check: has("stderr", "EISDIR") },
@@ -254,6 +271,8 @@ const INBOX_LS: Case[] = [
   { name: "inbox ls: entries by ts, others skipped", args: ["inbox", "ls"], files: ENTRIES, check: has("stdout", "multi\\nline\\twith \\\\ backslash\t[files: 2]") },
   { name: "inbox list --json", args: ["inbox", "list", "--json"], files: ENTRIES },
   { name: "inbox ls: inbox/ is a file", args: ["inbox", "ls"], files: { [`${SCOPE}/inbox`]: "x" }, check: exits(0) },
+  { name: "inbox: no subcommand", args: ["inbox"], check: all(exits(1), has("stderr", "inbox needs a subcommand: ls, listen, nudge")) },
+  { name: "inbox ls --help", args: ["inbox", "ls", "--help"], check: exits(0) },
   { name: "inbox ls: a parent's scope", args: ["inbox", "ls", "--json"], files: { [".slack-hub/inbox/C1-1.yml"]: "ts: '1'\nchannel: C1\ntext: hi\nfile: shadowed\n2: two\n" } },
 ];
 
@@ -291,6 +310,8 @@ const DONE: Case[] = [
   { name: "done: by the end of its path", args: ["done", "inbox/C00000001-1700000000.000100.yml", "x/C00000001-1700000000.000300"], files: ENTRIES, check: exits(2) },
   { name: "done: twice the same", args: ["done", "1700000000.000100", "1700000000.000100"], files: ENTRIES, check: exits(2) },
   { name: "done: no archived/", args: ["done", "1700000000.000100"], files: { [inboxFile("1700000000.000100")]: entry("1700000000.000100") }, check: all(exits(1), has("stderr", "ENOENT: no such file or directory, rename '")) },
+  { name: "done: no ref", args: ["done"], check: all(exits(1), has("stderr", "Not enough non-option arguments")) },
+  { name: "done: refs that look like numbers stay strings", args: ["done", "1700000000.000300", "0x10", "--", "1700000000.000100"], files: ENTRIES, check: exits(2) },
   { name: "done: an empty inbox", args: ["done", "x"], check: all(exits(2), has("stderr", "not in <tmp>/home/.config/slack-hub/inbox: x")) },
 ];
 
@@ -308,9 +329,9 @@ parity("parity: done", DONE);
 
 const HANDED_BACK: Route[] = [
   { name: "alias set: subscriptions that are a list", args: ["alias", "set", "board", "C00000001"], files: { [`${SCOPE}/settings.local.yml`]: "subscriptions: [{channel: C1}]\n" } },
+  { name: "alias set: --note twice", args: ["alias", "set", "board", "C00000001", "--note", "a", "--note", "b"] },
+  { name: "alias import: --channel twice", args: ["alias", "import", "t.tsv", "--channel", "C1", "--channel", "C2", "--lane-dir", "x=a"] },
   { name: "inbox listen", args: ["inbox", "listen", "--timeout", "0"] },
-  { name: "init: --asBot", args: ["init", "--asBot"] },
-  { name: "init: an empty --prefix", args: ["init", "--prefix", ""] },
   { name: "alias ls: settings.yml the reader does not prove", args: ["alias", "ls"], files: { [`${SCOPE}/settings.yml`]: "a: &x 1\nb: *x\n" } },
   { name: "init: the registry is a directory", args: ["init"], files: { [`${REGISTRY}/`]: "" } },
   { name: "inbox ls: an inbox file the reader does not prove", args: ["inbox", "ls"], files: { [inboxFile("1")]: "ts: !!str 1\nchannel: C\ntext: x\n" } },
