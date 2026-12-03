@@ -42,6 +42,7 @@
 
 mod alias;
 mod api;
+mod attribution;
 mod auth;
 mod bot_intent;
 mod cache;
@@ -50,21 +51,31 @@ mod cli;
 mod cli_table;
 mod config;
 mod dotenv;
+mod escapes;
+mod gate;
+mod guards;
 mod identity;
 mod inbox;
 mod js;
 mod js_fallback;
+mod jsre;
 mod legacy;
+mod locales;
+mod mentions;
 mod middleware;
 mod msgfmt;
 mod newlines;
 mod news;
 mod out;
 mod profiles_write;
+mod quiet;
+mod quiet_zones;
 mod relay_init;
 mod resolve;
 mod scope;
 mod search;
+mod send;
+mod sentlog;
 mod settings;
 mod slack;
 mod target;
@@ -72,7 +83,10 @@ mod thread;
 mod tz;
 mod tznames;
 mod unicode;
+mod urlguard;
 mod user;
+#[cfg(test)]
+mod write_text;
 mod yaml;
 mod yargs;
 
@@ -109,6 +123,7 @@ pub enum Native {
 const NATIVE: &[(&str, Native)] = &[
     ("search", Native::Handler(search::run)),
     ("news", Native::Handler(news::run)),
+    ("send", Native::Handler(send::run)),
     ("thread", Native::Handler(thread::run)),
     ("channel ls", Native::Handler(channel::ls)),
     ("channel get", Native::Handler(channel::get)),
