@@ -41,10 +41,11 @@ impl Fail {
 
 pub type Res = Result<Value, Fail>;
 
-/// How a request goes out: a GET, or a POST with this body.
+/// How a request goes out: a GET, or a POST with this body (and, for
+/// agentPost, the moment its `AbortSignal.timeout` fires).
 enum How {
     Get,
-    Post { content_type: &'static str, body: String },
+    Post { content_type: &'static str, body: String, deadline: Option<std::time::Instant> },
 }
 
 /// What ts/slack.ts authScopes returns: each field `?? ""` (any JSON value
@@ -409,7 +410,17 @@ impl<'a> Api<'a> {
         let url = format!("{}/{method}", self.base());
         let mut req = match how {
             How::Get => self.client.get(&url),
-            How::Post { content_type, body } => self.client.post(&url).header("Content-Type", *content_type).body(body.clone()),
+            How::Post { content_type, body, deadline } => {
+                let req = self.client.post(&url).header("Content-Type", *content_type).body(body.clone());
+                match deadline {
+                    // The signal fired already (a rate-limit wait used it up): fetch rejects at once.
+                    Some(d) => match d.checked_duration_since(std::time::Instant::now()).filter(|left| !left.is_zero()) {
+                        Some(left) => req.timeout(left),
+                        None => return Err(no_answer(what, &url)),
+                    },
+                    None => req,
+                }
+            }
         };
         req = req.header("Authorization", header(&format!("Bearer {token}")).ok_or_else(|| no_answer(what, &url))?);
         if let Some(c) = cookie.filter(|c| !c.is_empty()) {
@@ -522,8 +533,23 @@ impl<'a> Api<'a> {
     /// ts/slack.ts `post`: `JSON.stringify(body)` as an application/json
     /// body. A write calls `out::commit_write` before it.
     pub fn post(&self, token: &str, method: &str, body: &Value, cookie: Option<&str>) -> Res {
-        let how = How::Post { content_type: "application/json", body: js::stringify(body) };
+        let how = How::Post { content_type: "application/json", body: js::stringify(body), deadline: None };
         self.wait(|| self.call_once(token, method, &how, cookie))
+    }
+
+    /// `post` with `signal: AbortSignal.timeout(ms)` (ts/slack.ts agentPost):
+    /// one deadline for every try, rate-limit waits included; past it the
+    /// request is fetchOrSay's "no answer" (an answer cut off by it, "cut off").
+    pub fn post_within(&self, token: &str, method: &str, body: &Value, ms: u64) -> Res {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        let how = How::Post { content_type: "application/json", body: js::stringify(body), deadline: Some(deadline) };
+        self.wait(|| self.call_once(token, method, &how, None))
+    }
+
+    /// ts/slack.ts setRateLimitWait: how long a call may wait out 429s from
+    /// here on (`stream` sets 0: it schedules around Retry-After itself).
+    pub fn set_rate_limit_wait(&mut self, sec: f64) {
+        self.wait_budget = sec;
     }
 
     /// ts/slack.ts postSession: `new URLSearchParams({ token, ...params })` as
@@ -538,7 +564,7 @@ impl<'a> Api<'a> {
                 None => fields.push((k, v)),
             }
         }
-        let how = How::Post { content_type: "application/x-www-form-urlencoded", body: query_string(&fields) };
+        let how = How::Post { content_type: "application/x-www-form-urlencoded", body: query_string(&fields), deadline: None };
         self.wait(|| self.call_session_once(token, method, &how, cookie))
     }
 

@@ -307,7 +307,7 @@ const NEWS_CASES: Case[] = [
 // ts/cli.ts only prints its arguments and runtime; its dist/cli.js, a decoy,
 // fails.
 const HANDED_BACK: Route[] = [
-  { name: "another command", args: ["tail", "#general"] },
+  { name: "a command in a state not served natively", args: ["stream", "-e", "("] },
   { name: "news --limit abc", args: ["news", "--limit", "abc"] },
   { name: "news --limit twice", args: ["news", "-l", "1", "--limit", "2"] },
   { name: "news: TZ in POSIX form", args: ["news"], env: { TZ: "EST5EDT" } },
@@ -408,7 +408,7 @@ describe.skipIf(!ENABLED || SELF)("parity: without bun", () => {
     const path = realpathSync(mkdtempSync(join(tmpdir(), "slack-parity-path-")));
     try {
       writeFileSync(join(path, "node"), '#!/bin/sh\necho "node was given $1" >&2\nexit 9\n', { mode: 0o755 });
-      const out = await run(RS_IMPL, { args: ["tail", "#general"] }, { SLACK_HUB_PACKAGE_ROOT: root, PATH: path });
+      const out = await run(RS_IMPL, { args: ["stream", "-e", "("] }, { SLACK_HUB_PACKAGE_ROOT: root, PATH: path });
       const script = join(root, "ts", "cli.ts");
       expect({ stdout: out.stdout, stderr: out.stderr, exit: out.exit }).toEqual({
         stdout: "",

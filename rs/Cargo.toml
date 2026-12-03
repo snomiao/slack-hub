@@ -27,6 +27,10 @@ icu_normalizer = { version = "2.1.1", default-features = false, features = ["com
 aes = "0.8"
 cbc = "0.1"
 unicode-width = "0.2.3"
+# wss:// for the relay and RTM (ws.rs), as reqwest connects: rustls with
+# aws-lc-rs and the platform's verifier (both already in the tree through it).
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws-lc-rs"] }
+rustls-platform-verifier = "0.6"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

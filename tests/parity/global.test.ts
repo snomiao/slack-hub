@@ -235,7 +235,7 @@ const HANDED_BACK: Route[] = [
   ].map((yaml) => ({ name: `settings.yml: ${JSON.stringify(yaml)}`, args: ["search", "q"], files: { [GLOBAL_SETTINGS]: yaml } })),
   { name: "settings.local.yml bun fails on (it skips it)", args: ["search", "q"], files: { ".config/slack-hub/settings.local.yml": "a: [b\n" } },
   { name: "@who: settings.yml bun fails on", args: ["@x", "search", "q"], files: { [GLOBAL_SETTINGS]: "a: b: c\n" } },
-  { name: "@who: a command not served natively", args: ["@b", "tail", "#general"], files: { [GLOBAL_SETTINGS]: "identities: {b: {kind: bot}}\n" }, env: { SLACK_BOT_TOKEN: "xoxb-b" } },
+  { name: "@who: a command not served natively", args: ["@b", "stream", "-e", "("], files: { [GLOBAL_SETTINGS]: "identities: {b: {kind: bot}}\n" }, env: { SLACK_BOT_TOKEN: "xoxb-b" } },
 ];
 
 handedBack("parity: what the middleware hands back to the JavaScript", HANDED_BACK);
