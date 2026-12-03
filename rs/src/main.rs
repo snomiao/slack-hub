@@ -81,6 +81,7 @@ mod resolve;
 mod scope;
 mod search;
 mod send;
+mod sent;
 mod sentlog;
 mod settings;
 mod slack;
@@ -162,6 +163,7 @@ const NATIVE: &[(&str, Native)] = &[
     ("outbox add", Native::Handler(outbox::add)),
     ("outbox ls", Native::Handler(outbox::ls)),
     ("outbox flush", Native::Handler(outbox::flush)),
+    ("sent", Native::Handler(sent::run)),
 ];
 
 /// `SLACK_HUB_NO_NATIVE=1` hands every command back to the JavaScript: the
