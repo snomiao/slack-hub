@@ -316,7 +316,7 @@ const HANDED_BACK: Route[] = [
   { name: "news: SLACK_HUB_NO_NATIVE=1", args: ["news"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   { name: "news: a message from before 1970", args: ["news"], fixtures: { "search.messages": page([{ ts: "-86400.000000", text: "old" }]) }, requests: "some" },
   { name: "news: a body that is not JSON", args: ["news"], fixtures: { "search.messages": { __raw: "<html>" } }, requests: "some" },
-  { name: "a write command", args: ["send", "#general", "hi"] },
+  { name: "a write command not served natively", args: ["react", "#general:1700000000.000100", "eyes"] },
   { name: "search without a query", args: ["search"] },
   { name: "search --help", args: ["search", "--help"] },
   { name: "search -h", args: ["search", "q", "-h"] },
