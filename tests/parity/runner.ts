@@ -10,7 +10,7 @@
 
 import { describe, test, expect } from "../harness.ts";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,6 +46,9 @@ export type Env = Record<string, string | null>;
 export type Setup = {
   /** Files to create, relative to HOME. The command runs in HOME/work. */
   files?: Record<string, string>;
+  /** Modes to give some of those files (or directories) once written, e.g.
+   *  `{ ".config/slack-cli/profiles.json": 0o644 }`. */
+  modes?: Record<string, number>;
   /** Added to the base environment; null removes a variable. */
   env?: Env;
   /** The mock's fixtures (default: DEPLOY); "recorded": tests/fixtures/mock/. */
@@ -59,7 +62,9 @@ export type Case = Setup & {
   check?: (o: Outcome) => void;
 };
 export type Req = { http: string; method: string; params: Record<string, string>; body: string; auth: string | null; cookie: string | null };
-export type Outcome = { exit: number | null; signal: string | null; stdout: string; stderr: string; requests: Req[]; files: Record<string, string> };
+/** `modes`: the permission bits of every file and directory under HOME, in
+ *  octal (profiles.json and the .env files the CLI writes are 0600). */
+export type Outcome = { exit: number | null; signal: string | null; stdout: string; stderr: string; requests: Req[]; files: Record<string, string>; modes: Record<string, string> };
 
 export const HOUR = 60 * 60 * 1000;
 
@@ -84,13 +89,30 @@ export function snapshot(dir: string, t0: number, t1: number, clean: (s: string)
   return out;
 }
 
-export function writeFiles(home: string, files: Record<string, string> | undefined, subst: (s: string) => string): void {
+/** The permission bits of everything under `dir`, keyed as snapshot() keys it. */
+export function modesOf(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (d: string): void => {
+    for (const name of readdirSync(d).sort()) {
+      const p = join(d, name);
+      const rel = relative(dir, p).split(sep).join("/");
+      const st = statSync(p);
+      out[st.isDirectory() ? `${rel}/` : rel] = (st.mode & 0o7777).toString(8);
+      if (st.isDirectory()) walk(p);
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+export function writeFiles(home: string, files: Record<string, string> | undefined, subst: (s: string) => string, modes: Record<string, number> = {}): void {
   for (const [rel, content] of Object.entries(files ?? {})) {
     const p = join(home, rel);
     if (rel.endsWith("/")) { mkdirSync(p, { recursive: true }); continue; }
     mkdirSync(dirname(p), { recursive: true });
     writeFileSync(p, subst(content));
   }
+  for (const [rel, mode] of Object.entries(modes)) chmodSync(join(home, rel), mode);
 }
 
 export type Impl = { cmd: string; args: string[] };
@@ -105,7 +127,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
   const mock = await startMock(c.fixtures === "recorded" ? {} : { inline: c.fixtures ?? DEPLOY });
   const subst = (s: string): string => s.replaceAll("{home}", home).replaceAll("{base}", base).replaceAll("{mock}", mock.baseUrl);
   try {
-    writeFiles(home, c.files, subst);
+    writeFiles(home, c.files, subst, c.modes);
     const env: Record<string, string> = {
       PATH: process.env.PATH ?? "",
       HOME: home,
@@ -145,6 +167,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
         cookie: (r.headers.cookie as string | undefined) ?? null,
       })),
       files: snapshot(home, t0, t1, clean),
+      modes: modesOf(home),
     };
   } finally {
     await mock.stop();
