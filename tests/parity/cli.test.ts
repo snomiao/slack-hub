@@ -286,9 +286,10 @@ describe.skipIf(!ENABLED || SELF || !HAVE_PTY)("cli: terminal width", () => {
 // ─────────────────────────────── handed back ───────────────────────────────
 
 const HANDED_BACK: Route[] = [
-  // Commands not ported: they pass the middleware and yargs, then go.
-  { name: "tail", args: ["tail", "#general"] },
-  { name: "an identity before a command not ported", args: ["@ops-bot", "tail", "#general"], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT },
+  // A command in a state not served natively (stream's --grep in a form only
+  // JavaScriptCore words the error of): it passes the middleware and yargs, then goes.
+  { name: "a command handed back", args: ["stream", "-e", "("] },
+  { name: "an identity before a command handed back", args: ["@ops-bot", "stream", "-e", "("], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT },
   // Values the native commands do not take.
   { name: "search --count NaN", args: ["search", "q", "--count", "abc"] },
   { name: "search --count Infinity", args: ["search", "q", "--count", "Infinity"] },
