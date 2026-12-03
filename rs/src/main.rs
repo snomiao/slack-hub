@@ -11,6 +11,7 @@ mod api;
 mod auth;
 mod bot_intent;
 mod cache;
+mod channel;
 mod cli;
 mod config;
 mod dotenv;
@@ -26,11 +27,17 @@ mod news;
 mod out;
 mod profiles_write;
 mod relay_init;
+mod resolve;
 mod scope;
 mod search;
 mod settings;
-mod thread;
 mod slack;
+mod target;
+mod thread;
+mod tz;
+mod tznames;
+mod unicode;
+mod user;
 mod yaml;
 
 /// The package's JavaScript entry, relative to the package root: what the
@@ -56,6 +63,8 @@ fn main() {
         Some("search") if native() => search::run(&args),
         Some("news") if native() => news::run(&args),
         Some("thread") if native() => thread::run(&args),
+        Some("channel" | "channels" | "ch") if native() => channel::run(&args),
+        Some("user" | "usr") if native() => user::run(&args),
         Some("init") if native() => alias::run_init(&args),
         Some("alias") if native() => alias::run(&args),
         Some("inbox") if native() => inbox::run(&args),

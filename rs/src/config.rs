@@ -246,6 +246,26 @@ impl Config {
         Ok(cfg)
     }
 
+    /// A configuration with exactly these environment variables and nothing
+    /// on disk, for unit tests.
+    #[cfg(test)]
+    pub fn for_tests(vars: &[(&str, &str)]) -> Config {
+        let vars: Vec<(String, String)> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let nowhere = PathBuf::from("/nonexistent-slack-hub-test");
+        Config {
+            start_env: Env { vars: vars.clone() },
+            env: Env { vars },
+            cwd: nowhere.clone(),
+            homedir: nowhere,
+            dotenv_source: Vec::new(),
+            global_dotenv_values: Vec::new(),
+            profiles: Vec::new(),
+            users: Map::new(),
+            warned: Cell::new(false),
+            cookie_memo: RefCell::new(None),
+        }
+    }
+
     /// `os.homedir()`.
     pub fn homedir(&self) -> &Path {
         &self.homedir

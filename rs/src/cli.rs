@@ -5,7 +5,7 @@
 use crate::api::{Api, Fail};
 use crate::config::HandBack;
 use crate::msgfmt::{self, Fmt};
-use crate::{js, newlines, out};
+use crate::{js, middleware, newlines, out};
 use serde_json::Value;
 
 pub enum Kind {
@@ -97,6 +97,29 @@ pub fn hand_back_on<T>(r: Result<T, HandBack>) -> T {
 pub fn fail(message: &str) -> ! {
     out::err(message);
     out::exit(1)
+}
+
+/// What a native read does once its arguments are parsed: ts/cli.ts main()'s
+/// steps before the handler (rs/src/middleware.rs: the dotenv files, `@who`,
+/// the token, the refusals), the cookie (`ck`) and the client; then `answer`
+/// works out every line, which is printed only once it is all there. An
+/// error is the handler's (message, exit 1); `Fail::HandBack` gives the
+/// invocation to the JavaScript. `args` are all the arguments, `@who`
+/// included; `path` is `argv._`, the command's words as typed.
+pub fn serve(args: &[String], path: &[&str], workspace: Option<&str>, answer: impl FnOnce(&Api, &str, Option<&str>) -> Result<Vec<String>, Fail>) -> ! {
+    let ready = middleware::ready(args, path, workspace);
+    let Some(token) = ready.token.clone() else { out::hand_back() };
+    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    match answer(&api, &token, ready.cookie.as_deref()) {
+        Ok(lines) => {
+            for line in &lines {
+                out::out(line);
+            }
+            out::exit(0)
+        }
+        Err(Fail::HandBack) => out::hand_back(),
+        Err(e) => fail(&e.message()),
+    }
 }
 
 /// ts/slack.ts searchPage, with the newline repair at the fetch.
