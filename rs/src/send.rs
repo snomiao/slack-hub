@@ -149,7 +149,7 @@ impl From<HandBack> for Stop {
 }
 
 /// parseTargetThread(s), its throw an Error.
-fn target_thread(cfg: &Config, s: &str) -> Result<Ref, Stop> {
+pub fn target_thread(cfg: &Config, s: &str) -> Result<Ref, Stop> {
     match target::parse_target_thread(cfg, s, true)? {
         Ok(r) => Ok(r),
         Err(message) => Err(Stop::Error(message)),

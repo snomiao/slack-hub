@@ -70,6 +70,7 @@ mod msgfmt;
 mod newlines;
 mod news;
 mod out;
+mod outbox;
 mod profiles_write;
 mod quiet;
 mod quiet_zones;
@@ -158,6 +159,9 @@ const NATIVE: &[(&str, Native)] = &[
     ("inbox ls", Native::Handler(inbox::ls)),
     ("inbox nudge", Native::Handler(inbox::nudge)),
     ("done", Native::Handler(inbox::done)),
+    ("outbox add", Native::Handler(outbox::add)),
+    ("outbox ls", Native::Handler(outbox::ls)),
+    ("outbox flush", Native::Handler(outbox::flush)),
 ];
 
 /// `SLACK_HUB_NO_NATIVE=1` hands every command back to the JavaScript: the
