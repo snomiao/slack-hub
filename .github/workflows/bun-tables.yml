@@ -19,9 +19,17 @@
 name: bun-tables
 
 on:
-  # While the macOS tables are first recorded: every push to their branch.
   push:
-    branches: ["build/rs-mactz"]
+    branches: [main]
+    paths:
+      - ".bun-version"
+      - "rs/*.gen.mjs"
+      - "rs/Cargo.lock"
+      - "rs/src/tznames*.rs"
+      - "rs/src/quiet_zones*.rs"
+      - "rs/src/postat_zones*.rs"
+      - "rs/src/unicode.rs"
+      - ".github/workflows/bun-tables.yml"
   pull_request:
     paths:
       - ".bun-version"
