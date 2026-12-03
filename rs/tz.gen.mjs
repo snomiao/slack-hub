@@ -25,7 +25,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const TARGET = path.join(HERE, "src", "tznames.rs");
+const TABLE = process.platform === "darwin" ? "tznames_macos.rs" : "tznames.rs";
+const TARGET = path.join(HERE, "src", TABLE);
 const check = process.argv.includes("--check");
 
 if (!process.versions.bun) {
@@ -164,19 +165,19 @@ if (check) {
   const current = fs.existsSync(TARGET) ? fs.readFileSync(TARGET, "utf8") : "";
   const listed = [...current.matchAll(/^ {4}\("([^"]+)", "([^"]+)"\),$/gm)].map((m) => [m[1], m[2]]);
   if (!listed.length) {
-    console.error("rs/src/tznames.rs has no rows: write it with `bun rs/tz.gen.mjs`");
+    console.error(`${TABLE} has no rows: write it with bun rs/tz.gen.mjs`);
     process.exit(1);
   }
   const now = await rows(listed.map(([n]) => n));
   const wrong = listed.filter(([n, z]) => !now.some(([m, y]) => m === n && y === z));
   if (wrong.length) {
-    console.error(`bun ${process.versions.bun} (ICU ${process.versions.icu}) does not say what rs/src/tznames.rs says for: ${wrong.map(([n, z]) => `${n} → ${z}`).join(", ")}. Write the table again with \`bun rs/tz.gen.mjs\`.`);
+    console.error(`bun ${process.versions.bun} (ICU ${process.versions.icu}) does not say what ${TABLE} says for: ${wrong.map(([n, z]) => `${n} → ${z}`).join(", ")}. Write the table again with \`bun rs/tz.gen.mjs\`.`);
     process.exit(1);
   }
-  console.error(`rs/src/tznames.rs is what bun ${process.versions.bun} says (${listed.length} names)`);
+  console.error(`${TABLE} is what bun ${process.versions.bun} says (${listed.length} names)`);
 } else {
   const names = [...new Set([...Intl.supportedValuesOf("timeZone"), ...systemNames(), ...LEGACY, "UTC"])];
   const table = await rows(names);
   fs.writeFileSync(TARGET, render(table));
-  console.error(`wrote rs/src/tznames.rs from bun ${process.versions.bun} (ICU ${process.versions.icu}, ${table.length} of ${names.length} names)`);
+  console.error(`wrote ${TABLE} from bun ${process.versions.bun} (ICU ${process.versions.icu}, ${table.length} of ${names.length} names)`);
 }

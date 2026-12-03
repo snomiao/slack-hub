@@ -67,6 +67,10 @@ mod slack;
 mod target;
 mod thread;
 mod tz;
+#[cfg(not(target_os = "macos"))]
+mod tznames;
+#[cfg(target_os = "macos")]
+#[path = "tznames_macos.rs"]
 mod tznames;
 mod unicode;
 mod user;
@@ -142,6 +146,10 @@ fn main() {
     let args = if args.first().is_some_and(|a| a == "--") { &args[1..] } else { &args[..] };
     // yargs-parser refuses to load on a node older than this says.
     if std::env::var_os("YARGS_MIN_NODE_VERSION").is_some() {
+        out::hand_back()
+    }
+    // Queueing is owned by the TypeScript worker; preserve raw arguments.
+    if args.iter().take_while(|a| a.as_str() != "--").any(|a| a == "--async" || a.starts_with("--async-callback")) {
         out::hand_back()
     }
     // main() up to yargs: the dotenv files, then `@who`.

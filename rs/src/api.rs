@@ -11,6 +11,7 @@
 use crate::config::Config;
 use crate::{js, out};
 use reqwest::blocking::Response;
+use std::{cell::RefCell, collections::HashMap, time::{Duration, Instant}};
 use serde_json::Value;
 
 pub enum Fail {
@@ -301,6 +302,7 @@ pub struct Api<'a> {
     /// SLACK_RATELIMIT_WAIT_SEC, read when ts/slack.ts is imported: before the
     /// dotenv files are loaded, so only the process's own environment counts.
     wait_budget: f64,
+    reads: RefCell<HashMap<String, (Instant, Value)>>,
 }
 
 impl<'a> Api<'a> {
@@ -318,7 +320,7 @@ impl<'a> Api<'a> {
         }
         let v = cfg.start_env.get("SLACK_RATELIMIT_WAIT_SEC").map_or(f64::NAN, js::string_to_number);
         let wait_budget = if v.is_finite() && v >= 0.0 { v } else { 120.0 };
-        Ok(Api { cfg, client, wait_budget })
+        Ok(Api { cfg, client, wait_budget, reads: RefCell::new(HashMap::new()) })
     }
 
     /// The configuration the client was made with.
@@ -391,7 +393,7 @@ impl<'a> Api<'a> {
                 "Slack error on {method}: {err_s} — {why}.\nTailing/DMing people and listing users need a user session, not a bot token.\n  Switch workspace:  slack auth ls   then   slack auth use <name>\n  Or import your Slack desktop session:  slack auth login"
             )));
         }
-        Err(Fail::Error(format!("Slack error on {method}: {err_s}")))
+        Err(Fail::Error(format!("Slack error on {method}: {err_s}{}", self.cfg.auth_source_hint(&err_s, token))))
     }
 
     /// ts/slack.ts callSessionOnce: the internal API, which takes any token
@@ -419,7 +421,7 @@ impl<'a> Api<'a> {
                 "{method} also requires the xoxd session cookie.\nAttach it with:  slack auth firefox   (Linux/macOS/Windows)   or   slack auth chrome   (macOS/Linux)"
             )));
         }
-        Err(Fail::Error(format!("Slack error on {method}: {err_s}")))
+        Err(Fail::Error(format!("Slack error on {method}: {err_s}{}", self.cfg.auth_source_hint(&err_s, token))))
     }
 
     /// ts/slack.ts withRateLimitWait: while `once` is rate limited and the
@@ -444,13 +446,25 @@ impl<'a> Api<'a> {
 
     /// ts/slack.ts `get`: the params as a query string.
     pub fn get(&self, token: &str, method: &str, params: &[(&str, &str)], cookie: Option<&str>) -> Res {
-        let method = format!("{method}?{}", query_string(params));
-        self.wait(|| self.call_once(token, &method, &How::Get, cookie))
+        let query = query_string(params);
+        let cached = ["auth.test", "conversations.info", "users.info"].contains(&method);
+        let effective_cookie = self.public_cookie(token, cookie);
+        let key = serde_json::to_string(&(token, &effective_cookie, method, &query)).unwrap();
+        if cached {
+            if let Some((at, value)) = self.reads.borrow().get(&key) {
+                if at.elapsed() < Duration::from_secs(60) { return Ok(value.clone()); }
+            }
+        }
+        let method = format!("{method}?{query}");
+        let value = self.wait(|| self.call_once(token, &method, &How::Get, cookie))?;
+        if cached { self.reads.borrow_mut().insert(key, (Instant::now(), value.clone())); }
+        Ok(value)
     }
 
     /// ts/slack.ts `post`: `JSON.stringify(body)` as an application/json
     /// body. A write calls `out::commit_write` before it.
     pub fn post(&self, token: &str, method: &str, body: &Value, cookie: Option<&str>) -> Res {
+        self.reads.borrow_mut().clear();
         let how = How::Post { content_type: "application/json", body: js::stringify(body) };
         self.wait(|| self.call_once(token, method, &how, cookie))
     }

@@ -74,6 +74,7 @@ fn search_all(api: &Api, token: &str, query: &str, max: usize, cookie: Option<&s
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
     let Some(opts) = opts(argv) else { out::hand_back() };
     let cfg = &ready.cfg;
+    cfg.prepare_cli_token(ready.workspace.as_deref());
     let Some(token) = ready.token.clone() else { out::hand_back() };
     let cookie = ready.cookie.clone();
     let api = match Api::new(cfg) {

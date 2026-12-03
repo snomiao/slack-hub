@@ -108,6 +108,8 @@ pub struct Config {
     /// profiles.json's `users`: identity → shared cookie.
     users: Map<String, Value>,
     warned: Cell<bool>,
+    auth_source: RefCell<Option<String>>,
+    token_note_shown: Cell<bool>,
     cookie_memo: RefCell<Option<Option<String>>>,
 }
 
@@ -236,6 +238,8 @@ impl Config {
             profiles: Vec::new(),
             users: Map::new(),
             warned: Cell::new(false),
+            auth_source: RefCell::new(None),
+            token_note_shown: Cell::new(false),
             cookie_memo: RefCell::new(None),
         };
         cfg.load_profiles()?;
@@ -269,6 +273,8 @@ impl Config {
             profiles: Vec::new(),
             users: Map::new(),
             warned: Cell::new(false),
+            auth_source: RefCell::new(None),
+            token_note_shown: Cell::new(false),
             cookie_memo: RefCell::new(None),
         }
     }
@@ -452,6 +458,43 @@ impl Config {
             )));
         }
         Ok(Err("No Slack token found.\n  Run one of:\n    slack auth login          — interactive wizard (desktop / browser / token / new app)\n    slack auth login chrome   — import workspaces from Chrome (all platforms)\n    slack auth cookie         — attach the xoxd cookie from Chrome (macOS/Windows)\n    slack auth firefox        — attach the xoxd cookie from Firefox (all platforms)\n    slack auth token --token xoxp-...   — paste an existing token\n  Or set SLACK_TOKEN=xoxp-... in .slack-hub/.env.local".into()))
+    }
+
+    /// The handler's tok(argv) labels the selected source without retaining or printing credentials.
+    pub fn prepare_cli_token(&self, workspace: Option<&str>) {
+        let (name, is_env, shadowed) = if let Some(w) = workspace.filter(|w| !w.is_empty()) {
+            (format!("profile \"{w}\" (--workspace)"), false, false)
+        } else if self.env.truthy("SLACK_TOKEN").is_some() {
+            ("SLACK_TOKEN".to_string(), true, !self.profiles.is_empty())
+        } else if self.profiles.is_empty() && self.env.get("SLACK_BOT_TOKEN").or(self.env.get("SLACK_MCP_XOXP_TOKEN")).is_some_and(|s| !s.is_empty()) {
+            (if self.env.truthy("SLACK_BOT_TOKEN").is_some() { "SLACK_BOT_TOKEN" } else { "SLACK_MCP_XOXP_TOKEN" }.to_string(), true, false)
+        } else if self.walk_dir_env(&["SLACK_TOKEN"]).is_some() {
+            ("SLACK_TOKEN (from an env file above the current directory)".to_string(), true, !self.profiles.is_empty())
+        } else if let Some(w) = self.env.truthy("SLACK_WORKSPACE") {
+            (format!("profile \"{w}\" (SLACK_WORKSPACE)"), false, false)
+        } else if let Some(w) = self.read_lockfile(&self.local_lockfile()) {
+            (format!("profile \"{w}\" (.slack-cli/workspace)"), false, false)
+        } else if let Some(w) = self.read_lockfile(&self.global_lockfile()) {
+            (format!("profile \"{w}\" (~/.slack-cli/workspace)"), false, false)
+        } else { return };
+        let identity = self.env.truthy("SLACK_HUB_IDENTITY");
+        let file = is_env.then(|| self.dotenv_source.iter().find(|(k, _)| k == "SLACK_TOKEN").map(|(_, p)| p.as_str())).flatten();
+        let label = if let Some(who) = identity.filter(|_| is_env) { format!("identity @{who}") }
+            else if let Some(file) = file { format!("{name} in {file}") } else { name };
+        if identity.is_none() && is_env && shadowed && !self.token_note_shown.replace(true) {
+            let cookie = if self.env.truthy("SLACK_COOKIE").is_some() { " (and SLACK_COOKIE)" } else { "" };
+            crate::out::err(&format!("note: using {label}{cookie}, which overrides profiles.json ({}); unset it or pass --workspace <name> to use a profile", self.names()));
+        }
+        *self.auth_source.borrow_mut() = Some(label);
+    }
+
+    pub fn auth_source_hint(&self, error: &str, token: &str) -> String {
+        if !["invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive"].contains(&error) { return String::new(); }
+        if token.starts_with("xoxb-") {
+            let source = self.env.truthy("SLACK_HUB_IDENTITY").map(|w| format!("identity @{w}")).unwrap_or_else(|| "SLACK_BOT_TOKEN".into());
+            return format!(" (bot token from {source})");
+        }
+        self.auth_source.borrow().as_ref().map(|s| format!(" (token from {s})")).unwrap_or_default()
     }
 
     /// ts/profiles.ts resolveBotToken.

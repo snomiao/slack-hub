@@ -7,20 +7,14 @@
 // lives here instead. The sent-log already holds the asking
 // agent's pid, so slack-hub can tell it directly.
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pidAlive } from "./sentlog.ts";
 import { hubEnv } from "./brand.ts";
 
 /** ay rejects messages over 1024 chars. */
-export const PUSH_MAX = 1000;
-
-function clip(s: string, n: number): string {
-  const one = s.split(/\s+/).filter(Boolean).join(" ");
-  if (n <= 1) return "";
-  return one.length <= n ? one : `${one.slice(0, n - 1)}…`;
-}
+export const PUSH_MAX = 850;
 
 /** An answer this much older than its push is labelled late. */
 export const PUSH_LATE_MS = 60 * 60_000;
@@ -43,13 +37,13 @@ export function askPushTag(askedAtMs: number, answeredAtMs: number | undefined, 
 /** The one-line message the asker receives: link, answer, how, question. */
 export function askPushMessage(p: { link: string; answer: string; how: string; question: string; freeText: boolean; collected?: boolean; goneAsker?: number; tag?: string }): string {
   const head = `${p.tag ?? "[ask-answer]"} ${p.link} →`;
-  const ans = clip(p.answer, 300);
+  const ans = p.answer;
   let tail = p.how ? ` (${p.how})` : "";
   if (p.freeText) tail += " — a free-text reply, not a choice: the question stays open";
   else if (p.collected) tail += " — collected ✅";
   if (p.goneAsker) tail += ` — asked by pid ${p.goneAsker}, now gone: sent to this lane by its directory`;
-  const q = clip(p.question, PUSH_MAX - head.length - ans.length - tail.length - 8);
-  return `${head} ${ans}${tail}. Q: ${q}`.slice(0, PUSH_MAX);
+  const q = p.question.split(/\s+/).filter(Boolean).join(" ");
+  return `${head} ${ans}${tail}. Q: ${q}`;
 }
 
 type Run = (cmd: string, args: string[]) => Pick<SpawnSyncReturns<string>, "status" | "stdout" | "stderr" | "error">;
@@ -71,9 +65,19 @@ export function parentPid(pid: number): number {
  *  parents are tried too. Returns the pid that took it, or undefined. QUEUED
  *  and NOT SUBMITTED count as delivered: both reach the agent, and treating
  *  them as failures re-sent the same answer on every pass. */
-export function notifyAgent(pid: number, msg: string, run: Run = runSync, parent = parentPid): number | undefined {
+export function notifyAgent(pid: number, msg: string, run: Run = runSync, parent = parentPid, stateDir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "slack-hub", "ask-inbox")): number | undefined {
+  let delivery = msg;
+  if (msg.length > PUSH_MAX) {
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    chmodSync(stateDir, 0o700);
+    const dir = mkdtempSync(join(stateDir, "answer-"));
+    const file = join(dir, "message.txt");
+    writeFileSync(file, msg, { mode: 0o600 });
+    delivery = `[ask-answer] Full answer and question: ${JSON.stringify(file)}`;
+    if (delivery.length > PUSH_MAX) return undefined;
+  }
   for (let i = 0; i < 4 && pid > 1; i++, pid = parent(pid)) {
-    const r = run(hubEnv("AY") || "ay", ["send", String(pid), "--force", msg]);
+    const r = run(hubEnv("AY") || "ay", ["send", String(pid), "--force", delivery]);
     if (r.error) return undefined; // no ay on this machine
     const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
     if (/no agent matched/i.test(out)) continue;
@@ -95,15 +99,15 @@ export function liveAgents(run: Run = runSync): { pid: number; cwd: string; star
   }
 }
 
-/** The live agent that took over a gone asker's lane: a lane restarts in the
- *  same directory, with a new pid. The newest one there wins. A shared
+/** The unique live agent that took over a gone asker's lane: a lane restarts in the
+ *  same directory, with a new pid. Ambiguous successors are left undelivered. A shared
  *  directory (temp, home) says nothing about who asked, so it matches nobody. */
 export function laneAgent(cwd: string, agents: { pid: number; cwd: string; started_at?: number }[], alive: (pid: number) => boolean = pidAlive): number | undefined {
   const dir = resolve(cwd);
   const tmp = resolve(tmpdir());
   if (dir === resolve(homedir()) || dir === tmp || dir.startsWith(`${tmp}/`)) return undefined;
   const here = agents.filter((a) => resolve(a.cwd.replace(/^~(?=\/|$)/, homedir())) === dir && alive(a.pid));
-  return here.sort((a, b) => (b.started_at ?? 0) - (a.started_at ?? 0))[0]?.pid;
+  return here.length === 1 ? here[0]!.pid : undefined;
 }
 
 /** One push pass at a time per machine: a watcher and a one-off run must not

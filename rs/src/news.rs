@@ -95,6 +95,7 @@ fn check_time_zone(cfg: &Config) -> Result<(), HandBack> {
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
     let (Some(limit), Some(_)) = (cli::count(argv, "limit"), cli::workspace(argv)) else { out::hand_back() };
     let cfg = &ready.cfg;
+    cfg.prepare_cli_token(ready.workspace.as_deref());
     cli::hand_back_on(check_time_zone(cfg));
     let Some(token) = ready.token.clone() else { out::hand_back() };
     let api = match Api::new(cfg) {

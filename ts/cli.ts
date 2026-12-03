@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { asyncCommandArgs } from "./asyncArgs.ts";
 // Slack CLI entry — mirrors the Rust impl in src/main.rs.
 
 import { createHash } from "node:crypto";
@@ -6199,35 +6200,21 @@ async function main(): Promise<void> {
     whoKind = r.kind;
   }
 
-  const rawArgv = process.argv.slice(2);
-  if (rawArgv.includes("--async") && !rawArgv.includes("--help") && !rawArgv.includes("-h")) {
+  const queuedArgs = asyncCommandArgs(whoRest);
+  if (queuedArgs.enabled) {
     const fs = await import("node:fs");
     const path = await import("node:path");
     const os = await import("node:os");
     const { spawn } = await import("node:child_process");
-    let callback: string | null = null;
-    const forwardArgs: string[] = [];
-    // From cliArgs, not the raw argv: the identity is kept apart (job.who) so
-    // the worker acts as the same `@who` however the args are rearranged.
-    for (let i = 0; i < cliArgs.length; i++) {
-      const a = cliArgs[i]!;
-      if (a === "--async") continue;
-      if (a === "--async-callback" && i + 1 < cliArgs.length) {
-        callback = cliArgs[++i]!;
-        continue;
-      }
-      if (a.startsWith("--async-callback=")) {
-        callback = a.slice("--async-callback=".length);
-        continue;
-      }
-      forwardArgs.push(a);
-    }
+    const { callback, args: forwardArgs } = queuedArgs;
     // `-` reads stdin, but the detached worker has none: read it here and
     // hand it over in the job.
     const stdin = forwardArgs.includes("-") && !process.stdin.isTTY ? fs.readFileSync(0, "utf8") : undefined;
     const jobId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const jobsDir = path.join(os.homedir(), ".local", "state", "slack-post", "jobs");
-    fs.mkdirSync(jobsDir, { recursive: true });
+    fs.mkdirSync(jobsDir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(jobsDir, 0o700);
+    fs.chmodSync(path.dirname(jobsDir), 0o700);
     const lastFailedFile = path.join(os.homedir(), ".local", "state", "slack-post", "last-failed.json");
     let lastFailed: Record<string, unknown> | undefined;
     if (fs.existsSync(lastFailedFile)) {
@@ -6308,7 +6295,7 @@ async function main(): Promise<void> {
       }
       // `sent` reads only the local log — no token, no network. `relay` writes
       // local files (init) or talks to the user's own relay (health): no Slack token.
-      if (!cmd || cmd === "auth" || cmd === "login" || cmd === "agent" || cmd === "sent" || cmd === "relay") return;
+      if (!cmd || ["auth", "login", "agent", "sent", "relay", "jobs", "_post-worker"].includes(cmd)) return;
       try {
         const active = resolveToken((argv as W).workspace);
         const bot = resolveBotToken();
@@ -6900,7 +6887,8 @@ async function main(): Promise<void> {
         const job = JSON.parse(fs.readFileSync(jobFile, "utf8"));
         job.status = "running";
         job.startedAt = new Date().toISOString();
-        fs.writeFileSync(jobFile, JSON.stringify(job, null, 2));
+        fs.writeFileSync(jobFile, JSON.stringify(job, null, 2), { mode: 0o600 });
+        fs.chmodSync(jobFile, 0o600);
         // The same identity the job was queued as, and the stdin it was given.
         const res = spawnSync(process.execPath, [process.argv[1]!, ...(job.who ? [`@${job.who}`] : []), ...job.forwardArgs], {
           encoding: "utf8",
@@ -6926,9 +6914,11 @@ async function main(): Promise<void> {
             target: job.target,
             error: job.error,
             finishedAt: job.finishedAt,
-          }, null, 2));
+          }, null, 2), { mode: 0o600 });
+          fs.chmodSync(lastFailedFile, 0o600);
         }
-        fs.writeFileSync(jobFile, JSON.stringify(job, null, 2));
+        fs.writeFileSync(jobFile, JSON.stringify(job, null, 2), { mode: 0o600 });
+        fs.chmodSync(jobFile, 0o600);
         if (job.callback) {
           spawnSync("bash", ["-lc", job.callback], {
             env: {
@@ -7344,7 +7334,7 @@ async function main(): Promise<void> {
         .option("edit", { type: "string", describe: "Change an open question you posted: --edit=<permalink> [\"new question\" [choices…]] [--body …]. Rebuilt with the ask layout so collect still reads it. Options can change only while nobody has answered (then: --void=<link> --reask). Same --code gate." })
         .option("ls", { type: "boolean", default: false, describe: "List the questions you posted (local sent-log) with their LIVE state: --state open|answered|void|all (default open), --stale 24h, --channel, --json. With --stale it prints the --void command that would retire them." })
         .option("pending", { type: "boolean", default: false, describe: "List questions THIS machine asked (local sent-log) that somebody answered but nobody collected, grouped by the asking session, with whether that agent is still alive and the --waitFor line that collects each. Read-only unless --push: --since 7d, --channel, --json. Never waits out a rate limit: a throttled pass says how many it skipped." })
-        .option("push", { type: "boolean", default: false, describe: "With --pending: send each answer to the agent that asked (ay send to the pid in the sent-log, or up to 3 of its parents), then collect a decision (✅, off this list); a free-text reply is marked delivered, the question stays open. A gone asker's answer goes to the newest live agent in the same directory (a restarted lane), else it stays listed. Each answer is pushed once." })
+        .option("push", { type: "boolean", default: false, describe: "With --pending: send each answer to the agent that asked (ay send to the pid in the sent-log, or up to 3 of its parents), then collect a decision (✅, off this list); a free-text reply is marked delivered, the question stays open. A gone asker's answer goes to the unique live agent in the same directory (a restarted lane), else it stays listed. Each answer is pushed once." })
         .option("undelivered", { type: "boolean", default: false, describe: "With --pending: the sweep — only answers that have reached nobody yet. With --push, also why (asker gone and no live agent in its directory, or ay refused)." })
         .option("watch", { type: "boolean", default: false, describe: "With --pending --push: keep running — a pass every --interval, and one for a question as soon as the relay rings for it (SLACK_RELAY_URL / SLACK_RELAY_TOKEN). Prints only what it pushed." })
         .option("interval", { type: "number", default: 10, describe: "With --watch: minutes between full passes" })
