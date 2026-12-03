@@ -57,7 +57,16 @@ pub fn list_outbox(scope: &Scope) -> Result<Vec<Listed>, Fail> {
 
 // ─────────────────────────────── outbox add ───────────────────────────────
 
+/// Windows: node's `path.join` writes `\`, which the paths here (made with
+/// settings::join) do not; the JavaScript answers there.
+fn windows() {
+    if cfg!(windows) {
+        out::hand_back()
+    }
+}
+
 pub fn add(ready: &Ready, argv: &Argv) -> ! {
+    windows();
     let (Ok(Some(dest)), Ok(Some(message))) = (alias::string(argv, "dest"), alias::string(argv, "message")) else { out::hand_back() };
     let Ok(in_reply_to) = alias::string(argv, "in-reply-to") else { out::hand_back() };
     let stdin = escapes::is_stdin_arg(Some(&message), &raw_args());
@@ -115,6 +124,7 @@ fn cmd_add(ready: &Ready, dest: &str, text: &str, in_reply_to: Option<String>) -
 // ─────────────────────────────── outbox ls ───────────────────────────────
 
 pub fn ls(ready: &Ready, _argv: &Argv) -> ! {
+    windows();
     scope::serve(|| {
         let items = list_outbox(&settings::find_scope(&ready.cfg)?)?;
         let mut lines = Vec::new();
@@ -242,6 +252,7 @@ struct Planned {
 }
 
 pub fn flush(ready: &Ready, argv: &Argv) -> ! {
+    windows();
     let answer = js_fallback::attempt(|| match plan_flush(ready, argv) {
         Ok(next) => Ok(next),
         Err(Fail::HandBack) => Err(js_fallback::HandBack),

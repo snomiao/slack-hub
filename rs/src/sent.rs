@@ -325,6 +325,11 @@ fn given(argv: &Argv, key: &str) -> Result<Option<String>, HandBack> {
 
 /// The `sent` handler.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
+    // Windows: node's `path` writes `\` in the log's path and resolves
+    // --cwd its own way; the JavaScript answers there.
+    if cfg!(windows) {
+        out::hand_back()
+    }
     match answer(ready, argv) {
         Ok(code) => out::exit(code),
         Err(HandBack) => out::hand_back(),
