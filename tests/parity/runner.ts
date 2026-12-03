@@ -1,0 +1,433 @@
+// The parity runner: everything the parity suites share.
+//
+// A command may be served by the Rust binary only once a parity suite shows
+// that it behaves exactly like the TypeScript; tests/parity.test.ts explains
+// what a case compares. The suites are tests/parity.test.ts (search, news,
+// thread, the hand-back, terminals and pipes) and one file per command group
+// in tests/parity/*.test.ts, so groups can be ported side by side. Each of
+// those imports this module and calls parity() with its cases (and
+// handedBack() with the invocations that must still reach the JavaScript).
+
+import { describe, test, expect } from "../harness.ts";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { startMock, type InlineFixtures } from "../mock.ts";
+import { markdownToRichText } from "../slack-markdown.ts";
+
+export type { InlineFixtures };
+
+export const HERE = dirname(fileURLToPath(import.meta.url));
+export const ROOT = join(HERE, "..", "..");
+export const TS_ENTRY = join(ROOT, "ts", "cli.ts");
+export const EXE = process.platform === "win32" ? ".exe" : "";
+export const BIN_DIR = process.env.RUSTIFY_BIN_DIR;
+export const RUST_BIN = BIN_DIR ? join(BIN_DIR, `slack${EXE}`) : join(ROOT, "rs", "target", "release", `slack${EXE}`);
+if (BIN_DIR && !existsSync(RUST_BIN)) {
+  throw new Error(`RUSTIFY_BIN_DIR is set, but ${RUST_BIN} does not exist: the binary under test is missing`);
+}
+export const SELF = process.env.PARITY_SELF === "1";
+export const DUMP = process.env.PARITY_DUMP;
+export function dump(name: string, outcomes: Record<string, Outcome>): void {
+  if (!DUMP) return;
+  mkdirSync(DUMP, { recursive: true });
+  writeFileSync(join(DUMP, `${name.replace(/[^a-zA-Z0-9]+/g, "_").slice(0, 80)}.json`), JSON.stringify(outcomes, null, 2));
+}
+export const ENABLED = SELF || existsSync(RUST_BIN);
+
+// Bun keeps a transpiler cache in HOME; keep it out of the HOME under test.
+export const BUN_CACHE = join(tmpdir(), "slack-parity-bun-cache");
+
+// ─────────────────────────────── runner ───────────────────────────────
+
+export type Env = Record<string, string | null>;
+export type Setup = {
+  /** Files to create, relative to HOME. The command runs in HOME/work. */
+  files?: Record<string, string>;
+  /** Modes to give some of those files (or directories) once written, e.g.
+   *  `{ ".config/slack-cli/profiles.json": 0o644 }`. */
+  modes?: Record<string, number>;
+  /** Added to the base environment; null removes a variable. */
+  env?: Env;
+  /** The mock's fixtures (default: DEPLOY); "recorded": tests/fixtures/mock/. */
+  fixtures?: InlineFixtures | "recorded";
+  /** Written to the command's stdin, which is then closed. Without it stdin
+   *  is /dev/null (not a terminal, and at its end at once). */
+  stdin?: string;
+  /** Values that differ from run to run by design (`relay init`'s random
+   *  RELAY_TOKEN): each match becomes `<masked N>` in stdout, stderr and the
+   *  files, N numbering the run's distinct matches in order of appearance,
+   *  so the outcome still shows where one value recurs. */
+  mask?: RegExp[];
+};
+export type Case = Setup & {
+  name: string;
+  /** `{home}`, `{base}` and `{mock}` stand for the run's own paths and mock
+   *  URL here too, as in `files` and `env` (`relay health --url {mock}`). */
+  args: string[];
+  /** Checked on the TypeScript's outcome, so a case cannot silently stop
+   *  exercising what its name says. */
+  check?: (o: Outcome) => void;
+};
+export type Req = { http: string; method: string; params: Record<string, string>; body: string; auth: string | null; cookie: string | null; contentType: string | null };
+/** `modes`: the permission bits of every file and directory under HOME, in
+ *  octal (profiles.json and the .env files the CLI writes are 0600). */
+export type Outcome = { exit: number | null; signal: string | null; stdout: string; stderr: string; requests: Req[]; files: Record<string, string>; modes: Record<string, string> };
+
+export const HOUR = 60 * 60 * 1000;
+
+export function snapshot(dir: string, t0: number, t1: number, clean: (s: string) => string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (d: string): void => {
+    for (const name of readdirSync(d).sort()) {
+      const p = join(d, name);
+      const rel = relative(dir, p).split(sep).join("/");
+      if (statSync(p).isDirectory()) { out[`${rel}/`] = ""; walk(p); continue; }
+      let text = clean(readFileSync(p, "utf8"));
+      if (name === "cache.json") {
+        text = text.replace(/"expires": (\d+)/g, (m, n: string) => {
+          const v = Number(n);
+          return v >= t0 + HOUR && v <= t1 + HOUR ? `"expires": "<now + 1h>"` : m;
+        });
+      }
+      out[rel] = text;
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+/** The permission bits of everything under `dir`, keyed as snapshot() keys it. */
+export function modesOf(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (d: string): void => {
+    for (const name of readdirSync(d).sort()) {
+      const p = join(d, name);
+      const rel = relative(dir, p).split(sep).join("/");
+      const st = statSync(p);
+      out[st.isDirectory() ? `${rel}/` : rel] = (st.mode & 0o7777).toString(8);
+      if (st.isDirectory()) walk(p);
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+export function writeFiles(home: string, files: Record<string, string> | undefined, subst: (s: string) => string, modes: Record<string, number> = {}): void {
+  for (const [rel, content] of Object.entries(files ?? {})) {
+    const p = join(home, rel);
+    if (rel.endsWith("/")) { mkdirSync(p, { recursive: true }); continue; }
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, subst(content));
+  }
+  for (const [rel, mode] of Object.entries(modes)) chmodSync(join(home, rel), mode);
+}
+
+/** The `mask` of a case, as one function for a whole run: a value keeps its
+ *  number from stdout through stderr to the files. */
+export function masker(patterns: RegExp[] = []): (s: string) => string {
+  const seen = new Map<string, number>();
+  return (s) => patterns.reduce((text, re) => text.replace(new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`), (m) => {
+    if (!seen.has(m)) seen.set(m, seen.size + 1);
+    return `<masked ${seen.get(m)}>`;
+  }), s);
+}
+
+export type Impl = { cmd: string; args: string[] };
+export const TS_IMPL: Impl = { cmd: "bun", args: [process.env.PARITY_TS === "dist" ? join(ROOT, "dist", "cli.js") : TS_ENTRY] };
+export const RS_IMPL: Impl = SELF ? TS_IMPL : { cmd: RUST_BIN, args: [] };
+
+export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: Env = {}): Promise<Outcome> {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "slack-parity-")));
+  const home = join(base, "home");
+  const cwd = join(home, "work");
+  mkdirSync(cwd, { recursive: true });
+  const mock = await startMock(c.fixtures === "recorded" ? {} : { inline: c.fixtures ?? DEPLOY });
+  const subst = (s: string): string => s.replaceAll("{home}", home).replaceAll("{base}", base).replaceAll("{mock}", mock.baseUrl);
+  try {
+    writeFiles(home, c.files, subst, c.modes);
+    const env: Record<string, string> = {
+      PATH: process.env.PATH ?? "",
+      HOME: home,
+      TZ: "Asia/Tokyo",
+      SLACK_API_BASE: `${mock.baseUrl}/api`,
+      SLACK_TOKEN: "xoxp-fake",
+      BUN_RUNTIME_TRANSPILER_CACHE_PATH: BUN_CACHE,
+    };
+    for (const [k, v] of Object.entries({ ...c.env, ...extraEnv })) {
+      if (v === null) delete env[k];
+      else env[k] = subst(v);
+    }
+    const t0 = Date.now();
+    const res = await new Promise<{ exit: number | null; signal: string | null; stdout: Buffer; stderr: Buffer }>((resolve, reject) => {
+      const child = spawn(impl.cmd, [...impl.args, ...c.args.map(subst)], { cwd, env, stdio: [c.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+      if (c.stdin !== undefined) {
+        // A command may end without reading it all.
+        child.stdin!.on("error", () => {});
+        child.stdin!.end(c.stdin);
+      }
+      const out: Buffer[] = [];
+      const err: Buffer[] = [];
+      // Piped (above), so never null; a stdin that may be "ignore" or
+      // "pipe" leaves TypeScript only spawn's general overload.
+      child.stdout!.on("data", (d: Buffer) => out.push(d));
+      child.stderr!.on("data", (d: Buffer) => err.push(d));
+      child.on("error", reject);
+      child.on("close", (exit, signal) => resolve({ exit, signal, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }));
+    });
+    const t1 = Date.now();
+    // The run's own temp path and mock port are what differ between two runs.
+    const mask = masker(c.mask);
+    const clean = (s: string): string => mask(s.replaceAll(base, "<tmp>").replaceAll(mock.baseUrl, "<mock>"));
+    return {
+      exit: res.exit,
+      signal: res.signal,
+      stdout: clean(res.stdout.toString("utf8")),
+      stderr: clean(res.stderr.toString("utf8")),
+      requests: mock.requests.map((r) => ({
+        http: r.httpMethod,
+        method: r.method,
+        params: r.params,
+        body: r.body,
+        auth: (r.headers.authorization as string | undefined) ?? null,
+        cookie: (r.headers.cookie as string | undefined) ?? null,
+        // How a POST body is sent (JSON, a form, raw bytes) is part of the request.
+        contentType: (r.headers["content-type"] as string | undefined) ?? null,
+      })),
+      files: snapshot(home, t0, t1, clean),
+      modes: modesOf(home),
+    };
+  } finally {
+    await mock.stop();
+    rmSync(base, { recursive: true, force: true });
+  }
+}
+
+// ─────────────────────────────── fixtures ───────────────────────────────
+
+export const user = (id: string, name: unknown, extra: Record<string, unknown> = {}) => ({ ok: true, user: { id, name, ...extra } });
+export const USERS: InlineFixtures = {
+  "users.info__user=U00000001": user("U00000001", "alice", { real_name: "Alice Example", profile: { display_name: "Alice" } }),
+  "users.info__user=U00000002": user("U00000002", "bob", { real_name: "Bob Example", profile: { display_name: "" } }),
+  // `$&`, `$$`, `` $` `` and `$'` mean something in a JS replacement string.
+  "users.info__user=U00000003": user("U00000003", "carol", { profile: { display_name: "Ca$&rol $$ $` $'" } }),
+  "users.info__user=U00000004": user("U00000004", "dave", { profile: {} }),
+  "users.info__user=U00000005": { ok: false, error: "user_not_found" },
+  "users.info__user=U00000007": user("U00000007", "eve", { real_name: null }),
+};
+export const AUTH: InlineFixtures = { "auth.test": { ok: true, team_id: "T00000001", user_id: "U00000009", user: "me", team: "Acme", url: "https://acme.slack.com/" } };
+
+export const flatten = (md: string): string => md.replace(/\n/g, " ");
+export const rich = (md: string) => markdownToRichText(md);
+export const NEWLINE_SAMPLES = [
+  "[slack-hub-nl] 换行测试\n第一行\n第二行\n\n第三行",
+  "intro\n\n- one\n- two\n\nafter",
+  "1. a\n   - x\n   - y\n2. b",
+  "*見出し*\n• 項目 `code`\n• <https://acme.slack.com/x|ラベル の 説明>\n\n<@U00000001> 確認お願いします",
+  "run:\n```\nls -la\npwd\n```\ndone",
+  "> first\n> second",
+  "<https://acme.slack.com/x|a b c>\nnext",
+];
+
+let tsSeq = 0;
+export const ts = (): string => `17000${String(90000 - ++tsSeq * 7).padStart(5, "0")}.${String(100 + tsSeq).padStart(6, "0")}`;
+export const ch = (name: string, extra: Record<string, unknown> = {}) => ({ id: "C00000001", name, ...extra });
+
+export const DEPLOY_MATCHES = [
+  {
+    type: "message", user: "U00000001", username: "alice", ts: "1700000000.000100",
+    text: "Deploying now <@U00000002> and <@U00000003|carol> and <@U00000005> and <@U00000001> <@U0000000X",
+    channel: ch("general", { is_channel: true }),
+    reactions: [{ name: "eyes", count: 2, users: ["U00000002", "U00000003"] }, { name: "rocket", users: ["U00000002"] }, { count: 5 }, { name: "x", count: "3" }],
+    reply_count: 1, permalink: "https://acme.slack.com/archives/C00000001/p1700000000000100",
+  },
+  {
+    type: "message", user: "U00000002", ts: "1699990000.123456",
+    text: "line one\nline two\n\n  indented <!date^1700000000^{date_short}|Nov 14> <!date^1700000000^{date}> <!date^abc^x|fb> <!date^99999999999999^{x}|far> <!date^1^x|>",
+    channel: ch("random"), reply_count: 3,
+  },
+  {
+    type: "message", user: "U00000003", ts: "1699900000.000001", text: "dm text with <@U00000003>",
+    channel: { id: "D00000001", is_im: true, name: "U00000003" },
+    files: [
+      { name: "a.txt", size: 512, id: "F00000001" },
+      { title: "Title only", size: 1280 },
+      { size: 5242880, id: "F00000003" },
+      { name: "n", size: 1048575 },
+      {},
+    ],
+  },
+  { type: "message", username: "deploy-bot", bot_id: "B00000001", ts: "1699800000.5", text: "bot says hi", channel: { id: "D00000002", is_im: true, name: "dm-abc" } },
+  { type: "message", ts: "1699700000", text: "100% done %s %d %% $& $$", channel: { id: "C00000009" } },
+  {
+    type: "message", user: "U00000004", ts: "1699600000.000600", text: "fwd", channel: ch("general"),
+    attachments: [
+      { is_share: true, author_id: "U00000001", author_name: "alice", channel_id: "C00000001", ts: "1699500000.000100", text: "original <@U00000007> text\nsecond line\n\n\n", from_url: "https://acme.slack.com/archives/C00000001/p1699500000000100" },
+      { original_url: "https://example.com", title: "Example", text: "unfurl preview" },
+      { title: "Build #12", title_link: "https://ci.example.com/12", text: "passed <@U00000002>", fallback: "Build passed" },
+      { message_blocks: [{ team: "T00000001", channel: "C00000002", ts: "1699400000.000200", message: { user: "U00000002", text: "old share text", blocks: [] } }], fallback: "[old] share" },
+      { pretext: "only pretext" },
+      { is_msg_unfurl: true, text: "", fallback: "", title: "" },
+      "not-an-object",
+    ],
+  },
+  ...NEWLINE_SAMPLES.map((md) => ({ type: "message", user: "U00000004", ts: ts(), text: flatten(md).replace(/&/g, "&amp;"), blocks: rich(md), channel: ch("notes") })),
+  {
+    type: "message", user: "U00000002", ts: ts(), channel: ch("notes"),
+    text: "完了 :white_check_mark: 次へ 1️⃣ A B",
+    blocks: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "text", text: "完了 " }, { type: "emoji", name: "white_check_mark", unicode: "2705" }, { type: "text", text: "\n次へ " }, { type: "emoji", name: "one", unicode: "0031-fe0f-20e3" }, { type: "text", text: " A\nB" }] }] }],
+  },
+];
+export const page = (matches: unknown[], p = 1, pages = 1, extra: Record<string, unknown> = {}) => ({
+  ok: true, query: "deploy",
+  messages: { total: matches.length, pagination: { total_count: matches.length, page: p, per_page: 100, page_count: pages, first: 1, last: matches.length }, paging: { count: 100, total: matches.length, page: p, pages }, matches, ...extra },
+});
+export const DEPLOY: InlineFixtures = { "search.messages": page(DEPLOY_MATCHES), ...USERS, ...AUTH };
+
+// JSON that a JS object literal cannot express, sent raw: `1.0`, integers past
+// 2^53, exponents, `-0`, integer-like keys out of JS order, escapes.
+export const RAW_JSON = String.raw`{"ok":true,"query":"deploy","b":1,"2":"two","a":2,"1":"one","01":"zero-one","4294967295":"not an index","4294967294":"index",
+"numbers":[1.0,1.5,-0,-0.0,1e21,1E-7,123e-20,12345678901234567890,9007199254740993,0.1,100,1e2,5e-324,1.7976931348623157e308,-1.25e-5],
+"text":"quote\" backslash\\ ctl\u0001\u001f del\u007f` + " ls \u2028 raw-ls \u2028 tab\\t nl\\n \u00fc \u{1F389} \\ud83c\\udf89 \\u2028" + /* bun's String.raw spells non-ASCII as escapes */ String.raw` \/ slash",
+"empty":{},"emptyArr":[],"nested":{"x":[{"y":null,"z":true,"w":false}]},
+"messages":{"matches":[{"user":"U00000001","ts":"1700000000.000100","text":"one","channel":{"id":"C00000001","name":"general"},"score":1.0,"9":"nine","1":"one"}],"paging":{"count":100,"total":1,"page":1,"pages":1},"total":1}}`;
+
+// Three pages of three, addressed by page number.
+export const paged = (pages: unknown[][], query = "deploy"): InlineFixtures => Object.fromEntries(pages.map((matches, i) => [
+  `search.messages__count=100&page=${i + 1}&query=${query}&sort=timestamp&sort_dir=desc`, page(matches, i + 1, pages.length),
+]));
+export const pm = (n: number) => ({ type: "message", user: "U00000001", ts: `1700000${String(900 - n).padStart(3, "0")}.000001`, text: `match ${n}`, channel: ch("general") });
+export const PAGED: InlineFixtures = { ...paged([[pm(1), pm(2), pm(3)], [pm(4), pm(5), pm(6)], [pm(7), pm(8), pm(9)]]), ...USERS, ...AUTH };
+
+export const ONE = (text = "hello"): InlineFixtures => ({ "search.messages": page([{ type: "message", user: "U00000001", ts: "1700000000.000100", text, channel: ch("general") }]), ...USERS, ...AUTH });
+
+// profiles.json for an account with two workspaces of one team and one more.
+export const PROFILES = JSON.stringify({
+  profiles: {
+    "acme-bot": { token: "xoxb-acme-bot", team: "Acme", teamId: "T00000001", url: "https://acme.slack.com/", user: "bot" },
+    "acme-alice": { token: "xoxc-acme-alice", team: "Acme", teamId: "T00000001", url: "https://acme.slack.com/", user: "alice", identity: "alice@example.com" },
+    other: { token: "xoxp-other", team: "Other", teamId: "T00000002", url: "https://other.slack.com/", user: "alice" },
+  },
+  users: { "alice@example.com": { cookie: "xoxd-shared", source: "chrome:Default" } },
+}, null, 2);
+export const PROFILES_FILE = { ".config/slack-cli/profiles.json": PROFILES };
+
+export const has = (where: "stdout" | "stderr", text: string) => (o: Outcome) => expect(o[where]).toContain(text);
+export const exits = (code: number) => (o: Outcome) => expect(o.exit).toBe(code);
+export const all = (...checks: ((o: Outcome) => void)[]) => (o: Outcome) => checks.forEach((c) => c(o));
+
+// ─────────────────────────────── suites ───────────────────────────────
+
+/** Each case once per implementation; the Rust's outcome must equal the
+ *  TypeScript's. `check` runs on the TypeScript's outcome first, so a case
+ *  cannot silently stop exercising what its name says. */
+export function parity(title: string, cases: Case[]): void {
+  describe.skipIf(!ENABLED)(title, () => {
+    for (const c of cases) {
+      test(c.name, { timeout: 60_000 }, async () => {
+        const tsOut = await run(TS_IMPL, c);
+        c.check?.(tsOut);
+        expect(tsOut.signal).toBeNull();
+        const rsOut = await run(RS_IMPL, c);
+        dump(c.name, { ts: tsOut, rs: rsOut });
+        expect(rsOut).toEqual(tsOut);
+      });
+    }
+  });
+}
+
+/** A package root as npm installs one: its ts/cli.ts only prints its arguments
+ *  and runtime; its dist/cli.js, a decoy, fails. */
+export const pkg = (): string => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "slack-parity-pkg-")));
+  mkdirSync(join(root, "ts"));
+  mkdirSync(join(root, "dist"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "slack-hub" }));
+  writeFileSync(join(root, "ts", "cli.ts"), 'console.log(JSON.stringify({ handedBack: process.argv.slice(2), runtime: typeof Bun === "undefined" ? "node" : "bun" }));\n');
+  writeFileSync(join(root, "dist", "cli.js"), 'console.error("handed back to dist/cli.js, not ts/cli.ts"); process.exit(3);\n');
+  return root;
+};
+
+/** Every invocation here must reach the JavaScript exactly as typed: the file
+ *  the published `slack` runs, ts/cli.ts, under bun. */
+export type Route = Setup & { name: string; args: string[]; native?: false; requests?: "none" | "some" };
+export function handedBack(title: string, routes: Route[]): void {
+  describe.skipIf(!ENABLED || SELF)(title, () => {
+    for (const r of routes) {
+      test(r.name, { timeout: 60_000 }, async () => {
+        const root = pkg();
+        try {
+          const out = await run(RS_IMPL, r, { SLACK_HUB_PACKAGE_ROOT: root });
+          expect({ stdout: out.stdout, stderr: out.stderr, exit: out.exit }).toEqual({ stdout: `${JSON.stringify({ handedBack: r.args, runtime: "bun" })}\n`, stderr: "", exit: 0 });
+          if (r.requests === "some") expect(out.requests.length).toBeGreaterThan(0);
+          else if (r.fixtures === undefined) expect(out.requests).toEqual([]);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      });
+    }
+  });
+}
+
+/** Cases served natively from an installed package (with a package root). */
+export function nativeWithRoot(title: string, cases: Case[]): void {
+  describe.skipIf(!ENABLED || SELF)(title, () => {
+    for (const c of cases) {
+      test(c.name, { timeout: 60_000 }, async () => {
+        const root = pkg();
+        try {
+          const tsOut = await run(TS_IMPL, c);
+          const rsOut = await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: root });
+          expect(rsOut).toEqual(tsOut);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      });
+    }
+  });
+}
+
+// ─────────────────────────────── terminals ───────────────────────────────
+// The runs above have no terminal. On one, bun prints console.error in red
+// (unless NO_COLOR is set), so the binary has to as well; python3's pty module
+// gives both implementations the same terminal on Linux and macOS.
+
+export const PTY = [
+  "import os, pty, sys",
+  "pid, fd = pty.fork()",
+  "if pid == 0:",
+  "    os.execvp(sys.argv[1], sys.argv[1:])",
+  "out = bytearray()",
+  "while True:",
+  "    try:",
+  "        b = os.read(fd, 65536)",
+  "    except OSError:",
+  "        break",
+  "    if not b:",
+  "        break",
+  "    out += b",
+  "_, status = os.waitpid(pid, 0)",
+  "sys.stdout.buffer.write(bytes(out))",
+  "sys.exit(os.waitstatus_to_exitcode(status) % 256)",
+].join("\n");
+export const HAVE_PTY = process.platform !== "win32" && spawnSync("python3", ["-I", "-B", "-c", "import pty"]).status === 0;
+if (BIN_DIR && !HAVE_PTY) throw new Error("RUSTIFY_BIN_DIR is set, but python3's pty module is missing: the terminal cases would be skipped");
+// -I -B: python itself must leave nothing in HOME (bytecode caches).
+export const onTerminal = (impl: Impl): Impl => ({ cmd: "python3", args: ["-I", "-B", "-c", PTY, impl.cmd, ...impl.args] });
+
+/** Cases on a terminal: both implementations under the same pty. */
+export function onATerminal(title: string, cases: Case[]): void {
+  describe.skipIf(!ENABLED || !HAVE_PTY)(title, () => {
+    for (const c of cases) {
+      test(c.name, { timeout: 60_000 }, async () => {
+        const tsOut = await run(onTerminal(TS_IMPL), c);
+        c.check?.(tsOut);
+        const rsOut = await run(onTerminal(RS_IMPL), c);
+        dump(c.name, { ts: tsOut, rs: rsOut });
+        expect(rsOut).toEqual(tsOut);
+      });
+    }
+  });
+}

@@ -1,0 +1,184 @@
+//! stdout and stderr as the TypeScript CLI writes them (ts/stdout.ts), and the
+//! hand-back to the JavaScript.
+//!
+//! - A line is written whole or the process ends: a reader that went away
+//!   (EPIPE) exits 141 like a shell's SIGPIPE; any other write error says so on
+//!   stderr (for stdout) and exits 1.
+//! - On a terminal, stderr looks like bun's `console.error`: red, unless
+//!   NO_COLOR is set to something. The JavaScript is started with bun when bun
+//!   is installed, and with node (no colour) otherwise.
+//! - stderr is held back until the command commits to answering natively.
+//!   Until then it may still hand the invocation to the JavaScript, which will
+//!   print those lines itself; holding them means they are not printed twice.
+//!   A command that prints to stdout before its last chance to hand back holds
+//!   those lines as well (`out_held`); both streams keep their order.
+
+use std::cell::RefCell;
+use std::io::{IsTerminal, Write};
+
+const EPIPE_EXIT: i32 = 141;
+
+struct State {
+    /// Lines not written yet, with their file descriptor (1 or 2); `None`
+    /// once committed.
+    held: Option<Vec<(i32, String)>>,
+    /// The Slack method of the write that was sent, if one was: from then on
+    /// nothing may be handed back, or the JavaScript would send it again.
+    wrote: Option<String>,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = const { RefCell::new(State { held: Some(Vec::new()), wrote: None }) };
+}
+
+/// The error's code as Node names it (`err.code`): the errno's symbol.
+fn errno_name(e: &std::io::Error) -> String {
+    #[cfg(target_os = "linux")]
+    const NAMES: &[(i32, &str)] = &[
+        (1, "EPERM"), (2, "ENOENT"), (4, "EINTR"), (5, "EIO"), (6, "ENXIO"), (9, "EBADF"), (11, "EAGAIN"), (12, "ENOMEM"),
+        (13, "EACCES"), (14, "EFAULT"), (16, "EBUSY"), (22, "EINVAL"), (27, "EFBIG"), (28, "ENOSPC"), (29, "ESPIPE"),
+        (30, "EROFS"), (32, "EPIPE"), (88, "ENOTSOCK"), (100, "ENETDOWN"), (103, "ECONNABORTED"), (104, "ECONNRESET"),
+        (107, "ENOTCONN"), (108, "ESHUTDOWN"), (110, "ETIMEDOUT"), (113, "EHOSTUNREACH"), (122, "EDQUOT"),
+    ];
+    #[cfg(target_os = "macos")]
+    const NAMES: &[(i32, &str)] = &[
+        (1, "EPERM"), (2, "ENOENT"), (4, "EINTR"), (5, "EIO"), (6, "ENXIO"), (9, "EBADF"), (12, "ENOMEM"), (13, "EACCES"),
+        (14, "EFAULT"), (16, "EBUSY"), (22, "EINVAL"), (27, "EFBIG"), (28, "ENOSPC"), (29, "ESPIPE"), (30, "EROFS"),
+        (32, "EPIPE"), (35, "EAGAIN"), (38, "ENOTSOCK"), (50, "ENETDOWN"), (53, "ECONNABORTED"), (54, "ECONNRESET"),
+        (57, "ENOTCONN"), (58, "ESHUTDOWN"), (60, "ETIMEDOUT"), (65, "EHOSTUNREACH"), (69, "EDQUOT"),
+    ];
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    const NAMES: &[(i32, &str)] = &[];
+    e.raw_os_error()
+        .and_then(|n| NAMES.iter().find(|(k, _)| *k == n))
+        .map_or_else(|| e.to_string(), |(_, name)| (*name).to_string())
+}
+
+fn write_all(fd: i32, bytes: &[u8]) {
+    let result = if fd == 1 {
+        let mut o = std::io::stdout().lock();
+        o.write_all(bytes).and_then(|()| o.flush())
+    } else {
+        let mut e = std::io::stderr().lock();
+        e.write_all(bytes).and_then(|()| e.flush())
+    };
+    if let Err(e) = result {
+        if e.kind() == std::io::ErrorKind::BrokenPipe {
+            std::process::exit(EPIPE_EXIT);
+        }
+        if fd != 2 {
+            let _ = std::io::stderr().write_all(format!("slack: cannot write output ({}); output is incomplete\n", errno_name(&e)).as_bytes());
+        }
+        std::process::exit(1);
+    }
+}
+
+fn bun_on_path() -> bool {
+    let Some(path) = std::env::var_os("PATH") else { return false };
+    let names: &[&str] = if cfg!(windows) { &["bun.exe", "bun.cmd", "bun"] } else { &["bun"] };
+    std::env::split_paths(&path).any(|dir| names.iter().any(|n| dir.join(n).is_file()))
+}
+
+fn coloured() -> bool {
+    std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()) && bun_on_path()
+}
+
+fn stderr_text(line: &str) -> String {
+    if coloured() {
+        format!("\x1b[0m\x1b[31m{line}\x1b[0m\n")
+    } else {
+        format!("{line}\n")
+    }
+}
+
+/// `console.error(null)`: where bun colours text red, it writes `null` yellow.
+pub fn err_null() {
+    commit();
+    let text = if coloured() { "\x1b[0m\x1b[33mnull\x1b[0m\n" } else { "null\n" };
+    write_all(2, text.as_bytes());
+}
+
+/// Holds the line for `fd` until the command commits; `false` once it has.
+fn hold(fd: i32, line: &str) -> bool {
+    STATE.with(|s| match s.borrow_mut().held.as_mut() {
+        Some(h) => {
+            h.push((fd, line.to_string()));
+            true
+        }
+        None => false,
+    })
+}
+
+fn write_line(fd: i32, line: &str) {
+    if fd == 1 {
+        write_all(1, format!("{line}\n").as_bytes());
+    } else {
+        write_all(2, stderr_text(line).as_bytes());
+    }
+}
+
+/// `console.error(line)`.
+pub fn err(line: &str) {
+    if !hold(2, line) {
+        write_line(2, line);
+    }
+}
+
+/// `console.log(line)` from a command that may still hand the invocation back
+/// after it: held, with stderr, until the command commits.
+pub fn out_held(line: &str) {
+    if !hold(1, line) {
+        write_line(1, line);
+    }
+}
+
+/// From here on the command answers natively: write what was held.
+pub fn commit() {
+    let held = STATE.with(|s| s.borrow_mut().held.take()).unwrap_or_default();
+    for (fd, line) in held {
+        write_line(fd, &line);
+    }
+}
+
+/// `console.log(line)`.
+pub fn out(line: &str) {
+    commit();
+    write_line(1, line);
+}
+
+/// `process.exit(code)`.
+pub fn exit(code: i32) -> ! {
+    commit();
+    std::process::exit(code)
+}
+
+/// About to send a write (`method`): commits, and from here on a hand-back
+/// is impossible. The failures after it are the TypeScript's own texts (no
+/// answer, an answer that is not JSON: rs/src/api.rs); `write_failed` is only
+/// for what the JavaScript would still report in its runtime's words (an
+/// answer that is JSON to bun but not to serde, a `null` answer), so that
+/// such a case never becomes a second write.
+pub fn commit_write(method: &str) {
+    commit();
+    crate::js_fallback::commit();
+    STATE.with(|s| s.borrow_mut().wrote = Some(method.to_string()));
+}
+
+/// What a native command says, after a write, where the JavaScript's report
+/// would come from its runtime.
+pub fn write_failed(method: &str) -> String {
+    format!("slack: {method} was sent, but what followed can only be reported by the JavaScript; to see that report, run the command again with SLACK_HUB_NO_NATIVE=1")
+}
+
+/// Hand this invocation to the JavaScript, unchanged. Only before anything
+/// reached stdout. What was held is dropped, since the JavaScript prints it
+/// again; lines already written (a rate-limit wait) will appear twice. After
+/// a write (`commit_write`) it ends the command with exit code 1 instead.
+pub fn hand_back() -> ! {
+    if let Some(method) = STATE.with(|s| s.borrow().wrote.clone()) {
+        err(&write_failed(&method));
+        exit(1);
+    }
+    STATE.with(|s| s.borrow_mut().held = None);
+    crate::js_fallback::run(crate::JS_ENTRY)
+}

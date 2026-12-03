@@ -140,6 +140,7 @@ import {
   savedUpdate,
   setAuthSourceLabel,
   enableReadCache,
+  fetchOrSay,
 } from "./slack.ts";
 import { isDone, messagePermalink, parseSavedItems, sortTodos, TODO_FILTERS, todoStatus, type TodoFilter, type TodoItem } from "./slackTodos.ts";
 import {
@@ -5927,7 +5928,7 @@ async function cmdDownload(token: string, cookie: string | undefined, ref: strin
 
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   if (cookie) headers.Cookie = `d=${cookie}`;
-  const res = await fetch(url, { headers });
+  const res = await fetchOrSay("the download", url, { headers });
   if (!res.ok) throw new Error(`Download failed: HTTP ${res.status} ${res.statusText}`);
   const buf = Buffer.from(await res.arrayBuffer());
 
