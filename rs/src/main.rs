@@ -50,6 +50,7 @@ mod browser;
 mod bot_intent;
 mod cache;
 mod channel;
+mod channel_write;
 mod cli;
 mod cli_table;
 mod config;
@@ -157,6 +158,9 @@ const NATIVE: &[(&str, Native)] = &[
     ("dump", Native::Handler(dump::run)),
     ("channel ls", Native::Handler(channel::ls)),
     ("channel get", Native::Handler(channel::get)),
+    ("channel invite", Native::Handler(channel_write::invite)),
+    ("channel create", Native::Handler(channel_write::create)),
+    ("channel rename", Native::Handler(channel_write::rename)),
     ("user ls", Native::Handler(user::ls)),
     ("user get", Native::Handler(user::get)),
     ("ask", Native::Handler(ask::run)),

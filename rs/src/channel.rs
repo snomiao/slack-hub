@@ -1,10 +1,10 @@
 //! `slack channel ls` and `slack channel get` (group aliases `channels`,
 //! `ch`; `ls` also as `list`): ts/cli.ts cmdChannels and the inline `get`
 //! handler, as main.rs' NATIVE table dispatches them (yargs.rs has parsed the
-//! command line, the middleware has run). The group's writes (`invite`,
-//! `create`, `rename`) stay with the JavaScript, as do the option values
-//! `ls_opts` does not answer. tests/parity/channels-users.test.ts holds the
-//! proof.
+//! command line, the middleware has run); the option values `ls_opts` does
+//! not answer stay with the JavaScript. The group's writes (`invite`,
+//! `create`, `rename`) are in rs/src/channel_write.rs.
+//! tests/parity/channels-users.test.ts holds the proof.
 
 use crate::api::{Api, Fail};
 use crate::cli;

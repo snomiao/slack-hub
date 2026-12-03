@@ -377,11 +377,6 @@ const HANDED_BACK: Route[] = [
     ["channel", "ls", "--limit", "abc"], ["channel", "ls", "-n", "-1"], ["channel", "ls", "-n", "1.5"], ["channel", "ls", "-n", "1", "-n", "2"],
     ["channel", "ls", "-f", "a", "-f", "b"], ["user", "ls", "--filter", "a", "--filter", "b"], ["user", "ls", "--limit", "1e10"],
   ].map((args) => ({ name: `hand-back: ${args.join(" ")}`, args })),
-  // The group's writes are not ported. (thread's formats and --since are,
-  // and fractional limits: tests/parity/read.test.ts.)
-  ...[
-    ["channel", "invite", "#general", "@alice"], ["channel", "create", "x"], ["channel", "new", "x"], ["channel", "rename", "a", "b"], ["channel", "mv", "a", "b"],
-  ].map((args) => ({ name: `hand-back: ${args.join(" ")}`, args })),
   // A lower case this binary is not sure of, before any request.
   { name: "hand-back: a filter with a capital sigma", args: ["channel", "ls", "-f", "Σ"] },
   { name: "hand-back: a user filter in Adlam", args: ["user", "ls", "-f", "\u{1E900}"] },
