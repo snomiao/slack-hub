@@ -243,6 +243,8 @@ fn poll_cycle(api: &Api, fmt: &mut Fmt, token: &str, channel: &str, cursor: &str
 /// `process.on("SIGINT", () => { signal.abort(); process.exit(0); })`.
 #[cfg(unix)]
 fn exit_now(_: i32) {
+    // `process.exit(0)`: main()'s exit hook (SLACK_HUB_TIMING) too.
+    out::timing_exit();
     std::process::exit(0)
 }
 
@@ -268,6 +270,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
             out::hand_back()
         }
         let (Some(token), Ok(api)) = (ready.token.as_deref(), Api::new(&ready.cfg)) else { out::hand_back() };
+        ready.tok();
         realtime::catch(&[libc::SIGINT], Some(exit_now));
         out::commit();
         let o = Opts { since, thread, watch, timeout, interval, me: cli::flag(argv, "me"), exit_on_message: cli::flag(argv, "exit-on-message"), rtm: cli::flag(argv, "rtm") };

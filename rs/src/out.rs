@@ -13,8 +13,9 @@
 //!   A command that prints to stdout before its last chance to hand back holds
 //!   those lines as well (`out_held`); both streams keep their order.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::io::{IsTerminal, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::Instant;
 
@@ -41,11 +42,10 @@ thread_local! {
 /// When the process started: bun's `performance.now()` counts from there.
 static STARTED: OnceLock<Instant> = OnceLock::new();
 
-thread_local! {
-    /// SLACK_HUB_TIMING=1 (after the dotenv files): ts/cli.ts main() then
-    /// prints one line per Slack call and one when the process exits.
-    static TIMING: Cell<bool> = const { Cell::new(false) };
-}
+/// SLACK_HUB_TIMING=1 (after the dotenv files): ts/cli.ts main() then
+/// prints one line per Slack call and one when the process exits (from
+/// whichever thread ends it: `tail`'s SIGINT).
+static TIMING: AtomicBool = AtomicBool::new(false);
 
 /// The first thing main() does: the clock `timing` lines count from.
 pub fn start_clock() {
@@ -55,13 +55,13 @@ pub fn start_clock() {
 /// `hubEnv("TIMING") === "1"`, as main() reads it once the dotenv files are
 /// loaded: from then on every exit says when it happened.
 pub fn set_timing(on: bool) {
-    TIMING.with(|t| t.set(on));
+    TIMING.store(on, Ordering::SeqCst);
 }
 
 /// `slack-hub timing: <seconds since start>s <what>` on stderr, under
 /// SLACK_HUB_TIMING=1 (ts/slack.ts timing, and main()'s exit line).
 pub fn timing(what: &str) {
-    if TIMING.with(Cell::get) {
+    if TIMING.load(Ordering::SeqCst) {
         err(&timing_line(what));
     }
 }
@@ -72,9 +72,10 @@ fn timing_line(what: &str) -> String {
 }
 
 /// main()'s `process.on("exit")` under SLACK_HUB_TIMING=1: registered before
-/// any command's own, so it runs first.
-fn timing_exit() {
-    if TIMING.with(|t| t.replace(false)) {
+/// any command's own, so it runs first. Once. For an exit that does not go
+/// through `exit` (a signal's, on another thread), call it first.
+pub fn timing_exit() {
+    if TIMING.swap(false, Ordering::SeqCst) {
         let _ = std::io::stderr().write_all(stderr_text(&timing_line("exit")).as_bytes());
     }
 }

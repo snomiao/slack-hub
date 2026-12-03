@@ -569,6 +569,9 @@ fn setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<
     let bot = env("SLACK_BOT_TOKEN").filter(|t| t.starts_with("xoxb-"));
     let as_user = argv.get("as-user") == Some(&Value::Bool(true)) || bot.is_none();
     let (token, cookie) = if as_user { (ready.token.clone().ok_or(Stop::HandBack)?, ready.cookie.clone()) } else { (bot.clone().unwrap_or_default(), None) };
+    if as_user {
+        ready.tok();
+    }
     if bot.is_none() && argv.get("as-user") != Some(&Value::Bool(true)) {
         out::err("slack stream: no bot token (SLACK_BOT_TOKEN) — streaming as the USER identity, which includes its DMs.");
     }

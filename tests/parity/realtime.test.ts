@@ -524,6 +524,21 @@ const HANDED_BACK: Route[] = [
   { name: "tail: a negative --interval", args: ["tail", "#general", "--interval", "-1"] },
 ];
 
+// main's diagnostics hold here too: SLACK_HUB_TIMING's lines (the exit
+// line also when SIGINT ends `tail`), tok()'s note and the token's source in
+// an auth failure, the read cache (users.info once per person a minute).
+const PROFILES = { ".config/slack-cli/profiles.json": JSON.stringify({ profiles: { acme: { token: "xoxp-acme", team: "Acme" } } }) };
+const MAIN_CASES: Case[] = [
+  { name: "tail: SLACK_HUB_TIMING", args: [...TAIL, "--exit-on-message"], env: { SLACK_HUB_TIMING: "1" }, fixtures: { ...GENERAL, ...history(SEED, [msg("1700000000.000300", "U00000001", "hi")]) }, check: all(exits(0), has("stderr", "slack-hub timing: <s>s exit\n"), has("stderr", "conversations.history 200 <ms>ms")) },
+  { name: "tail: SLACK_HUB_TIMING, SIGINT", args: [...TAIL], env: { SLACK_HUB_TIMING: "1" }, fixtures: { ...GENERAL, ...history(SEED, [msg("1700000000.000300", "U00000002", "one")]) }, stop: { signal: "SIGINT", when: "@bob:  one", after: 500 }, check: all(exits(0), has("stderr", "slack-hub timing: <s>s exit\n")) },
+  { name: "tail: SLACK_TOKEN over profiles.json, the note", args: [...TAIL, ...ONCE], files: PROFILES, fixtures: { ...GENERAL, ...history(SEED, []) }, check: has("stderr", "note: using SLACK_TOKEN, which overrides profiles.json (acme)") },
+  { name: "tail: an auth failure names the token's source", args: [...TAIL, ...ONCE], fixtures: { ...GENERAL, "conversations.history": { ok: false, error: "invalid_auth" } }, check: has("stderr", "invalid_auth (token from SLACK_TOKEN)") },
+  { name: "stream --once as the user: the note", args: STREAM(...ONCE_SINCE), files: PROFILES, fixtures: { ...STREAM_BASE, ...MESSAGES }, nowTs: CLOCK, check: has("stderr", "note: using SLACK_TOKEN, which overrides profiles.json (acme)") },
+  { name: "stream --once as the bot: no tok(), no note", args: STREAM(...ONCE_SINCE), env: BOT_ENV, files: PROFILES, fixtures: { ...STREAM_BASE, ...MESSAGES }, nowTs: CLOCK, check: (o) => expect(o.stderr).not.toContain("note:") },
+  { name: "stream --once: SLACK_HUB_TIMING", args: STREAM(...ONCE_SINCE), env: { ...BOT_ENV, SLACK_HUB_TIMING: "1" }, fixtures: { ...STREAM_BASE, ...MESSAGES }, nowTs: CLOCK, check: has("stderr", "slack-hub timing: <s>s exit\n") },
+];
+
+parity("parity: main's diagnostics in the realtime commands", MAIN_CASES);
 parity("parity: agent status", AGENT_STATUS);
 parity("parity: agent run", AGENT_RUN);
 parity("parity: inbox listen", INBOX_LISTEN);
