@@ -57,11 +57,10 @@ const SEARCH: Case[] = [
   { name: "search: no matches", args: ["search", "deploy"], fixtures: { "search.messages": page([]) } },
   { name: "search deploy --count 10, on the recorded fixtures", args: ["search", "deploy", "--count", "10"], fixtures: "recorded", check: has("stdout", "deploy") },
   {
-    // Promise.all: both forwarded messages look the same person up at once,
-    // before either answer is in, so the TypeScript asks Slack twice.
+    // The per-command cache shares concurrent lookups of the same person.
     name: "search: two attachments mention the same person", args: ["search", "deploy"],
     fixtures: { ...USERS, ...AUTH, "search.messages": page([{ user: "U00000001", ts: "1700000000.000100", text: "fwd", channel: ch("general"), attachments: [{ is_share: true, text: "a <@U00000007>" }, { is_share: true, text: "b <@U00000007>" }] }]) },
-    check: (o) => expect(o.requests.filter((r) => r.method === "users.info" && r.params.user === "U00000007").length).toBe(2),
+    check: (o) => expect(o.requests.filter((r) => r.method === "users.info" && r.params.user === "U00000007").length).toBe(1),
   },
   {
     name: "search: odd shapes (ts as a number or missing, non-string user, string counts)", args: ["search", "deploy"],

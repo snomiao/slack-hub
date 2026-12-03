@@ -648,6 +648,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn repeated_reads_share_results_but_failures_and_writes_start_fresh() {
+        let (base, seen) = server(|r| {
+            let body = if r.line.contains("user=missing") { r#"{"ok":false,"error":"user_not_found"}"# } else { r#"{"ok":true,"user":{"id":"U00000001"}}"# };
+            (200, vec![], body)
+        });
+        let cfg = config(&base);
+        let api = Api::new(&cfg).ok().unwrap();
+        for _ in 0..2 { api.get("xoxc-fake", "users.info", &[("user", "U00000001")], Some("xoxd-a")).ok().unwrap(); }
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        api.get("xoxc-fake", "users.info", &[("user", "U00000001")], Some("xoxd-b")).ok().unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        for _ in 0..2 { assert!(api.get("xoxc-fake", "users.info", &[("user", "missing")], Some("xoxd-a")).is_err()); }
+        assert_eq!(seen.lock().unwrap().len(), 4);
+        api.post("xoxc-fake", "reactions.add", &serde_json::json!({}), Some("xoxd-a")).ok().unwrap();
+        api.get("xoxc-fake", "users.info", &[("user", "U00000001")], Some("xoxd-a")).ok().unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 6);
+    }
+
     // What bun sends and answers for the same calls was recorded from
     // ts/slack.ts (conversationInfoSession, inviteToChannel, authScopes, and
     // uploadFile's fetch) against tests/mock.ts.

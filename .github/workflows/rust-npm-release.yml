@@ -54,3 +54,18 @@ jobs:
         slack news --help => slack news
         slack auth ls => No workspaces configured
         slack sent => No sent messages match
+
+  parity-macos:
+    name: Native parity on macOS
+    runs-on: macos-14
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: dtolnay/rust-toolchain@stable
+      - run: bun install --frozen-lockfile
+      - run: cargo test --locked --manifest-path rs/Cargo.toml
+      - run: cargo build --release --locked --manifest-path rs/Cargo.toml
+      - run: bun test tests/parity.test.ts tests/parity/ --timeout 90000
