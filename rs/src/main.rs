@@ -40,6 +40,7 @@
 //! taking its options from `argv` instead of `cli::parse`, and `ready`
 //! instead of `middleware::ready(…)`.
 
+mod agent;
 mod alias;
 mod api;
 mod ask;
@@ -101,6 +102,8 @@ mod react;
 mod read;
 mod readback;
 mod readline;
+mod realtime;
+mod relay;
 mod redact;
 mod relay_init;
 mod reply;
@@ -114,6 +117,8 @@ mod sentlog;
 mod session;
 mod settings;
 mod slack;
+mod stream;
+mod tail;
 mod target;
 mod thread;
 mod todo;
@@ -126,6 +131,7 @@ mod tznames_macos;
 mod unicode;
 mod urlguard;
 mod user;
+mod ws;
 mod writers;
 #[cfg(test)]
 mod write_text;
@@ -215,6 +221,7 @@ const NATIVE: &[(&str, Native)] = &[
     ("alias import", Native::Handler(alias::import)),
     ("inbox ls", Native::Handler(inbox::ls)),
     ("inbox nudge", Native::Handler(inbox::nudge)),
+    ("inbox listen", Native::Handler(inbox::listen)),
     ("done", Native::Handler(inbox::done)),
     ("todos ls", Native::Handler(todos::ls)),
     ("todos add", Native::Handler(todos::add)),
@@ -248,6 +255,10 @@ const NATIVE: &[(&str, Native)] = &[
     ("todo flag", Native::Handler(todo::flag)),
     ("todo doctor", Native::Handler(todo::doctor)),
     ("mytodo ls", Native::Handler(todo::mytodo_ls)),
+    ("agent status", Native::Handler(agent::status)),
+    ("agent run", Native::Handler(agent::run)),
+    ("tail", Native::Handler(tail::run)),
+    ("stream", Native::Handler(stream::run)),
 ];
 
 /// `SLACK_HUB_NO_NATIVE=1` hands every command back to the JavaScript: the

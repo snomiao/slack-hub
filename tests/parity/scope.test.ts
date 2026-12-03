@@ -8,8 +8,9 @@
 // are aged with `ages` so `inbox nudge` measures the same waits.
 //
 // Usage errors and --help are answered natively by yargs.rs before a
-// handler runs; the cases below include some. `inbox listen` and files the
-// YAML reader does not prove are handed back: the last section lists them.
+// handler runs; the cases below include some. Files the YAML reader does
+// not prove are handed back: the last section lists them. `inbox listen`
+// has its cases in tests/parity/realtime.test.ts.
 //
 // yaml-stringify.ts holds a corpus of values; the test at the bottom checks
 // that bun still writes each as yaml-stringify.json records, which is what the
@@ -353,7 +354,6 @@ const HANDED_BACK: Route[] = [
   { name: "alias set: subscriptions that are a list", args: ["alias", "set", "board", "C00000001"], files: { [`${SCOPE}/settings.local.yml`]: "subscriptions: [{channel: C1}]\n" } },
   { name: "alias set: --note twice", args: ["alias", "set", "board", "C00000001", "--note", "a", "--note", "b"] },
   { name: "alias import: --channel twice", args: ["alias", "import", "t.tsv", "--channel", "C1", "--channel", "C2", "--lane-dir", "x=a"] },
-  { name: "inbox listen", args: ["inbox", "listen", "--timeout", "0"] },
   { name: "alias ls: settings.yml the reader does not prove", args: ["alias", "ls"], files: { [`${SCOPE}/settings.yml`]: "a: &x 1\nb: *x\n" } },
   { name: "init: the registry is a directory", args: ["init"], files: { [`${REGISTRY}/`]: "" } },
   { name: "inbox ls: an inbox file the reader does not prove", args: ["inbox", "ls"], files: { [inboxFile("1")]: "ts: !!str 1\nchannel: C\ntext: x\n" } },

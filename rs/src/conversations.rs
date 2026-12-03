@@ -25,6 +25,29 @@ pub fn history(api: &Api, token: &str, channel: &str, limit: &str, cookie: Optio
     repaired(api.get(token, "conversations.history", &[("channel", channel), ("limit", limit)], cookie)?)
 }
 
+/// ts/slack.ts history(token, channel, limit, oldest, cursor, cookie), each
+/// of `oldest` and `cursor` sent when given.
+pub fn history_page(api: &Api, token: &str, channel: &str, limit: &str, oldest: Option<&str>, cursor: Option<&str>, cookie: Option<&str>) -> Result<Value, Fail> {
+    let mut params = vec![("channel", channel), ("limit", limit)];
+    if let Some(o) = oldest {
+        params.push(("oldest", o));
+    }
+    if let Some(c) = cursor {
+        params.push(("cursor", c));
+    }
+    repaired(api.get(token, "conversations.history", &params, cookie)?)
+}
+
+/// ts/slack.ts repliesPage(token, channel, ts, { oldest, cursor }, cookie):
+/// 200 a page, from after `oldest`.
+pub fn replies_after(api: &Api, token: &str, channel: &str, ts: &str, oldest: &str, cursor: Option<&str>, cookie: Option<&str>) -> Result<Value, Fail> {
+    let mut params = vec![("channel", channel), ("ts", ts), ("limit", "200"), ("oldest", oldest)];
+    if let Some(c) = cursor {
+        params.push(("cursor", c));
+    }
+    repaired(api.get(token, "conversations.replies", &params, cookie)?)
+}
+
 /// ts/slack.ts replies(token, channel, ts, limit, cookie).
 pub fn replies(api: &Api, token: &str, channel: &str, ts: &str, limit: &str, cookie: Option<&str>) -> Result<Value, Fail> {
     repaired(api.get(token, "conversations.replies", &[("channel", channel), ("ts", ts), ("limit", limit)], cookie)?)

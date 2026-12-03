@@ -6,8 +6,11 @@
 //! the reader cannot prove it reads alike hands the invocation back, since
 //! bun might list it or skip it. `inbox nudge --eyes` puts 👀 on what waits
 //! (a reactions.add POST, after which nothing is handed back) and records
-//! `nudged_at` (markNudged). `inbox listen` (long-running) stays with the
-//! JavaScript. Each command is a `Native::Handler`.
+//! `nudged_at` (markNudged). `inbox listen` polls inbox/ every 500 ms until
+//! its --timeout, printing each new entry once (an inbox file the reader
+//! cannot prove, once something is printed, ends it: rs/src/out.rs). Each
+//! command is a `Native::Handler`. `deliver` is ts/inbox.ts's, for
+//! `slack stream --inbox`.
 
 use crate::alias::truthy as arg;
 use crate::api::{self, Api};
@@ -16,7 +19,7 @@ use crate::scope::{self, Fail};
 use crate::settings::{self, Scope};
 use crate::yaml::{self, Js, Obj};
 use crate::yargs::Argv;
-use crate::{gate, js, js_fallback, out};
+use crate::{cli, gate, js, js_fallback, out, realtime};
 use serde_json::{json, Value};
 
 /// One file of inbox/ (ts/inbox.ts Listed<InboxEntry>).
@@ -128,6 +131,83 @@ pub fn mark_nudged(item: &mut Listed, now: &str) -> Result<(), Fail> {
         .map_err(|e| scope::fs_error(&e, "utime", &item.file))
 }
 
+/// What a stream hands over (ts/inbox.ts Incoming): its match, and the
+/// attachment count.
+pub struct Incoming<'a> {
+    pub channel_id: &'a str,
+    pub channel_name: &'a Js,
+    pub ts: &'a str,
+    pub thread_ts: Option<&'a str>,
+    pub user_id: &'a str,
+    pub user_name: &'a Js,
+    pub text: &'a str,
+    pub permalink: &'a str,
+    pub files: usize,
+}
+
+/// ts/inbox.ts writeInbox: the entry, redacted (`known` values too), unless
+/// inbox/ or archived/ has it already.
+fn write_inbox(scope: &Scope, m: &Incoming, alias: &str, now: &str, known: &[&str]) -> Result<bool, Fail> {
+    let name = format!("{}-{}.yml", m.channel_id, m.ts);
+    let inbox = settings::join(&scope.dir, &format!("inbox/{name}"));
+    if std::path::Path::new(&inbox).exists() || std::path::Path::new(&settings::join(&scope.dir, &format!("archived/{name}"))).exists() {
+        return Ok(false);
+    }
+    let r = crate::redact::redact(m.text, known).map_err(|_| Fail::HandBack)?;
+    let mut e = Obj::default();
+    e.set("ts".into(), Js::Str(m.ts.into()));
+    e.set("channel".into(), Js::Str(m.channel_id.into()));
+    e.set("channel_name".into(), m.channel_name.clone());
+    if let Some(t) = m.thread_ts {
+        e.set("thread_ts".into(), Js::Str(t.into()));
+    }
+    e.set("user".into(), Js::Str(m.user_id.into()));
+    e.set("user_name".into(), m.user_name.clone());
+    e.set("text".into(), Js::Str(r.text));
+    if m.files > 0 {
+        e.set("files".into(), Js::Num(m.files as f64));
+    }
+    e.set("permalink".into(), Js::Str(m.permalink.into()));
+    e.set("alias".into(), Js::Str(alias.into()));
+    e.set("received_at".into(), Js::Str(now.into()));
+    if !r.kinds.is_empty() {
+        e.set("redacted".into(), Js::Arr(r.kinds.into_iter().map(Js::Str).collect()));
+    }
+    scope::atomic_write(&inbox, &format!("{}\n", yaml::stringify(&Js::Obj(e))))?;
+    Ok(true)
+}
+
+/// ts/inbox.ts deliver: `m` into the inbox/ of every registered scope that
+/// subscribes its thread (one file per scope); a new top-level message in a
+/// channel a scope's settings.yml `auto_subscribe`s, and nobody subscribes,
+/// is subscribed there first (`t-<ts>`). The scope dirs written to.
+pub fn deliver(cfg: &crate::config::Config, m: &Incoming, now: &str, known: &[&str]) -> Result<Vec<String>, Fail> {
+    let scopes = scope::registered_scopes(cfg)?;
+    let root = m.thread_ts.unwrap_or(m.ts);
+    let mut subs = scope::who_subscribes(&scopes, m.channel_id, root)?;
+    if subs.is_empty() && m.thread_ts.is_none() {
+        for s in &scopes {
+            if !settings::read_settings(s)?.auto_subscribe.is_some_and(|a| a.iter().any(|c| c == m.channel_id)) {
+                continue;
+            }
+            let sub = settings::Subscription { channel: m.channel_id.into(), thread_ts: Some(m.ts.into()), added: None, note: Some("auto: new top-level message".into()) };
+            scope::set_alias(cfg, s, &format!("t-{}", m.ts), &sub, true, true)?;
+        }
+        subs = scope::who_subscribes(&scopes, m.channel_id, root)?;
+    }
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for a in subs {
+        if !seen.insert(a.scope.dir.clone()) {
+            continue;
+        }
+        if write_inbox(&a.scope, m, &a.name, now, known)? {
+            out.push(a.scope.dir.clone());
+        }
+    }
+    Ok(out)
+}
+
 // ─────────────────────────────── commands ───────────────────────────────
 
 pub fn ls(ready: &Ready, argv: &Argv) -> ! {
@@ -142,6 +222,24 @@ pub fn done(ready: &Ready, argv: &Argv) -> ! {
     scope::serve(|| cmd_done(ready, argv))
 }
 
+pub fn listen(ready: &Ready, argv: &Argv) -> ! {
+    // Each line names its file as node's path.join writes it: with `\` on Windows.
+    if cfg!(windows) {
+        out::hand_back()
+    }
+    scope::serve(|| cmd_listen(ready, argv))
+}
+
+/// `JSON.stringify({ file: i.file, ...i.entry })`.
+fn with_file(i: &Listed) -> Js {
+    let mut o = Obj::default();
+    o.set("file".into(), Js::Str(i.file.clone()));
+    for (k, v) in i.entry.entries() {
+        o.set(k.to_string(), v.clone());
+    }
+    Js::Obj(o)
+}
+
 /// An entry's text on one line: `\`, newlines and tabs escaped.
 fn one_line(s: &str) -> String {
     s.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', "\\t")
@@ -151,18 +249,7 @@ fn one_line(s: &str) -> String {
 fn cmd_ls(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
     let items = list_inbox(&settings::find_scope(&ready.cfg)?)?;
     if arg(argv, "json") {
-        let list = items
-            .iter()
-            .map(|i| {
-                let mut o = Obj::default();
-                o.set("file".into(), Js::Str(i.file.clone()));
-                for (k, v) in i.entry.entries() {
-                    o.set(k.to_string(), v.clone());
-                }
-                Js::Obj(o)
-            })
-            .collect();
-        out::out(&Js::Arr(list).to_json());
+        out::out(&Js::Arr(items.iter().map(with_file).collect()).to_json());
         return Ok(0);
     }
     for i in &items {
@@ -253,6 +340,60 @@ fn cmd_nudge(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
         }
     }
     Ok(if items.is_empty() { 0 } else { 1 })
+}
+
+/// `inbox listen`: each entry of inbox/ once, as JSON, the pending ones first
+/// (unless --new-only), then each one that arrives, until --timeout seconds
+/// have passed; filtered by --thread (its root), --alias and --from.
+fn cmd_listen(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
+    let scope = settings::find_scope(&ready.cfg)?;
+    let thread = match cli::opt_str(argv, "thread").ok_or(Fail::HandBack)? {
+        Some(t) if !t.is_empty() => Some(t),
+        _ => None,
+    };
+    let alias = match cli::opt_str(argv, "alias").ok_or(Fail::HandBack)? {
+        Some(a) if !a.is_empty() => Some(a),
+        _ => None,
+    };
+    // `argv.from?.length ? new Set(argv.from.map(String)) : undefined`.
+    let from: Option<Vec<String>> = match argv.get("from") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(a)) if a.is_empty() => None,
+        Some(Value::Array(a)) => Some(a.iter().map(|v| v.as_str().map(str::to_string)).collect::<Option<_>>().ok_or(Fail::HandBack)?),
+        Some(_) => return Err(Fail::HandBack),
+    };
+    let timeout = argv.get("timeout").and_then(Value::as_f64).filter(|t| t.is_finite()).ok_or(Fail::HandBack)?;
+    let is = |v: Option<&Js>, want: &str| matches!(v, Some(Js::Str(s)) if s == want);
+    let wanted = |e: &Obj| {
+        let root = match e.get("thread_ts") {
+            None | Some(Js::Null) => e.get("ts"),
+            t => t,
+        };
+        thread.as_deref().is_none_or(|t| is(root, t))
+            && alias.as_deref().is_none_or(|a| is(e.get("alias"), a))
+            && from.as_ref().is_none_or(|f| f.iter().any(|u| is(e.get("user"), u)))
+    };
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    if arg(argv, "new-only") {
+        seen.extend(list_inbox(&scope)?.into_iter().map(|i| i.file));
+    }
+    let until = realtime::now_ms() + timeout * 1000.0;
+    loop {
+        for i in list_inbox(&scope)? {
+            if !seen.insert(i.file.clone()) {
+                continue;
+            }
+            if wanted(&i.entry) {
+                out::out(&with_file(&i).to_json());
+            }
+        }
+        let now = realtime::now_ms();
+        if now >= until {
+            return Ok(0);
+        }
+        // Files land by rename, so a short poll is enough.
+        std::thread::sleep(std::time::Duration::from_millis(realtime::timer_ms(500f64.min(0f64.max(until - now))) as u64));
+    }
 }
 
 /// `done`: move inbox entries to archived/ without replying; exit 2 when any
