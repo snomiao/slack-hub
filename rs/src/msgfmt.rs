@@ -4,16 +4,15 @@
 //! and forwarded messages (ts/attachments.ts).
 
 use crate::api::{Api, Fail};
-use crate::cache::Cache;
+use crate::cache::{Cache, Lookups};
 use crate::js;
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 
 pub struct Fmt<'a> {
     api: &'a Api<'a>,
-    cache: Cache,
-    /// ts/todo.ts identityMemo: auth.test per token, kept only when it worked.
-    identity: HashMap<String, Value>,
+    /// cache.json and the auth.test memo (ts/todo.ts).
+    pub lookups: Lookups,
     /// The command's in-process Map: `@U…` → handle, `U…` → display name.
     pub mem: HashMap<String, Value>,
 }
@@ -284,7 +283,7 @@ fn has_length(v: &Value) -> bool {
 
 impl<'a> Fmt<'a> {
     pub fn new(api: &'a Api<'a>, cache: Cache) -> Fmt<'a> {
-        Fmt { api, cache, identity: HashMap::new(), mem: HashMap::new() }
+        Fmt { api, lookups: Lookups::new(cache), mem: HashMap::new() }
     }
 
     fn users_info(&self, token: &str, uid: &str, cookie: Option<&str>) -> Result<Value, Fail> {
@@ -312,26 +311,10 @@ impl<'a> Fmt<'a> {
         js::coalesce(js::coalesce(js::get(user, "real_name"), js::get(user, "name")), None).cloned().unwrap_or_else(|| s(uid))
     }
 
-    /// ts/todo.ts cacheScope: the token's team id, or "" when auth.test fails.
-    fn cache_scope(&mut self, token: &str, cookie: Option<&str>) -> Value {
-        if let Some(t) = self.identity.get(token) {
-            return t.clone();
-        }
-        let api = self.api;
-        match api.retry("auth.test", || api.get(token, "auth.test", &[], cookie)) {
-            Ok(resp) => {
-                let team = js::coalesce(js::get(Some(&resp), "team_id"), None).cloned().unwrap_or_else(|| s(""));
-                self.identity.insert(token.to_string(), team.clone());
-                team
-            }
-            Err(_) => s(""),
-        }
-    }
-
     /// ts/todo.ts userHandleCached: cache.json, then users.info.
     fn user_handle_cached(&mut self, token: &str, uid: &str, cookie: Option<&str>) -> Value {
-        let scope = self.cache_scope(token, cookie);
-        if let Some(hit) = self.cache.get_user(&scope, uid) {
+        let scope = self.lookups.cache_scope(self.api, token, cookie);
+        if let Some(hit) = self.lookups.cache.get_user(&scope, uid) {
             return s(&hit);
         }
         let api = self.api;
@@ -340,7 +323,7 @@ impl<'a> Fmt<'a> {
             Err(_) => s(uid),
         };
         if js::truthy(Some(&handle)) && !js::strict_eq(Some(&handle), Some(&s(uid))) {
-            self.cache.set_user(&scope, uid, handle.clone());
+            self.lookups.cache.set_user(&scope, uid, handle.clone());
         }
         handle
     }
