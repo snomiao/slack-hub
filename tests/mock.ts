@@ -6,6 +6,7 @@
 //   // ... run CLI with SLACK_API_BASE=baseUrl ...
 //   await stopMock();
 
+import { isUtf8 } from "node:buffer";
 import { readdir, readFile } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,6 +58,8 @@ export type RecordedRequest = {
   method: string;
   httpMethod: string;
   params: Record<string, string>;
+  /** The body as text; one that is not UTF-8 (an uploaded image) as
+   *  `base64:` and its bytes in base64, so that every byte counts. */
   body: string;
   /** Incoming request headers (lowercased keys, per Node's http module) — lets
    *  tests assert on Authorization/Cookie forwarding. */
@@ -87,6 +90,8 @@ export async function startMock(
     : await loadFixtures();
 
   const requests: RecordedRequest[] = [];
+  // Set once the server listens, before any request can arrive.
+  let baseUrl = "";
   const sequenceCalls = new Map<string, number>();
   // What a successful chat.update stored, so a later read of that message
   // returns the edited text — as Slack does, and as a read-back check needs.
@@ -118,37 +123,55 @@ export async function startMock(
 
   const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://localhost");
+    // A path outside /api/ (a file download, relay /health) is answered the
+    // same way: `{mock}/files/F1/a.txt` by the fixture "files_F1_a.txt".
     const method = url.pathname.replace(/^\/+api\/+/, "").replace(/^\/+/, "");
     const params: Record<string, string> = {};
     for (const [k, v] of url.searchParams) params[k] = v;
 
+    // `{mock}` in a fixture's answer (a download URL in files.info, a
+    // permalink) is this mock's own URL, which is only known once it listens.
+    const withBase = (text: string): string => text.replaceAll("{mock}", baseUrl);
     const respond = (body: unknown, status = 200): void => {
       let s = status;
       let retryAfterHdr: string | null = null;
       let extraHeaders: Record<string, string> = {};
+      let statusText: string | undefined;
       if (body && typeof body === "object" && !Array.isArray(body)) {
         const b = body as Record<string, unknown>;
         if (typeof b.__status === "number") s = b.__status;
+        // `__statusText`: the reason phrase of the status line, when it is
+        // not the standard one (what fetch gives as `statusText`).
+        if (typeof b.__statusText === "string") statusText = b.__statusText;
         if (b.__retryAfter !== undefined) retryAfterHdr = String(b.__retryAfter);
         if (b.__headers && typeof b.__headers === "object") {
           extraHeaders = b.__headers as Record<string, string>;
         }
       }
       res.statusCode = s;
+      if (statusText !== undefined) res.statusMessage = statusText;
       res.setHeader("Content-Type", "application/json");
       if (retryAfterHdr !== null) res.setHeader("retry-after", retryAfterHdr);
-      for (const [hk, hv] of Object.entries(extraHeaders)) res.setHeader(hk, String(hv));
+      for (const [hk, hv] of Object.entries(extraHeaders)) res.setHeader(hk, withBase(String(hv)));
       // `{ __raw: "<text>" }` sends that text as the body, byte for byte: JSON
       // a JS object literal cannot spell (`1.0`, integers past 2^53, keys out
-      // of JS order), or a body that is not JSON at all.
-      const raw = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>).__raw : undefined;
-      res.end(typeof raw === "string" ? raw : JSON.stringify(body));
+      // of JS order), or a body that is not JSON at all. `{ __rawBase64:
+      // "<base64>" }` sends those bytes, as they are (a downloaded file).
+      const b = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+      if (typeof b.__rawBase64 === "string") {
+        res.end(Buffer.from(b.__rawBase64, "base64"));
+        return;
+      }
+      res.end(withBase(typeof b.__raw === "string" ? b.__raw : JSON.stringify(body)));
     };
 
     if (req.method === "POST") {
-      let body = "";
-      req.on("data", (chunk) => (body += chunk));
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
       req.on("end", () => {
+        // Decoded once whole: a character split across two chunks stays one.
+        const bytes = Buffer.concat(chunks);
+        const body = isUtf8(bytes) ? bytes.toString("utf8") : `base64:${bytes.toString("base64")}`;
         requests.push({ method, httpMethod: "POST", params, body, headers: req.headers });
         // An inline fixture keyed by the bare method name (e.g. "chat.postMessage":
         // {ok:false,...}) overrides the hardcoded success default below — lets
@@ -218,6 +241,12 @@ export async function startMock(
           respond({ ok: true, channel: { id: "C00000042" } });
           return;
         }
+        // The channel under its new name, as Slack answers.
+        if (method === "conversations.rename") {
+          const f = bodyFields(body);
+          respond({ ok: true, channel: { id: f.channel, name: f.name } });
+          return;
+        }
         if (method === "upload-slot") {
           res.statusCode = 200;
           res.end("uploaded");
@@ -237,8 +266,9 @@ export async function startMock(
 
     requests.push({ method, httpMethod: "GET", params, body: "", headers: req.headers });
 
-    // Special GET handlers that need dynamic content
-    if (method === "files.getUploadURLExternal") {
+    // Special GET handlers that need dynamic content (a fixture of its own
+    // replaces it: `upload_url: "{mock}/api/…"`, or a failure)
+    if (method === "files.getUploadURLExternal" && !fixtures.has(method) && !fixtures.has(safeName(fixtureKey(method, params)))) {
       respond({ ok: true, upload_url: `http://${req.headers.host}/api/upload-slot`, file_id: "F00000001" });
       return;
     }
@@ -262,7 +292,7 @@ export async function startMock(
   await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
   const addr = server.address();
   if (!addr || typeof addr === "string") throw new Error("failed to start mock");
-  const baseUrl = `http://127.0.0.1:${addr.port}`;
+  baseUrl = `http://127.0.0.1:${addr.port}`;
 
   return {
     baseUrl,

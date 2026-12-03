@@ -9,6 +9,7 @@
 // handedBack() with the invocations that must still reach the JavaScript).
 
 import { describe, test, expect } from "../harness.ts";
+import { isUtf8 } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -56,7 +57,8 @@ export type Setup = {
   ages?: Record<string, number>;
   /** Added to the base environment; null removes a variable. */
   env?: Env;
-  /** The mock's fixtures (default: DEPLOY); "recorded": tests/fixtures/mock/. */
+  /** The mock's fixtures (default: DEPLOY); "recorded": tests/fixtures/mock/.
+   *  `{mock}` in an answer is the mock's own URL (a download URL, say). */
   fixtures?: InlineFixtures | "recorded";
   /** Written to the command's stdin, which is then closed. Without it stdin
    *  is /dev/null (not a terminal, and at its end at once). */
@@ -107,7 +109,10 @@ export function snapshot(dir: string, t0: number, t1: number, clean: (s: string)
       const rel = outboxName(perRunName(relative(dir, p).split(sep).join("/"), pid), t0, t1, pid);
       if (statSync(p).isDirectory()) { out[`${rel}/`] = ""; walk(p); continue; }
       const bytes = readFileSync(p);
-      let text = isSqlite(bytes) ? sqliteDump(p, t0, t1, clean, pid) : clean(bytes.toString("utf8"));
+      // A file that is not UTF-8 (a downloaded image) as its bytes in base64:
+      // decoding it would let two different files compare equal.
+      let text = isSqlite(bytes) ? sqliteDump(p, t0, t1, clean, pid)
+        : isUtf8(bytes) ? clean(bytes.toString("utf8")) : `base64:${bytes.toString("base64")}`;
       if (name === "cache.json") {
         text = text.replace(/"expires": (\d+)/g, (m, n: string) => {
           const v = Number(n);
