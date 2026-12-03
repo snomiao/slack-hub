@@ -262,8 +262,259 @@ const RTM_CASES: Case[] = [
   { name: "tail: --since with a desktop token polls", args: ["tail", "#general", "--since", "1m", ...ONCE], env: RTM_ENV, fixtures: RTM_SOCKET(), nowTs: [60] },
 ];
 
+// ─────────────────────────────── stream ───────────────────────────────
+
+// Message times relative to when this file loads, so both runs of a case
+// (seconds apart) see them inside --since and the thread window.
+const T0 = Math.floor(Date.now() / 1000);
+const at = (agoSec: number, n = 100): string => `${T0 - agoSec}.${String(n).padStart(6, "0")}`;
+/** A bell's message: after any run's start, so no channel's `since` hides it. */
+const LATER = (n: number): string => `1900000000.${String(n).padStart(6, "0")}`;
+const STATE_DIR = ".local/state/slack-hub/stream";
+const CLOCK = [0, 5, 3600, 259200];
+const BOT_ENV = { SLACK_BOT_TOKEN: "xoxb-fake-bot" };
+const CONVERSATIONS = { ok: true, channels: [{ id: "C00000001", name: "general" }, { id: "D00000001", is_im: true, user: "U00000002" }, { id: "G00000001", name: "mpdm-alice--bob-1", is_mpim: true }, { name: "no id" }, "junk"] };
+const byChannel = (pages: Record<string, unknown[]>): InlineFixtures => ({
+  "conversations.history": { __by: "channel", ...Object.fromEntries(Object.entries(pages).map(([c, messages]) => [c, { ok: true, messages }])), "*": { ok: true, messages: [] } },
+});
+const STREAM_BASE: InlineFixtures = { ...USERS, ...AUTH, "users.conversations": CONVERSATIONS };
+const MESSAGES = byChannel({
+  C00000001: [
+    msg(at(600, 300), "U00000001", "deploy finished &lt;ok&gt; &amp; done\nsecond line"),
+    msg(at(700, 200), "U00000002", "nothing to see"),
+    { ts: at(800, 100), bot_id: "B00000001", username: "ci-bot", text: "", attachments: [{ pretext: "Deploy", text: "build 12 passed", fallback: "x" }] },
+    msg(at(900, 100), "U00000009", "deploy by me (never printed)"),
+    msg(at(950, 100), "U00000001", "deploy joined", { subtype: "channel_join" }),
+  ],
+  D00000001: [msg(at(500, 100), "U00000002", "can you deploy?")],
+  G00000001: [msg(at(400, 100), "U00000003", "DEPLOY in caps", { bot_profile: { name: "x" } })],
+});
+const ONCE_SINCE = ["--once", "--since", "1h"];
+const STREAM = (...more: string[]) => ["stream", "-e", "deploy", ...more];
+
+const STREAM_CASES: Case[] = [
+  {
+    name: "stream --once: matches across channels, as the user (no bot token)",
+    args: STREAM(...ONCE_SINCE), fixtures: { ...STREAM_BASE, ...MESSAGES }, nowTs: CLOCK,
+    check: all(exits(0), has("stderr", "slack stream: no bot token (SLACK_BOT_TOKEN)"), has("stdout", "#general  @Alice: deploy finished <ok> & done\n    second line"), has("stdout", "@Bob Example  @Bob Example: can you deploy?")),
+  },
+  { name: "stream --once --json, as the bot", args: STREAM(...ONCE_SINCE, "--json"), env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES }, nowTs: CLOCK, check: has("stdout", '"match":"grep"') },
+  { name: "stream --once -i", args: ["stream", "-e", "DEPLOY", "-i", ...ONCE_SINCE], env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES }, nowTs: CLOCK, check: has("stdout", "DEPLOY in caps") },
+  { name: "stream --once: no matches", args: ["stream", "-e", "rollback", ...ONCE_SINCE], env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES }, nowTs: CLOCK, check: all(exits(2), has("stderr", "slack stream: no matches in 3 channel(s)")) },
+  { name: "stream --once: a first run starts from now", args: STREAM("--once"), env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES }, nowTs: CLOCK, check: exits(2) },
+  {
+    name: "stream --once: a regex with a slash, a class and an escape names its state file",
+    args: ["stream", "-e", "de[/]ploy|a/b\\d", "--once"], env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES }, nowTs: CLOCK,
+  },
+  { name: "stream --once: an empty --grep matches everything", args: ["stream", "-e", "", ...ONCE_SINCE, "--json"], env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES }, nowTs: CLOCK },
+  {
+    name: "stream --once: the saved cursor goes on from the last run",
+    args: STREAM("--once"), env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES }, nowTs: CLOCK,
+    files: { [`${STATE_DIR}/state.json`]: "" },
+    check: exits(2),
+  },
+  {
+    name: "stream --once --state: an explicit cursor file, read and rewritten",
+    args: STREAM("--once", "--state", "{home}/my-state.json"), env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES }, nowTs: CLOCK,
+    files: { "my-state.json": JSON.stringify({ version: 1, identity: "U00000009", channels: { C00000001: { since: at(3000), cursor: at(750), threads: { [at(5 * 86400)]: at(5 * 86400) } }, C00000099: { since: "1", cursor: "1", threads: {} } }, seen: { "C00000001:1.0": 1, [`C00000001:${at(600, 300)}`]: Number(at(600, 300)) }, extra: [1.5, "kept"] }) },
+    check: all(exits(2), has("stderr", "no matches")),
+  },
+  { name: "stream --once: a state file of another identity", args: STREAM("--once", "--state", "s.json"), env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES }, files: { "work/s.json": JSON.stringify({ version: 1, identity: "U00000001", channels: {} }) }, nowTs: CLOCK, check: all(exits(3), has("stderr", "belongs to identity U00000001, not U00000009")) },
+  { name: "stream --once: a state file of another shape", args: STREAM("--once", "--state", "s.json"), env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES }, files: { "work/s.json": JSON.stringify({ version: 2, channels: {} }) }, nowTs: CLOCK, check: all(exits(3), has("stderr", "is not a slack stream state")) },
+  { name: "stream --once: a state file in use by a live stream", args: STREAM("--once", "--state", "s.json"), env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES }, files: { "work/s.json.lock": "1\n" }, nowTs: CLOCK, check: all(exits(3), has("stderr", "another slack stream (pid 1) already uses s.json")) },
+  { name: "stream --once: a stale lock is taken over", args: STREAM(...ONCE_SINCE, "--state", "s.json"), env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES }, files: { "work/s.json.lock": "999999999" }, nowTs: CLOCK, check: exits(0) },
+  { name: "stream --once: XDG_STATE_HOME", args: STREAM(...ONCE_SINCE), env: { ...BOT_ENV, XDG_STATE_HOME: "{home}/xdg" }, fixtures: { ...STREAM_BASE, ...MESSAGES }, nowTs: CLOCK },
+  { name: "stream --once: a legacy slack-term state dir", args: STREAM(...ONCE_SINCE), env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES }, files: { ".local/state/slack-term/": "" }, nowTs: CLOCK },
+  {
+    name: "stream --once: thread replies, a broadcast, and a thread outside the window",
+    args: STREAM(...ONCE_SINCE, "--thread-window", "2h"), env: BOT_ENV, nowTs: [0, 5, 3600, 7200],
+    fixtures: {
+      ...STREAM_BASE,
+      ...byChannel({ C00000001: [
+        msg(at(3000), "U00000002", "the parent", { thread_ts: at(3000), latest_reply: at(100, 400), reply_count: 3 }),
+        msg(at(200, 300), "U00000003", "deploy broadcast", { thread_ts: at(3000), subtype: "thread_broadcast" }),
+        msg(at(9000), "U00000002", "old parent", { thread_ts: at(9000), latest_reply: at(50) }),
+      ] }),
+      "conversations.replies": { __by: "ts", [at(3000)]: { ok: true, messages: [
+        msg(at(3000), "U00000002", "the parent", { thread_ts: at(3000) }),
+        msg(at(300, 200), "U00000001", "deploy in thread", { thread_ts: at(3000) }),
+        msg(at(200, 300), "U00000003", "deploy broadcast", { thread_ts: at(3000), subtype: "thread_broadcast" }),
+        msg(at(100, 400), "U00000004", "no match", { thread_ts: at(3000) }),
+      ] }, "*": { ok: true, messages: [] } },
+    },
+    check: all(exits(0), has("stdout", "↳ @Alice: deploy in thread")),
+  },
+  {
+    name: "stream --once --replies-to self: replies in a thread the identity started",
+    args: ["stream", "-e", "^never$", ...ONCE_SINCE, "--replies-to", "self", "--json"], env: BOT_ENV, nowTs: CLOCK,
+    fixtures: {
+      ...STREAM_BASE,
+      ...byChannel({ C00000001: [msg(at(3000), "U00000009", "my question", { thread_ts: at(3000), latest_reply: at(200), reply_users: ["U00000001"], reply_users_count: 1 })] }),
+      "conversations.replies": { ok: true, messages: [msg(at(3000), "U00000009", "my question", { thread_ts: at(3000) }), msg(at(200), "U00000001", "an answer", { thread_ts: at(3000), parent_user_id: "U00000009" })] },
+    },
+    check: has("stdout", '"match":"replies-to"'),
+  },
+  {
+    name: "stream --once --replies-to: a bot id and its user id, a thread read for membership",
+    args: ["stream", "-e", "^never$", ...ONCE_SINCE, "--replies-to", "B00000007", "--replies-to", "U00000004"], env: BOT_ENV, nowTs: CLOCK,
+    fixtures: {
+      ...STREAM_BASE, "bots.info": { ok: true, bot: { user_id: "U00000077" } },
+      ...byChannel({ C00000001: [msg(at(3000), "U00000002", "a thread", { thread_ts: at(3000), latest_reply: at(200), reply_users: ["U00000001", "U00000002", "U00000003", "U00000005", "U00000006"], reply_users_count: 7 })] }),
+      "conversations.replies": { ok: true, messages: [msg(at(3000), "U00000002", "a thread", { thread_ts: at(3000) }), { ts: at(2000), bot_id: "B00000007", text: "bot was here", thread_ts: at(3000) }, msg(at(200), "U00000001", "later reply", { thread_ts: at(3000) })] },
+    },
+    check: has("stdout", "↳ @Alice: later reply"),
+  },
+  { name: "stream --replies-to: not an id", args: STREAM("--once", "--replies-to", "alice"), env: BOT_ENV, fixtures: STREAM_BASE, nowTs: CLOCK, check: all(exits(1), has("stderr", "--replies-to: \"alice\" is not a user or bot id")) },
+  { name: "stream --replies-to: a bot that bots.info cannot resolve", args: STREAM(...ONCE_SINCE, "--replies-to", "B00000008"), env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES, "bots.info": { ok: false, error: "bot_not_found" } }, nowTs: CLOCK, check: has("stderr", "cannot resolve its bot user id") },
+  { name: "stream --channel: only those", args: STREAM(...ONCE_SINCE, "--channel", "#general", "--channel", "D00000001"), env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES, ...CHANNELS, "conversations.list": { ok: true, channels: [{ id: "C00000001", name: "general" }] }, "conversations.info": { __by: "channel", C00000001: { ok: true, channel: { id: "C00000001", name: "general", is_member: true } }, D00000001: { ok: true, channel: { id: "D00000001", is_im: true, user: "U00000002" } } } }, nowTs: CLOCK },
+  { name: "stream --channel: one the identity is not in", args: STREAM("--once", "--channel", "C00000005"), env: BOT_ENV, fixtures: { ...STREAM_BASE, "conversations.info": { ok: true, channel: { id: "C00000005", name: "x", is_member: false } } }, nowTs: CLOCK, check: all(exits(3), has("stderr", "--channel C00000005: the identity is not a member of it")) },
+  { name: "stream --channel: one that cannot be resolved", args: STREAM("--once", "--channel", "#nope"), env: BOT_ENV, fixtures: { ...STREAM_BASE, ...CHANNELS }, nowTs: CLOCK, check: all(exits(1), has("stderr", "slack stream: --channel: channel not found: #nope")) },
+  { name: "stream: auth.test fails", args: STREAM("--once"), env: BOT_ENV, fixtures: { "auth.test": { ok: false, error: "invalid_auth" } }, nowTs: CLOCK, check: all(exits(3), has("stderr", "slack stream: fatal: Slack error on auth.test: invalid_auth")) },
+  { name: "stream: a fatal error while polling", args: STREAM("--once"), env: BOT_ENV, fixtures: { ...STREAM_BASE, "conversations.history": { ok: false, error: "token_revoked" } }, nowTs: CLOCK, check: all(exits(3), has("stderr", "slack stream: fatal: Slack error on conversations.history")) },
+  {
+    name: "stream: a channel that cannot be read is skipped",
+    args: STREAM(...ONCE_SINCE), env: BOT_ENV, nowTs: CLOCK,
+    fixtures: { ...STREAM_BASE, ...MESSAGES, "conversations.history": { __by: "channel", D00000001: { ok: false, error: "missing_scope" }, G00000001: { ok: false, error: "not_in_channel" }, "*": { ok: true, messages: [msg(at(100), "U00000001", "deploy")] } } },
+    check: all(exits(0), has("stderr", "slack stream: skipping D00000001 (D00000001): Slack error on conversations.history"), has("stderr", "slack stream: skipping #mpdm-alice--bob-1 (G00000001)")),
+  },
+  { name: "stream: every channel fails", args: STREAM("--once"), env: BOT_ENV, fixtures: { ...STREAM_BASE, "conversations.history": { ok: false, error: "channel_not_found" } }, nowTs: CLOCK, check: all(exits(3), has("stderr", "every channel failed — nothing left to watch")) },
+  {
+    name: "stream: a missing scope lists type by type",
+    args: STREAM(...ONCE_SINCE), env: BOT_ENV, nowTs: CLOCK,
+    fixtures: { ...USERS, ...AUTH, ...MESSAGES, "users.conversations": { __by: "types", public_channel: { ok: true, channels: [{ id: "C00000001", name: "general" }], response_metadata: { next_cursor: "" } }, private_channel: { ok: false, error: "missing_scope" }, im: { ok: true, channels: [] }, mpim: { ok: false, error: "missing_scope" }, "*": { ok: false, error: "missing_scope" } } },
+    check: has("stderr", "slack stream: no scope to list private_channel, mpim — watching the rest"),
+  },
+  {
+    name: "stream: transient failures, retried, then given up (--once: 3)",
+    args: STREAM("--once"), env: BOT_ENV, fixtures: { ...STREAM_BASE, "conversations.history": { __raw: "<html>" } }, nowTs: CLOCK,
+    check: all(exits(3), has("stderr", "reconnecting in 2.0s (attempt 1/3)"), has("stderr", "giving up after 3 consecutive failures")),
+  },
+  {
+    name: "stream: a failure, then it recovers",
+    args: STREAM(...ONCE_SINCE), env: BOT_ENV, nowTs: CLOCK,
+    fixtures: { ...STREAM_BASE, "conversations.history": { __sequence: [{ __raw: "<html>" }, { ok: true, messages: [msg(at(100), "U00000001", "deploy")] }] } },
+    check: all(exits(0), has("stderr", "slack stream: recovered after 1 failed attempt(s)")),
+  },
+  {
+    name: "stream: rate limited, it waits and goes on",
+    args: STREAM(...ONCE_SINCE), env: BOT_ENV, nowTs: CLOCK,
+    fixtures: { ...STREAM_BASE, ...MESSAGES, "conversations.history": { __by: "channel", C00000001: { __sequence: [{ __status: 429, __retryAfter: 1 }, { ok: true, messages: [msg(at(100), "U00000001", "deploy")] }] }, "*": { ok: true, messages: [] } } },
+    check: has("stderr", "slack stream: rate limited — waiting 1s"),
+  },
+  { name: "stream: --interval that is not a duration", args: STREAM("--interval", "5"), nowTs: CLOCK, check: all(exits(1), has("stderr", "slack stream: Invalid --since format: \"5\"")) },
+  { name: "stream: --since that is not a duration", args: STREAM("--since", "1 hour"), nowTs: CLOCK, check: exits(1) },
+  { name: "stream: --reconcile that is not a duration", args: STREAM("--reconcile", "soon"), nowTs: CLOCK, check: exits(1) },
+  { name: "stream: no token", args: STREAM("--once"), env: { SLACK_TOKEN: null }, nowTs: CLOCK, check: all(exits(1), has("stderr", "No Slack token found")) },
+  {
+    name: "stream --inbox: a match lands in the subscribing scope's inbox",
+    args: STREAM(...ONCE_SINCE, "--inbox"), env: BOT_ENV, nowTs: CLOCK,
+    fixtures: { ...STREAM_BASE, ...byChannel({ C00000001: [msg(at(600, 300), "U00000001", "deploy with the bot token xoxb-fake-bot in it", { files: [{}, {}] })] }) },
+    files: {
+      ".config/slack-hub/scopes": "{home}/work/.slack-hub\n{home}/lane/.slack-hub\n",
+      "work/.slack-hub/settings.yml": "subscriptions:\n  general: {channel: C00000001}\n",
+      "lane/.slack-hub/settings.yml": "auto_subscribe: [C00000001]\n",
+    },
+    check: all(exits(0), has("stderr", "slack stream: delivered C00000001:")),
+  },
+  {
+    name: "stream (polling) until SIGTERM: the warning, the matches, the state saved",
+    args: STREAM("--since", "1h", "--interval", "10m", "--thread-scan", "1h"), env: BOT_ENV, nowTs: CLOCK, fixtures: { ...STREAM_BASE, ...MESSAGES },
+    stop: { signal: "SIGTERM", when: "can you deploy?", after: 300 },
+    check: all(exits(0), has("stderr", "slack stream: WARNING: polling mode (SLACK_RELAY_URL / SLACK_RELAY_TOKEN not set)")),
+  },
+  {
+    name: "stream (polling) until SIGINT, --no-relay",
+    args: STREAM("--since", "1h", "--no-relay", "--calls-per-min", "0"), env: BOT_ENV, nowTs: CLOCK, fixtures: { ...STREAM_BASE, ...MESSAGES },
+    stop: { signal: "SIGINT", when: "can you deploy?", after: 300 },
+    check: all(exits(0), has("stderr", "polling mode (--no-relay)")),
+  },
+  {
+    name: "stream --as-user with a relay configured polls, and says why",
+    args: STREAM("--as-user", ...ONCE_SINCE), env: { ...BOT_ENV, SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "relay-secret" }, nowTs: CLOCK, fixtures: { ...STREAM_BASE, ...MESSAGES },
+    check: has("stderr", "relay not used with --as-user"),
+  },
+];
+
+// The relay: a WebSocket on /ws, else SSE on /stream (tests/mock.ts).
+const RELAY_ENV = { ...BOT_ENV, SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "relay-secret" };
+const HELLO = { type: "hello", seq: 5, gap: false, retention_sec: 3600, epoch: "e1" };
+const bell = (seq: number, b: Record<string, unknown>) => ({ type: "bell", seq, bell: b });
+const BELL_MSG = (ts: string, text: string, extra: Record<string, unknown> = {}): InlineFixtures => ({
+  "conversations.replies": { __by: "ts", [ts]: { ok: true, messages: [msg(ts, "U00000001", text, extra)] }, "*": { ok: true, messages: [] } },
+});
+const RELAYED = ["stream", "-e", "deploy", "--interval", "1h", "--reconcile", "1h"];
+
+const RELAY_CASES: Case[] = [
+  {
+    name: "stream over the relay's WebSocket: a bell read and printed, acked",
+    args: RELAYED, env: RELAY_ENV, nowTs: CLOCK,
+    fixtures: { ...STREAM_BASE, ...MESSAGES, ...BELL_MSG(LATER(100), "deploy via relay"), ws: { __ws: { steps: [{ wait: 300 }, { send: HELLO }, { send: bell(6, { channel: "C00000001", ts: LATER(100) }) }, { until: "ack" }] } } },
+    stop: { signal: "SIGTERM", when: "deploy via relay", after: 500 },
+    check: all(exits(0), has("stderr", "slack stream: relay connected (websocket) — polling every 3600s as a safety net"), (o) => expect(o.sockets[0]?.received).toEqual(['{"type":"ack","seq":6}'])),
+  },
+  {
+    name: "stream over the relay: reactions, our own posts, other channels, a reply",
+    args: [...RELAYED, "--reactions", "--channel", "C00000001", "--channel", "D00000001"], env: RELAY_ENV, nowTs: CLOCK,
+    fixtures: {
+      ...STREAM_BASE, ...MESSAGES,
+      "conversations.info": { __by: "channel", C00000001: { ok: true, channel: { id: "C00000001", name: "general" } }, D00000001: { ok: true, channel: { id: "D00000001", is_im: true, user: "U00000002" } } },
+      "conversations.replies": { __by: "ts", [LATER(1)]: { ok: true, messages: [msg(LATER(1), "U00000002", "root"), msg(LATER(3), "U00000003", "deploy reply", { thread_ts: LATER(1) })] }, "*": { ok: true, messages: [] } },
+      ws: { __ws: { steps: [{ wait: 300 }, { send: HELLO }, { send: bell(6, { channel: "C00000001", ts: "1700000000.000100", kind: "reaction", user: "U00000002" }) }, { send: bell(7, { channel: "C00000001", ts: "1700000000.000100", kind: "reaction", user: "U00000009" }) }, { send: bell(8, { channel: "C00000001", ts: LATER(2), self: "U00000009" }) }, { send: bell(9, { channel: "C00000002", ts: LATER(2) }) }, { send: bell(10, { channel: "C00000001", ts: LATER(3), thread_ts: LATER(1) }) }, { until: "ack" }] } },
+    },
+    stop: { signal: "SIGTERM", when: "deploy reply", after: 500 },
+    check: all(has("stdout", "reaction  C00000001  1700000000.000100  by U00000002\n"), has("stdout", ": deploy reply")),
+  },
+  {
+    name: "stream over the relay: --json reactions",
+    args: [...RELAYED, "--reactions", "--json"], env: RELAY_ENV, nowTs: CLOCK,
+    fixtures: { ...STREAM_BASE, ...MESSAGES, ws: { __ws: { steps: [{ wait: 300 }, { send: HELLO }, { send: bell(6, { channel: "C00000001", ts: "1700000000.000100", kind: "reaction", user: "U00000002" }) }, { send: bell(7, { channel: "C00000001", kind: "reaction" }) }, { until: "ack" }] } } },
+    stop: { signal: "SIGTERM", when: '"user":{"id":""}', after: 500 },
+  },
+  {
+    name: "stream over the relay: a refused WebSocket falls back to SSE",
+    args: RELAYED, env: RELAY_ENV, nowTs: CLOCK,
+    fixtures: {
+      ...STREAM_BASE, ...MESSAGES, ...BELL_MSG(LATER(100), "deploy via sse"),
+      ws: { __ws: { refuse: 404 } },
+      stream: { __sse: { steps: [{ wait: 300 }, { send: `: keepalive\r\n\r\nevent: hello\r\ndata: ${JSON.stringify({ seq: 2, gap: false, retention_sec: 60 })}\r\n\r\n` }, { send: `id: 3\nevent: bell\ndata: ${JSON.stringify({ channel: "C00000001", ts: LATER(100) })}\n\n` }] } },
+    },
+    stop: { signal: "SIGTERM", when: "deploy via sse", after: 300 },
+    check: all(has("stderr", "relay connected (sse)"), (o) => expect(o.sockets.map((k) => k.kind)).toEqual(["ws", "sse"])),
+  },
+  {
+    name: "stream over the relay: SLACK_RELAY_TRANSPORT=sse, resuming from the saved point",
+    args: [...RELAYED, "--state", "s.json"], env: { ...RELAY_ENV, SLACK_RELAY_TRANSPORT: "sse" }, nowTs: CLOCK,
+    files: { "work/s.json": JSON.stringify({ version: 1, identity: "U00000009", channels: {}, relay: { url: "{mock}", seq: 41, epoch: "a b/c" } }) },
+    fixtures: { ...STREAM_BASE, ...MESSAGES, stream: { __sse: { steps: [{ send: `event: hello\ndata: ${JSON.stringify({ seq: 41, gap: false, retention_sec: 60, epoch: "a b/c" })}\n\n` }] } } },
+    stop: { signal: "SIGTERM", when: "relay connected", after: 300 },
+    check: (o) => expect(o.sockets).toMatchObject([{ kind: "sse", params: { after: "41", epoch: "a b/c" } }]),
+  },
+  {
+    name: "stream over the relay: a token the relay refuses disables it",
+    args: RELAYED, env: RELAY_ENV, nowTs: CLOCK,
+    fixtures: { ...STREAM_BASE, ...MESSAGES, ws: { __ws: { refuse: 401 } }, stream: { __sse: { status: 401 } } },
+    stop: { signal: "SIGTERM", when: "relay disabled", after: 300 },
+    check: has("stderr", "slack stream: relay disabled for this run: relay rejected the token (401) — check SLACK_RELAY_TOKEN"),
+  },
+  {
+    name: "stream over the relay: an abnormal close, then a reconnect",
+    args: RELAYED, env: RELAY_ENV, nowTs: CLOCK,
+    fixtures: { ...STREAM_BASE, ...MESSAGES, ws: { __ws: [{ steps: [{ wait: 300 }, { send: HELLO }, { wait: 200 }, { close: 4008, reason: "overflow" }] }, { steps: [{ send: { ...HELLO, seq: 6 } }, { send: bell(7, { channel: "C00000001", ts: LATER(100) }) }] }] }, ...BELL_MSG(LATER(100), "deploy after reconnect") },
+    stop: { signal: "SIGTERM", when: "deploy after reconnect", after: 300 },
+    check: has("stderr", "slack stream: relay unavailable (relay: WebSocket closed (4008 overflow)) — polling every 3600s"),
+  },
+  {
+    name: "stream over the relay: a hello with a gap polls again",
+    args: [...RELAYED, "--since", "1h"], env: RELAY_ENV, nowTs: CLOCK,
+    fixtures: { ...STREAM_BASE, ...MESSAGES, ws: { __ws: { steps: [{ wait: 500 }, { send: { ...HELLO, gap: true } }, { wait: 500 }, { send: "pong" }, { send: bell(6, { channel: "C00000001", ts: LATER(100) }) }] } }, ...BELL_MSG(LATER(100), "deploy after the gap") },
+    stop: { signal: "SIGTERM", when: "deploy after the gap", after: 300 },
+  },
+];
+
 parity("parity: agent status", AGENT_STATUS);
 parity("parity: agent run", AGENT_RUN);
 parity("parity: inbox listen", INBOX_LISTEN);
 parity("parity: tail", TAIL_CASES);
 parity("parity: tail over RTM", RTM_CASES);
+parity("parity: stream", STREAM_CASES);
+parity("parity: stream over the relay", RELAY_CASES);

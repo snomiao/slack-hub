@@ -88,6 +88,7 @@ mod react;
 mod read;
 mod readline;
 mod realtime;
+mod relay;
 mod redact;
 mod relay_init;
 mod reply;
@@ -101,6 +102,7 @@ mod sentlog;
 mod session;
 mod settings;
 mod slack;
+mod stream;
 mod tail;
 mod target;
 mod thread;
@@ -218,6 +220,7 @@ const NATIVE: &[(&str, Native)] = &[
     ("agent status", Native::Handler(agent::status)),
     ("agent run", Native::Handler(agent::run)),
     ("tail", Native::Handler(tail::run)),
+    ("stream", Native::Handler(stream::run)),
 ];
 
 /// `SLACK_HUB_NO_NATIVE=1` hands every command back to the JavaScript: the
