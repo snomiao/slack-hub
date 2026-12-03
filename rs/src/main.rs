@@ -77,12 +77,14 @@ mod msgfmt;
 mod newlines;
 mod news;
 mod out;
+mod pinlog;
 mod postat_zones;
 mod profiles_write;
 mod quiet;
 mod quiet_zones;
 mod react;
 mod read;
+mod readback;
 mod readline;
 mod relay_init;
 mod reply;
@@ -97,6 +99,7 @@ mod settings;
 mod slack;
 mod target;
 mod thread;
+mod todo;
 mod todos;
 mod tz;
 mod tznames;
@@ -202,6 +205,17 @@ const NATIVE: &[(&str, Native)] = &[
     ("lists add", Native::Handler(lists::add)),
     ("lists set", Native::Handler(lists::set)),
     ("lists share", Native::Handler(lists::share)),
+    ("pinlog new", Native::Handler(pinlog::new)),
+    ("pinlog set", Native::Handler(pinlog::set)),
+    ("pinlog note", Native::Handler(pinlog::note)),
+    ("pinlog get", Native::Handler(pinlog::get)),
+    ("pinlog ls", Native::Handler(pinlog::ls)),
+    ("pinlog pin", Native::Handler(pinlog::pin)),
+    ("todo ls", Native::Handler(todo::ls)),
+    ("todo set", Native::Handler(todo::set)),
+    ("todo flag", Native::Handler(todo::flag)),
+    ("todo doctor", Native::Handler(todo::doctor)),
+    ("mytodo ls", Native::Handler(todo::mytodo_ls)),
 ];
 
 /// `SLACK_HUB_NO_NATIVE=1` hands every command back to the JavaScript: the

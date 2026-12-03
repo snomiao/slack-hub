@@ -23,7 +23,6 @@ struct Store {
 
 /// ts/cache.ts CacheKind.
 #[derive(Clone, Copy)]
-#[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
 pub enum Kind {
     /// `#name` → channel id.
     Channels,
@@ -148,7 +147,6 @@ impl Cache {
 /// What ts/todo.ts's identity() learns from auth.test: `user_id ?? ""` and
 /// `team_id ?? ""`.
 #[derive(Clone)]
-#[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
 pub struct Identity {
     pub user_id: Value,
     pub team_id: Value,

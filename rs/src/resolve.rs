@@ -383,7 +383,6 @@ pub fn resolve_channel(api: &Api, token: &str, r: &str, cookie: Option<&str>) ->
 /// ts/todo.ts resolveChannelCached: `#name` through cache.json (an hour,
 /// per workspace), with withRateLimitRetry around the lookup; anything else
 /// straight to resolve_channel.
-#[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
 pub fn resolve_channel_cached(api: &Api, lookups: &mut Lookups, token: &str, r: &str, cookie: Option<&str>) -> Result<String, Fail> {
     if !r.starts_with('#') {
         return resolve_channel(api, token, r, cookie);
