@@ -6,6 +6,7 @@
 //! still ships, so nothing changes for users. See
 //! https://github.com/snomiao/rustify/blob/main/docs/porting.md.
 
+mod alias;
 mod api;
 mod auth;
 mod bot_intent;
@@ -14,6 +15,7 @@ mod cli;
 mod config;
 mod dotenv;
 mod identity;
+mod inbox;
 mod js;
 mod js_fallback;
 mod legacy;
@@ -24,6 +26,7 @@ mod news;
 mod out;
 mod profiles_write;
 mod relay_init;
+mod scope;
 mod search;
 mod settings;
 mod thread;
@@ -53,6 +56,10 @@ fn main() {
         Some("search") if native() => search::run(&args),
         Some("news") if native() => news::run(&args),
         Some("thread") if native() => thread::run(&args),
+        Some("init") if native() => alias::run_init(&args),
+        Some("alias") if native() => alias::run(&args),
+        Some("inbox") if native() => inbox::run(&args),
+        Some("done") if native() => inbox::run_done(&args),
         // Not after `@<who>` yet: the identity would have to be applied first.
         Some("auth") if who.is_none() && native() => auth::run(&args),
         Some("login") if who.is_none() && native() => auth::run_login(&args),
