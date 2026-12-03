@@ -232,6 +232,19 @@ slack tail "#general" --me          # only messages that mention you
 slack tail "@bob" --exit-on-message --timeout 30m   # wait for a reply, then exit
 ```
 
+### --async — send in the background
+
+Add `--async` to any command to queue it and return at once with a job id. A worker runs it in the background with the same `@who` identity and, for `-`, the same piped stdin. A write still needs its `--code`: get it from a run without `--async` first.
+
+```sh
+slack @deploy-bot reply "<permalink>" - --code=1a2b --async < note.md
+# ✓ Queued (job: m4x2k-9f3a) · check: slack jobs m4x2k-9f3a
+slack jobs                 # recent jobs: time, id, status, permalink or last error line
+slack jobs m4x2k-9f3a      # one job: status, times, permalink, the command's output on failure
+```
+
+`--async-callback '<shell>'` runs a command when the job ends (`SLACK_POST_JOB_ID`, `SLACK_POST_STATUS`, `SLACK_POST_TS`, `SLACK_POST_PERMALINK`, `SLACK_POST_ERROR` set). Jobs live in `~/.local/state/slack-post/jobs/` (owner-only files).
+
 ### todo — task tracking on reactions
 
 Tasks are just messages. A **marker** reaction (📌 `:pushpin:`) says "this is a task";
