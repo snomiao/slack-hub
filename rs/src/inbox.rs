@@ -7,14 +7,16 @@
 //! bun might list it or skip it. `inbox nudge --eyes` is answered here only
 //! when there is nothing to put 👀 on: the reaction is a POST, which waits for
 //! build/rs-p3's transport. `inbox listen` (long-running) stays with the
-//! JavaScript.
+//! JavaScript. Each command is a `Native::Handler`.
 
-use crate::alias::{as_bot_of, take_no_as_bot};
-use crate::cli::{self, Kind, Opt, GLOBAL};
+use crate::alias::truthy as arg;
+use crate::middleware::Ready;
 use crate::scope::{self, Fail};
 use crate::settings::{self, Scope};
 use crate::yaml::{Js, Obj};
-use crate::{identity, js, js_fallback, out};
+use crate::yargs::Argv;
+use crate::{js, js_fallback, out};
+use serde_json::Value;
 
 /// One file of inbox/ (ts/inbox.ts Listed<InboxEntry>).
 pub struct Listed {
@@ -109,50 +111,16 @@ pub fn mark_done(scope: &Scope, r: &str) -> Result<Option<String>, Fail> {
 
 // ─────────────────────────────── commands ───────────────────────────────
 
-const JSON: Opt = Opt { names: &["--json"], kind: Kind::Flag };
-const EYES: Opt = Opt { names: &["--eyes"], kind: Kind::Flag };
-const AS_BOT: Opt = Opt { names: &["--as-bot"], kind: Kind::Flag };
-
-struct NudgeOpts {
-    json: bool,
-    eyes: bool,
-    as_bot: Option<bool>,
-    workspace: Option<String>,
-    as_user: bool,
+pub fn ls(ready: &Ready, argv: &Argv) -> ! {
+    scope::serve(|| cmd_ls(ready, argv))
 }
 
-/// `inbox nudge [--json] [--eyes] [--as-bot | --no-as-bot]`.
-fn parse_nudge(args: &[String]) -> Option<NudgeOpts> {
-    let (rest, no_bot) = take_no_as_bot(args)?;
-    let p = cli::parse(&rest, &[&JSON, &EYES, &AS_BOT, &GLOBAL[0], &GLOBAL[1]], 0)?;
-    Some(NudgeOpts { json: p.values[0].is_some(), eyes: p.values[1].is_some(), as_bot: as_bot_of(p.values[2].is_some(), no_bot)?, workspace: p.values[3].clone(), as_user: p.values[4].is_some() })
+pub fn nudge(ready: &Ready, argv: &Argv) -> ! {
+    scope::serve(|| cmd_nudge(ready, argv))
 }
 
-/// `inbox ls [--json]`: (json, workspace, as-user).
-fn parse_ls(args: &[String]) -> Option<(bool, Option<String>, bool)> {
-    let p = cli::parse(args, &[&JSON, &GLOBAL[0], &GLOBAL[1]], 0)?;
-    Some((p.values[0].is_some(), p.values[1].clone(), p.values[2].is_some()))
-}
-
-/// `slack inbox …`; `args` may start with `@<who>`.
-pub fn run(args: &[String]) -> ! {
-    let rest = &identity::split_who(args).1[1..];
-    let sub = rest.first().map(String::as_str).unwrap_or("");
-    let opts = rest.get(1..).unwrap_or(&[]);
-    scope::serve(|| match sub {
-        "ls" | "list" => ls(args, sub, parse_ls(opts).ok_or(Fail::HandBack)?),
-        "nudge" => nudge(args, parse_nudge(opts).ok_or(Fail::HandBack)?),
-        _ => Err(Fail::HandBack),
-    })
-}
-
-/// `slack done <ref..>`; `args` may start with `@<who>`.
-pub fn run_done(args: &[String]) -> ! {
-    let rest = &identity::split_who(args).1[1..];
-    scope::serve(|| {
-        let p = cli::parse(rest, &[&GLOBAL[0], &GLOBAL[1]], usize::MAX).filter(|p| !p.positionals.is_empty()).ok_or(Fail::HandBack)?;
-        done(args, p.positionals, p.values[0].clone(), p.values[1].is_some())
-    })
+pub fn done(ready: &Ready, argv: &Argv) -> ! {
+    scope::serve(|| cmd_done(ready, argv))
 }
 
 /// An entry's text on one line: `\`, newlines and tabs escaped.
@@ -161,10 +129,9 @@ fn one_line(s: &str) -> String {
 }
 
 /// `inbox ls`: what waits in the nearest scope's inbox/.
-fn ls(args: &[String], sub: &str, (json, workspace, as_user): (bool, Option<String>, bool)) -> Result<i32, Fail> {
-    let ready = scope::ready(args, &mut scope::argv(&["inbox", sub], workspace.as_deref(), as_user))?;
+fn cmd_ls(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
     let items = list_inbox(&settings::find_scope(&ready.cfg)?)?;
-    if json {
+    if arg(argv, "json") {
         let list = items
             .iter()
             .map(|i| {
@@ -202,21 +169,16 @@ fn js_round(x: f64) -> f64 {
 
 /// `inbox nudge`: what has waited longer than settings' nudge_after_min
 /// (default 30) by its file's mtime; exit 1 when anything has.
-fn nudge(args: &[String], o: NudgeOpts) -> Result<i32, Fail> {
-    let mut argv = scope::argv(&["inbox", "nudge"], o.workspace.as_deref(), o.as_user);
-    if let Some(b) = o.as_bot {
-        argv["as-bot"] = b.into();
-        argv["asBot"] = b.into();
-    }
-    let ready = scope::ready(args, &mut argv)?;
+fn cmd_nudge(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
     let scope = settings::find_scope(&ready.cfg)?;
     let min = settings::read_settings(&scope)?.nudge_after_min.unwrap_or(30.0);
     let now = scope::now_ms() as f64;
     let items: Vec<Listed> = list_inbox(&scope)?.into_iter().filter(|i| now - i.mtime_ms >= min * 60_000.0).collect();
-    if o.eyes {
-        let as_bot = match argv.get("as-bot").and_then(serde_json::Value::as_bool) {
-            Some(b) => b,
-            None => settings::read_settings(&scope)?.as_bot.unwrap_or(false),
+    if arg(argv, "eyes") {
+        // `argv["as-bot"] ?? settings.as_bot ?? false`, as the middleware left it.
+        let as_bot = match argv.get("as-bot") {
+            None | Some(Value::Null) => settings::read_settings(&scope)?.as_bot.unwrap_or(false),
+            given => js::truthy(given),
         };
         let token = if as_bot { ready.bot_token.clone() } else { ready.token.clone() };
         if token.is_none() {
@@ -229,7 +191,7 @@ fn nudge(args: &[String], o: NudgeOpts) -> Result<i32, Fail> {
         }
     }
     let waiting = |i: &Listed| js_round((scope::now_ms() as f64 - i.mtime_ms) / 60_000.0);
-    if o.json {
+    if arg(argv, "json") {
         let list = items
             .iter()
             .map(|i| {
@@ -259,8 +221,12 @@ fn nudge(args: &[String], o: NudgeOpts) -> Result<i32, Fail> {
 
 /// `done`: move inbox entries to archived/ without replying; exit 2 when any
 /// is not there.
-fn done(args: &[String], refs: Vec<String>, workspace: Option<String>, as_user: bool) -> Result<i32, Fail> {
-    let ready = scope::ready(args, &mut scope::argv(&["done"], workspace.as_deref(), as_user))?;
+fn cmd_done(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
+    // `argv.ref as string[]`.
+    let refs: Vec<String> = match argv.get("ref") {
+        Some(Value::Array(a)) => a.iter().map(|v| v.as_str().map(str::to_string)).collect::<Option<_>>().ok_or(Fail::HandBack)?,
+        _ => return Err(Fail::HandBack),
+    };
     let scope = settings::find_scope(&ready.cfg)?;
     // What each mark_done reads: every hand-back is decided before the first move.
     list_inbox(&scope)?;

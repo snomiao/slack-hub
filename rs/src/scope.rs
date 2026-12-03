@@ -17,7 +17,6 @@
 use crate::config::Config;
 use crate::settings::{self, Alias, Scope, Subscription};
 use crate::yaml::{self, Js, Obj};
-use crate::middleware::{self, Ready, Stop};
 use crate::{js, js_fallback, out, profiles_write};
 use std::path::Path;
 
@@ -546,7 +545,7 @@ pub fn unset_alias(cfg: &Config, scope: &Scope, name: &str, shared: bool) -> Res
     Ok(Unset::Removed)
 }
 
-// ─────────────────────────────── the commands' plumbing ───────────────────────────────
+// ─────────────────────────────── the handlers' plumbing ───────────────────────────────
 
 /// Runs a scope command (init, alias, inbox, done) to its exit code, or hands
 /// the invocation back: when it says so, or panics before its first write. A
@@ -565,37 +564,6 @@ pub fn serve(command: impl FnOnce() -> Result<i32, Fail>) -> ! {
         Some(code) => out::exit(code),
         None => out::hand_back(),
     }
-}
-
-/// ts/cli.ts main() up to a command's handler: the dotenv files and `@who`,
-/// then the global middleware over `argv` (the command path as typed in `_`,
-/// and the options it looks at: `workspace`, `as-bot`, `as-user`), which
-/// `@bot` may change. Its exits are made here.
-pub fn ready(args: &[String], argv: &mut serde_json::Value) -> Result<Ready, Fail> {
-    let pre = match middleware::prelude(args) {
-        Ok(p) => p,
-        Err(Stop::HandBack) => return Err(Fail::HandBack),
-        Err(stop) => stop.finish(),
-    };
-    match middleware::run(pre, argv) {
-        Ok(r) => Ok(r),
-        Err(Stop::HandBack) => Err(Fail::HandBack),
-        Err(stop) => stop.finish(),
-    }
-}
-
-/// The yargs argv the middleware gets for `path` and these global options.
-pub fn argv(path: &[&str], workspace: Option<&str>, as_user: bool) -> serde_json::Value {
-    let mut v = serde_json::json!({ "_": path });
-    if let Some(w) = workspace {
-        v["workspace"] = w.into();
-        v["w"] = w.into();
-    }
-    if as_user {
-        v["as-user"] = true.into();
-        v["asUser"] = true.into();
-    }
-    v
 }
 
 #[cfg(test)]

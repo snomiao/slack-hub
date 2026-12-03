@@ -123,6 +123,26 @@ impl Js {
         }
     }
 
+    /// A JSON value as the JavaScript value it stands for (a yargs argv
+    /// value, say).
+    pub fn from_json(v: &serde_json::Value) -> Js {
+        use serde_json::Value;
+        match v {
+            Value::Null => Js::Null,
+            Value::Bool(b) => Js::Bool(*b),
+            Value::Number(n) => Js::Num(n.as_f64().unwrap_or(f64::NAN)),
+            Value::String(s) => Js::Str(s.clone()),
+            Value::Array(a) => Js::Arr(a.iter().map(Js::from_json).collect()),
+            Value::Object(m) => {
+                let mut o = Obj::default();
+                for (k, v) in m {
+                    o.set(k.clone(), Js::from_json(v));
+                }
+                Js::Obj(o)
+            }
+        }
+    }
+
     /// `JSON.stringify(v)`: compact, keys in `Object.keys` order, a number
     /// as JavaScript writes it (NaN and the infinities as `null`).
     pub fn to_json(&self) -> String {
