@@ -407,7 +407,7 @@ fn cmd_health(cfg: &Config, o: HealthOpts) -> Result<i32, HandBack> {
         out::err(&format!("slack relay health: HTTP {status} from {target}{tail}"));
         return Ok(1);
     }
-    match is_json(&body) {
+    match js::is_json(&body) {
         Some(true) => {}
         Some(false) => {
             out::err(&format!("slack relay health: not a slack-hub relay (non-JSON reply from {target})"));
@@ -432,145 +432,6 @@ fn cmd_health(cfg: &Config, o: HealthOpts) -> Result<i32, HandBack> {
     }
 }
 
-/// Whether `JSON.parse` accepts the text (ECMA-404, whitespace being tab,
-/// LF, CR and space); `None` for nesting too deep to check here.
-fn is_json(s: &str) -> Option<bool> {
-    struct P<'a> {
-        b: &'a [u8],
-        i: usize,
-    }
-    impl P<'_> {
-        fn ws(&mut self) {
-            while matches!(self.b.get(self.i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-                self.i += 1;
-            }
-        }
-        fn eat(&mut self, lit: &[u8]) -> bool {
-            if self.b[self.i..].starts_with(lit) {
-                self.i += lit.len();
-                true
-            } else {
-                false
-            }
-        }
-        fn digits(&mut self) -> usize {
-            let start = self.i;
-            while self.b.get(self.i).is_some_and(u8::is_ascii_digit) {
-                self.i += 1;
-            }
-            self.i - start
-        }
-        fn number(&mut self) -> bool {
-            self.eat(b"-");
-            if !self.eat(b"0") && (!self.b.get(self.i).is_some_and(|c| (b'1'..=b'9').contains(c)) || self.digits() == 0) {
-                return false;
-            }
-            if self.eat(b".") && self.digits() == 0 {
-                return false;
-            }
-            if self.eat(b"e") || self.eat(b"E") {
-                if !self.eat(b"+") {
-                    self.eat(b"-");
-                }
-                if self.digits() == 0 {
-                    return false;
-                }
-            }
-            true
-        }
-        fn string(&mut self) -> bool {
-            self.i += 1;
-            loop {
-                match self.b.get(self.i) {
-                    None => return false,
-                    Some(b'"') => {
-                        self.i += 1;
-                        return true;
-                    }
-                    Some(b'\\') => {
-                        self.i += 1;
-                        match self.b.get(self.i) {
-                            Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => self.i += 1,
-                            Some(b'u') => {
-                                let hex = self.b.get(self.i + 1..self.i + 5);
-                                if !hex.is_some_and(|h| h.iter().all(u8::is_ascii_hexdigit)) {
-                                    return false;
-                                }
-                                self.i += 5;
-                            }
-                            _ => return false,
-                        }
-                    }
-                    Some(c) if *c < 0x20 => return false,
-                    Some(_) => self.i += 1,
-                }
-            }
-        }
-        fn value(&mut self, depth: usize) -> Option<bool> {
-            if depth > 1000 {
-                return None;
-            }
-            self.ws();
-            let ok = match self.b.get(self.i) {
-                Some(b'{') => {
-                    self.i += 1;
-                    self.ws();
-                    if self.eat(b"}") {
-                        return Some(true);
-                    }
-                    loop {
-                        self.ws();
-                        if self.b.get(self.i) != Some(&b'"') || !self.string() {
-                            return Some(false);
-                        }
-                        self.ws();
-                        if !self.eat(b":") || !self.value(depth + 1)? {
-                            return Some(false);
-                        }
-                        self.ws();
-                        if self.eat(b"}") {
-                            break true;
-                        }
-                        if !self.eat(b",") {
-                            break false;
-                        }
-                    }
-                }
-                Some(b'[') => {
-                    self.i += 1;
-                    self.ws();
-                    if self.eat(b"]") {
-                        return Some(true);
-                    }
-                    loop {
-                        if !self.value(depth + 1)? {
-                            return Some(false);
-                        }
-                        self.ws();
-                        if self.eat(b"]") {
-                            break true;
-                        }
-                        if !self.eat(b",") {
-                            break false;
-                        }
-                    }
-                }
-                Some(b'"') => self.string(),
-                Some(b't') => self.eat(b"true"),
-                Some(b'f') => self.eat(b"false"),
-                Some(b'n') => self.eat(b"null"),
-                Some(b'-' | b'0'..=b'9') => self.number(),
-                _ => false,
-            };
-            Some(ok)
-        }
-    }
-    let mut p = P { b: s.as_bytes(), i: 0 };
-    let ok = p.value(0)?;
-    p.ws();
-    Some(ok && p.i == p.b.len())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -586,17 +447,6 @@ mod tests {
         assert_eq!(worker_name_from(&format!("/a/{}-b", "a".repeat(62))), "a".repeat(62));
         assert!(valid_worker_name("a") && valid_worker_name("a-1") && !valid_worker_name("-a") && !valid_worker_name("a-"));
         assert!(!valid_worker_name("") && !valid_worker_name("A") && !valid_worker_name(&"a".repeat(64)) && valid_worker_name(&"a".repeat(63)));
-    }
-
-    #[test]
-    fn json_validity_is_json_parse() {
-        for ok in ["{}", " [1, -0.5e+3, \"\\u00e9\\ud800\", true, false, null] ", "\"x\"", "0", "{\"a\":{\"b\":[]}}", "1E5"] {
-            assert_eq!(is_json(ok), Some(true), "{ok}");
-        }
-        for bad in ["", "<html>", "{", "[1,]", "{\"a\":1,}", "01", "1.", ".5", "+1", "\"\t\"", "\"\\x\"", "NaN", "[1] x", "\u{feff}{}", "{a:1}", "'x'", "\"\\u12\""] {
-            assert_eq!(is_json(bad), Some(false), "{bad:?}");
-        }
-        assert_eq!(is_json(&"[".repeat(2000)), None);
     }
 
     #[test]

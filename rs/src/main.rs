@@ -42,6 +42,8 @@
 
 mod api;
 mod auth;
+#[allow(dead_code)] // read by the auth commands, which come next
+mod browser;
 mod bot_intent;
 mod cache;
 mod cli;

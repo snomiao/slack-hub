@@ -62,6 +62,11 @@ impl Env {
         }
     }
 
+    /// Every variable, as a child process started by the TypeScript gets them.
+    pub fn vars(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.vars.iter().map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+
     /// `delete process.env[key]`.
     pub fn remove(&mut self, key: &str) {
         self.vars.retain(|(k, _)| !Env::same(k, key));
