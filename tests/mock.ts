@@ -206,6 +206,11 @@ export async function startMock(
           respond({ ok: true });
           return;
         }
+        // pinlog new pins the board it posts (and `pinlog pin` re-pins one).
+        if (method === "pins.add") {
+          respond({ ok: true });
+          return;
+        }
         if (method === "conversations.open") {
           respond({ ok: true, channel: { id: "C00000099" } });
           return;
