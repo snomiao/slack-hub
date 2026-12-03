@@ -41,6 +41,7 @@
 //! instead of `middleware::ready(…)`.
 
 mod api;
+mod ask;
 mod attribution;
 mod auth;
 mod bot_intent;

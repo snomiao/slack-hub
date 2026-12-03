@@ -51,6 +51,12 @@ impl Packs {
         Ok(Packs { package, over })
     }
 
+    /// The packs of a package directory and an override directory, as given.
+    #[cfg(test)]
+    pub fn at(package: Option<PathBuf>, over: Option<PathBuf>) -> Packs {
+        Packs { package, over }
+    }
+
     /// packLangs: every language with a pack, sorted.
     pub fn langs(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
@@ -119,42 +125,31 @@ impl Packs {
         Ok(out)
     }
 
+    /// The pack's `ask.<key>` (or `<key> (WIRE)`), else English's, before
+    /// its placeholders are filled. `Err(None)` is the TypeScript's
+    /// "language pack <lang>: no ask.<key>" error; a value that is not a
+    /// string is `Err(Some(HandBack))`. A `null` entry counts as missing, as
+    /// `??` has it.
+    pub fn ask_raw(&self, lang: &str, key: &str) -> Result<String, Option<HandBack>> {
+        let lookup = |p: Option<Pack>| -> Option<Value> {
+            let ask = p?.0.get("ask")?.as_object()?.clone();
+            let present = |k: &str| ask.get(k).filter(|v| !v.is_null()).cloned();
+            present(key).or_else(|| present(&format!("{key} (WIRE)")))
+        };
+        match lookup(self.pack(lang)).or_else(|| lookup(self.pack("en"))) {
+            None => Err(None),
+            Some(Value::String(s)) => Ok(s),
+            Some(_) => Err(Some(HandBack)),
+        }
+    }
+
     /// askString(lang, key, vars): the pack's `ask.<key>` (or `<key> (WIRE)`),
     /// else English's, with `{name}` placeholders filled. `Err(None)` is the
     /// TypeScript's "language pack <lang>: no ask.<key>" error.
     #[allow(dead_code)]
     pub fn ask_string(&self, lang: &str, key: &str, vars: &[(&str, String)]) -> Result<String, Option<HandBack>> {
-        let lookup = |p: Option<Pack>| -> Option<Value> {
-            let ask = p?.0.get("ask")?.as_object()?.clone();
-            ask.get(key).or_else(|| ask.get(&format!("{key} (WIRE)"))).cloned()
-        };
-        let raw = lookup(self.pack(lang)).or_else(|| lookup(self.pack("en")));
-        let raw = match raw {
-            None => return Err(None),
-            Some(Value::String(s)) => s,
-            Some(_) => return Err(Some(HandBack)),
-        };
-        // raw.replace(/\{(\w+)\}/g, …)
-        let mut out = String::new();
-        let mut rest = raw.as_str();
-        while let Some(open) = rest.find('{') {
-            out.push_str(&rest[..open]);
-            let after = &rest[open + 1..];
-            let n = after.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
-            if n > 0 && after.as_bytes().get(n) == Some(&b'}') {
-                let name = &after[..n];
-                match vars.iter().find(|(k, _)| *k == name) {
-                    Some((_, v)) => out.push_str(v),
-                    None => out.push_str(&rest[open..open + n + 2]),
-                }
-                rest = &after[n + 1..];
-            } else {
-                out.push('{');
-                rest = after;
-            }
-        }
-        out.push_str(rest);
-        Ok(out)
+        let raw = self.ask_raw(lang, key)?;
+        fill(&raw, vars).map_err(Some)
     }
 
     /// langOfLocale: the pack whose `locale_prefixes` (default: its name) the
@@ -180,6 +175,39 @@ impl Packs {
         }
         Ok(None)
     }
+}
+
+/// What `k in vars` also finds on a plain object: Object.prototype's own
+/// properties. A placeholder naming one is filled with the runtime's own
+/// text for it (`String(vars.toString)`), which only the JavaScript has.
+const PROTOTYPE_KEYS: [&str; 12] = [
+    "constructor", "__defineGetter__", "__defineSetter__", "hasOwnProperty", "__lookupGetter__", "__lookupSetter__",
+    "isPrototypeOf", "propertyIsEnumerable", "toString", "valueOf", "__proto__", "toLocaleString",
+];
+
+/// askString's `raw.replace(/\{(\w+)\}/g, (m, k) => k in vars ? String(vars[k]) : m)`.
+pub fn fill(raw: &str, vars: &[(&str, String)]) -> Result<String, HandBack> {
+    let mut out = String::new();
+    let mut rest = raw;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let n = after.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
+        if n > 0 && after.as_bytes().get(n) == Some(&b'}') {
+            let name = &after[..n];
+            match vars.iter().find(|(k, _)| *k == name) {
+                Some((_, v)) => out.push_str(v),
+                None if PROTOTYPE_KEYS.contains(&name) => return Err(HandBack),
+                None => out.push_str(&rest[open..open + n + 2]),
+            }
+            rest = &after[n + 1..];
+        } else {
+            out.push('{');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    Ok(out)
 }
 
 #[cfg(test)]
