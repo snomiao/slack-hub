@@ -10,7 +10,7 @@
 // makes them `<now-N>`. The relay (`/ws`, `/stream`) and RTM are the mock's
 // scripted WebSocket and SSE endpoints; those connections are compared apart
 // from the Web API calls (`sockets`).
-import { all, exits, has, parity, type Case, type InlineFixtures, type Outcome } from "./runner.ts";
+import { AUTH, USERS, all, exits, has, parity, type Case, type InlineFixtures, type Outcome } from "./runner.ts";
 import { expect } from "../harness.ts";
 
 const noRequests = (o: Outcome) => expect(o.requests).toEqual([]);
@@ -131,6 +131,139 @@ const INBOX_LISTEN: Case[] = [
   { name: "inbox listen: no token", args: LISTEN, env: { SLACK_TOKEN: null }, check: all(exits(1), has("stderr", "No Slack token found")) },
 ];
 
+// ─────────────────────────────── tail ───────────────────────────────
+
+const GENERAL: InlineFixtures = {
+  ...CHANNELS, ...USERS, ...AUTH,
+  "conversations.info": { ok: true, channel: { id: "C00000002", name: "general" } },
+};
+const msg = (ts: string, user: string, text: string, extra: Record<string, unknown> = {}) => ({ type: "message", ts, user, text, ...extra });
+/** conversations.history: the seed (limit 1), then each poll's page, newest first. */
+const history = (...pages: unknown[][]): InlineFixtures => ({
+  "conversations.history": { __sequence: pages.map((messages) => ({ ok: true, messages })) },
+});
+const SEED = [msg("1700000000.000100", "U00000002", "before")];
+const TAIL = ["tail", "#general", "--no-rtm"];
+/** Polls once, then waits out the rest of a second. */
+const ONCE = ["--timeout", "1s", "--interval", "5000"];
+
+const TAIL_CASES: Case[] = [
+  { name: "tail: no target", args: ["tail"], check: all(exits(1), has("stderr", "Usage: slack tail <#channel|@user>"), noRequests) },
+  { name: "tail: an empty target", args: ["tail", ""], check: exits(1) },
+  { name: "tail --me without a target", args: ["tail", "--me"], check: all(exits(1), has("stderr", "--me requires a <target> channel")) },
+  { name: "tail: no token", args: TAIL, env: { SLACK_TOKEN: null }, check: all(exits(1), has("stderr", "No Slack token found")) },
+  {
+    name: "tail --exit-on-message: the first message from someone else",
+    args: [...TAIL, "--exit-on-message"],
+    fixtures: { ...GENERAL, ...history(SEED, [msg("1700000000.000300", "U00000001", "hi <@U00000002> <!date^1700000000^{date_short}|Nov 14>\nsecond line"), msg("1700000000.000200", "U00000009", "mine")]) },
+    check: all(exits(0), has("stdout", "@alice:  hi @Bob Example"), calls("conversations.list", "conversations.info", "conversations.history", "auth.test", "conversations.history", "users.info", "users.info", "users.info")),
+  },
+  {
+    name: "tail --exit-on-message: my own message does not end it",
+    args: [...TAIL, "--exit-on-message", "--interval", "0"],
+    fixtures: { ...GENERAL, ...history(SEED, [msg("1700000000.000200", "U00000009", "mine")], [], [msg("1700000000.000400", "U00000003", "theirs"), msg("1700000000.000200", "U00000009", "mine")]) },
+    check: all(exits(0), has("stdout", "@U00000009:  mine"), has("stdout", "@carol:  theirs")),
+  },
+  { name: "tail: --timeout, one poll", args: [...TAIL, ...ONCE], fixtures: { ...GENERAL, ...history(SEED, [msg("1700000000.000200", "U00000001", "x", { thread_ts: "1700000000.000100" }), msg("1700000000.000150", "U00000001", "y", { subtype: "message_changed" })]) }, check: all(exits(0), has("stdout", "↳ @alice:  x")) },
+  { name: "tail: an empty channel starts from now", args: [...TAIL, ...ONCE], fixtures: { ...GENERAL, ...history([], []) }, nowTs: [0], check: (o) => expect(o.requests.at(-1)?.params.oldest).toBe("<now>") },
+  { name: "tail --since: from that long ago, nothing there", args: [...TAIL, ...ONCE, "--since", "2h"], fixtures: { ...GENERAL, ...history([]) }, nowTs: [7200], check: all(exits(0), has("stdout", "(no messages in the last 2h — watching for new)")) },
+  { name: "tail --since: what came since", args: [...TAIL, ...ONCE, "--since", "90m"], fixtures: { ...GENERAL, ...history([msg("1700000000.000200", "U00000004", "a"), msg("1700000000.000100", "U00000007", "b", { username: "x" })]) }, nowTs: [5400] },
+  { name: "tail: --since that is not a duration", args: [...TAIL, "--since", "2 hours"], fixtures: { ...GENERAL, ...history(SEED) }, check: all(exits(1), has("stderr", "Invalid --since format: \"2 hours\"")) },
+  { name: "tail: --timeout that is not a duration", args: [...TAIL, "--timeout", "1w"], fixtures: GENERAL, check: all(exits(1), calls("conversations.list")) },
+  { name: "tail --thread", args: [...TAIL, ...ONCE, "--thread", "1700000000.000100"], fixtures: { ...GENERAL, ...history(SEED, [msg("1700000000.000400", "U00000001", "other thread", { thread_ts: "1700000000.000050" }), msg("1700000000.000300", "U00000001", "in it", { thread_ts: "1700000000.000100" }), msg("1700000000.000200", "U00000001", "top")]) } },
+  {
+    name: "tail --watch-thread: the channel and one thread's replies",
+    args: [...TAIL, ...ONCE, "--watch-thread", "https://acme.slack.com/archives/C00000002/p1700000000000100"],
+    fixtures: {
+      ...GENERAL, ...history(SEED, [msg("1700000000.000500", "U00000002", "a reply elsewhere", { thread_ts: "1700000000.000050" }), msg("1700000000.000200", "U00000001", "top")]),
+      "conversations.replies": { ok: true, messages: [msg("1700000000.000100", "U00000002", "root"), msg("1700000000.000300", "U00000003", "reply", { thread_ts: "1700000000.000100" })] },
+    },
+    check: has("stdout", "↳ @carol:  reply"),
+  },
+  { name: "tail --watch-thread: 16 digits", args: [...TAIL, ...ONCE, "--watch-thread", "1700000000000100"], fixtures: { ...GENERAL, ...history(SEED, []), "conversations.replies": { ok: true, messages: [] } } },
+  { name: "tail --watch-thread: not a ts", args: [...TAIL, "--watch-thread", "yesterday"], fixtures: { ...GENERAL, ...history(SEED) }, check: all(exits(1), has("stderr", "--watch-thread: \"yesterday\" is not a valid ts or permalink")) },
+  { name: "tail --watch-thread: a permalink without a ts", args: [...TAIL, "--watch-thread", "https://acme.slack.com/archives/C00000002"], fixtures: { ...GENERAL, ...history(SEED) }, check: exits(1) },
+  { name: "tail --me: only mentions of me", args: [...TAIL, ...ONCE, "--me"], fixtures: { ...GENERAL, ...history(SEED, [msg("1700000000.000300", "U00000001", "hey <@U00000009>"), msg("1700000000.000200", "U00000001", "not you")]) }, check: has("stdout", "hey @") },
+  { name: "tail: an archived channel", args: [...TAIL, ...ONCE], fixtures: { ...GENERAL, "conversations.info": { ok: true, channel: { is_archived: true } }, ...history(SEED, []) }, check: has("stderr", "Warning: this channel is archived") },
+  { name: "tail: not in the channel", args: [...TAIL], fixtures: { ...GENERAL, "conversations.info": { ok: false, error: "not_in_channel" } }, check: all(exits(1), has("stderr", "you are not a member")) },
+  { name: "tail: missing_scope", args: [...TAIL], fixtures: { ...GENERAL, "conversations.info": { ok: false, error: "missing_scope" } }, check: exits(1) },
+  { name: "tail: channel_not_found", args: ["tail", "C00000005", "--no-rtm"], fixtures: { ...GENERAL, "conversations.info": { ok: false, error: "channel_not_found" } }, check: exits(1) },
+  { name: "tail: a preflight that fails otherwise goes on", args: [...TAIL, ...ONCE], fixtures: { ...GENERAL, "conversations.info": { __raw: "<html>" }, ...history(SEED, []) }, check: has("stderr", "Warning: preflight check failed: Slack error on conversations.info?channel=C00000002: the answer (HTTP 200) is not JSON") },
+  { name: "tail: a channel that is not there", args: ["tail", "#nope"], fixtures: GENERAL, check: all(exits(1), has("stderr", "channel not found: #nope")) },
+  { name: "tail: a history read that fails", args: [...TAIL, ...ONCE], fixtures: { ...GENERAL, "conversations.history": { __sequence: [{ ok: true, messages: SEED }, { ok: false, error: "fatal_error" }] } }, check: all(exits(1), has("stderr", "Slack error on conversations.history")) },
+  {
+    name: "tail: rate limited, it backs off and polls again",
+    args: [...TAIL, "--exit-on-message"], env: { SLACK_RATELIMIT_WAIT_SEC: "0" },
+    fixtures: { ...GENERAL, "conversations.history": { __sequence: [{ ok: true, messages: SEED }, { __status: 429, __retryAfter: 1 }, { ok: true, messages: [msg("1700000000.000300", "U00000002", "after the wait")] }] } },
+    check: all(exits(0), has("stderr", "Warning: Slack rate limit hit — backing off for 1s")),
+  },
+  {
+    name: "tail: SIGINT ends it with 0",
+    args: [...TAIL],
+    fixtures: { ...GENERAL, ...history(SEED, [msg("1700000000.000300", "U00000002", "one"), msg("1700000000.000200", "U00000001", "two")]) },
+    stop: { signal: "SIGINT", when: "@bob:  one", after: 100 },
+    check: all(exits(0), has("stdout", "@alice:  two\n")),
+  },
+  {
+    name: "tail: messages seen are not printed again",
+    args: [...TAIL, "--exit-on-message", "--interval", "0"],
+    fixtures: { ...GENERAL, ...history(SEED, [msg("1700000000.000200", "U00000009", "mine")], [msg("1700000000.000300", "U00000002", "new"), msg("1700000000.000200", "U00000009", "mine"), msg("1700000000.000100", "U00000002", "before")]) },
+  },
+];
+
+const RTM_ENV = { SLACK_TOKEN: "xoxc-fake-desktop", SLACK_COOKIE: "xoxd-fake" };
+const RTM_SOCKET = (...steps: unknown[]): InlineFixtures => ({
+  ...GENERAL,
+  "client.boot": { ok: true, url: "{ws}/rtm", self: { id: "U00000009" } },
+  rtm: { __ws: { steps } },
+  ...history(SEED, []),
+});
+
+const RTM_CASES: Case[] = [
+  {
+    name: "tail over RTM: messages, a ping answered, three connections, then polling",
+    args: ["tail", "#general"], env: RTM_ENV,
+    fixtures: RTM_SOCKET(
+      { send: { type: "hello" } },
+      { send: { type: "message", channel: "C00000002", ts: "1700000000.000300", user: "U00000001", text: "over <@U00000003>" } },
+      { wait: 100 },
+      { send: { type: "message", channel: "C00000099", ts: "1700000000.000301", user: "U00000001", text: "elsewhere" } },
+      { send: { type: "message", channel: "C00000002", ts: "1700000000.000302", text: "edit", subtype: "message_changed" } },
+      { send: "not json" },
+      { send: { type: "ping", id: 7 } },
+      { until: "pong" },
+      { send: { type: "message", channel: "C00000002", ts: "1700000000.000400", username: "deploy-bot", text: "bot\nlines", thread_ts: "1700000000.000100" } },
+      { wait: 100 },
+      { close: 1000 },
+    ),
+    stop: { signal: "SIGINT", when: "switching to polling", after: 300 },
+    check: all(exits(0), has("stderr", "Connected via RTM (experimental).\n"), has("stdout", "↳ @deploy-bot:  bot\n  lines")),
+  },
+  {
+    name: "tail over RTM: SIGINT while connected",
+    args: ["tail", "#general"], env: RTM_ENV,
+    fixtures: RTM_SOCKET({ send: { type: "message", channel: "C00000002", ts: "1700000000.000300", user: "U00000002", text: "live" } }),
+    stop: { signal: "SIGINT", when: "live", after: 100 },
+    check: exits(0),
+  },
+  {
+    name: "tail over RTM: a connection that is refused, three times",
+    args: ["tail", "#general"], env: RTM_ENV,
+    fixtures: { ...RTM_SOCKET(), rtm: { __ws: { refuse: 403 } } },
+    stop: { signal: "SIGINT", when: "switching to polling", after: 300 },
+  },
+  {
+    name: "tail over RTM: client.boot fails",
+    args: ["tail", "#general"], env: RTM_ENV,
+    fixtures: { ...RTM_SOCKET(), "client.boot": { ok: false, error: "invalid_auth" } },
+    stop: { signal: "SIGINT", when: "switching to polling", after: 300 },
+  },
+  { name: "tail: --no-rtm with a desktop token polls", args: ["tail", "#general", "--no-rtm", ...ONCE], env: RTM_ENV, fixtures: RTM_SOCKET() },
+  { name: "tail: --since with a desktop token polls", args: ["tail", "#general", "--since", "1m", ...ONCE], env: RTM_ENV, fixtures: RTM_SOCKET(), nowTs: [60] },
+];
+
 parity("parity: agent status", AGENT_STATUS);
 parity("parity: agent run", AGENT_RUN);
 parity("parity: inbox listen", INBOX_LISTEN);
+parity("parity: tail", TAIL_CASES);
+parity("parity: tail over RTM", RTM_CASES);

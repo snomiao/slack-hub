@@ -101,6 +101,7 @@ mod sentlog;
 mod session;
 mod settings;
 mod slack;
+mod tail;
 mod target;
 mod thread;
 mod todos;
@@ -109,6 +110,7 @@ mod tznames;
 mod unicode;
 mod urlguard;
 mod user;
+mod ws;
 mod writers;
 #[cfg(test)]
 mod write_text;
@@ -215,6 +217,7 @@ const NATIVE: &[(&str, Native)] = &[
     ("sent", Native::Handler(sent::run)),
     ("agent status", Native::Handler(agent::status)),
     ("agent run", Native::Handler(agent::run)),
+    ("tail", Native::Handler(tail::run)),
 ];
 
 /// `SLACK_HUB_NO_NATIVE=1` hands every command back to the JavaScript: the

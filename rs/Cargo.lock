@@ -1486,6 +1486,8 @@ dependencies = [
  "reqwest",
  "ring",
  "rusqlite",
+ "rustls",
+ "rustls-platform-verifier",
  "serde_json",
  "tokio",
  "unicode-width",
