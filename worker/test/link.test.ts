@@ -2,7 +2,7 @@
 // the Router Durable Object behind the Worker. Auth, the handshake, failover (q2), the lane directory (q3), claims.
 import { beforeEach, describe, expect, test } from "vitest";
 import { reset } from "cloudflare:test";
-import { MAX_SOCKETS } from "../src/router/do.ts";
+import { EVICT_AFTER_MS, MAX_SOCKETS } from "../src/router/do.ts";
 import { checkT1Frame } from "../src/router/wire.ts";
 import {
   ACME_SECRET, BASE, Machine, S, admin, advance, enroll, keypair, lanes, messageEvent, nextTs, routerSql, slackPost, tickAt,
@@ -84,6 +84,10 @@ describe("auth (aip/1 handshake)", () => {
     const key = await enroll("m1");
     const pending: Machine[] = [];
     for (let i = 0; i < MAX_SOCKETS; i++) pending.push(await Machine.open(`x${i}`));
+    // A handshake younger than EVICT_AFTER_MS keeps its slot (its signed auth may be in flight): the newcomer waits.
+    const early = await SELF.fetch(`${BASE}/router/link`, { headers: { upgrade: "websocket", "sec-websocket-protocol": "aip.v1" } });
+    expect(early.status).toBe(503);
+    await tickAt((await tickAt(0)) + EVICT_AFTER_MS);
     const m1 = await Machine.connect("m1", key);
     expect((await pending[0]!.closedWith()).code).toBe(4408);
     expect(pending.slice(1).filter((p) => p.closed !== undefined)).toEqual([]);

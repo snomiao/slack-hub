@@ -35,10 +35,13 @@ type Attachment = {
   hb: boolean;
 };
 
+/** A pending handshake younger than this is never evicted to make room (a signed auth takes well under this). */
+export const EVICT_AFTER_MS = 5_000;
 /** No auth within this long: close 4408. */
 export const AUTH_TIMEOUT_MS = 30_000;
 /** Sockets at once, authenticated or not (one per machine is the norm). At the cap the oldest socket still in its
- *  handshake makes room, so unauthenticated sockets cannot lock machines out; authenticated ones are never evicted. */
+ *  handshake (and at least EVICT_AFTER_MS old) makes room, so unauthenticated sockets cannot lock machines out;
+ *  authenticated ones are never evicted. */
 export const MAX_SOCKETS = 64;
 const ADMIN_BODY_MAX = 64 * 1024;
 
@@ -148,13 +151,18 @@ export class Router extends DurableObject<Env> {
     if (!offered.includes(LINK_SUBPROTOCOL)) return new Response(`offer subprotocol ${LINK_SUBPROTOCOL}`, { status: 400 });
     const now = this.now();
     this.expireAuth(now);
+    // `gone` only needs the nonces of sockets the runtime still lists; without this it grew with every churned socket.
+    const listed = new Set(this.ctx.getWebSockets().flatMap((ws) => att(ws)?.nonce ?? []));
+    for (const n of this.gone) if (!listed.has(n)) this.gone.delete(n);
     const open = this.ctx.getWebSockets().flatMap((ws) => {
       const s = att(ws);
       return s && s.state !== "closed" && !this.gone.has(s.nonce) ? [[ws, s] as const] : [];
     });
     if (open.length >= MAX_SOCKETS) {
       // Anyone who knows the URL can open sockets; only authenticated ones keep their slot.
-      const pending = open.filter(([, s]) => s.state === "new").sort((x, y) => x[1].opened - y[1].opened);
+      // Only a handshake that had time to sign is evicted: churning sockets cannot push out a machine whose signed
+      // auth is in flight. With none that old the newcomer waits (503) and retries.
+      const pending = open.filter(([, s]) => s.state === "new" && now - s.opened >= EVICT_AFTER_MS).sort((x, y) => x[1].opened - y[1].opened);
       if (!pending.length) return new Response("too many sockets", { status: 503 });
       this.closeWs(pending[0]![0], LINK_CLOSE.authTimeout, "room for a newer handshake");
     }
@@ -191,7 +199,7 @@ export class Router extends DurableObject<Env> {
     const good = f !== undefined && pub !== null && (await verifyLinkSignature(pub, f.machine, a.nonce, f.sig));
     // The socket may have closed, or another auth frame raced this one, while the signature was checked.
     const cur = att(ws);
-    if (!cur || cur.state !== "new" || this.gone.has(cur.nonce)) return;
+    if (!cur || cur.state !== "new" || this.gone.has(cur.nonce) || ws.readyState !== 1 /* OPEN */) return;
     if (!good || !f) {
       this.sendTo(ws, { v: AIP_VERSION, op: "error", error: "auth failed" });
       return this.closeWs(ws, LINK_CLOSE.authFailed, "auth failed");
@@ -216,7 +224,15 @@ export class Router extends DurableObject<Env> {
 
   private async closed(ws: WebSocket, code: number): Promise<void> {
     const a = att(ws);
-    if (a) this.gone.add(a.nonce);
+    if (a) {
+      this.gone.add(a.nonce);
+      // Also on the socket itself: `gone` is pruned, and an auth still verifying must not revive this socket.
+      try {
+        ws.serializeAttachment({ ...a, state: "closed" } satisfies Attachment);
+      } catch {
+        /* closed already */
+      }
+    }
     try {
       ws.close(code, "bye");
     } catch {

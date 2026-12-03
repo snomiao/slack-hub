@@ -81,6 +81,9 @@ export const SILENT_MS = 180_000;
 export const LATE_MS = 60_000;
 /** Messages, their ledger rows and Slack event ids are deleted this long after intake (q1). */
 export const RETAIN_MS = 7 * 86_400_000;
+/** A thread route (a claimed "[lane]" root, or one set by hand) with no message for this long is dropped, and audit
+ *  rows older than this are deleted: otherwise every lane-root post would leave a row forever. Channel routes stay. */
+export const ROUTE_IDLE_MS = 30 * 86_400_000;
 /** intake.silent: an app with no events for this long (JST daytime only). */
 export const INTAKE_SILENT_MS = 6 * 3_600_000;
 /** job.late: no ok beat for this many periods. */
@@ -451,7 +454,8 @@ export class RouterCore {
             } else if (r.state === "waiting") this.set(r, { state: "skipped", why: `${row.label} answered` }, now);
           }
         }
-      } else if (ACTIVE.has(row.state) || row.state === "timeout") {
+      } else if ((ACTIVE.has(row.state) || row.state === "timeout") && msg.final !== 1) {
+        // Not after final: the text is gone, a later rank would get an empty message.
         this.set(row, { state: "declined", why: "declined", deadline: null }, now);
         this.advance(msg, row.grp!, row.rank, now);
       }
@@ -530,6 +534,8 @@ export class RouterCore {
       }
       const route = this.route(m.channel, m.thread_ts ?? m.ts) ?? this.route(m.channel, "");
       if (!route || !fromMatches(route.from, m) || (!Object.keys(route.to).length && !route.cc.length)) return { routed: false };
+      // A thread route in use is not idle (ROUTE_IDLE_MS).
+      this.sql.exec("UPDATE routes SET at = ? WHERE channel = ? AND thread_ts = ? AND thread_ts <> ''", now, m.channel, m.thread_ts ?? m.ts);
       const seq = this.sql.exec<{ seq: number }>(
         `INSERT INTO messages (id, app, team, channel, ts, thread_ts, user, human, text, files, route, at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
@@ -695,6 +701,10 @@ export class RouterCore {
     if (oldestEvent !== null) add(oldestEvent + RETAIN_MS);
     const oldestCleared = this.sql.exec<{ t: number | null }>("SELECT MIN(updated_at) AS t FROM alerts WHERE state = 'cleared'").one().t;
     if (oldestCleared !== null) add(oldestCleared + RETAIN_MS);
+    const idle = this.sql.exec<{ t: number | null }>("SELECT MIN(at) AS t FROM routes WHERE thread_ts <> ''").one().t;
+    if (idle !== null) add(idle + ROUTE_IDLE_MS);
+    const oldestAudit = this.sql.exec<{ t: number | null }>("SELECT MIN(at) AS t FROM audit").one().t;
+    if (oldestAudit !== null) add(oldestAudit + ROUTE_IDLE_MS);
     return c.length ? Math.min(...c) : null;
   }
 
@@ -790,6 +800,8 @@ export class RouterCore {
     }
     this.sql.exec("DELETE FROM events WHERE at <= ?", cutoff);
     this.sql.exec("DELETE FROM alerts WHERE state = 'cleared' AND updated_at <= ?", cutoff);
+    this.sql.exec("DELETE FROM routes WHERE thread_ts <> '' AND at <= ?", now - ROUTE_IDLE_MS);
+    this.sql.exec("DELETE FROM audit WHERE at <= ?", now - ROUTE_IDLE_MS);
   }
 
   /** Take machines whose sends failed offline, until none is left (offline handling may send, and fail, again). */
