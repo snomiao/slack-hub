@@ -214,8 +214,8 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
       pid = child.pid;
       const out: Buffer[] = [];
       const err: Buffer[] = [];
-      child.stdout.on("data", (d: Buffer) => out.push(d));
-      child.stderr.on("data", (d: Buffer) => err.push(d));
+      child.stdout!.on("data", (d: Buffer) => out.push(d));
+      child.stderr!.on("data", (d: Buffer) => err.push(d));
       child.on("error", reject);
       child.on("close", (exit, signal) => resolve({ exit, signal, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }));
     });
