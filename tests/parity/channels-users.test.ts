@@ -8,10 +8,9 @@
 // recorded from bun. See tests/parity/runner.ts for what a case compares.
 import { describe, test, expect } from "../harness.ts";
 import { spawnSync } from "node:child_process";
-import { rmSync } from "node:fs";
 import { join } from "node:path";
 import {
-  ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, all, exits, handedBack, has, nativeWithRoot, onATerminal, parity, pkg, run,
+  PROFILES_FILE, ROOT, all, exits, handedBack, has, nativeWithRoot, onATerminal, parity,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 
@@ -356,23 +355,17 @@ onATerminal("parity: channel/user on a terminal", TERMINAL);
 nativeWithRoot("parity: channel/user/thread installed from npm", INSTALLED);
 
 // conversations.open is a write: once it is sent, the binary cannot hand the
-// invocation back (the JavaScript would send it again). A failure the
-// TypeScript reports in bun's own words (here: an answer that is not JSON)
-// ends the command natively instead, saying how to see that report. A known
-// difference, which the mock can only produce on purpose.
-describe.skipIf(!ENABLED || SELF)("parity: after a write, nothing is handed back", () => {
-  test("conversations.open answers with something that is not JSON", { timeout: 60_000 }, async () => {
-    const root = pkg();
-    try {
-      const out = await run(RS_IMPL, { args: ["channel", "get", "@me"], fixtures: { ...NO_SELF_DM, "conversations.open": { __raw: "<html>" } } }, { SLACK_HUB_PACKAGE_ROOT: root });
-      expect(out.requests.filter((r) => r.method === "conversations.open").length).toBe(1);
-      expect({ stdout: out.stdout, exit: out.exit }).toEqual({ stdout: "", exit: 1 });
-      expect(out.stderr).toBe("slack: conversations.open was sent, but what followed can only be reported by the JavaScript; to see that report, run the command again with SLACK_HUB_NO_NATIVE=1\n");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-});
+// invocation back (the JavaScript would send it again). A request that then
+// gets no answer, or an answer that is not JSON, is reported in the
+// TypeScript's own words (ts/slack.ts fetchOrSay, jsonOrSay), natively.
+const AFTER_A_WRITE: Case[] = [
+  {
+    name: "after a write: conversations.open answers with something that is not JSON",
+    args: ["channel", "get", "@me"], fixtures: { ...NO_SELF_DM, "conversations.open": { __raw: "<html>" } },
+    check: all(exits(1), has("stderr", "Slack error on conversations.open: the answer (HTTP 200) is not JSON")),
+  },
+];
+parity("parity: after a write, nothing is handed back", AFTER_A_WRITE);
 
 // The tables the binary answers `toLowerCase` and the local zone from were
 // recorded under bun; this bun must still say the same.

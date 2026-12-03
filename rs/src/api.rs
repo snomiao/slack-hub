@@ -1,10 +1,12 @@
 //! The Slack Web API as ts/slack.ts calls it: the same request, the same
 //! errors (their text carries the query string), the same rate-limit waiting.
 //!
-//! A transport failure or a body that is not JSON makes the JavaScript print
-//! its runtime's own message. Rust cannot reproduce that text, so it reports
-//! `Fail::HandBack` and the invocation goes to the JavaScript — which, for a
-//! read, simply does it again.
+//! A request that gets no answer, or an answer that is not JSON, is reported
+//! by ts/slack.ts in words of its own (fetchOrSay, jsonOrSay). Before a write
+//! is sent such a failure is `Fail::HandBack` and the invocation goes to the
+//! JavaScript, which for a read simply does it again; once a write has gone
+//! out (`out::commit_write`) nothing can be handed back, and the failure is
+//! the TypeScript's error, word for word.
 
 use crate::config::Config;
 use crate::{js, out};
@@ -77,17 +79,40 @@ fn header_value(res: &Response, name: &str) -> Option<String> {
     (!values.is_empty()).then(|| values.join(", "))
 }
 
-/// `await res.json()`, where the JavaScript gets a value it can read `.ok`
-/// of; anything else (no JSON, `null`) fails in the runtime's words.
-fn json_body(res: Response) -> Res {
-    let bytes = res.bytes().map_err(|_| Fail::HandBack)?;
+/// A failure ts/slack.ts reports in its own words: handed back before a
+/// write, that error after one.
+fn said(message: String) -> Fail {
+    if out::wrote() {
+        Fail::Error(message)
+    } else {
+        Fail::HandBack
+    }
+}
+
+/// ts/slack.ts originOf: the URL's origin, or the text when it is not a URL.
+fn origin_of(url: &str) -> String {
+    match reqwest::Url::parse(url) {
+        Ok(u) => u.origin().ascii_serialization(),
+        Err(_) => url.to_string(),
+    }
+}
+
+/// fetchOrSay's error: `what` got no answer from `url`.
+fn no_answer(what: &str, url: &str) -> Fail {
+    said(format!("Slack request failed on {what}: no answer from {}", origin_of(url)))
+}
+
+/// jsonOrSay, as `await res.json()` reads it where the JavaScript gets a
+/// value it can read `.ok` of. `null` is a TypeError in the runtime's words.
+fn json_body(res: Response, what: &str) -> Res {
+    let status = res.status().as_u16();
+    let bytes = res.bytes().map_err(|_| said(format!("Slack request failed on {what}: the answer (HTTP {status}) was cut off")))?;
     let text = String::from_utf8_lossy(&bytes);
-    // Response.json() decodes UTF-8 the WHATWG way, which drops a BOM.
+    // Response.text() decodes UTF-8 the WHATWG way, which drops a BOM.
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
-    let body: Value = serde_json::from_str(text).map_err(|_| Fail::HandBack)?;
+    let body: Value = serde_json::from_str(text).map_err(|_| said(format!("Slack error on {what}: the answer (HTTP {status}) is not JSON")))?;
     if body.is_null() {
-        // `null.ok` is a TypeError in the JavaScript.
-        return Err(Fail::HandBack);
+        return Err(said("null is not an object (evaluating 'body.ok')".into()));
     }
     Ok(body)
 }
@@ -170,7 +195,7 @@ impl<'a> Api<'a> {
         if let Some(c) = cookie.filter(|c| !c.is_empty()) {
             req = req.header("Cookie", format!("d={c}"));
         }
-        req.send().map_err(|_| Fail::HandBack)
+        req.send().map_err(|_| no_answer(method, &format!("{}/{method}", self.base())))
     }
 
     /// `cookie ?? resolveCookie()` for a desktop token, and no cookie for any
@@ -190,7 +215,7 @@ impl<'a> Api<'a> {
         if let Some(e) = rate_limited(&res, method) {
             return Err(e);
         }
-        let body = json_body(res)?;
+        let body = json_body(res, method)?;
         if ok(&body) {
             return Ok(body);
         }
@@ -228,7 +253,7 @@ impl<'a> Api<'a> {
         if let Some(e) = rate_limited(&res, method) {
             return Err(e);
         }
-        let body = json_body(res)?;
+        let body = json_body(res, method)?;
         if ok(&body) {
             return Ok(body);
         }
@@ -308,7 +333,7 @@ impl<'a> Api<'a> {
             return Err(e);
         }
         let header = header_value(&res, "x-oauth-scopes").unwrap_or_default();
-        let body = json_body(res)?;
+        let body = json_body(res, "auth.test")?;
         if !ok(&body) {
             return Err(Fail::Error(format!("Slack error on auth.test: {}", slack_error(&body).1)));
         }
