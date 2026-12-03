@@ -456,8 +456,9 @@ impl<'a> Api<'a> {
             }
         }
         let method = format!("{method}?{query}");
+        let started = Instant::now();
         let value = self.wait(|| self.call_once(token, &method, &How::Get, cookie))?;
-        if cached { self.reads.borrow_mut().insert(key, (Instant::now(), value.clone())); }
+        if cached { self.reads.borrow_mut().insert(key, (started, value.clone())); }
         Ok(value)
     }
 

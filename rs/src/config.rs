@@ -225,6 +225,10 @@ impl Config {
                 }
             }
         }
+        // Timing includes runtime-relative clocks; keep its exact diagnostics in TypeScript.
+        if ["SLACK_HUB_TIMING", "SLACK_TERM_TIMING"].iter().any(|k| env.get(k) == Some("1")) {
+            return Err(HandBack);
+        }
         if NET_VARS.iter().any(|k| env.get(k).is_some()) {
             return Err(HandBack);
         }
