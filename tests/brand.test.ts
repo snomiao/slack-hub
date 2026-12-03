@@ -46,9 +46,9 @@ describe("globalScopeDir: a slack-hub dir without settings.yml does not hide sla
       writeFileSync(join(home, ".config", "slack-term", "settings.yml"), "identities: {}\n");
       mkdirSync(join(home, ".config", "slack-hub"), { recursive: true });
       writeFileSync(join(home, ".config", "slack-hub", "unrelated.env"), "X=1\n");
-      expect(globalScopeDir()).toBe(join(home, ".config", "slack-term"));
+      expect(globalScopeDir(home)).toBe(join(home, ".config", "slack-term"));
       writeFileSync(join(home, ".config", "slack-hub", "settings.yml"), "identities: {}\n");
-      expect(globalScopeDir()).toBe(join(home, ".config", "slack-hub"));
+      expect(globalScopeDir(home)).toBe(join(home, ".config", "slack-hub"));
     } finally {
       for (const [k, v] of [["HOME", prev.HOME], ["SLACK_HUB_HOME", prev.H], ["SLACK_TERM_HOME", prev.T]] as const) {
         if (v === undefined) delete process.env[k];
