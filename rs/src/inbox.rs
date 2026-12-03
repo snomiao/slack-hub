@@ -4,19 +4,20 @@
 //!
 //! An inbox file is read as `Bun.YAML.parse` reads it (rs/src/yaml.rs); one
 //! the reader cannot prove it reads alike hands the invocation back, since
-//! bun might list it or skip it. `inbox nudge --eyes` is answered here only
-//! when there is nothing to put 👀 on: the reaction is a POST, which waits for
-//! build/rs-p3's transport. `inbox listen` (long-running) stays with the
+//! bun might list it or skip it. `inbox nudge --eyes` puts 👀 on what waits
+//! (a reactions.add POST, after which nothing is handed back) and records
+//! `nudged_at` (markNudged). `inbox listen` (long-running) stays with the
 //! JavaScript. Each command is a `Native::Handler`.
 
 use crate::alias::truthy as arg;
+use crate::api::{self, Api};
 use crate::middleware::Ready;
 use crate::scope::{self, Fail};
 use crate::settings::{self, Scope};
-use crate::yaml::{Js, Obj};
+use crate::yaml::{self, Js, Obj};
 use crate::yargs::Argv;
-use crate::{js, js_fallback, out};
-use serde_json::Value;
+use crate::{gate, js, js_fallback, out};
+use serde_json::{json, Value};
 
 /// One file of inbox/ (ts/inbox.ts Listed<InboxEntry>).
 pub struct Listed {
@@ -109,6 +110,18 @@ pub fn mark_done(scope: &Scope, r: &str) -> Result<Option<String>, Fail> {
     Ok(Some(to))
 }
 
+/// ts/inbox.ts markNudged: the entry rewritten with `nudged_at`, its file's
+/// mtime (when it arrived, which `overdue` waits from) put back.
+pub fn mark_nudged(item: &mut Listed, now: &str) -> Result<(), Fail> {
+    item.entry.set("nudged_at".into(), Js::Str(now.to_string()));
+    scope::atomic_write(&item.file, &format!("{}\n", yaml::stringify(&Js::Obj(item.entry.clone()))))?;
+    // `new Date(item.mtimeMs)`: whole milliseconds.
+    let t = std::time::UNIX_EPOCH + std::time::Duration::from_millis(item.mtime_ms.max(0.0).floor() as u64);
+    std::fs::File::open(&item.file)
+        .and_then(|f| f.set_times(std::fs::FileTimes::new().set_accessed(t).set_modified(t)))
+        .map_err(|e| scope::fs_error(&e, "utime", &item.file))
+}
+
 // ─────────────────────────────── commands ───────────────────────────────
 
 pub fn ls(ready: &Ready, argv: &Argv) -> ! {
@@ -173,7 +186,7 @@ fn cmd_nudge(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
     let scope = settings::find_scope(&ready.cfg)?;
     let min = settings::read_settings(&scope)?.nudge_after_min.unwrap_or(30.0);
     let now = scope::now_ms() as f64;
-    let items: Vec<Listed> = list_inbox(&scope)?.into_iter().filter(|i| now - i.mtime_ms >= min * 60_000.0).collect();
+    let mut items: Vec<Listed> = list_inbox(&scope)?.into_iter().filter(|i| now - i.mtime_ms >= min * 60_000.0).collect();
     if arg(argv, "eyes") {
         // `argv["as-bot"] ?? settings.as_bot ?? false`, as the middleware left it.
         let as_bot = match argv.get("as-bot") {
@@ -181,13 +194,26 @@ fn cmd_nudge(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
             given => js::truthy(given),
         };
         let token = if as_bot { ready.bot_token.clone() } else { ready.token.clone() };
-        if token.is_none() {
+        let Some(token) = token else {
             out::err("Error: as_bot needs a bot token (SLACK_BOT_TOKEN)");
             return Ok(1);
-        }
-        // 👀 on one not nudged yet is a reactions.add POST: not here yet.
-        if items.iter().any(|i| !truthy(i.entry.get("nudged_at"))) {
-            return Err(Fail::HandBack);
+        };
+        let cookie = if as_bot { None } else { ready.cookie.clone() };
+        let api = Api::new(&ready.cfg).map_err(|_| Fail::HandBack)?;
+        for i in items.iter_mut().filter(|i| !truthy(i.entry.get("nudged_at"))) {
+            let body = json!({ "channel": i.str("channel"), "timestamp": i.str("ts"), "name": "eyes" });
+            out::commit_write("reactions.add");
+            match api.post(&token, "reactions.add", &body, cookie.as_deref()) {
+                Ok(_) => {}
+                // What only the JavaScript's runtime would put in words.
+                Err(api::Fail::HandBack) => out::hand_back(),
+                Err(e) if e.message().contains("already_reacted") => {}
+                Err(e) => {
+                    out::err(&format!("⚠ {}:{}: could not add 👀: {}", i.str("channel"), i.str("ts"), gate::friendly_slack_error(&e.message())));
+                    continue;
+                }
+            }
+            mark_nudged(i, &scope::now_iso())?;
         }
     }
     let waiting = |i: &Listed| js_round((scope::now_ms() as f64 - i.mtime_ms) / 60_000.0);
