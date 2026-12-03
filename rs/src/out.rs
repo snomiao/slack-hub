@@ -25,10 +25,13 @@ struct State {
     /// The Slack method of the write that was sent, if one was: from then on
     /// nothing may be handed back, or the JavaScript would send it again.
     wrote: Option<String>,
+    /// Whether a line reached stdout: from then on nothing may be handed
+    /// back either, or the JavaScript would print it again.
+    printed: bool,
 }
 
 thread_local! {
-    static STATE: RefCell<State> = const { RefCell::new(State { held: Some(Vec::new()), wrote: None }) };
+    static STATE: RefCell<State> = const { RefCell::new(State { held: Some(Vec::new()), wrote: None, printed: false }) };
 }
 
 /// The error's code as Node names it (`err.code`): the errno's symbol.
@@ -111,6 +114,7 @@ fn hold(fd: i32, line: &str) -> bool {
 
 fn write_line(fd: i32, line: &str) {
     if fd == 1 {
+        STATE.with(|s| s.borrow_mut().printed = true);
         write_all(1, format!("{line}\n").as_bytes());
     } else {
         write_all(2, stderr_text(line).as_bytes());
@@ -177,11 +181,18 @@ pub fn write_failed(method: &str) -> String {
 
 /// Hand this invocation to the JavaScript, unchanged. Only before anything
 /// reached stdout. What was held is dropped, since the JavaScript prints it
-/// again; lines already written (a rate-limit wait) will appear twice. After
-/// a write (`commit_write`) it ends the command with exit code 1 instead.
+/// again; lines already written to stderr (a rate-limit wait) will appear
+/// twice. After a write (`commit_write`) it ends the command with exit code
+/// 1 instead; after a line reached stdout (a command printing as it goes,
+/// held lines committed by a rate-limit wait) too, rather than have the
+/// JavaScript print it all again.
 pub fn hand_back() -> ! {
     if let Some(method) = STATE.with(|s| s.borrow().wrote.clone()) {
         err(&write_failed(&method));
+        exit(1);
+    }
+    if STATE.with(|s| s.borrow().printed) {
+        err("slack: the output above is incomplete, and only the JavaScript can answer the rest; to see it all, run the command again with SLACK_HUB_NO_NATIVE=1");
         exit(1);
     }
     STATE.with(|s| s.borrow_mut().held = None);
