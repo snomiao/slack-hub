@@ -22,6 +22,8 @@ mod msgfmt;
 mod newlines;
 mod news;
 mod out;
+mod quiet;
+mod quiet_zones;
 mod search;
 mod settings;
 mod thread;
