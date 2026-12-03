@@ -57,7 +57,7 @@ jobs:
 
   parity-macos:
     name: Native parity on macOS
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
