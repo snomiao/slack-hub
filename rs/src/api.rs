@@ -388,7 +388,8 @@ impl<'a> Api<'a> {
     }
 
     /// ts/slack.ts setRateLimitWait: how long a call may wait out 429s from
-    /// now on (`ask --pending` sets 0: a throttled pass says so instead).
+    /// now on (`ask --pending` sets 0: a throttled pass says so instead;
+    /// `stream` sets 0: it schedules around Retry-After itself).
     pub fn set_rate_limit_wait(&mut self, sec: f64) {
         self.wait_budget = sec;
     }
@@ -544,12 +545,6 @@ impl<'a> Api<'a> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
         let how = How::Post { content_type: "application/json", body: js::stringify(body), deadline: Some(deadline) };
         self.wait(|| self.call_once(token, method, &how, None))
-    }
-
-    /// ts/slack.ts setRateLimitWait: how long a call may wait out 429s from
-    /// here on (`stream` sets 0: it schedules around Retry-After itself).
-    pub fn set_rate_limit_wait(&mut self, sec: f64) {
-        self.wait_budget = sec;
     }
 
     /// ts/slack.ts postSession: `new URLSearchParams({ token, ...params })` as
