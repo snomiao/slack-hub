@@ -9,6 +9,9 @@
 mod api;
 mod cache;
 mod cli;
+// Not used yet: main() still dispatches on the first word.
+#[allow(dead_code)]
+mod cli_table;
 mod config;
 mod js;
 mod js_fallback;
@@ -20,6 +23,8 @@ mod out;
 mod search;
 mod thread;
 mod slack;
+#[allow(dead_code)]
+mod yargs;
 
 /// The package's JavaScript entry, relative to the package root: what the
 /// published `slack` runs today. That is `bin` (ts/cli.ts, under bun), not
