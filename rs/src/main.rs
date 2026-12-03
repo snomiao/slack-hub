@@ -15,6 +15,7 @@ mod dotenv;
 mod identity;
 mod js;
 mod js_fallback;
+mod jsre;
 mod legacy;
 mod middleware;
 mod msgfmt;
