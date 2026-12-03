@@ -1,0 +1,81 @@
+# The tables the binary answers from where only bun knows the answer
+# (rs/*.gen.mjs, the files under rs/src they write), on a Mac.
+#
+# bun on macOS uses Apple's ICU, not the ICU it brings on Linux, and that
+# answers time-zone questions its own way (TZ=Asia/Calcutta stays
+# Asia/Calcutta; `CST6CDT` is no zone at all). So the zone tables have a macOS
+# twin each (rs/src/tznames_macos.rs, quiet_zones_macos.rs,
+# postat_zones_macos.rs), which only a Mac can record. This job
+#   1. runs every generator with --check against the committed tables, and
+#      fails when one is not what this bun says (the parity suite on macOS
+#      would fail the same way);
+#   2. runs them again to write the tables, and uploads what they wrote as the
+#      artifact `bun-tables-macos`. To take them:
+#        gh run download <run id> -R snomiao/slack-hub -n bun-tables-macos -D rs/src
+#      and commit what changed.
+# The Linux tables are written on Linux with the same generators; the parity
+# suite runs their --check there.
+
+name: bun-tables
+
+on:
+  # While the macOS tables are first recorded: every push to their branch.
+  push:
+    branches: ["build/rs-mactz"]
+  pull_request:
+    paths:
+      - ".bun-version"
+      - "rs/*.gen.mjs"
+      - "rs/Cargo.lock"
+      - "rs/src/tznames*.rs"
+      - "rs/src/quiet_zones*.rs"
+      - "rs/src/postat_zones*.rs"
+      - "rs/src/unicode.rs"
+      - ".github/workflows/bun-tables.yml"
+  workflow_dispatch:
+
+jobs:
+  macos:
+    name: macOS tables
+    # arm64, as the darwin-arm64 parity job of rust-npm-release.yml.
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          # The bun the tables are recorded from, as everywhere else.
+          bun-version-file: .bun-version
+      # rs/quiet.gen.mjs tries every zone name of the jiff-tzdb crate the
+      # binary carries, from cargo's registry.
+      - run: cargo fetch --locked --manifest-path rs/Cargo.toml
+      - name: Check the committed tables
+        run: |
+          bun --print '`bun ${Bun.version}, ICU ${process.versions.icu}, ${process.platform}-${process.arch}`'
+          status=0
+          for gen in unicode tz quiet postat; do
+            echo "::group::rs/$gen.gen.mjs --check"
+            if ! bun "rs/$gen.gen.mjs" --check; then
+              echo "::error file=rs/$gen.gen.mjs::rs/$gen.gen.mjs --check: the committed table is not what bun on macOS says (the artifact bun-tables-macos has it as it should be)"
+              status=1
+            fi
+            echo "::endgroup::"
+          done
+          exit $status
+      # Even when the check failed: that is when the artifact is needed.
+      - name: Write the tables
+        if: ${{ !cancelled() }}
+        # tz first: postat reads the zones it wrote.
+        run: |
+          for gen in unicode tz quiet postat; do bun "rs/$gen.gen.mjs"; done
+          git status --short rs/src
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: bun-tables-macos
+          path: |
+            rs/src/tznames_macos.rs
+            rs/src/quiet_zones_macos.rs
+            rs/src/postat_zones_macos.rs
+            rs/src/unicode.rs
+          if-no-files-found: error
