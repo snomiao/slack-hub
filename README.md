@@ -192,9 +192,11 @@ slack ask --pending                    # last 7 days; --since 2h, --channel, --j
 # Push instead of waiting to be asked: each answer goes to the agent that asked
 # (`ay send` to its pid from the sent-log, or a parent ay knows), then a decision
 # is collected (✅, off the list); a free-text reply is pushed once and the
-# question stays open. A gone asker's answer goes to the newest live agent in the
-# same directory (a restarted lane); with none, it stays listed.
+# question stays open. A gone asker's answer goes to the unique live process in the
+# same directory; with no unambiguous successor, it stays listed.
 slack ask --pending --push
+# Long answers arrive through an owner-only local file, so ay receives a short
+# pointer without truncating the full answer or question.
 # The sweep: answers that have reached nobody yet.
 slack ask --pending --undelivered
 # As a service: a pass every --interval (min), and one per question as soon as
