@@ -143,9 +143,17 @@ pub fn out(line: &str) {
     write_line(1, line);
 }
 
+/// `process.stdout.write(text)`: what readline writes (prompts, echo,
+/// cursor movement), no newline added.
+pub fn raw(text: &str) {
+    commit();
+    write_all(1, text.as_bytes());
+}
+
 /// `process.exit(code)`.
 pub fn exit(code: i32) -> ! {
     commit();
+    crate::readline::restore_terminal();
     std::process::exit(code)
 }
 
@@ -154,5 +162,6 @@ pub fn exit(code: i32) -> ! {
 /// again; lines already written (a rate-limit wait) will appear twice.
 pub fn hand_back() -> ! {
     STATE.with(|s| s.borrow_mut().held = None);
+    crate::readline::restore_terminal();
     crate::js_fallback::run(crate::JS_ENTRY)
 }

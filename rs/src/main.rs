@@ -60,6 +60,8 @@ mod newlines;
 mod news;
 mod out;
 mod profiles_write;
+#[allow(dead_code)] // asked by the auth commands, which come next
+mod readline;
 mod relay_init;
 mod search;
 mod settings;
