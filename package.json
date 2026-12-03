@@ -76,7 +76,7 @@
     "scan-pii:all": "bash .githooks/pre-commit --all",
     "prepare": "git config core.hooksPath .githooks 2>/dev/null || true",
     "prepublishOnly": "bun run scan-pii:all && bun run typecheck && bun run build",
-    "test:coverage": "vitest run --coverage --exclude tests/parity.test.ts --no-file-parallelism"
+    "test:coverage": "vitest run --coverage --exclude tests/parity.test.ts --exclude 'tests/parity/**' --no-file-parallelism"
   },
   "type": "module",
   "dependencies": {
