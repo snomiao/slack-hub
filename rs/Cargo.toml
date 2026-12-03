@@ -16,3 +16,4 @@ serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "query", "rustls"] }
 ring = "0.17"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+yaml-rust2 = { version = "0.13", default-features = false }

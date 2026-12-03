@@ -20,6 +20,7 @@ mod out;
 mod search;
 mod thread;
 mod slack;
+mod yaml;
 
 /// The package's JavaScript entry, relative to the package root: what the
 /// published `slack` runs today. That is `bin` (ts/cli.ts, under bun), not
