@@ -280,7 +280,7 @@ pub fn strict_eq(a: Option<&Value>, b: Option<&Value>) -> bool {
 }
 
 /// An array index key, which JavaScript objects list first, in numeric order.
-fn is_index_key(k: &str) -> bool {
+pub fn is_index_key(k: &str) -> bool {
     if k == "0" {
         return true;
     }

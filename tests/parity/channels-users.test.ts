@@ -297,6 +297,25 @@ const THREAD: Case[] = [
   { name: "thread #nope", args: ["thread", "#nope", "1700000000.000100"], fixtures: THREADS, check: has("stderr", "channel not found: #nope") },
 ];
 
+// ─────────────────────────────── settings.yml and @who ───────────────────────────────
+// main()'s steps before the handler are rs/src/middleware.rs's: these only
+// show that the commands go through them (tests/parity/global.test.ts holds
+// the rest).
+
+const IDENTITIES = "identities:\n  deploy-bot: { kind: bot, env_file: ~/bot.env }\n  carol: { kind: user, env: CAROL_TOKEN }\n";
+const ID_FILES = { ".config/slack-hub/settings.yml": IDENTITIES, "bot.env": "SLACK_BOT_TOKEN=xoxb-deploy\n" };
+const auth = (a: string) => (o: Outcome) => expect(o.requests.every((r) => r.auth === `Bearer ${a}`)).toBe(true);
+
+const SETTINGS: Case[] = [
+  { name: "settings: user ls with a global settings.yml", args: ["user", "ls"], files: { ".config/slack-hub/settings.yml": "x: 1\n" }, fixtures: ROSTER_FX },
+  { name: "settings: channel get with the nearest .slack-hub/", args: ["channel", "get", "#general"], files: { "work/.slack-hub/settings.yml": "prefix: \"[lane]\"\nchannel: C00000002\n" }, fixtures: WORLD },
+  { name: "@who: @deploy-bot channel ls acts with its bot token", args: ["@deploy-bot", "channel", "ls"], files: ID_FILES, fixtures: CH, check: all(exits(0), auth("xoxb-deploy")) },
+  { name: "@who: @carol user get alice", args: ["@carol", "user", "get", "alice"], env: { CAROL_TOKEN: "xoxp-carol" }, files: ID_FILES, fixtures: WORLD, check: auth("xoxp-carol") },
+  { name: "@who: @carol thread @alice", args: ["@carol", "thread", "@alice", "1700000000.000100"], env: { CAROL_TOKEN: "xoxp-carol" }, files: ID_FILES, fixtures: THREADS, check: auth("xoxp-carol") },
+  { name: "@who: an unknown identity, before anything else", args: ["@nobody", "ch", "list"], files: ID_FILES, check: all(exits(2), has("stderr", "Known: @carol, @deploy-bot")) },
+  { name: "@who: a user identity without its token", args: ["@carol", "usr", "ls"], files: ID_FILES, check: exits(2) },
+];
+
 // ─────────────────────────────── hand-back ───────────────────────────────
 
 const HANDED_BACK: Route[] = [
@@ -328,7 +347,6 @@ const HANDED_BACK: Route[] = [
   { name: "hand-back: user ls, TZ with a leading colon", args: ["user", "ls"], env: { TZ: ":Asia/Tokyo" }, fixtures: ROSTER_FX, requests: "some" },
   { name: "hand-back: user ls, TZ from a dotenv file", args: ["user", "ls"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=Asia/Tokyo\n" }, fixtures: ROSTER_FX, requests: "some" },
   { name: "hand-back: user get, a zone bun does not know", args: ["user", "get", "U00000002"], env: { TZ: "Not/AZone" }, fixtures: WORLD, requests: "some" },
-  { name: "hand-back: user ls, a settings.yml", args: ["user", "ls"], files: { ".config/slack-hub/settings.yml": "x: 1\n" } },
   { name: "hand-back: channel ls, SLACK_HUB_NO_NATIVE=1", args: ["channel", "ls"], env: { SLACK_HUB_NO_NATIVE: "1" } },
 ];
 
@@ -350,6 +368,7 @@ parity("parity: channel get, and resolveChannel", CHANNEL_GET);
 parity("parity: user ls", USER_LS);
 parity("parity: user get, and resolveUserId", USER_GET);
 parity("parity: thread by every target form", THREAD);
+parity("parity: channel/user/thread with settings.yml and @who", SETTINGS);
 handedBack("parity: channel/user/thread shapes handed back", HANDED_BACK);
 onATerminal("parity: channel/user on a terminal", TERMINAL);
 nativeWithRoot("parity: channel/user/thread installed from npm", INSTALLED);

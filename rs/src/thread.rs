@@ -7,7 +7,7 @@ use crate::api::{Api, Fail};
 use crate::cache::Cache;
 use crate::cli::{self, Kind, Opt, GLOBAL};
 use crate::msgfmt::Fmt;
-use crate::{js, newlines, out, resolve, target};
+use crate::{identity, js, newlines, out, resolve, target};
 
 const LIMIT: Opt = Opt { names: &["--limit", "-n"], kind: Kind::Number };
 
@@ -45,9 +45,10 @@ fn answer(api: &Api, token: &str, cookie: Option<&str>, o: &Opts) -> Result<Vec<
     Ok(messages.iter().map(|m| fmt.line(token, m, None, cookie)).collect())
 }
 
+/// `args`: the arguments, `@who` included.
 pub fn run(args: &[String]) -> ! {
-    let Some(o) = parse(&args[1..]) else { out::hand_back() };
-    cli::serve(o.workspace.as_deref(), |api, token, cookie| answer(api, token, cookie, &o))
+    let Some(o) = parse(&identity::split_who(args).1[1..]) else { out::hand_back() };
+    cli::serve(args, &["thread"], o.workspace.as_deref(), |api, token, cookie| answer(api, token, cookie, &o))
 }
 
 #[cfg(test)]

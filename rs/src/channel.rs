@@ -7,7 +7,7 @@
 use crate::api::{Api, Fail};
 use crate::cli::{self, Kind, Opt, GLOBAL};
 use crate::resolve::{self, elements, next_cursor};
-use crate::{js, out};
+use crate::{identity, js, out};
 use serde_json::{Map, Value};
 
 const LIMIT: Opt = Opt { names: &["--limit", "-n"], kind: Kind::Number };
@@ -51,15 +51,19 @@ fn parse_get(args: &[String]) -> Option<GetOpts> {
     Some(GetOpts { channel: p.positionals.into_iter().next()?, workspace: p.values[0].clone() })
 }
 
+/// `args`: the arguments, `@who` included.
 pub fn run(args: &[String]) -> ! {
-    match args.get(1).map(String::as_str) {
-        Some("ls" | "list") => {
-            let Some(o) = parse_ls(&args[2..]) else { out::hand_back() };
-            cli::serve(o.workspace.as_deref(), |api, token, cookie| ls(api, token, cookie, &o))
+    let rest = identity::split_who(args).1;
+    let (Some(group), Some(sub)) = (rest.first(), rest.get(1)) else { out::hand_back() };
+    let path = [group.as_str(), sub.as_str()];
+    match sub.as_str() {
+        "ls" | "list" => {
+            let Some(o) = parse_ls(&rest[2..]) else { out::hand_back() };
+            cli::serve(args, &path, o.workspace.as_deref(), |api, token, cookie| ls(api, token, cookie, &o))
         }
-        Some("get") => {
-            let Some(o) = parse_get(&args[2..]) else { out::hand_back() };
-            cli::serve(o.workspace.as_deref(), |api, token, cookie| get(api, token, cookie, &o))
+        "get" => {
+            let Some(o) = parse_get(&rest[2..]) else { out::hand_back() };
+            cli::serve(args, &path, o.workspace.as_deref(), |api, token, cookie| get(api, token, cookie, &o))
         }
         _ => out::hand_back(),
     }

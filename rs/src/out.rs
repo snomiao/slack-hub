@@ -10,6 +10,8 @@
 //! - stderr is held back until the command commits to answering natively.
 //!   Until then it may still hand the invocation to the JavaScript, which will
 //!   print those lines itself; holding them means they are not printed twice.
+//!   A command that prints to stdout before its last chance to hand back holds
+//!   those lines as well (`out_held`); both streams keep their order.
 
 use std::cell::RefCell;
 use std::io::{IsTerminal, Write};
@@ -17,8 +19,9 @@ use std::io::{IsTerminal, Write};
 const EPIPE_EXIT: i32 = 141;
 
 struct State {
-    /// Lines for stderr not written yet; `None` once committed.
-    held: Option<Vec<String>>,
+    /// Lines not written yet, with their file descriptor (1 or 2); `None`
+    /// once committed.
+    held: Option<Vec<(i32, String)>>,
     /// The Slack method of the write that was sent, if one was: from then on
     /// nothing may be handed back, or the JavaScript would send it again.
     wrote: Option<String>,
@@ -85,32 +88,52 @@ fn stderr_text(line: &str) -> String {
     }
 }
 
-/// `console.error(line)`.
-pub fn err(line: &str) {
-    let held = STATE.with(|s| match s.borrow_mut().held.as_mut() {
+/// Holds the line for `fd` until the command commits; `false` once it has.
+fn hold(fd: i32, line: &str) -> bool {
+    STATE.with(|s| match s.borrow_mut().held.as_mut() {
         Some(h) => {
-            h.push(line.to_string());
+            h.push((fd, line.to_string()));
             true
         }
         None => false,
-    });
-    if !held {
+    })
+}
+
+fn write_line(fd: i32, line: &str) {
+    if fd == 1 {
+        write_all(1, format!("{line}\n").as_bytes());
+    } else {
         write_all(2, stderr_text(line).as_bytes());
     }
 }
 
-/// From here on the command answers natively: write what stderr held.
+/// `console.error(line)`.
+pub fn err(line: &str) {
+    if !hold(2, line) {
+        write_line(2, line);
+    }
+}
+
+/// `console.log(line)` from a command that may still hand the invocation back
+/// after it: held, with stderr, until the command commits.
+pub fn out_held(line: &str) {
+    if !hold(1, line) {
+        write_line(1, line);
+    }
+}
+
+/// From here on the command answers natively: write what was held.
 pub fn commit() {
     let held = STATE.with(|s| s.borrow_mut().held.take()).unwrap_or_default();
-    for line in held {
-        write_all(2, stderr_text(&line).as_bytes());
+    for (fd, line) in held {
+        write_line(fd, &line);
     }
 }
 
 /// `console.log(line)`.
 pub fn out(line: &str) {
     commit();
-    write_all(1, format!("{line}\n").as_bytes());
+    write_line(1, line);
 }
 
 /// `process.exit(code)`.
@@ -120,9 +143,11 @@ pub fn exit(code: i32) -> ! {
 }
 
 /// About to send a write (`method`): commits, and from here on a hand-back
-/// is impossible. A failure the JavaScript would report in its runtime's own
-/// words (no connection, a body that is not JSON) then ends the command with
-/// `WRITE_FAILED` instead: a known difference, never a second write.
+/// is impossible. The failures after it are the TypeScript's own texts (no
+/// answer, an answer that is not JSON: rs/src/api.rs); `write_failed` is only
+/// for what the JavaScript would still report in its runtime's words (an
+/// answer that is JSON to bun but not to serde, a `null` answer), so that
+/// such a case never becomes a second write.
 pub fn commit_write(method: &str) {
     commit();
     crate::js_fallback::commit();
@@ -136,7 +161,7 @@ pub fn write_failed(method: &str) -> String {
 }
 
 /// Hand this invocation to the JavaScript, unchanged. Only before anything
-/// reached stdout. What stderr held is dropped, since the JavaScript prints it
+/// reached stdout. What was held is dropped, since the JavaScript prints it
 /// again; lines already written (a rate-limit wait) will appear twice. After
 /// a write (`commit_write`) it ends the command with exit code 1 instead.
 pub fn hand_back() -> ! {
