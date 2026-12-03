@@ -1,17 +1,18 @@
-//! `slack init [dir]` and `slack alias ls|unset|who|import` (ts/cli.ts
+//! `slack init [dir]` and `slack alias ls|set|unset|who|import` (ts/cli.ts
 //! 6698-6835), over rs/src/scope.rs (ts/scope.ts's writers) and
-//! rs/src/settings.rs (its readers).
-//!
-//! `alias set` stays with the JavaScript: it resolves its target (a
-//! permalink, `#chan:<ts>` or `#chan`) with Slack, which waits for the
-//! resolvers of build/rs-p3. Every argument shape not parsed here, `--help`
-//! included, is handed back too.
+//! rs/src/settings.rs (its readers). `alias set` resolves its target with
+//! rs/src/resolve.rs and rs/src/target.rs (messagePlace is put together
+//! here from them). Every argument shape not parsed here, `--help`
+//! included, is handed back.
 
+use crate::api::{self, Api};
 use crate::cli::{self, Kind, Opt, GLOBAL};
+use crate::config::Config;
 use crate::scope::{self, Fail};
 use crate::settings::{self, Scope, Subscription};
 use crate::yaml::{Js, Obj};
-use crate::{identity, js, out};
+use crate::{identity, js, newlines, out, resolve, target};
+use serde_json::Value;
 
 const PREFIX: Opt = Opt { names: &["--prefix"], kind: Kind::Name };
 const CHANNEL: Opt = Opt { names: &["--channel"], kind: Kind::Name };
@@ -19,6 +20,7 @@ const AS_BOT: Opt = Opt { names: &["--as-bot"], kind: Kind::Flag };
 const JSON: Opt = Opt { names: &["--json"], kind: Kind::Flag };
 const SHARED: Opt = Opt { names: &["--shared"], kind: Kind::Flag };
 const DIR: Opt = Opt { names: &["--dir"], kind: Kind::Name };
+const NOTE: Opt = Opt { names: &["--note"], kind: Kind::Name };
 
 // ─────────────────────────────── arguments ───────────────────────────────
 
@@ -88,6 +90,23 @@ fn parse_init(args: &[String]) -> Option<InitOpts> {
 fn parse_ls(args: &[String]) -> Option<(bool, Global)> {
     let p = cli::parse(args, &[&JSON, &GLOBAL[0], &GLOBAL[1]], 0)?;
     Some((p.values[0].is_some(), global(&p.values)))
+}
+
+struct SetOpts {
+    name: String,
+    target: String,
+    note: Option<String>,
+    shared: bool,
+    dir: Option<String>,
+    global: Global,
+}
+
+/// `alias set <name> <target> [--note n] [--shared] [--dir d]`.
+fn parse_set(args: &[String]) -> Option<SetOpts> {
+    let p = cli::parse(args, &[&NOTE, &SHARED, &DIR, &GLOBAL[0], &GLOBAL[1]], 2)?;
+    let g = global(&p.values);
+    let [name, target] = <[String; 2]>::try_from(p.positionals).ok()?;
+    Some(SetOpts { name, target, note: p.values[0].clone(), shared: p.values[1].is_some(), dir: p.values[2].clone(), global: g })
 }
 
 struct UnsetOpts {
@@ -162,6 +181,7 @@ pub fn run(args: &[String]) -> ! {
     let opts = &rest.get(1..).unwrap_or(&[]);
     scope::serve(|| match sub {
         "ls" | "list" => ls(args, sub, parse_ls(opts).ok_or(Fail::HandBack)?),
+        "set" => set(args, parse_set(opts).ok_or(Fail::HandBack)?),
         "unset" | "rm" => unset(args, sub, parse_unset(opts).ok_or(Fail::HandBack)?),
         "who" => who(args, parse_who(opts).ok_or(Fail::HandBack)?),
         "import" => import(args, parse_import(opts).ok_or(Fail::HandBack)?),
@@ -231,6 +251,108 @@ fn ls(args: &[String], sub: &str, (json, g): (bool, Global)) -> Result<i32, Fail
         let hint = if scope.global { " (no .slack-hub/ above here: `slack init` makes one)" } else { "" };
         out::err(&format!("no aliases in {}{hint}", scope.dir));
     }
+    Ok(0)
+}
+
+/// A failed request, as the handler throws it.
+fn api_fail(e: api::Fail) -> Fail {
+    match e {
+        api::Fail::HandBack => Fail::HandBack,
+        e => Fail::Error(e.message()),
+    }
+}
+
+/// ts/cli.ts parseTargetThread, its throw an Error.
+fn target_thread(cfg: &Config, s: &str) -> Result<target::Ref, Fail> {
+    target::parse_target_thread(cfg, s, true).map_err(|_| Fail::HandBack)?.map_err(Fail::Error)
+}
+
+/// ts/cli.ts MessagePlace.
+struct Place {
+    channel: String,
+    ts: String,
+    root: String,
+}
+
+/// ts/cli.ts messagePlace: the channel and thread root of the message a
+/// permalink (or `#chan:<ts>`, or an alias of a thread) names. A permalink's
+/// `?thread_ts=` settles it; otherwise one reply is read, since a reply's bare
+/// permalink looks like a root's.
+fn message_place(api: &Api, cfg: &Config, token: &str, t: &str, cookie: Option<&str>) -> Result<Place, Fail> {
+    let (r, ts, root) = match target::parse_slack_permalink(t) {
+        Some(url) => (url.channel, url.ts, url.thread_ts),
+        None => {
+            let p = target_thread(cfg, t)?;
+            (p.r#ref, p.ts, None)
+        }
+    };
+    let Some(ts) = ts else { return Err(Fail::Error(format!("--to needs a message permalink (or #chan:<ts>), got \"{t}\""))) };
+    let channel = resolve::resolve_channel(api, token, &r, cookie).map_err(api_fail)?;
+    let root = match root {
+        Some(root) => root,
+        None => match api.get(token, "conversations.replies", &[("channel", channel.as_str()), ("ts", ts.as_str()), ("limit", "1")], cookie) {
+            Ok(mut resp) => {
+                newlines::repair_messages(&mut resp).map_err(|_| Fail::HandBack)?;
+                let msgs = match js::get(Some(&resp), "messages") {
+                    None | Some(Value::Null) => &[][..],
+                    Some(Value::Array(a)) => a.as_slice(),
+                    // `msgs.map` is not a function: bun's TypeError.
+                    Some(_) => return Err(Fail::HandBack),
+                };
+                let own = msgs.iter().find(|m| m.get("ts").and_then(Value::as_str) == Some(ts.as_str())).or_else(|| msgs.first()).filter(|m| m.is_object());
+                match own.and_then(|m| m.get("thread_ts")) {
+                    Some(Value::String(t)) => t.clone(),
+                    _ => ts.clone(),
+                }
+            }
+            // A top-level message nobody answered has no thread to read.
+            Err(e) if e.message().contains("thread_not_found") => ts.clone(),
+            Err(e) => return Err(api_fail(e)),
+        },
+    };
+    Ok(Place { channel, ts, root })
+}
+
+/// `alias set`: name a channel or a thread (a reply's permalink names its
+/// root) in settings.local.yml, or with --shared settings.yml.
+fn set(args: &[String], o: SetOpts) -> Result<i32, Fail> {
+    let ready = scope::ready(args, &mut scope::argv(&["alias", "set"], o.global.workspace.as_deref(), o.global.as_user))?;
+    let cfg = &ready.cfg;
+    let token = ready.token.clone().ok_or(Fail::HandBack)?;
+    let cookie = ready.cookie.as_deref();
+    let scope = match &o.dir {
+        Some(d) => settings::find_scope_at(cfg, d)?,
+        None => settings::find_scope(cfg)?,
+    };
+    // What would hand back at the write, decided before the first request.
+    scope::settings_check(&scope, o.shared)?;
+    if let Err(settings::Fail::HandBack) = settings::list_aliases(&scope) {
+        return Err(Fail::HandBack);
+    }
+    let api = Api::new(cfg).map_err(|_| Fail::HandBack)?;
+    let threaded = target::parse_slack_permalink(&o.target).is_some_and(|u| u.ts.is_some()) || target_thread(cfg, &o.target)?.ts.is_some();
+    let (channel, thread, note) = if threaded {
+        let place = message_place(&api, cfg, &token, &o.target, cookie)?;
+        let note = if place.root != place.ts { format!(" ({} is a reply: named its thread root)", place.ts) } else { String::new() };
+        (place.channel, Some(place.root), note)
+    } else {
+        let r = target_thread(cfg, &o.target)?.r#ref;
+        (resolve::resolve_channel(&api, &token, &r, cookie).map_err(api_fail)?, None, String::new())
+    };
+    let sub = Subscription { channel: channel.clone(), thread_ts: thread.clone(), added: None, note: o.note.clone() };
+    let before = match scope::set_alias(cfg, &scope, &o.name, &sub, o.shared, false) {
+        Ok(b) => b,
+        Err(Fail::Restricted(m)) => {
+            out::err(&format!("Error: {m}"));
+            return Ok(2);
+        }
+        Err(f) => return Err(f),
+    };
+    let was = match before {
+        Some(b) if b.channel != channel || b.thread_ts != thread => format!(" (was {} {})", b.channel, b.thread_ts.as_deref().unwrap_or("-")),
+        _ => String::new(),
+    };
+    out::out(&format!("{} → {channel} {}{note}{was}  [{}]", o.name, thread.as_deref().unwrap_or("-"), scope.dir));
     Ok(0)
 }
 
@@ -382,6 +504,9 @@ mod tests {
             assert!(parse_import(&v(bad)).is_none(), "{bad:?}");
         }
         assert!(parse_who(&v(&["C1"])).is_none());
+        let s = parse_set(&v(&["board", "#general:1700000000.000100", "--note", "n", "--shared", "--dir", "d"])).unwrap();
+        assert_eq!((s.name.as_str(), s.target.as_str(), s.note.as_deref(), s.shared, s.dir.as_deref()), ("board", "#general:1700000000.000100", Some("n"), true, Some("d")));
+        assert!(parse_set(&v(&["board"])).is_none());
         assert!(parse_unset(&v(&[])).is_none());
     }
 }
