@@ -34,6 +34,8 @@ pub enum Kind {
 pub struct Cache {
     path: PathBuf,
     mem: Option<Store>,
+    /// ts/cache.ts `enabled`: off with `--no-cache` (todo, mytodo).
+    enabled: bool,
 }
 
 fn now_ms() -> f64 {
@@ -46,7 +48,13 @@ fn scoped(scope: &Value, key: &str) -> Option<String> {
 
 impl Cache {
     pub fn new(path: PathBuf) -> Cache {
-        Cache { path, mem: None }
+        Cache { path, mem: None, enabled: true }
+    }
+
+    /// The cache after setCacheEnabled(on): with `false` (`--no-cache`)
+    /// nothing is read and nothing is written.
+    pub fn enabled(path: PathBuf, on: bool) -> Cache {
+        Cache { path, mem: None, enabled: on }
     }
 
     fn load(&mut self) -> &mut Store {
@@ -80,6 +88,9 @@ impl Cache {
 
     /// cacheGet(kind, scope, key).
     pub fn get(&mut self, kind: Kind, scope: &Value, key: &str) -> Option<String> {
+        if !self.enabled {
+            return None;
+        }
         let k = scoped(scope, key)?;
         let entries = self.section(kind);
         let i = entries.iter().position(|(ek, _)| *ek == k)?;
@@ -92,6 +103,9 @@ impl Cache {
 
     /// cacheSet(kind, scope, key, value), then the whole store written back.
     pub fn set(&mut self, kind: Kind, scope: &Value, key: &str, value: Value) {
+        if !self.enabled {
+            return;
+        }
         let Some(k) = scoped(scope, key) else { return };
         let expires = now_ms() + TTL_MS;
         let entries = self.section(kind);
