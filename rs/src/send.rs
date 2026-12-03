@@ -299,15 +299,16 @@ pub fn post_message(api: &Api, token: &str, p: Post, cookie: Option<&str>) -> Re
     Ok(js::coalesce(js::get(Some(&resp), "ts"), None).cloned().unwrap_or_else(|| Value::String(String::new())))
 }
 
-/// ts/slack.ts postWithMetadata: `body` with the metadata last, posted once
-/// more without it when Slack refuses the metadata itself.
+/// ts/slack.ts postWithMetadata: `body` with the metadata, posted once more
+/// without it when Slack refuses the metadata itself.
 pub fn post_with_metadata(api: &Api, token: &str, method: &str, body: Map<String, Value>, metadata: Option<Value>, cookie: Option<&str>) -> Result<Value, Fail> {
     let Some(md) = metadata else { return api.post(token, method, &Value::Object(body), cookie) };
     let mut with = body.clone();
     with.insert("metadata".into(), md);
     match api.post(token, method, &Value::Object(with), cookie) {
+        Ok(r) => Ok(r),
         Err(e) if is_metadata_error(&e) => api.post(token, method, &Value::Object(body), cookie),
-        r => r,
+        Err(e) => Err(e),
     }
 }
 
