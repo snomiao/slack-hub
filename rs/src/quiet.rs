@@ -5,17 +5,26 @@
 //! accepts a time zone name without regard to ASCII case, the tz database's
 //! links, and UTC offsets (`+09:00`, `-0500`, `+09`), and throws on anything
 //! else — and then no line is printed at all. Which names bun accepts is
-//! rs/src/quiet_zones.rs (written by rs/quiet.gen.mjs from bun); the time in
-//! a zone comes from jiff's copy of the tz database, which `cargo test`
-//! checks against the clock bun printed for every zone.
+//! rs/src/quiet_zones.rs (written by rs/quiet.gen.mjs from bun; on macOS,
+//! where bun uses Apple's ICU, rs/src/quiet_zones_macos.rs); the time in a
+//! zone comes from jiff's copy of the tz database, which `cargo test` checks
+//! against the clock bun printed for every zone, on either platform.
 
 use crate::config::HandBack;
 use crate::js;
+#[cfg(target_os = "macos")]
+use crate::quiet_zones_macos::ZONES;
+#[cfg(not(target_os = "macos"))]
 use crate::quiet_zones::ZONES;
 use jiff::tz::{Offset, TimeZone};
 
 /// A zone as `Intl` takes it, or `None` when it throws.
 fn zone(name: &str) -> Option<TimeZone> {
+    zone_in(&ZONES, name)
+}
+
+/// The same, for one platform's table of names.
+fn zone_in(zones: &[(&str, &str)], name: &str) -> Option<TimeZone> {
     if let Some(off) = utc_offset(name) {
         return Some(TimeZone::fixed(Offset::from_seconds(off).ok()?));
     }
@@ -23,8 +32,8 @@ fn zone(name: &str) -> Option<TimeZone> {
         return None;
     }
     let key = name.to_ascii_lowercase();
-    let at = ZONES.binary_search_by(|(k, _)| (*k).cmp(key.as_str())).ok()?;
-    TimeZone::get(ZONES[at].1).ok()
+    let at = zones.binary_search_by(|(k, _)| (*k).cmp(key.as_str())).ok()?;
+    TimeZone::get(zones[at].1).ok()
 }
 
 /// ECMA-402's UTC offset time zone: `±HH`, `±HHMM` or `±HH:MM`, HH below 24,
@@ -54,8 +63,12 @@ pub fn is_usable_tz(name: &str) -> bool {
 
 const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-/// Zones whose rules in jiff's tz database are not those of bun's ICU (the
-/// `cargo test` below finds them): their clock is left to the JavaScript.
+/// Zones whose rules in jiff's tz database are not those of bun's ICU, on
+/// Linux or on macOS (the `cargo test` below finds them): their clock is left
+/// to the JavaScript on every platform. Morocco's are the tz databases' guess
+/// at its Ramadan changes, and they guess unlike: in October 2026 jiff and
+/// Apple's ICU (on the Mac the macOS tables were recorded on) say +00, bun's
+/// own ICU +01; and Apple's ICU is the one of whichever macOS bun runs on.
 pub const DISAGREE: [&str; 2] = ["Africa/Casablanca", "Africa/El_Aaiun"];
 
 /// `new Intl.DateTimeFormat("en-GB", { timeZone, hour12: false, weekday:
@@ -119,26 +132,49 @@ pub fn quiet_hours_notice(env: EnvLookup, now_ms: i64, recipient_tz: Option<&str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::quiet_zones::{SAMPLES, STAMPS};
+    use crate::{quiet_zones as linux, quiet_zones_macos as macos};
+
+    /// Each platform's names and its clock at SAMPLES.
+    type Platform = (&'static [(&'static str, &'static str)], &'static [i64], &'static [(&'static str, [&'static str; 4])]);
+    fn platforms() -> [Platform; 2] {
+        [(&linux::ZONES, &linux::SAMPLES, &linux::STAMPS), (&macos::ZONES, &macos::SAMPLES, &macos::STAMPS)]
+    }
 
     #[test]
     fn every_zone_prints_as_bun_does() {
-        assert!(ZONES.windows(2).all(|w| w[0].0 < w[1].0));
-        for (key, canon) in ZONES {
-            assert!(TimeZone::get(canon).is_ok(), "jiff has no {canon} (for {key})");
-        }
         let mut differ: Vec<&str> = Vec::new();
-        for (name, stamps) in STAMPS {
-            for (t, want) in SAMPLES.iter().zip(stamps) {
-                let got = en_gb_in(zone(name).unwrap(), *t).map(|s| s.0);
-                if got.as_deref() != Some(want) {
-                    differ.push(name);
+        for (zones, samples, stamps) in platforms() {
+            assert!(zones.windows(2).all(|w| w[0].0 < w[1].0));
+            for (key, canon) in zones {
+                assert!(TimeZone::get(canon).is_ok(), "jiff has no {canon} (for {key})");
+            }
+            for (name, stamps) in stamps {
+                for (t, want) in samples.iter().zip(stamps) {
+                    let got = en_gb_in(zone_in(zones, name).unwrap(), *t).map(|s| s.0);
+                    if got.as_deref() != Some(want) {
+                        differ.push(name);
+                    }
                 }
             }
         }
+        differ.sort_unstable();
         differ.dedup();
         assert_eq!(differ, DISAGREE, "the zones where jiff's rules are not bun's");
+        // On the Mac the tables come from, Apple's ICU and jiff agree on Morocco.
+        let oct = 1_792_891_800_000; // 2026-10-25T01:30Z
+        assert_eq!(en_gb_in(zone_in(&macos::ZONES, "Africa/Casablanca").unwrap(), oct).map(|s| s.0).as_deref(), Some("Sun, 25/10/2026, 01:30"));
         assert_eq!(en_gb("africa/casablanca", 0), Err(HandBack));
+    }
+
+    #[test]
+    fn names_apples_icu_refuses() {
+        let (linux, macos) = (&linux::ZONES[..], &macos::ZONES[..]);
+        assert!(zone_in(linux, "EST5EDT").is_some());
+        assert!(zone_in(macos, "EST5EDT").is_none());
+        assert!(zone_in(macos, "est5edt").is_none());
+        assert!(zone_in(macos, "America/New_York").is_some());
+        assert!(zone_in(macos, "asia/calcutta").is_some());
+        assert_eq!(is_usable_tz("CST6CDT"), !cfg!(target_os = "macos"));
     }
 
     #[test]

@@ -13,14 +13,25 @@
 // its own tz database (jiff), which `cargo test` checks against the stamps
 // recorded here.
 //
-//   bun rs/postat.gen.mjs            rewrite rs/src/postat_zones.rs
+//   bun rs/postat.gen.mjs            rewrite this platform's table (below)
 //   bun rs/postat.gen.mjs --check    fail if this bun says otherwise
+//
+// bun on macOS answers from Apple's ICU, whose zones and names are not all
+// bun's own ICU's, so each platform has its table: on macOS this reads
+// rs/src/tznames_macos.rs and writes and checks rs/src/postat_zones_macos.rs,
+// everywhere else rs/src/tznames.rs and rs/src/postat_zones.rs (run
+// rs/tz.gen.mjs first). The binary takes the one for the platform it is built
+// for; `cargo test` checks both against jiff. Recording the macOS one takes a
+// Mac: .github/workflows/bun-tables.yml runs this there.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const TARGET = path.join(HERE, "src", "postat_zones.rs");
+const MACOS = process.platform === "darwin";
+const FILE = `rs/src/${MACOS ? "postat_zones_macos.rs" : "postat_zones.rs"}`;
+const TARGET = path.join(HERE, "..", FILE);
+const NAMES = path.join(HERE, "src", MACOS ? "tznames_macos.rs" : "tznames.rs");
 const check = process.argv.includes("--check");
 
 if (!process.versions.bun) {
@@ -34,7 +45,7 @@ const WEEK = 7 * 24 * 3600 * 1000;
 // Winter and summer in both hemispheres, and either side of a DST change.
 const SAMPLES = [Date.UTC(2026, 0, 15, 12, 0, 7), Date.UTC(2026, 6, 15, 12, 0, 59), Date.UTC(2026, 2, 29, 0, 30), Date.UTC(2031, 9, 26, 1, 30)];
 
-const zones = [...new Set([...fs.readFileSync(path.join(HERE, "src", "tznames.rs"), "utf8").matchAll(/^ {4}\("[^"]*", "([^"]*)"\),$/gm)].map((m) => m[1]))].sort();
+const zones = [...new Set([...fs.readFileSync(NAMES, "utf8").matchAll(/^ {4}\("[^"]*", "([^"]*)"\),$/gm)].map((m) => m[1]))].sort();
 
 const sv = (tz) => new Intl.DateTimeFormat("sv-SE", {
   year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
@@ -90,7 +101,7 @@ for (const z of zones) {
 const stamp = (z, t) => sv(z).format(new Date(t)).replace(/−/g, "-");
 const stamps = [...formula, ...named.map((n) => n[0])].sort().map((z) => [z, SAMPLES.map((t) => stamp(z, t))]);
 
-const out = `//! Written by rs/postat.gen.mjs from bun (ICU ${process.versions.icu}); do not edit.
+const out = `//! Written by rs/postat.gen.mjs from bun${MACOS ? " on macOS" : ""} (ICU ${process.versions.icu}); do not edit.
 //! \`bun rs/postat.gen.mjs\` writes it again, \`--check\` fails when the bun at
 //! hand says otherwise. rs/src/schedule.rs answers from it.
 
@@ -125,11 +136,11 @@ ${stamps.map(([z, s]) => `    ("${z}", [${s.map((x) => JSON.stringify(x)).join("
 
 if (check) {
   if (fs.readFileSync(TARGET, "utf8") !== out) {
-    console.error("rs/src/postat_zones.rs is not what this bun says: run bun rs/postat.gen.mjs and look at the diff");
+    console.error(`${FILE} is not what this bun says: run bun rs/postat.gen.mjs and look at the diff`);
     process.exit(1);
   }
-  console.log(`rs/src/postat_zones.rs: ${formula.length} zones by offset, ${named.length} named, as this bun says`);
+  console.log(`${FILE}: ${formula.length} zones by offset, ${named.length} named, as this bun says`);
   process.exit(0);
 }
 fs.writeFileSync(TARGET, out);
-console.log(`wrote ${TARGET}: ${formula.length} zones by offset, ${named.length} named, ${mixed.length} left out (${mixed.join(", ")})`);
+console.log(`wrote ${FILE}: ${formula.length} zones by offset, ${named.length} named, ${mixed.length} left out (${mixed.join(", ")})`);

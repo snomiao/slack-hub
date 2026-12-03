@@ -3,7 +3,8 @@
 //! post time as the TypeScript reads it (parsePostAt: a Unix ts of 10+
 //! digits, or `new Date(…)` of the rest) and shows it in the confirm gate
 //! (fmtPostAt: local time as `Intl` sv-SE prints it, with the zone's short
-//! name from rs/src/postat_zones.rs, then UTC).
+//! name from rs/src/postat_zones.rs, or on macOS, where bun uses Apple's ICU,
+//! rs/src/postat_zones_macos.rs; then UTC).
 //!
 //! `new Date(string)` accepts far more than ISO 8601; this port reads the
 //! ISO forms (`2026-12-25`, `2026-12-25T10:00`, `…:30.5Z`, `…+09:00`, a space
@@ -16,7 +17,10 @@ use crate::cache::{Cache, Lookups};
 use crate::config::{Config, HandBack};
 use crate::delete::{code_of, confirms, require_bot_token, self_identity, thrown, truthy_str};
 use crate::middleware::Ready;
+#[cfg(not(target_os = "macos"))]
 use crate::postat_zones::{FORMULA, FROM_MS, NAMED, TO_MS};
+#[cfg(target_os = "macos")]
+use crate::postat_zones_macos::{FORMULA, FROM_MS, NAMED, TO_MS};
 use crate::send::{Code, Stop};
 use crate::yargs::Argv;
 use crate::{gate, js, msgfmt, out, resolve, tz, urlguard};
@@ -158,20 +162,28 @@ fn gmt(seconds: i32) -> Option<String> {
     Some(if m == 0 { format!("GMT{sign}{h}") } else { format!("GMT{sign}{h}:{m:02}") })
 }
 
+/// One platform's short names: its postat_zones FORMULA and NAMED.
+type Names<'a> = (&'a [&'a str], &'a [(&'a str, &'a [(i32, &'a str)])]);
+
 /// `Intl.DateTimeFormat("sv-SE", { …, timeZoneName: "short" }).format(ms)`
 /// in `zone`, U+2212 as `-`; `None` outside what postat_zones.rs proves.
 fn sv_se(zone: &str, ms: i64) -> Option<String> {
+    sv_se_in((&FORMULA, &NAMED), zone, ms)
+}
+
+/// The same, from one platform's names.
+fn sv_se_in((formula, named): Names, zone: &str, ms: i64) -> Option<String> {
     if !(FROM_MS..TO_MS).contains(&ms) || crate::quiet::DISAGREE.contains(&zone) {
         return None;
     }
     let tz = jiff::tz::TimeZone::get(zone).ok()?;
     let t = jiff::Timestamp::from_millisecond(ms).ok()?.to_zoned_datetime(tz);
     let offset = t.offset().seconds();
-    let name = if FORMULA.binary_search(&zone).is_ok() {
+    let name = if formula.binary_search(&zone).is_ok() {
         gmt(offset)?
     } else {
-        let at = NAMED.binary_search_by(|(z, _)| (*z).cmp(zone)).ok()?;
-        NAMED[at].1.iter().find(|(o, _)| *o == offset)?.1.to_string()
+        let at = named.binary_search_by(|(z, _)| (*z).cmp(zone)).ok()?;
+        named[at].1.iter().find(|(o, _)| *o == offset)?.1.to_string()
     };
     Some(format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02} {name}", t.year(), t.month(), t.day(), t.hour(), t.minute(), t.second()))
 }
@@ -484,7 +496,7 @@ pub fn rm(ready: &Ready, argv: &Argv) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::postat_zones::{SAMPLES, STAMPS};
+    use crate::{postat_zones as linux, postat_zones_macos as macos};
 
     #[test]
     fn iso_strings() {
@@ -503,22 +515,36 @@ mod tests {
         assert_eq!(gmt(32400).as_deref(), Some("GMT+9"));
         assert_eq!(gmt(-16200).as_deref(), Some("GMT-4:30"));
         assert_eq!(gmt(0).as_deref(), Some("GMT"));
-        assert!(FORMULA.windows(2).all(|w| w[0] < w[1]));
-        assert!(NAMED.windows(2).all(|w| w[0].0 < w[1].0));
-        let mut differ = Vec::new();
-        for (zone, stamps) in STAMPS {
-            for (t, want) in SAMPLES.iter().zip(stamps) {
-                if crate::quiet::DISAGREE.contains(&zone) {
-                    continue;
-                }
-                if sv_se(zone, *t).as_deref() != Some(want) {
-                    differ.push((zone, t, want, sv_se(zone, *t)));
+        assert_eq!((linux::FROM_MS, linux::TO_MS), (macos::FROM_MS, macos::TO_MS));
+        // Each platform's table, but for the zones quiet::DISAGREE leaves out:
+        // its names, and what bun printed at its SAMPLES.
+        type Platform<'a> = (Names<'a>, &'a [i64], &'a [(&'a str, [&'a str; 4])]);
+        let platforms: [Platform; 2] = [
+            ((&linux::FORMULA, &linux::NAMED), &linux::SAMPLES, &linux::STAMPS),
+            ((&macos::FORMULA, &macos::NAMED), &macos::SAMPLES, &macos::STAMPS),
+        ];
+        for (names, samples, stamps) in platforms {
+            assert!(names.0.windows(2).all(|w| w[0] < w[1]));
+            assert!(names.1.windows(2).all(|w| w[0].0 < w[1].0));
+            let mut differ = Vec::new();
+            for (zone, stamps) in stamps {
+                for (t, want) in samples.iter().zip(stamps) {
+                    if crate::quiet::DISAGREE.contains(zone) {
+                        continue;
+                    }
+                    if sv_se_in(names, zone, *t).as_deref() != Some(want) {
+                        differ.push((zone, t, want, sv_se_in(names, zone, *t)));
+                    }
                 }
             }
+            assert_eq!(differ, vec![], "zones where jiff's offsets or the names are not bun's");
+            assert_eq!(sv_se_in(names, "Asia/Tokyo", FROM_MS - 1), None);
+            assert_eq!(sv_se_in(names, "Asia/Tokyo", TO_MS), None);
+            assert_eq!(sv_se_in(names, "Europe/Kaliningrad", 1_786_352_400_000), None);
         }
-        assert_eq!(differ, vec![], "zones where jiff's offsets or the names are not bun's");
-        assert_eq!(sv_se("Asia/Tokyo", FROM_MS - 1), None);
-        assert_eq!(sv_se("Asia/Tokyo", TO_MS), None);
-        assert_eq!(sv_se("Europe/Kaliningrad", 1_786_352_400_000), None);
+        // Apple's ICU says `GMT+0` in London's winter, where bun's own says `GMT`.
+        let london = 1_768_478_407_000;
+        assert_eq!(sv_se_in((&linux::FORMULA, &linux::NAMED), "Europe/London", london).as_deref(), Some("2026-01-15 12:00:07 GMT"));
+        assert_eq!(sv_se_in((&macos::FORMULA, &macos::NAMED), "Europe/London", london).as_deref(), Some("2026-01-15 12:00:07 GMT+0"));
     }
 }

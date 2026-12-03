@@ -7,7 +7,7 @@
 // tz database. `user ls` and `user get` hide a person's zone when it is this
 // one; the binary answers from the table, and hands back any TZ not in it.
 //
-//   bun rs/tz.gen.mjs            rewrite rs/src/tznames.rs
+//   bun rs/tz.gen.mjs            rewrite this platform's table (below)
 //   bun rs/tz.gen.mjs --check    fail if this bun says otherwise for any row
 //
 // TZ is read when bun starts (setting process.env.TZ later is not the same:
@@ -25,7 +25,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const TARGET = path.join(HERE, "src", "tznames.rs");
+const MACOS = process.platform === "darwin";
+const FILE = `rs/src/${MACOS ? "tznames_macos.rs" : "tznames.rs"}`;
+const TARGET = path.join(HERE, "..", FILE);
 const check = process.argv.includes("--check");
 
 if (!process.versions.bun) {
@@ -148,7 +150,7 @@ function systemNames() {
 }
 
 const literal = (s) => JSON.stringify(s);
-const render = (table) => `//! Written by rs/tz.gen.mjs from bun (ICU ${process.versions.icu.replace(/\.\d+$/, "")}); do not edit.
+const render = (table) => `//! Written by rs/tz.gen.mjs from bun${MACOS ? " on macOS" : ""} (ICU ${process.versions.icu.replace(/\.\d+$/, "")}); do not edit.
 //! \`bun rs/tz.gen.mjs\` writes it again, \`--check\` fails when the bun at hand
 //! says otherwise for any row. rs/src/tz.rs answers from it.
 
@@ -164,19 +166,19 @@ if (check) {
   const current = fs.existsSync(TARGET) ? fs.readFileSync(TARGET, "utf8") : "";
   const listed = [...current.matchAll(/^ {4}\("([^"]+)", "([^"]+)"\),$/gm)].map((m) => [m[1], m[2]]);
   if (!listed.length) {
-    console.error("rs/src/tznames.rs has no rows: write it with `bun rs/tz.gen.mjs`");
+    console.error(`${FILE} has no rows: write it with \`bun rs/tz.gen.mjs\``);
     process.exit(1);
   }
   const now = await rows(listed.map(([n]) => n));
   const wrong = listed.filter(([n, z]) => !now.some(([m, y]) => m === n && y === z));
   if (wrong.length) {
-    console.error(`bun ${process.versions.bun} (ICU ${process.versions.icu}) does not say what rs/src/tznames.rs says for: ${wrong.map(([n, z]) => `${n} → ${z}`).join(", ")}. Write the table again with \`bun rs/tz.gen.mjs\`.`);
+    console.error(`bun ${process.versions.bun} (ICU ${process.versions.icu}) does not say what ${FILE} says for: ${wrong.map(([n, z]) => `${n} → ${z}`).join(", ")}. Write the table again with \`bun rs/tz.gen.mjs\`.`);
     process.exit(1);
   }
-  console.error(`rs/src/tznames.rs is what bun ${process.versions.bun} says (${listed.length} names)`);
+  console.error(`${FILE} is what bun ${process.versions.bun} says (${listed.length} names)`);
 } else {
   const names = [...new Set([...Intl.supportedValuesOf("timeZone"), ...systemNames(), ...LEGACY, "UTC"])];
   const table = await rows(names);
   fs.writeFileSync(TARGET, render(table));
-  console.error(`wrote rs/src/tznames.rs from bun ${process.versions.bun} (ICU ${process.versions.icu}, ${table.length} of ${names.length} names)`);
+  console.error(`wrote ${FILE} from bun ${process.versions.bun} (ICU ${process.versions.icu}, ${table.length} of ${names.length} names)`);
 }

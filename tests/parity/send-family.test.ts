@@ -199,8 +199,9 @@ const SCHEDULE: Case[] = [
   { name: "schedule send: in Kolkata", args: ["schedule", "send", "#general", "x", "--at", AT], env: { TZ: "Asia/Calcutta" }, fixtures: SCHED, check: has("stdout", "GMT+5:30") },
   { name: "schedule send: in UTC", args: ["schedule", "send", "#general", "x", "--at", AT], env: { TZ: "UTC" }, fixtures: SCHED, check: has("stdout", "10:00:00 UTC (local)") },
   { name: "schedule send: in the Azores", args: ["schedule", "send", "#general", "x", "--at", "2026-12-25T10:00Z"], env: { TZ: "Atlantic/Azores" }, fixtures: SCHED },
-  // Without TZ the zone is the one /etc/localtime links to (where it is a link).
-  ...(LOCALTIME_LINKED ? [{ name: "schedule send: the machine's own zone", args: ["schedule", "send", "#general", "x", "--at", AT], env: { TZ: null }, fixtures: SCHED }] : []),
+  // Without TZ the zone is the one /etc/localtime links to (where it is a
+  // link), on Linux; on macOS the binary hands it back (below).
+  ...(LOCALTIME_LINKED && process.platform === "linux" ? [{ name: "schedule send: the machine's own zone", args: ["schedule", "send", "#general", "x", "--at", AT], env: { TZ: null }, fixtures: SCHED }] : []),
   { name: "schedule send: --at=", args: ["schedule", "send", "#general", "x", "--at="], fixtures: SCHED, check: all(exits(1), has("stderr", "Cannot parse time: \n")) },
   { name: "schedule send: in a thread", args: ["schedule", "send", `#general:${TS1}`, "x", "--at", AT], fixtures: SCHED, check: has("stdout", `  To:      #general (thread ${TS1})\n`) },
   { name: "schedule send: a permalink's thread", args: ["schedule", "send", "https://acme.slack.com/archives/C00000001/p1700000100000100?thread_ts=1700000000.000100&cid=C00000001", "x", "--at", AT], fixtures: SCHED, check: has("stdout", "  To:      C00000001 (thread 1700000000.000100)") },
@@ -429,6 +430,9 @@ const HANDED_BACK: Route[] = [
   { name: "hand-back: schedule send --at a date JavaScript reads its own way", args: ["schedule", "send", "#general", "x", "--at", "Dec 25 2026"], env: QUIET },
   { name: "hand-back: schedule send --at past 2040", args: ["schedule", "send", "#general", "x", "--at", "2041-06-01T00:00"], env: QUIET },
   { name: "hand-back: schedule send in a zone with two names for one offset", args: ["schedule", "send", "#general", "x", "--at", AT], env: { ...QUIET, TZ: "Europe/Istanbul" } },
+  // Which zone bun on macOS takes for the machine's own is Apple's ICU's
+  // business (rs/src/tz.rs): without TZ the binary hands back there.
+  ...(process.platform === "darwin" ? [{ name: "hand-back: schedule send in the machine's own zone, on macOS", args: ["schedule", "send", "#general", "x", "--at", AT], env: { ...QUIET, TZ: null } }] : []),
   { name: "hand-back: schedule send --at a local time DST skips", args: ["schedule", "send", "#general", "x", "--at", "2026-03-08T02:30"], env: { ...QUIET, TZ: "America/New_York" } },
   { name: "hand-back: schedule send --at given twice", args: ["schedule", "send", "#general", "x", "--at", AT, "--at", AT], env: QUIET },
   { name: "hand-back: reply --prefix given twice", args: ["reply", `#general:${TS1}`, "x", "--prefix", "a", "--prefix", "b"], env: QUIET, fixtures: REPLY_FX, requests: "some" },

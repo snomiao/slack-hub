@@ -235,8 +235,18 @@ const USER_LS: Case[] = [
   { name: "user ls: Slack's error", args: ["user", "ls"], fixtures: { [USERS_LIST]: { ok: false, error: "missing_scope" } }, check: exits(1) },
   { name: "user ls: a desktop token without its cookie", args: ["user", "ls"], env: { SLACK_TOKEN: "xoxc-x" }, fixtures: { [USERS_LIST]: { ok: false, error: "invalid_auth" } }, check: has("stderr", "Desktop app token") },
   { name: "user ls -w: a desktop profile", args: ["user", "ls", "-w", "acme-alice"], files: PROFILES_FILE, env: { SLACK_TOKEN: null }, fixtures: ROSTER_FX, check: (o) => expect(o.requests[0]?.cookie).toBe("d=xoxd-shared") },
-  // The local zone, as bun names it from TZ.
-  { name: "user ls: TZ=Asia/Calcutta is Asia/Kolkata", args: ["user", "ls"], env: { TZ: "Asia/Calcutta" }, fixtures: ROSTER_FX, check: (o) => expect(o.stdout).not.toContain("Asia/Kolkata") },
+  // The local zone, as bun names it from TZ: Asia/Kolkata, but Asia/Calcutta
+  // on macOS, where bun asks Apple's ICU (rs/src/tznames_macos.rs). The one
+  // bun names is not shown, the other is.
+  {
+    name: "user ls: TZ=Asia/Calcutta is Asia/Kolkata (Asia/Calcutta on macOS)", args: ["user", "ls"], env: { TZ: "Asia/Calcutta" },
+    fixtures: { [USERS_LIST]: page("members", [{ ...MEMBERS[0], tz: "Asia/Kolkata" }, { ...MEMBERS[1], tz: "Asia/Calcutta" }]) },
+    check: (o) => {
+      const [local, other] = process.platform === "darwin" ? ["Asia/Calcutta", "Asia/Kolkata"] : ["Asia/Kolkata", "Asia/Calcutta"];
+      expect(o.stdout).not.toContain(local);
+      expect(o.stdout).toContain(other);
+    },
+  },
   { name: "user ls: TZ=Etc/UTC is UTC", args: ["user", "ls"], env: { TZ: "Etc/UTC" }, fixtures: { [USERS_LIST]: page("members", [{ ...MEMBERS[0], tz: "UTC" }, { ...MEMBERS[1], tz: "Etc/UTC" }]) } },
   { name: "user ls: TZ=US/Pacific", args: ["user", "ls"], env: { TZ: "US/Pacific" }, fixtures: { [USERS_LIST]: page("members", [{ ...MEMBERS[0], tz: "America/Los_Angeles" }, { ...MEMBERS[1], tz: "US/Pacific" }]) } },
   { name: "user ls: no one has a zone, any TZ", args: ["user", "ls"], env: { TZ: "Not/AZone" }, fixtures: { [USERS_LIST]: page("members", [MEMBERS[2]]) } },

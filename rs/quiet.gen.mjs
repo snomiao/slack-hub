@@ -10,20 +10,30 @@
 // copy of the tz database (jiff), which `cargo test` checks against the
 // stamps recorded here.
 //
-//   bun rs/quiet.gen.mjs            rewrite rs/src/quiet_zones.rs
+//   bun rs/quiet.gen.mjs            rewrite this platform's table (below)
 //   bun rs/quiet.gen.mjs --check    fail if this bun says otherwise for any row
 //
 // The names tried are bun's own list (`Intl.supportedValuesOf("timeZone")`),
 // every name in the tz database the binary carries (jiff-tzdb's tzname.rs,
-// from cargo's registry: run `cargo build` first), links included, and every
-// zone file under /usr/share/zoneinfo. UTC offsets (`+09:00`, `-0500`) are
-// accepted by a pattern in rs/src/quiet.rs, not listed here.
+// from cargo's registry: run `cargo build` or `cargo fetch` first), links
+// included, and every zone file under /usr/share/zoneinfo. UTC offsets
+// (`+09:00`, `-0500`) are accepted by a pattern in rs/src/quiet.rs, not
+// listed here.
+//
+// bun on macOS answers from Apple's ICU, which refuses names bun's own ICU
+// takes (`CST6CDT`), so each platform has its table: on macOS this writes and
+// checks rs/src/quiet_zones_macos.rs, everywhere else rs/src/quiet_zones.rs.
+// The binary takes the one for the platform it is built for; `cargo test`
+// checks both against jiff. Recording the macOS one takes a Mac:
+// .github/workflows/bun-tables.yml runs this there.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const TARGET = path.join(HERE, "src", "quiet_zones.rs");
+const MACOS = process.platform === "darwin";
+const FILE = `rs/src/${MACOS ? "quiet_zones_macos.rs" : "quiet_zones.rs"}`;
+const TARGET = path.join(HERE, "..", FILE);
 const check = process.argv.includes("--check");
 
 if (!process.versions.bun) {
@@ -97,7 +107,8 @@ if (check) {
 }
 
 const canons = [...new Set(rows.map((r) => r[1]))].sort();
-const stamps = canons.map((c) => [c, SAMPLES.map((t) => fmt(c).format(new Date(t)))]);
+// (--check has a refused zone's rows to report below, not to print in.)
+const stamps = canons.filter((c) => accepted(c) !== undefined).map((c) => [c, SAMPLES.map((t) => fmt(c).format(new Date(t)))]);
 
 if (check) {
   const text = fs.readFileSync(TARGET, "utf8");
@@ -116,11 +127,11 @@ if (check) {
     }
   }
   if (bad) process.exit(1);
-  console.log(`rs/src/quiet_zones.rs: ${rows.length} names, ${canons.length} zones, as this bun says`);
+  console.log(`${FILE}: ${rows.length} names, ${canons.length} zones, as this bun says`);
   process.exit(0);
 }
 
-const out = `//! Written by rs/quiet.gen.mjs from bun (ICU ${process.versions.icu}); do not edit.
+const out = `//! Written by rs/quiet.gen.mjs from bun${MACOS ? " on macOS" : ""} (ICU ${process.versions.icu}); do not edit.
 //! \`bun rs/quiet.gen.mjs\` writes it again, \`--check\` fails when the bun at
 //! hand says otherwise for any row. rs/src/quiet.rs answers from it.
 
@@ -143,4 +154,4 @@ ${stamps.map(([c, s]) => `    ("${c}", [${s.map((x) => JSON.stringify(x)).join("
 ];
 `;
 fs.writeFileSync(TARGET, out);
-console.log(`wrote ${TARGET}: ${rows.length} names, ${canons.length} zones`);
+console.log(`wrote ${FILE}: ${rows.length} names, ${canons.length} zones`);

@@ -82,10 +82,20 @@ mod news;
 mod out;
 mod outbox;
 mod pinlog;
+// bun's answers about time zones, recorded by rs/*.gen.mjs from bun on each
+// platform: on macOS bun uses Apple's ICU, which names and knows zones its
+// own way, so the *_macos.rs tables are its; everywhere else bun's own ICU's.
+// A build carries its platform's; `cargo test` checks both.
+#[cfg(any(test, not(target_os = "macos")))]
 mod postat_zones;
+#[cfg(any(test, target_os = "macos"))]
+mod postat_zones_macos;
 mod profiles_write;
 mod quiet;
+#[cfg(any(test, not(target_os = "macos")))]
 mod quiet_zones;
+#[cfg(any(test, target_os = "macos"))]
+mod quiet_zones_macos;
 mod react;
 mod read;
 mod readback;
@@ -108,7 +118,10 @@ mod thread;
 mod todo;
 mod todos;
 mod tz;
+#[cfg(any(test, not(target_os = "macos")))]
 mod tznames;
+#[cfg(any(test, target_os = "macos"))]
+mod tznames_macos;
 mod unicode;
 mod urlguard;
 mod user;
