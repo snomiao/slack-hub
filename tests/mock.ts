@@ -227,6 +227,16 @@ export async function startMock(
     sequenceCalls.set(method, n);
     return seq[Math.min(n, seq.length) - 1];
   };
+  // `{ __by: "<param>", "<value>": fixture, …, "*": fixture }` on a GET
+  // fixture: the answer for that query parameter's value (else "*"), each
+  // value with its own `__sequence` — one channel's history among several
+  // whose other parameters (`oldest`) come from the clock.
+  const byParam = (fx: unknown, method: string, params: Record<string, string>): [unknown, string] => {
+    if (!fx || typeof fx !== "object" || Array.isArray(fx) || typeof (fx as { __by?: unknown }).__by !== "string") return [fx, method];
+    const m = fx as Record<string, unknown> & { __by: string };
+    const value = params[m.__by] ?? "";
+    return [m[value] ?? m["*"] ?? { ok: false, error: `no_fixture:${method}:${m.__by}=${value}` }, `${method}\u0000${value}`];
+  };
 
   const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -385,14 +395,16 @@ export async function startMock(
     const key = safeName(fixtureKey(method, params));
     const fx = fixtures.get(key);
     if (fx) {
-      respond(withEdits(resolveByAuth(nextOf(fx, method), req), params.channel));
+      const [answer, counter] = byParam(fx, method, params);
+      respond(withEdits(resolveByAuth(nextOf(answer, counter), req), params.channel));
       return;
     }
     // Fall back: ignore params (so minor param drift still returns something).
     const looseKey = safeName(method);
     const loose = fixtures.get(looseKey);
     if (loose) {
-      respond(withEdits(resolveByAuth(nextOf(loose, method), req), params.channel));
+      const [answer, counter] = byParam(loose, method, params);
+      respond(withEdits(resolveByAuth(nextOf(answer, counter), req), params.channel));
       return;
     }
     respond({ ok: false, error: `no_fixture:${key}` }, 200);
