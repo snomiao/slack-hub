@@ -68,6 +68,10 @@ export type Setup = {
    *  SQLite cookie database, LevelDB tables), built the same for each run.
    *  Called with the run's HOME. */
   build?: (home: string) => void;
+  /** SQLite files to make before the run, relative to HOME: each the
+   *  database the SQL given makes, run by bun:sqlite (H9: a seeded
+   *  sent.sqlite). `{home}` and `{base}` stand for the run's paths here too. */
+  sqlite?: Record<string, string>;
   /** Values that differ from run to run by design (`relay init`'s random
    *  RELAY_TOKEN): each match becomes `<masked N>` in stdout, stderr and the
    *  files, N numbering the run's distinct matches in order of appearance,
@@ -100,7 +104,7 @@ export function snapshot(dir: string, t0: number, t1: number, clean: (s: string)
   const walk = (d: string): void => {
     for (const name of readdirSync(d).sort()) {
       const p = join(d, name);
-      const rel = perRunName(relative(dir, p).split(sep).join("/"), pid);
+      const rel = outboxName(perRunName(relative(dir, p).split(sep).join("/"), pid), t0, t1, pid);
       if (statSync(p).isDirectory()) { out[`${rel}/`] = ""; walk(p); continue; }
       const bytes = readFileSync(p);
       let text = isSqlite(bytes) ? sqliteDump(p, t0, t1, clean, pid) : clean(bytes.toString("utf8"));
@@ -118,12 +122,12 @@ export function snapshot(dir: string, t0: number, t1: number, clean: (s: string)
 }
 
 /** The permission bits of everything under `dir`, keyed as snapshot() keys it. */
-export function modesOf(dir: string, pid?: number): Record<string, string> {
+export function modesOf(dir: string, pid?: number, t0 = 0, t1 = -1): Record<string, string> {
   const out: Record<string, string> = {};
   const walk = (d: string): void => {
     for (const name of readdirSync(d).sort()) {
       const p = join(d, name);
-      const rel = perRunName(relative(dir, p).split(sep).join("/"), pid);
+      const rel = outboxName(perRunName(relative(dir, p).split(sep).join("/"), pid), t0, t1, pid);
       const st = statSync(p);
       out[st.isDirectory() ? `${rel}/` : rel] = (st.mode & 0o7777).toString(8);
       if (st.isDirectory()) walk(p);
@@ -197,6 +201,17 @@ export function perRunName(name: string, pid: number | undefined): string {
   return name.replace(new RegExp(`\\.tmp-${pid}-\\d+`, "g"), ".tmp-<pid>-<ms>").replace(new RegExp(`(?<!\\d)${pid}(?!\\d)`, "g"), "<pid>");
 }
 
+/** `outbox add`'s file name, `<new Date().toISOString() with : and . as ->-<pid>.yml`
+ *  (ts/inbox.ts addOutbox), as `<now>-<pid>.yml` when the time is one the run
+ *  was alive in and the pid the run's own (already `<pid>` in a file name):
+ *  in the file names under HOME and wherever a path to one is printed. */
+export function outboxName(text: string, t0: number, t1: number, pid: number | undefined): string {
+  return text.replace(/\b(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3})Z-(\d+|<pid>)\.yml\b/g, (m, dh: string, mi: string, s: string, ms: string, p: string) => {
+    const t = Date.parse(`${dh}:${mi}:${s}.${ms}Z`);
+    return t >= t0 && t <= t1 && (p === "<pid>" || Number(p) === pid) ? "<now>-<pid>.yml" : m;
+  });
+}
+
 /** What else differs between two runs of one case, in a request body (H1):
  *  the process id in a message's attribution metadata (`"pid":N`), random
  *  UUIDs (drafts' `client_msg_id`), and "now" as a Slack ts (drafts'
@@ -213,12 +228,24 @@ export function perRunBody(body: string, pid: number | undefined, t0: number, t1
   });
 }
 
-export function writeFiles(home: string, files: Record<string, string> | undefined, subst: (s: string) => string, modes: Record<string, number> = {}, ages: Record<string, number> = {}): void {
+export function writeFiles(home: string, files: Record<string, string> | undefined, subst: (s: string) => string, modes: Record<string, number> = {}, ages: Record<string, number> = {}, sqlite: Record<string, string> = {}): void {
   for (const [rel, content] of Object.entries(files ?? {})) {
     const p = join(home, rel);
     if (rel.endsWith("/")) { mkdirSync(p, { recursive: true }); continue; }
     mkdirSync(dirname(p), { recursive: true });
     writeFileSync(p, subst(content));
+  }
+  for (const [rel, sql] of Object.entries(sqlite)) {
+    const p = join(home, rel);
+    mkdirSync(dirname(p), { recursive: true });
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
+    const db = new Database(p, { create: true });
+    try {
+      db.exec(subst(sql));
+    } finally {
+      db.close();
+    }
   }
   for (const [rel, mode] of Object.entries(modes)) chmodSync(join(home, rel), mode);
   for (const [rel, age] of Object.entries(ages)) {
@@ -259,7 +286,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
   const mock = await startMock({ ...(c.fixtures === "recorded" ? {} : { inline: c.fixtures ?? DEPLOY }), rememberEdits: c.rememberEdits === true });
   const subst = (s: string): string => s.replaceAll("{home}", home).replaceAll("{base}", base).replaceAll("{mock}", mock.baseUrl);
   try {
-    writeFiles(home, c.files, subst, c.modes, c.ages);
+    writeFiles(home, c.files, subst, c.modes, c.ages, c.sqlite);
     c.build?.(home);
     const env: Record<string, string> = {
       PATH: process.env.PATH ?? "",
@@ -295,7 +322,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
     const t1 = Date.now();
     // The run's own temp path, mock port and ISO times (isoNow) are what differ between two runs.
     const mask = masker(c.mask);
-    const clean = (s: string): string => mask(isoNow(s.replaceAll(base, "<tmp>").replaceAll(mock.baseUrl, "<mock>"), t0, t1));
+    const clean = (s: string): string => mask(isoNow(outboxName(s.replaceAll(base, "<tmp>").replaceAll(mock.baseUrl, "<mock>"), t0, t1, pid), t0, t1));
     return {
       exit: res.exit,
       signal: res.signal,
@@ -312,7 +339,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
         contentType: (r.headers["content-type"] as string | undefined) ?? null,
       })),
       files: snapshot(home, t0, t1, clean, pid),
-      modes: modesOf(home, pid),
+      modes: modesOf(home, pid, t0, t1),
     };
   } finally {
     await mock.stop();

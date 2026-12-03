@@ -288,7 +288,6 @@ describe.skipIf(!ENABLED || SELF || !HAVE_PTY)("cli: terminal width", () => {
 const HANDED_BACK: Route[] = [
   // Commands not ported: they pass the middleware and yargs, then go.
   { name: "tail", args: ["tail", "#general"] },
-  { name: "sent", args: ["sent", "q"] },
   { name: "agent run: --help after -- is the command's", args: ["agent", "run", "x", "--", "--help"] },
   { name: "an identity before a command not ported", args: ["@ops-bot", "tail", "#general"], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT },
   // Values the native commands do not take.
