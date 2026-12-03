@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  ENABLED, HERE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, run,
+  ENABLED, HERE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, run, same,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 import { redactJson } from "./redact-corpus.ts";
@@ -38,7 +38,7 @@ function nativeParity(title: string, cases: Case[]): void {
         expect(tsOut.signal).toBeNull();
         const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
         dump(c.name, { ts: tsOut, rs: rsOut });
-        expect(rsOut).toEqual(tsOut);
+        same(rsOut, tsOut);
       });
     }
   });

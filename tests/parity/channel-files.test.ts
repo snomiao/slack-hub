@@ -17,7 +17,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import {
-  ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, onATerminal, run,
+  ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, onATerminal, run, same,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 
@@ -35,7 +35,7 @@ function native(title: string, cases: Case[]): void {
         expect(tsOut.signal).toBeNull();
         const rsOut = await run(RS_IMPL, c, NATIVE_ENV);
         dump(c.name, { ts: tsOut, rs: rsOut });
-        expect(rsOut).toEqual(tsOut);
+        same(rsOut, tsOut);
       });
     }
   });
@@ -60,7 +60,7 @@ function confirmed(title: string, cases: Case[]): void {
         c.check?.(tsOut);
         const rsOut = await run(RS_IMPL, cc, NATIVE_ENV);
         dump(c.name, { ts: tsOut, rs: rsOut });
-        expect(rsOut).toEqual(tsOut);
+        same(rsOut, tsOut);
       });
     }
   });

@@ -64,6 +64,11 @@ export type RecordedRequest = {
   /** Incoming request headers (lowercased keys, per Node's http module) — lets
    *  tests assert on Authorization/Cookie forwarding. */
   headers: Record<string, string | string[] | undefined>;
+  /** When it arrived and when it was answered (performance.now()): two
+   *  requests in flight at once were sent side by side, in an order the
+   *  network decides. */
+  at?: number;
+  done?: number;
 };
 
 export type MockHandle = {
@@ -87,9 +92,13 @@ export async function startMock(
      *  on; the unit tests leave it off, since some of them count on those
      *  methods failing for want of a fixture. */
     writeDefaults?: boolean;
+    /** Every answer waits this long (ms), so that requests a client sends
+     *  side by side are seen in flight together (RecordedRequest at/done),
+     *  whichever of them arrives first. */
+    answerDelayMs?: number;
   } = {},
 ): Promise<MockHandle> {
-  const { port = 0, inline, rememberEdits = false, writeDefaults = false } = opts;
+  const { port = 0, inline, rememberEdits = false, writeDefaults = false, answerDelayMs = 0 } = opts;
   const fixtures: Fixtures = inline
     ? new Map(Object.entries(inline))
     : await loadFixtures();
@@ -127,6 +136,8 @@ export async function startMock(
   };
 
   const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const at = performance.now();
+    let rec: RecordedRequest | undefined;
     const url = new URL(req.url ?? "/", "http://localhost");
     // A path outside /api/ (a file download, relay /health) is answered the
     // same way: `{mock}/files/F1/a.txt` by the fixture "files_F1_a.txt".
@@ -138,6 +149,10 @@ export async function startMock(
     // permalink) is this mock's own URL, which is only known once it listens.
     const withBase = (text: string): string => text.replaceAll("{mock}", baseUrl);
     const respond = (body: unknown, status = 200): void => {
+      if (answerDelayMs > 0) setTimeout(() => answer(body, status), answerDelayMs);
+      else answer(body, status);
+    };
+    const answer = (body: unknown, status: number): void => {
       let s = status;
       let retryAfterHdr: string | null = null;
       let extraHeaders: Record<string, string> = {};
@@ -163,6 +178,7 @@ export async function startMock(
       // of JS order), or a body that is not JSON at all. `{ __rawBase64:
       // "<base64>" }` sends those bytes, as they are (a downloaded file).
       const b = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+      if (rec) rec.done = performance.now();
       if (typeof b.__rawBase64 === "string") {
         res.end(Buffer.from(b.__rawBase64, "base64"));
         return;
@@ -177,7 +193,7 @@ export async function startMock(
         // Decoded once whole: a character split across two chunks stays one.
         const bytes = Buffer.concat(chunks);
         const body = isUtf8(bytes) ? bytes.toString("utf8") : `base64:${bytes.toString("base64")}`;
-        requests.push({ method, httpMethod: "POST", params, body, headers: req.headers });
+        requests.push(rec = { method, httpMethod: "POST", params, body, headers: req.headers, at });
         // An inline fixture keyed by the bare method name (e.g. "chat.postMessage":
         // {ok:false,...}) overrides the hardcoded success default below — lets
         // tests simulate a failure on an otherwise-faked write endpoint.
@@ -274,7 +290,7 @@ export async function startMock(
       return;
     }
 
-    requests.push({ method, httpMethod: "GET", params, body: "", headers: req.headers });
+    requests.push(rec = { method, httpMethod: "GET", params, body: "", headers: req.headers, at });
 
     // Special GET handlers that need dynamic content (a fixture of its own
     // replaces it: `upload_url: "{mock}/api/…"`, or a failure)

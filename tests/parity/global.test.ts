@@ -20,7 +20,7 @@
 import { describe, test, expect } from "../harness.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ENABLED, HERE, ONE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, parity, run, type Case, type InlineFixtures, type Outcome, type Route } from "./runner.ts";
+import { ENABLED, HERE, ONE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, parity, run, same, type Case, type InlineFixtures, type Outcome, type Route } from "./runner.ts";
 import { YAML_CASES, bunReads } from "./settings-yaml.ts";
 
 const THREAD: InlineFixtures = { "conversations.replies": { ok: true, messages: [{ user: "U00000001", ts: "1700000000.000100", text: "root" }] }, "users.info__user=U00000001": { ok: true, user: { id: "U00000001", name: "alice" } } };
@@ -212,7 +212,7 @@ describe.skipIf(!ENABLED || SELF)("parity: writes the middleware refuses", () =>
       c.check?.(tsOut);
       const rsOut = await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: ROOT });
       dump(c.name, { ts: tsOut, rs: rsOut });
-      expect(rsOut).toEqual(tsOut);
+      same(rsOut, tsOut);
     });
   }
 });

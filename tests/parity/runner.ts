@@ -80,6 +80,11 @@ export type Setup = {
    *  is read once this holds for the run's HOME (polled, for up to 30 s),
    *  with the mock still answering. */
   settle?: (home: string) => boolean;
+  /** The TypeScript exits with requests it started still in flight
+   *  (cmdSend starts its lookups together, then a refused URL throws before
+   *  it waits for them): whether the last of them reached the mock is a
+   *  race, so one outcome's requests need only be a prefix of the other's. */
+  racyTail?: boolean;
   /** A command that never exits (`ask --pending --push --watch`) is ended
    *  with SIGTERM this many ms after it starts: what it printed and did by
    *  then is the outcome (its `signal` is "SIGTERM"). Long enough for its
@@ -315,12 +320,64 @@ export type Impl = { cmd: string; args: string[] };
 export const TS_IMPL: Impl = { cmd: "bun", args: [process.env.PARITY_TS === "dist" ? join(ROOT, "dist", "cli.js") : TS_ENTRY] };
 export const RS_IMPL: Impl = SELF ? TS_IMPL : { cmd: RUST_BIN, args: [] };
 
+/** How long the mock holds each answer: long enough that requests a client
+ *  sends side by side are seen in flight together, whichever arrives first. */
+const ANSWER_DELAY_MS = 5;
+
+/** For each request of an outcome, whether it was in flight together with
+ *  the one before it (or one before that, still unanswered); and whether its
+ *  case has a racy tail. */
+const SIDE_BY_SIDE = new WeakMap<Outcome, { joined: boolean[]; racyTail: boolean }>();
+
+function sideBySide(requests: { at?: number; done?: number }[]): boolean[] {
+  let open = -Infinity;
+  return requests.map((r) => {
+    const at = r.at ?? 0;
+    const joined = at < open;
+    open = joined ? Math.max(open, r.done ?? at) : (r.done ?? at);
+    return joined;
+  });
+}
+
+/** The two outcomes of a case are the same. Requests sent side by side
+ *  (ts/cli.ts cmdSend starts its lookups together; the binary sends them one
+ *  after another) reach the mock in an order the network decides: a run of
+ *  requests that either outcome had in flight together is compared as a
+ *  set; every other request in its place. */
+export function same(rs: Outcome, ts: Outcome): void {
+  const ra = SIDE_BY_SIDE.get(rs);
+  const rb = SIDE_BY_SIDE.get(ts);
+  let a = ra?.joined ?? [];
+  let b = rb?.joined ?? [];
+  // A racy tail (`racyTail`): what both have is compared.
+  if (ra?.racyTail || rb?.racyTail) {
+    const n = Math.min(rs.requests.length, ts.requests.length);
+    rs = { ...rs, requests: rs.requests.slice(0, n) };
+    ts = { ...ts, requests: ts.requests.slice(0, n) };
+    a = a.slice(0, n);
+    b = b.slice(0, n);
+  }
+  const settled = (o: Outcome): Outcome => {
+    if (rs.requests.length !== ts.requests.length) return o;
+    const out: Req[] = [];
+    let run: Req[] = [];
+    const flush = () => { out.push(...run.sort((x, y) => (JSON.stringify(x) < JSON.stringify(y) ? -1 : JSON.stringify(x) > JSON.stringify(y) ? 1 : 0))); run = []; };
+    o.requests.forEach((r, i) => {
+      if (!(a[i] || b[i])) flush();
+      run.push(r);
+    });
+    flush();
+    return { ...o, requests: out };
+  };
+  expect(settled(rs)).toEqual(settled(ts));
+}
+
 export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: Env = {}): Promise<Outcome> {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "slack-parity-")));
   const home = join(base, "home");
   const cwd = join(home, "work");
   mkdirSync(cwd, { recursive: true });
-  const mock = await startMock({ ...(c.fixtures === "recorded" ? {} : { inline: c.fixtures ?? DEPLOY }), rememberEdits: c.rememberEdits === true, writeDefaults: true });
+  const mock = await startMock({ ...(c.fixtures === "recorded" ? {} : { inline: c.fixtures ?? DEPLOY }), rememberEdits: c.rememberEdits === true, writeDefaults: true, answerDelayMs: ANSWER_DELAY_MS });
   const subst = (s: string): string => s.replaceAll("{home}", home).replaceAll("{base}", base).replaceAll("{mock}", mock.baseUrl);
   try {
     writeFiles(home, c.files, subst, c.modes, c.ages, c.sqlite);
@@ -367,7 +424,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
     // The run's own temp path, mock port, ISO times (isoNow) and pinlog stamps (jstNow) are what differ between two runs.
     const mask = masker(c.mask);
     const clean = (s: string): string => mask(jstNow(isoNow(outboxName(s.replaceAll(base, "<tmp>").replaceAll(mock.baseUrl, "<mock>"), t0, t1, pid), t0, t1), t0, t1));
-    return {
+    const outcome: Outcome = {
       exit: res.exit,
       signal: res.signal,
       stdout: clock(clean(res.stdout.toString("utf8")), t0, t1),
@@ -385,6 +442,8 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
       files: snapshot(home, t0, t1, clean, pid, mask),
       modes: modesOf(home, pid, t0, t1, mask),
     };
+    SIDE_BY_SIDE.set(outcome, { joined: sideBySide(mock.requests), racyTail: c.racyTail === true });
+    return outcome;
   } finally {
     await mock.stop();
     rmSync(base, { recursive: true, force: true });
@@ -518,7 +577,7 @@ export function parity(title: string, cases: Case[]): void {
         expect(tsOut.signal).toBeNull();
         const rsOut = await run(RS_IMPL, c);
         dump(c.name, { ts: tsOut, rs: rsOut });
-        expect(rsOut).toEqual(tsOut);
+        same(rsOut, tsOut);
       });
     }
   });
@@ -566,7 +625,7 @@ export function nativeWithRoot(title: string, cases: Case[]): void {
         try {
           const tsOut = await run(TS_IMPL, c);
           const rsOut = await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: root });
-          expect(rsOut).toEqual(tsOut);
+          same(rsOut, tsOut);
         } finally {
           rmSync(root, { recursive: true, force: true });
         }
@@ -625,7 +684,7 @@ export function onATerminal(title: string, cases: Case[]): void {
         c.check?.(tsOut);
         const rsOut = await run(onTerminal(RS_IMPL, c.typed), c);
         dump(c.name, { ts: tsOut, rs: rsOut });
-        expect(rsOut).toEqual(tsOut);
+        same(rsOut, tsOut);
       });
     }
   });

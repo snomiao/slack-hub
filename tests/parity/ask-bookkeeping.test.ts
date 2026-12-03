@@ -22,7 +22,7 @@ import { describe, test, expect } from "../harness.ts";
 import { dirname, join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { cpSync, rmSync } from "node:fs";
-import { ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, pkg, run, user, type Case, type InlineFixtures, type Outcome } from "./runner.ts";
+import { ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, pkg, run, same, user, type Case, type InlineFixtures, type Outcome } from "./runner.ts";
 import { askBuildResolvedText, askBuildText, askBuildVoidText } from "../../ts/ask.ts";
 
 /** When this file loaded: every time in the seeded log is relative to it. */
@@ -196,7 +196,7 @@ function bookParity(title: string, cases: Case[]): void {
         expect(tsOut.signal).toBe(c.killAfter === undefined ? null : "SIGTERM");
         const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
         dump(c.name, { ts: tsOut, rs: rsOut });
-        expect(rsOut).toEqual(tsOut);
+        same(rsOut, tsOut);
       });
     }
   });
@@ -393,7 +393,7 @@ describe.skipIf(!ENABLED || SELF)("ask --pending --push: the collect is the bina
       try {
         const tsOut = await run(TS_IMPL, c);
         const rsOut = await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: root });
-        expect(rsOut).toEqual(tsOut);
+        same(rsOut, tsOut);
       } finally {
         rmSync(root, { recursive: true, force: true });
       }

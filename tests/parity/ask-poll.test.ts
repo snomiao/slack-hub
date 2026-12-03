@@ -13,7 +13,7 @@
 import { describe, test, expect } from "../harness.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ENABLED, HERE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, has, run, user, type Case, type InlineFixtures, type Outcome } from "./runner.ts";
+import { ENABLED, HERE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, has, run, same, user, type Case, type InlineFixtures, type Outcome } from "./runner.ts";
 import { bunGives } from "./ask-model.ts";
 import { applyInvalidNotice, askBuildResolvedText, askBuildText, askBuildVoidText, type AskLang } from "../../ts/ask.ts";
 import { pollBuildClosedText, pollBuildText } from "../../ts/poll.ts";
@@ -32,7 +32,7 @@ function askParity(title: string, cases: Case[]): void {
         expect(tsOut.signal).toBeNull();
         const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
         dump(c.name, { ts: tsOut, rs: rsOut });
-        expect(rsOut).toEqual(tsOut);
+        same(rsOut, tsOut);
       });
     }
   });
@@ -57,7 +57,7 @@ function confirmed(title: string, cases: Case[]): void {
         c.check?.(tsOut);
         const rsOut = await run(RS_IMPL, cc, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
         dump(c.name, { ts: tsOut, rs: rsOut });
-        expect(rsOut).toEqual(tsOut);
+        same(rsOut, tsOut);
       });
     }
   });

@@ -14,7 +14,7 @@ import { describe, test, expect } from "../harness.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, page, run,
+  ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, page, run, same,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 
@@ -32,7 +32,7 @@ function nativeParity(title: string, cases: Case[]): void {
         expect(tsOut.signal).toBeNull();
         const rsOut = await run(RS_IMPL, c, NATIVE_ENV);
         dump(c.name, { ts: tsOut, rs: rsOut });
-        expect(rsOut).toEqual(tsOut);
+        same(rsOut, tsOut);
       });
     }
   });
@@ -58,7 +58,7 @@ function confirmed(title: string, cases: Case[]): void {
         expect(tsOut.signal).toBeNull();
         const rsOut = await run(RS_IMPL, cc, NATIVE_ENV);
         dump(c.name, { ts: tsOut, rs: rsOut });
-        expect(rsOut).toEqual(tsOut);
+        same(rsOut, tsOut);
       });
     }
   });

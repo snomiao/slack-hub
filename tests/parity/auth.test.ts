@@ -13,7 +13,7 @@ import { describe, test, expect } from "../harness.ts";
 import { createServer, type Socket } from "node:net";
 import {
   AUTH, ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL,
-  all, exits, handedBack, has, parity, run,
+  all, exits, handedBack, has, parity, run, same,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 
@@ -333,7 +333,7 @@ describe.skipIf(!ENABLED)("parity: relay health without an answer in 10 s", () =
       const c: Case = { name: "timed out", args: ["relay", "health", "--url", `http://127.0.0.1:${port}`, "--token", "t"] };
       const [tsOut, rsOut] = await Promise.all([run(TS_IMPL, c), run(RS_IMPL, c)]);
       expect(tsOut.stderr).toBe(`slack relay health: cannot reach http://127.0.0.1:${port}/health: The operation timed out.\n`);
-      expect(rsOut).toEqual(tsOut);
+      same(rsOut, tsOut);
     } finally {
       for (const s of sockets) s.destroy();
       server.close();
