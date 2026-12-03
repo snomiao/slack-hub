@@ -1,13 +1,500 @@
-//! `slack ask` and `slack poll`: the message model they post and read back
-//! (model.rs for ts/ask.ts, poll_model.rs for ts/poll.ts), and ts/tick.ts,
-//! which `edit`/`tick` share with them.
+//! `slack ask` and `slack poll`/`vote`: the yargs command handlers of
+//! ts/cli.ts and what they run (cmdAsk, the `--wait`/`--waitFor` poller,
+//! `--void`, `--reask`, `--edit`; cmdPoll, `--results`, `--close`), with the
+//! message model they post and read back (model.rs for ts/ask.ts,
+//! poll_model.rs for ts/poll.ts) and ts/tick.ts, which `edit`/`tick` share.
+//!
+//! `ask --ls` and `ask --pending` read the sent log (another package): they
+//! are handed back. Before the first write anything this port cannot vouch
+//! for is handed back; from the first write on, every failure is reported
+//! here as the TypeScript reports it.
 
-// Not all of it is called yet: the handlers and `edit`/`tick` come next.
-#[allow(dead_code)]
 pub mod model;
-#[allow(dead_code)]
 pub mod poll_model;
-#[allow(dead_code)]
+#[allow(dead_code)] // `edit`/`tick` use it
 pub mod tick;
 #[cfg(test)]
 mod corpus;
+mod edit;
+pub mod poll;
+mod post;
+mod slack;
+mod void;
+mod wait;
+
+use crate::api::{Api, Fail};
+use crate::config::{Config, HandBack};
+use crate::gate::{self, SelfId};
+use crate::locales::Packs;
+use crate::mentions::{Reason, Unresolved};
+use crate::middleware::Ready;
+use crate::send::{Code, Stop};
+use crate::yargs::Argv;
+use crate::{escapes, js, jsre, out, resolve};
+use model::{Copies, ASK_KEYCAPS};
+use serde_json::Value;
+
+/// ASK_EXIT_*: the exit codes `--wait`/`--waitFor` callers branch on.
+pub const EXIT_TIMEOUT: i32 = 2;
+pub const EXIT_ERROR: i32 = 3;
+pub const EXIT_UNCHOSEN: i32 = 4;
+pub const EXIT_FREETEXT: i32 = 5;
+pub const EXIT_VOID: i32 = 6;
+pub const EXIT_EXPLAIN: i32 = 7;
+
+/// What every part of a command shares.
+pub struct Ctx<'a> {
+    pub api: &'a Api<'a>,
+    pub cfg: &'a Config,
+    pub copies: &'a Copies,
+}
+
+/// `console.error(line); process.exit(code)`.
+pub fn die(line: &str, code: i32) -> ! {
+    out::err(line);
+    out::exit(code)
+}
+
+/// The handler's `catch`: `friendlySlackError(e)`, exit `code`.
+pub fn fail(e: Stop, code: i32) -> ! {
+    match e {
+        Stop::HandBack => out::hand_back(),
+        Stop::Error(m) => die(&gate::friendly_slack_error(&m), code),
+    }
+}
+
+pub fn hand_back_on<T>(r: Result<T, HandBack>) -> T {
+    r.unwrap_or_else(|HandBack| out::hand_back())
+}
+
+/// selfIdentity: auth.test for the acting token; `None` when it fails.
+pub fn self_identity(api: &Api, token: &str, cookie: Option<&str>) -> Result<Option<SelfId>, Stop> {
+    match api.auth_scopes(token, cookie) {
+        Ok(a) => Ok(Some(SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team).ok_or(Stop::HandBack)?)),
+        Err(Fail::HandBack) => Err(Stop::HandBack),
+        Err(_) => Ok(None),
+    }
+}
+
+/// selfLookup: selfIdentity at most once.
+#[derive(Default)]
+pub struct SelfLookup(Option<Option<SelfId>>);
+
+impl SelfLookup {
+    pub fn get(&mut self, api: &Api, token: &str, cookie: Option<&str>) -> Result<Option<SelfId>, Stop> {
+        if let Some(s) = &self.0 {
+            return Ok(s.clone());
+        }
+        let me = self_identity(api, token, cookie)?;
+        self.0 = Some(me.clone());
+        Ok(me)
+    }
+}
+
+/// askResumeCommand: the `slack ask --waitFor=…` line.
+pub fn resume_command(shown: &str, as_bot: bool, after: Option<&str>) -> String {
+    let bot = if as_bot { " --as-bot" } else { "" };
+    let after = after.filter(|a| !a.is_empty()).map(|a| format!(" --after={a}")).unwrap_or_default();
+    format!("slack ask --waitFor='{shown}'{bot}{after}")
+}
+
+/// askNextCursor: the newest of the given timestamps (by `Number`).
+pub fn next_cursor(tss: &[Option<&str>]) -> String {
+    let mut out = String::new();
+    for t in tss.iter().flatten().filter(|t| !t.is_empty()) {
+        if out.is_empty() || js::string_to_number(t) > js::string_to_number(&out) {
+            out = t.to_string();
+        }
+    }
+    out
+}
+
+/// ts/reactionSeed.ts seedGapMs, and the test-environment check that skips
+/// the pause.
+fn seed_gap_ms(cfg: &Config) -> f64 {
+    let set = |k: &str| cfg.env.get(k).is_some_and(|v| !v.is_empty());
+    if set("VITEST") || cfg.env.get("NODE_ENV") == Some("test") || set("BUN_TEST") {
+        return 0.0;
+    }
+    match cfg.env.get("SLACK_REACTION_SEED_GAP_MS") {
+        None | Some("") => 1100.0,
+        Some(raw) => {
+            let n = js::string_to_number(raw);
+            if !n.is_finite() || n < 0.0 {
+                1100.0
+            } else {
+                n
+            }
+        }
+    }
+}
+
+/// seedReactionsInOrder: `names` one at a time, in order, a pause after
+/// each that went on (but the last); a failure is reported and skipped.
+pub fn seed_reactions_in_order(cfg: &Config, names: &[&str], mut add: impl FnMut(&str) -> Result<(), Fail>, mut on_error: impl FnMut(&str, String)) {
+    let gap = seed_gap_ms(cfg);
+    for (i, name) in names.iter().enumerate() {
+        let ok = match add(name) {
+            Ok(()) => true,
+            Err(e) => {
+                on_error(name, slack::message(e));
+                false
+            }
+        };
+        if ok && gap > 0.0 && i + 1 < names.len() {
+            std::thread::sleep(std::time::Duration::from_secs_f64(gap / 1000.0));
+        }
+    }
+}
+
+/// askEncodeBroadcasts: `@here`/`@channel`/`@everyone` as `<!here>`…, and
+/// which were used, in order.
+pub fn encode_broadcasts(s: &str) -> (String, Vec<String>) {
+    let re = jsre::Re::new(r"(?<![A-Za-z0-9._@<-])@(here|channel|everyone)(?![A-Za-z0-9._-])", "giu").expect("the TypeScript's own pattern");
+    let mut kinds: Vec<String> = Vec::new();
+    let text = re.replace_all(s, |m, u| {
+        let kind = m.text(u, 1).unwrap_or_default().to_ascii_lowercase();
+        if !kinds.contains(&kind) {
+            kinds.push(kind.clone());
+        }
+        format!("<!{kind}>")
+    });
+    (text, kinds)
+}
+
+/// askRefuseUnresolved: an `@tag` that names nobody stops the command.
+pub fn refuse_unresolved(unresolved: &[Unresolved]) {
+    if unresolved.is_empty() {
+        return;
+    }
+    let reasons: Vec<String> = unresolved
+        .iter()
+        .map(|u| {
+            let tag = gate::strip_terminal_controls(&u.surface);
+            match u.reason {
+                Reason::Unavailable => format!("{tag}: could not fetch the user list or channel members (users:read missing or an API/connection error)"),
+                Reason::Ambiguous => format!("{tag}: matches multiple people — use an explicit <@USERID> tag"),
+                Reason::NoMatch => format!("{tag}: matched no one"),
+            }
+        })
+        .collect();
+    die(&format!("Error: `ask` will not post with unresolved answerer tags.\n  {}", reasons.join("\n  ")), EXIT_ERROR)
+}
+
+/// The ids `<@U…>` tags name, in order (`matchAll` of
+/// `/<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/g` with `labels`, else of
+/// `/<@([UW][A-Z0-9]+)>/g`).
+pub fn tagged_ids(text: &str, labels: bool) -> Vec<String> {
+    let src = if labels { r"<@([UW][A-Z0-9]+)(?:\|[^>]*)?>" } else { r"<@([UW][A-Z0-9]+)>" };
+    let u = jsre::utf16(text);
+    jsre::Re::new(src, "g").expect("the TypeScript's own pattern").all(&u).iter().filter_map(|m| m.text(&u, 1)).collect()
+}
+
+/// The keycap names of the first `n` pills.
+pub fn keycap_names(n: usize) -> Vec<&'static str> {
+    ASK_KEYCAPS[..n.min(ASK_KEYCAPS.len())].iter().map(|k| k.0).collect()
+}
+
+/// "--as-bot needs a bot token", exit `code`.
+pub fn no_bot_token(code: i32) -> ! {
+    die("Error: --as-bot needs a bot token, but no xoxb- token was found.\n  Set SLACK_BOT_TOKEN=xoxb-... in ~/.config/slack-cli/.env (or your shell).", code)
+}
+
+/// A string positional as the handler reads it: `None` when absent; any
+/// value but a string is `HandBack`.
+pub fn text_of(v: Option<&Value>) -> Result<Option<String>, HandBack> {
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(_) => Err(HandBack),
+    }
+}
+
+/// An option kept only when truthy and used as a string: `None` when
+/// falsy; a truthy value that is not a string (the array of a repeated
+/// option) would travel on as one, so it is `HandBack`.
+pub fn truthy_text(v: Option<&Value>) -> Result<Option<String>, HandBack> {
+    match v {
+        Some(Value::String(s)) if !s.is_empty() => Ok(Some(s.clone())),
+        v if js::truthy(v) => Err(HandBack),
+        _ => Ok(None),
+    }
+}
+
+/// `--code` as the handlers keep it (only when truthy): `String(argv.code)`,
+/// which for an array (a repeated option) never matches.
+pub fn code_of(v: Option<&Value>) -> Option<Code> {
+    match v {
+        Some(Value::String(c)) if !c.is_empty() => Some(Code { text: c.clone(), matchable: true }),
+        v if js::truthy(v) => Some(Code { text: js::to_string(v), matchable: false }),
+        _ => None,
+    }
+}
+
+/// `args.code === code`.
+pub fn code_matches(given: Option<&Code>, code: &str) -> bool {
+    given.is_some_and(|c| c.matchable && c.text == code)
+}
+
+/// `unescapeArg(String(argv.reason ?? "")).trim()`.
+fn reason_of(argv: &Argv) -> String {
+    let raw = match argv.get("reason") {
+        None | Some(Value::Null) => String::new(),
+        v => js::to_string(v),
+    };
+    js::trim(&escapes::unescape_arg(&raw)).to_string()
+}
+
+/// The handler of `slack ask`: the lifecycle flags and verbs first, then
+/// the question.
+pub fn run(ready: &Ready, argv: &Argv) -> ! {
+    let flag = |k: &str| js::truthy(argv.get(k));
+    if flag("ls") || flag("pending") {
+        out::hand_back()
+    }
+    let cfg = &ready.cfg;
+    let Ok(api) = Api::new(cfg) else { out::hand_back() };
+    let packs = hand_back_on(Packs::new(cfg));
+    let copies = hand_back_on(Copies::load(&packs));
+    let c = Ctx { api: &api, cfg, copies: &copies };
+    let Some(user_token) = ready.token.clone() else { out::hand_back() };
+    let user_cookie = ready.cookie.clone().filter(|c| !c.is_empty());
+    let as_bot = flag("as-bot");
+    // askTokenFor: the user's token (and cookie), or the bot's.
+    let token_for = |as_bot: bool| -> (String, Option<String>) {
+        if !as_bot {
+            return (user_token.clone(), user_cookie.clone());
+        }
+        match ready.bot_token.clone() {
+            Some(b) => (b, None),
+            None => no_bot_token(EXIT_ERROR),
+        }
+    };
+    let mut target = hand_back_on(text_of(argv.get("target")));
+    let mut question = hand_back_on(text_of(argv.get("question")));
+    let mut choices: Vec<String> = match argv.get("choices") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(a)) => a.iter().map(|v| js::to_string(Some(v))).collect(),
+        Some(_) => out::hand_back(),
+    };
+    // Positionals after a lifecycle flag are the new question and choices.
+    let new_question = target.clone().filter(|t| t != "void" && t != "collect");
+    let new_choices: Vec<String> = question.iter().cloned().chain(choices.iter().cloned()).collect();
+
+    if flag("edit") {
+        if flag("void") || flag("wait") || flag("waitFor") {
+            die("Error: --edit changes one open question — do not combine it with --void/--wait/--waitFor.", EXIT_ERROR);
+        }
+        let (token, cookie) = token_for(as_bot);
+        let a = edit::EditArgs {
+            link: js::to_string(argv.get("edit")),
+            question: new_question,
+            body: argv.get("body").filter(|v| !v.is_null()).map(|v| js::to_string(Some(v))),
+            choices: (!new_choices.is_empty()).then(|| new_choices.iter().map(|x| js::trim(x).to_string()).filter(|x| !x.is_empty()).collect()),
+            lang: flag("lang").then(|| js::to_string(argv.get("lang"))),
+            code: flag("code").then(|| js::to_string(argv.get("code"))),
+            as_bot,
+            mention_token: token.clone(),
+            cookie,
+            allow_url_adjacent: flag("allow-url-adjacent"),
+        };
+        match edit::cmd_ask_edit(&c, &token, &a) {
+            Ok(()) => out::exit(0),
+            Err(e) => fail(e, EXIT_ERROR),
+        }
+    }
+
+    let void_flag: Vec<String> = match argv.get("void") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(a)) => a.iter().map(|v| js::to_string(Some(v))).filter(|v| !v.is_empty()).collect(),
+        Some(_) => out::hand_back(),
+    };
+    let mut body = argv.get("body").cloned().filter(|v| !v.is_null());
+    let mut lang = argv.get("lang").cloned().filter(|v| !v.is_null());
+    let mut explain = argv.get("explain").cloned().filter(|v| !v.is_null());
+    let mut channel_id = argv.get("channel-id").cloned().filter(|v| !v.is_null());
+    let mut void_after: Option<void::VoidAfter> = None;
+    // --void=<link> --reask: the question is asked again through the post
+    // below, which voids the old one once the new one is up.
+    if flag("reask") {
+        if void_flag.len() != 1 || target.as_deref() == Some("void") {
+            die("Error: --reask goes with exactly one --void=<permalink> (the question to replace).", EXIT_ERROR);
+        }
+        if flag("waitFor") {
+            die("Error: --reask posts a new question — --wait works, --waitFor does not.", EXIT_ERROR);
+        }
+        let (token, cookie) = token_for(as_bot);
+        // Outside the handler's try: a failure here is yargs' (its message, exit 1).
+        let yargs_fail = |e: Stop| -> ! {
+            match e {
+                Stop::HandBack => out::hand_back(),
+                Stop::Error(m) => die(&m, 1),
+            }
+        };
+        let me = self_identity(&api, &token, cookie.as_deref()).unwrap_or_else(|e| yargs_fail(e));
+        let t = match void::load_own_open(&c, &token, &void_flag[0], me.as_ref(), as_bot, cookie.as_deref()) {
+            Ok(void::Loaded::Open(t)) => t,
+            Ok(void::Loaded::Void) => die(&format!("✗ {}: already voided — to ask again, just use slack ask", gate::strip_terminal_controls(&void_flag[0])), EXIT_ERROR),
+            Ok(void::Loaded::Refused) => out::exit(EXIT_ERROR),
+            Err(e) => yargs_fail(e),
+        };
+        let p = &t.target.parsed;
+        target = Some(match &t.thread_ts {
+            Some(tt) => format!("{}:{tt}", t.target.channel_id),
+            None => t.target.channel_id.clone(),
+        });
+        channel_id = Some(Value::String(t.target.channel_id.clone()));
+        question = Some(new_question.clone().unwrap_or_else(|| escapes::escape_arg(&p.question)));
+        choices = if new_choices.is_empty() { p.reactable.iter().chain(&p.overflow).map(|x| escapes::escape_arg(x)).collect() } else { new_choices.clone() };
+        if body.is_none() && !p.body.is_empty() {
+            body = Some(Value::String(escapes::escape_arg(&p.body)));
+        }
+        if !js::truthy(lang.as_ref()) {
+            lang = Some(Value::String(p.lang.as_str().to_string()));
+        }
+        if explain.is_none() && p.explain {
+            explain = Some(Value::Bool(true));
+        }
+        void_after = Some(void::VoidAfter { target: t.target, reason: reason_of(argv) });
+    }
+
+    if void_after.is_none() && (target.as_deref() == Some("void") || !void_flag.is_empty()) {
+        let verb = target.as_deref() == Some("void");
+        let given = |v: &Option<String>| v.as_deref().is_some_and(|s| !s.is_empty());
+        if !verb && (given(&target) || given(&question) || !choices.is_empty()) {
+            die("Error: --void voids existing questions — do not also pass a target/question/choices.", EXIT_ERROR);
+        }
+        let mut links = void_flag.clone();
+        if verb {
+            links.extend(question.iter().chain(&choices).filter(|x| !x.is_empty()).cloned());
+        }
+        if links.is_empty() {
+            die("Error: --void=<permalink> — which question(s)?", EXIT_ERROR);
+        }
+        if flag("wait") || flag("waitFor") {
+            die("Error: --void voids existing questions — do not also pass --wait/--waitFor.", EXIT_ERROR);
+        }
+        let (token, cookie) = token_for(as_bot);
+        let a = void::VoidArgs {
+            links,
+            reason: reason_of(argv),
+            superseded_by: flag("superseded-by").then(|| js::to_string(argv.get("superseded-by"))),
+            code: flag("code").then(|| js::to_string(argv.get("code"))),
+            as_bot,
+            cookie,
+        };
+        match void::cmd_ask_void(&c, &token, &a) {
+            Ok(code) => out::exit(code),
+            Err(e) => fail(e, EXIT_ERROR),
+        }
+    }
+
+    let mut wait_for = if flag("waitFor") { js::to_string(argv.get("waitFor")) } else { String::new() };
+    if target.as_deref() == Some("collect") {
+        if question.as_deref().is_none_or(str::is_empty) || !choices.is_empty() {
+            die("Error: slack ask collect <permalink> — exactly one question.", EXIT_ERROR);
+        }
+        wait_for = question.take().unwrap_or_default();
+        target = None;
+    }
+    let timeout = js::to_number(argv.get("timeout"));
+    if !timeout.is_finite() || timeout < 0.0 || (timeout == 0.0 && wait_for.is_empty()) {
+        die("Error: --timeout must be a positive number of seconds", EXIT_ERROR);
+    }
+    let given = |v: &Option<String>| v.as_deref().is_some_and(|s| !s.is_empty());
+    if !wait_for.is_empty() {
+        if given(&target) || given(&question) || !choices.is_empty() {
+            die("Error: --waitFor collects an existing question — do not also pass a target/question/choices.", EXIT_ERROR);
+        }
+        let (token, cookie) = token_for(as_bot);
+        let mut a = wait::WaitForArgs { link: wait_for, timeout, as_bot, json: flag("json"), cookie, after: None, explain_exit: flag("explain-exit") };
+        if flag("after") {
+            let after = js::to_string(argv.get("after"));
+            let ok = after.len() == 17 && after.bytes().enumerate().all(|(i, b)| if i == 10 { b == b'.' } else { b.is_ascii_digit() });
+            if !ok {
+                die(&format!("Error: --after needs a message ts like 1700000000.000100 (got {})", gate::strip_terminal_controls(&after)), EXIT_ERROR);
+            }
+            a.after = Some(after);
+        }
+        match wait::cmd_ask_wait_for(&c, &token, &a) {
+            Ok(()) => out::exit(0),
+            Err(e) => fail(e, EXIT_ERROR),
+        }
+    }
+
+    let Some(target) = target.filter(|t| !t.is_empty()) else { die("Error: target is required (or use --waitFor <permalink> to collect an answer)", EXIT_ERROR) };
+    let question = js::trim(question.as_deref().unwrap_or("")).to_string();
+    if question.is_empty() {
+        die("Error: question is empty", EXIT_ERROR);
+    }
+    let mut args = post::AskArgs {
+        allow_url_adjacent: argv.get("allow-url-adjacent") == Some(&Value::Bool(true)),
+        void_after,
+        lang: lang.filter(|l| js::truthy(Some(l))).map(|l| js::to_string(Some(&l))),
+        target: target.clone(),
+        question,
+        choices: choices.iter().map(|s| js::trim(s).to_string()).filter(|s| !s.is_empty()).collect(),
+        body: hand_back_on(truthy_text(body.as_ref())),
+        code: code_of(argv.get("code")),
+        channel_id: hand_back_on(truthy_text(channel_id.as_ref())),
+        user_id: hand_back_on(truthy_text(argv.get("user-id"))),
+        as_bot: false,
+        wait: flag("wait"),
+        explain: match explain {
+            Some(Value::Bool(b)) => Some(b),
+            _ => None,
+        },
+        explain_exit: flag("explain-exit"),
+        json: flag("json"),
+        timeout,
+        cookie: None,
+        mention_token: String::new(),
+        mention_cookie: None,
+    };
+    let ask_token = if as_bot {
+        let Some(bot) = ready.bot_token.clone() else { no_bot_token(EXIT_ERROR) };
+        // The @user destination and the answerer tags resolve as the bot.
+        if args.channel_id.is_none() && args.user_id.is_none() && target.starts_with('@') {
+            match resolve::resolve_user_id(&api, &bot, &target, None) {
+                Ok(u) => args.user_id = Some(u),
+                Err(Fail::HandBack) => out::hand_back(),
+                Err(e) => die(&format!("Error: could not resolve {target} to a user for the bot DM.\n  {}\n  Tip: pass --user-id <Uxxxx> to skip the lookup.", e.message()), EXIT_ERROR),
+            }
+        }
+        args.mention_token = bot.clone();
+        args.as_bot = true;
+        bot
+    } else {
+        args.mention_token = user_token.clone();
+        args.cookie = user_cookie.clone();
+        args.mention_cookie = user_cookie.clone();
+        user_token.clone()
+    };
+    match post::cmd_ask(&c, &ask_token, &args) {
+        Ok(()) => out::exit(0),
+        Err(e) => fail(e, EXIT_ERROR),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn helpers() {
+        assert_eq!(next_cursor(&[Some("1700000000.000100"), None, Some(""), Some("1700000002.000100"), Some("1700000001.000100")]), "1700000002.000100");
+        assert_eq!(next_cursor(&[None, Some("")]), "");
+        assert_eq!(resume_command("C1:1.000001", true, Some("1700000000.000100")), "slack ask --waitFor='C1:1.000001' --as-bot --after=1700000000.000100");
+        assert_eq!(resume_command("L", false, Some("")), "slack ask --waitFor='L'");
+        let (text, kinds) = encode_broadcasts("@HERE a@here @channel. x@everyone <!here> @everyone-x @Channel, @here");
+        assert_eq!(text, "<!here> a@here @channel. x@everyone <!here> @everyone-x <!channel>, <!here>");
+        assert_eq!(kinds, vec!["here", "channel"]);
+        assert_eq!(wait::channel_ts("C00000001:1700000000.000100"), Some(("C00000001".into(), "1700000000.000100".into())));
+        assert_eq!(wait::channel_ts("C1:2:1700000000.000100"), None);
+        assert_eq!(wait::channel_ts("C1:170000000.0001000"), None);
+        assert_eq!(tagged_ids("<@U1> <@W2|x> <@U1> <@u3>", true), vec!["U1", "W2", "U1"]);
+        assert_eq!(tagged_ids("<@U1> <@W2|x>", false), vec!["U1"]);
+        assert_eq!(code_of(Some(&serde_json::json!(["a", "b"]))), Some(Code { text: "a,b".into(), matchable: false }));
+        assert_eq!(code_of(Some(&serde_json::json!(""))), None);
+    }
+}

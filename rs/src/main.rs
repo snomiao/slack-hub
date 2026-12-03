@@ -156,6 +156,8 @@ const NATIVE: &[(&str, Native)] = &[
     ("channel get", Native::Handler(channel::get)),
     ("user ls", Native::Handler(user::ls)),
     ("user get", Native::Handler(user::get)),
+    ("ask", Native::Handler(ask::run)),
+    ("poll", Native::Handler(ask::poll::run)),
     ("auth $0", Native::Handler(auth::help)),
     ("auth token", Native::Handler(auth::token)),
     ("auth env", Native::Handler(auth::env)),

@@ -124,7 +124,7 @@ impl AskCopy {
     fn load(packs: &Packs, lang: Lang) -> Result<AskCopy, HandBack> {
         let raw = |key: &str| packs.ask_raw(lang.as_str(), key).map_err(|_| HandBack);
         let s = |key: &str| fill(&raw(key)?, &[]);
-        Ok(AskCopy {
+        let c = AskCopy {
             instruction_reaction_thread: s("instructionReactionThread")?,
             instruction_reaction_here: s("instructionReactionHere")?,
             instruction_text_thread: s("instructionTextThread")?,
@@ -141,7 +141,15 @@ impl AskCopy {
             how_reply_n: raw("howReplyN")?,
             void_stamp: raw("voidStamp")?,
             superseded_by: raw("supersededBy")?,
-        })
+        };
+        // The templates filled later are checked now, while the command can
+        // still hand back: after a post it could not.
+        c.answered_via("", "")?;
+        c.how_reaction("")?;
+        c.how_reply_n(0)?;
+        c.void_stamp("")?;
+        c.superseded_by("")?;
+        Ok(c)
     }
 
     /// The four instruction lines, in the order the TypeScript lists them.
@@ -614,6 +622,7 @@ pub enum AskParsed {
 
 impl AskParsed {
     /// `.kind`: "open", "resolved", "void" or "other".
+    #[allow(dead_code)] // `edit` and `tick` use it
     pub fn kind(&self) -> &'static str {
         match self {
             AskParsed::Open(_) => "open",

@@ -106,6 +106,7 @@ pub enum PollParsed {
 
 impl PollParsed {
     /// `.kind`: "open", "closed" or "other".
+    #[allow(dead_code)] // `edit` and `tick` use it
     pub fn kind(&self) -> &'static str {
         match self {
             PollParsed::Open(_) => "open",

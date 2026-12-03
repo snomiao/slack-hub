@@ -163,3 +163,35 @@ fn sqlite_message(e: &rusqlite::Error) -> String {
         e => e.to_string(),
     }
 }
+
+/// updateLog: one bookkeeping UPDATE against a log that exists; it never
+/// creates the file and never fails.
+fn update_log(cfg: &Config, sql: &str, params: &[&dyn rusqlite::ToSql]) {
+    if !attribution_enabled(cfg) || !sent_db_path(cfg).exists() {
+        return;
+    }
+    let Some(db) = open_sent_log(cfg) else { return };
+    let _ = db.execute(sql, params);
+}
+
+/// markAskCollected: the caller of `--wait`/`--waitFor` got the decision.
+pub fn mark_ask_collected(cfg: &Config, channel: &str, ts: &str, answer: &str, cursor: &str) {
+    let now = now_ms();
+    update_log(
+        cfg,
+        "UPDATE sent SET collected_at = COALESCE(collected_at, ?), answer = ?, answer_exit = 0,
+       delivered_at = ?, delivered_answer = ?, delivered_cursor = ?
+     WHERE kind = 'ask' AND channel = ? AND ts = ?",
+        params![now, answer, now, answer, cursor, channel, ts],
+    );
+}
+
+/// markAskDelivered: the caller got a free-text reply (not a decision).
+pub fn mark_ask_delivered(cfg: &Config, channel: &str, ts: &str, answer: &str, cursor: &str) {
+    update_log(
+        cfg,
+        "UPDATE sent SET delivered_at = ?, delivered_answer = ?, delivered_cursor = ?
+     WHERE kind = 'ask' AND channel = ? AND ts = ? AND collected_at IS NULL",
+        params![now_ms(), answer, cursor, channel, ts],
+    );
+}
