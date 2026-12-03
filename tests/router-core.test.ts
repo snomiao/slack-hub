@@ -3,7 +3,7 @@
 
 import { describe, test, expect } from "./harness.ts";
 import { MIN, Rig, S, T0, human, lanes } from "./router-harness.ts";
-import { LATE_MS, RETAIN_MS } from "../worker/src/router/core.ts";
+import { LATE_MS, RETAIN_MS, ROUTE_IDLE_MS } from "../worker/src/router/core.ts";
 import { checkT1Frame } from "../worker/src/router/wire.ts";
 
 const D = "D00000001";
@@ -119,6 +119,20 @@ describe("q1: text is kept only for routed messages, until final, at most 7 days
     expect(r.core.messageView(D, m.ts)).toMatchObject({ final: true, text: null });
   });
 
+  test("an idle thread route and old audit rows go after ROUTE_IDLE_MS; channel routes stay; a routed message keeps a thread route", () => {
+    const r = rig();
+    r.route({ channel: C, thread_ts: "1700000000.000500", to: { b1: "lane:alpha" } });
+    r.route({ channel: C, thread_ts: "1700000000.000600", to: { b1: "lane:alpha" } });
+    r.tick(T0 + ROUTE_IDLE_MS - 10 * S);
+    r.intake(human({ channel: C, ts: "1700000000.000700", thread_ts: "1700000000.000600" }));
+    r.tick(T0 + ROUTE_IDLE_MS);
+    expect(r.count("routes")).toBe(2); // the DM default and the thread that had a message
+    r.clear();
+    r.intake(human({ channel: C, ts: "1700000000.000800", thread_ts: "1700000000.000500" })); // its route is gone
+    r.intake(human({ channel: C, ts: "1700000000.000900", thread_ts: "1700000000.000600" }));
+    expect(r.delivers("m1").length).toBe(1);
+  });
+
   test("7 days after intake the message and its ledger rows are deleted, whatever their state", () => {
     const r = rig();
     const m = human();
@@ -134,6 +148,20 @@ describe("q1: text is kept only for routed messages, until final, at most 7 days
 });
 
 describe("q2: failover and clocks", () => {
+  test("a late decline after the message went final does not hand an empty text to a rank that came back", () => {
+    const r = rig();
+    r.disconnect("m2");
+    const m = human();
+    r.intake(m);
+    const [e] = r.delivers("m1");
+    r.receipt("m1", e!.key, "accepted");
+    r.tick(T0 + 600 * S + S);
+    r.connect("m2", lanes("beta"));
+    r.clear();
+    r.ack("m1", e!.ack!.token, "decline");
+    expect(r.delivers("m2")).toEqual([]);
+  });
+
   test("b1's machine offline: b1 skipped, b2 sent at once", () => {
     const r = rig();
     r.disconnect("m1");
