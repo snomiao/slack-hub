@@ -1,7 +1,7 @@
 //! `slack @<who> <command> …`: ts/identity.ts — splitWho, listIdentities,
 //! applyIdentity, inAgent and userSessionRefusal.
 
-use crate::config::{Config, HandBack};
+use crate::config::{Config, Env, HandBack};
 use crate::dotenv;
 use crate::settings::{self, Fail, Scope};
 use crate::yaml::Js;
@@ -128,6 +128,15 @@ fn read_env_file(cfg: &Config, path: &str) -> Result<Option<Vec<(String, String)
 /// ts/identity.ts applyIdentity: point the environment at identity `who`.
 /// Its kind, or the error (printed as `Error: …`, exit 2).
 pub fn apply_identity(cfg: &mut Config, who: &str, ids: &[(String, Identity)]) -> Result<Result<Kind, String>, HandBack> {
+    let mut env = cfg.env.clone();
+    let r = apply_identity_to(cfg, &mut env, who, ids);
+    cfg.env = env;
+    r
+}
+
+/// applyIdentity(who, env): the same, on `env` (a copy of `process.env`,
+/// `{ ...process.env }`) instead of the process's own.
+pub fn apply_identity_to(cfg: &Config, env: &mut Env, who: &str, ids: &[(String, Identity)]) -> Result<Result<Kind, String>, HandBack> {
     let Some((_, id)) = ids.iter().find(|(n, _)| n == who) else {
         let mut names: Vec<&str> = ids.iter().map(|(n, _)| n.as_str()).collect();
         names.sort_unstable();
@@ -139,7 +148,6 @@ pub fn apply_identity(cfg: &mut Config, who: &str, ids: &[(String, Identity)]) -
         return Ok(Err(format!("unknown identity @{who}. Known: {known}")));
     };
     let env_file = id.env_file.as_deref().filter(|f| !f.is_empty());
-    let env = &mut cfg.env;
     if let (Kind::User, Some(profile), None, None) = (id.kind, id.profile.as_deref().filter(|p| !p.is_empty()), id.env.as_deref(), env_file) {
         env.set("SLACK_WORKSPACE", profile);
         env.remove("SLACK_TOKEN");
@@ -153,7 +161,7 @@ pub fn apply_identity(cfg: &mut Config, who: &str, ids: &[(String, Identity)]) -
             Some(vars) => vars.into_iter().find(|(k, _)| *k == name).map(|(_, v)| v),
             None => return Ok(Err(format!("@{who}: cannot read {file}"))),
         },
-        None => cfg.env.get(&name).map(str::to_string),
+        None => env.get(&name).map(str::to_string),
     };
     let Some(token) = token.filter(|t| !t.is_empty()) else {
         let where_ = env_file.map_or_else(|| " in the environment".to_string(), |f| format!(" in {f}"));
@@ -165,7 +173,6 @@ pub fn apply_identity(cfg: &mut Config, who: &str, ids: &[(String, Identity)]) -
     if id.kind == Kind::User && token.starts_with("xoxb-") {
         return Ok(Err(format!("@{who} is a user, but {name} holds a bot token")));
     }
-    let env = &mut cfg.env;
     if id.kind == Kind::Bot {
         env.set("SLACK_BOT_TOKEN", &token);
         env.set("SLACK_TOKEN", &token);

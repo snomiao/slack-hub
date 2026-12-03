@@ -9,13 +9,15 @@
 // handedBack() with the invocations that must still reach the JavaScript).
 
 import { describe, test, expect } from "../harness.ts";
+import { isUtf8 } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startMock, type InlineFixtures } from "../mock.ts";
 import { markdownToRichText } from "../slack-markdown.ts";
+import { formatJst } from "../../ts/pinlog.ts";
 
 export type { InlineFixtures };
 
@@ -49,43 +51,101 @@ export type Setup = {
   /** Modes to give some of those files (or directories) once written, e.g.
    *  `{ ".config/slack-cli/profiles.json": 0o644 }`. */
   modes?: Record<string, number>;
+  /** How long before the run (ms) some of those files were last modified
+   *  (H9): `inbox nudge` measures waiting from an inbox file's mtime, and a
+   *  lock file older than 10 s is a crashed writer's. Set when the files are
+   *  written, so every run sees the same ages. */
+  ages?: Record<string, number>;
   /** Added to the base environment; null removes a variable. */
   env?: Env;
-  /** The mock's fixtures (default: DEPLOY); "recorded": tests/fixtures/mock/. */
+  /** The mock's fixtures (default: DEPLOY); "recorded": tests/fixtures/mock/.
+   *  `{mock}` in an answer is the mock's own URL (a download URL, say). */
   fixtures?: InlineFixtures | "recorded";
   /** Written to the command's stdin, which is then closed. Without it stdin
    *  is /dev/null (not a terminal, and at its end at once). */
   stdin?: string;
+  /** The mock remembers what chat.update stored and answers later reads
+   *  of that message with it (H10), as a read-back check needs. */
+  rememberEdits?: boolean;
+  /** Files a case makes itself, after `files`: binary ones (a browser's
+   *  SQLite cookie database, LevelDB tables), built the same for each run.
+   *  Called with the run's HOME. */
+  build?: (home: string) => void;
+  /** SQLite files to make before the run, relative to HOME: each the
+   *  database the SQL given makes, run by bun:sqlite (H9: a seeded
+   *  sent.sqlite). `{home}` and `{base}` stand for the run's paths here too. */
+  sqlite?: Record<string, string>;
+  /** A command that leaves work running on its own once it exits
+   *  (`--async` starts a detached worker that runs the command): the outcome
+   *  is read once this holds for the run's HOME (polled, for up to 30 s),
+   *  with the mock still answering. */
+  settle?: (home: string) => boolean;
+  /** The TypeScript exits with requests it started still in flight
+   *  (cmdSend starts its lookups together, then a refused URL throws before
+   *  it waits for them): whether the last of them reached the mock is a
+   *  race, so one outcome's requests need only be a prefix of the other's. */
+  racyTail?: boolean;
+  /** A command that never exits (`ask --pending --push --watch`) is ended
+   *  with SIGTERM this many ms after it starts: what it printed and did by
+   *  then is the outcome (its `signal` is "SIGTERM"). Long enough for its
+   *  first pass, which then cannot depend on the clock. */
+  killAfter?: number;
   /** Values that differ from run to run by design (`relay init`'s random
-   *  RELAY_TOKEN): each match becomes `<masked N>` in stdout, stderr and the
-   *  files, N numbering the run's distinct matches in order of appearance,
-   *  so the outcome still shows where one value recurs. */
+   *  RELAY_TOKEN, a directory mkdtemp named): each match becomes
+   *  `<masked N>` in stdout, stderr, the files and their names, N numbering
+   *  the run's distinct matches in order of appearance, so the outcome still
+   *  shows where one value recurs. */
   mask?: RegExp[];
+  /** Ends a long-running command (`stream`, `tail`, `agent run`): `signal`
+   *  is sent `after` ms (default 0) from when `when` first appears in its
+   *  stdout or stderr (without `when`: from its start). The command's own
+   *  handling of the signal is what is compared (its exit code, what it
+   *  prints and leaves behind). */
+  stop?: { signal: "SIGINT" | "SIGTERM" | "SIGHUP"; when?: string; after?: number };
+  /** Offsets in seconds: a Slack ts (`\d{10}.\d{6}`) that is the clock
+   *  during the run less one of these becomes `<now>` / `<now-N>` (H6):
+   *  `stream` and `tail` derive cursors and `oldest` from `Date.now()`, in
+   *  their requests, output and state files. The first offset that fits wins. */
+  nowTs?: number[];
 };
 export type Case = Setup & {
   name: string;
   /** `{home}`, `{base}` and `{mock}` stand for the run's own paths and mock
    *  URL here too, as in `files` and `env` (`relay health --url {mock}`). */
   args: string[];
+  /** On a terminal (onATerminal): what is typed, in order. Each `[after,
+   *  keys]` sends `keys` once `after` has appeared in the output since the
+   *  previous one was sent (a prompt, say), so an answer never arrives before
+   *  its question. */
+  typed?: [after: string, keys: string][];
   /** Checked on the TypeScript's outcome, so a case cannot silently stop
    *  exercising what its name says. */
   check?: (o: Outcome) => void;
 };
 export type Req = { http: string; method: string; params: Record<string, string>; body: string; auth: string | null; cookie: string | null; contentType: string | null };
+/** A WebSocket or SSE connection the mock took (tests/mock.ts sockets): its
+ *  path, query, the headers that carry meaning, and the text frames sent. */
+export type Sock = { kind: string; method: string; params: Record<string, string>; protocol: string | null; auth: string | null; accept: string | null; cookie: string | null; received: string[] };
 /** `modes`: the permission bits of every file and directory under HOME, in
- *  octal (profiles.json and the .env files the CLI writes are 0600). */
-export type Outcome = { exit: number | null; signal: string | null; stdout: string; stderr: string; requests: Req[]; files: Record<string, string>; modes: Record<string, string> };
+ *  octal (profiles.json and the .env files the CLI writes are 0600).
+ *  `sockets`: the long-lived connections, apart from `requests` (their place
+ *  among the Web API calls is a matter of timing). */
+export type Outcome = { exit: number | null; signal: string | null; stdout: string; stderr: string; requests: Req[]; sockets: Sock[]; files: Record<string, string>; modes: Record<string, string> };
 
 export const HOUR = 60 * 60 * 1000;
 
-export function snapshot(dir: string, t0: number, t1: number, clean: (s: string) => string): Record<string, string> {
+export function snapshot(dir: string, t0: number, t1: number, clean: (s: string) => string, pid?: number, mask: (s: string) => string = (s) => s): Record<string, string> {
   const out: Record<string, string> = {};
   const walk = (d: string): void => {
     for (const name of readdirSync(d).sort()) {
       const p = join(d, name);
-      const rel = relative(dir, p).split(sep).join("/");
+      const rel = mask(outboxName(perRunName(relative(dir, p).split(sep).join("/"), pid), t0, t1, pid));
       if (statSync(p).isDirectory()) { out[`${rel}/`] = ""; walk(p); continue; }
-      let text = clean(readFileSync(p, "utf8"));
+      const bytes = readFileSync(p);
+      // A file that is not UTF-8 (a downloaded image) as its bytes in base64:
+      // decoding it would let two different files compare equal.
+      let text = isSqlite(bytes) ? sqliteDump(p, t0, t1, clean, pid)
+        : isUtf8(bytes) ? clean(bytes.toString("utf8")) : `base64:${bytes.toString("base64")}`;
       if (name === "cache.json") {
         text = text.replace(/"expires": (\d+)/g, (m, n: string) => {
           const v = Number(n);
@@ -100,12 +160,12 @@ export function snapshot(dir: string, t0: number, t1: number, clean: (s: string)
 }
 
 /** The permission bits of everything under `dir`, keyed as snapshot() keys it. */
-export function modesOf(dir: string): Record<string, string> {
+export function modesOf(dir: string, pid?: number, t0 = 0, t1 = -1, mask: (s: string) => string = (s) => s): Record<string, string> {
   const out: Record<string, string> = {};
   const walk = (d: string): void => {
     for (const name of readdirSync(d).sort()) {
       const p = join(d, name);
-      const rel = relative(dir, p).split(sep).join("/");
+      const rel = mask(outboxName(perRunName(relative(dir, p).split(sep).join("/"), pid), t0, t1, pid));
       const st = statSync(p);
       out[st.isDirectory() ? `${rel}/` : rel] = (st.mode & 0o7777).toString(8);
       if (st.isDirectory()) walk(p);
@@ -115,14 +175,176 @@ export function modesOf(dir: string): Record<string, string> {
   return out;
 }
 
-export function writeFiles(home: string, files: Record<string, string> | undefined, subst: (s: string) => string, modes: Record<string, number> = {}): void {
+/** The quiet-hours line of a confirm gate (ts/quietHours.ts) with its time
+ *  as `<now>` (H3): `🕐 Thu, 03/12/2026, 10:48 (Asia/Tokyo, …` has minute
+ *  resolution, so two runs can straddle a minute. Replaced only when the
+ *  stamp is the en-GB time, in the zone the line names, of a minute this run
+ *  was alive in, so a wrong zone or format still differs. Whether it is
+ *  quiet hours is not normalised: a case pins that with SLACK_QUIET_START and
+ *  SLACK_QUIET_END (0 and 24: always; equal: never), or suppresses the line
+ *  with an invalid SLACK_QUIET_TZ. */
+export function clock(text: string, t0: number, t1: number): string {
+  return text.replace(/🕐 (\w{3}, \d{2}\/\d{2}\/\d{4}, \d{2}:\d{2}) \(([^,()]+), /gu, (m, stamp: string, tz: string) => {
+    let fmt: Intl.DateTimeFormat;
+    try {
+      fmt = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour12: false, weekday: "short", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+    } catch {
+      return m;
+    }
+    for (let t = Math.floor(t0 / 60_000) * 60_000; t <= t1; t += 60_000) {
+      if (fmt.format(new Date(t)) === stamp) return `🕐 <now> (${tz}, `;
+    }
+    return m;
+  });
+}
+
+const isSqlite = (b: Buffer): boolean => b.subarray(0, 16).toString("latin1") === "SQLite format 3\0";
+
+/** A SQLite file (sent.sqlite) as what it holds (H2): its mode, its schema
+ *  and every table's rows, read with bun:sqlite. Its bytes are not compared:
+ *  they carry the SQLite library's version, which is bun's in one run and the
+ *  binary's own in the other. Per run: a `pid` column holding the run's pid
+ *  is `<pid>`, an `*_at` column holding a time within the run is `<now>`,
+ *  text is cleaned as everything else is. */
+export function sqliteDump(path: string, t0: number, t1: number, clean: (s: string) => string, pid?: number): string {
+  // Required here, not imported: bun:sqlite does not resolve under node.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
+  const db = new Database(path, { readonly: true });
+  try {
+    const schema = db.query("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name").all() as { type: string; name: string; sql: string | null }[];
+    const value = (col: string, v: unknown): unknown => {
+      if (typeof v === "string") return clean(v);
+      if (typeof v === "number" && col === "pid" && v === pid) return "<pid>";
+      if (typeof v === "number" && col.endsWith("_at") && v >= t0 && v <= t1) return "<now>";
+      if (v instanceof Uint8Array) return { blob: Buffer.from(v).toString("base64") };
+      return v;
+    };
+    const tables: Record<string, unknown[]> = {};
+    for (const t of schema.filter((r) => r.type === "table")) {
+      tables[t.name] = (db.query(`SELECT * FROM "${t.name.replaceAll('"', '""')}" ORDER BY rowid`).all() as Record<string, unknown>[])
+        .map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, value(k, v)])));
+    }
+    const mode = process.platform === "win32" ? undefined : (statSync(path).mode & 0o777).toString(8);
+    return JSON.stringify({ sqlite: { mode, schema, tables } }, null, 2);
+  } finally {
+    db.close();
+  }
+}
+
+/** A file name with the run's pid in it (atomicWrite's `.tmp-<pid>-<ms>`,
+ *  `outbox add`'s `…-<pid>.yml`), the same for every run. */
+export function perRunName(name: string, pid: number | undefined): string {
+  if (pid === undefined) return name;
+  return name.replace(new RegExp(`\\.tmp-${pid}-\\d+`, "g"), ".tmp-<pid>-<ms>").replace(new RegExp(`(?<!\\d)${pid}(?!\\d)`, "g"), "<pid>");
+}
+
+/** `outbox add`'s file name, `<new Date().toISOString() with : and . as ->-<pid>.yml`
+ *  (ts/inbox.ts addOutbox), as `<now>-<pid>.yml` when the time is one the run
+ *  was alive in and the pid the run's own (already `<pid>` in a file name):
+ *  in the file names under HOME and wherever a path to one is printed. */
+export function outboxName(text: string, t0: number, t1: number, pid: number | undefined): string {
+  return text.replace(/\b(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3})Z-(\d+|<pid>)\.yml\b/g, (m, dh: string, mi: string, s: string, ms: string, p: string) => {
+    const t = Date.parse(`${dh}:${mi}:${s}.${ms}Z`);
+    return t >= t0 && t <= t1 && (p === "<pid>" || Number(p) === pid) ? "<now>-<pid>.yml" : m;
+  });
+}
+
+/** What else differs between two runs of one case, in a request body (H1):
+ *  the process id in a message's attribution metadata (`"pid":N`), random
+ *  UUIDs (drafts' `client_msg_id`), and "now" as a Slack ts (drafts'
+ *  `client_last_updated_ts`), each replaced only where it is this run's own.
+ *  The pid is the child's: under a terminal (onTerminal) that is python's,
+ *  so write cases do not run there. */
+export function perRunBody(body: string, pid: number | undefined, t0: number, t1: number): string {
+  let s = body;
+  if (pid !== undefined) s = s.replace(new RegExp(`"pid":${pid}(?=[,}])`, "g"), `"pid":"<pid>"`);
+  s = s.replace(/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/g, "<uuid>");
+  return s.replace(/(client_last_updated_ts=)(\d{10}\.\d{6})/g, (m, k: string, v: string) => {
+    const ms = Number(v) * 1000;
+    return ms >= t0 - 1000 && ms <= t1 + 1000 ? `${k}<now>` : m;
+  });
+}
+
+export function writeFiles(home: string, files: Record<string, string> | undefined, subst: (s: string) => string, modes: Record<string, number> = {}, ages: Record<string, number> = {}, sqlite: Record<string, string> = {}): void {
   for (const [rel, content] of Object.entries(files ?? {})) {
     const p = join(home, rel);
     if (rel.endsWith("/")) { mkdirSync(p, { recursive: true }); continue; }
     mkdirSync(dirname(p), { recursive: true });
     writeFileSync(p, subst(content));
   }
+  for (const [rel, sql] of Object.entries(sqlite)) {
+    const p = join(home, rel);
+    mkdirSync(dirname(p), { recursive: true });
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
+    const db = new Database(p, { create: true });
+    try {
+      db.exec(subst(sql));
+    } finally {
+      db.close();
+    }
+  }
   for (const [rel, mode] of Object.entries(modes)) chmodSync(join(home, rel), mode);
+  for (const [rel, age] of Object.entries(ages)) {
+    const t = new Date(Date.now() - age);
+    utimesSync(join(home, rel), t, t);
+  }
+}
+
+/** `new Date().toISOString()` of a moment the run was alive in (an alias's
+ *  `added`, an inbox entry's `nudged_at`) is `<now>`, so that two runs
+ *  compare; any other time stays as it is. */
+export function isoNow(text: string, t0: number, t1: number): string {
+  return text.replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\b/g, (m) => {
+    const t = Date.parse(m);
+    return t >= t0 && t <= t1 ? "<now>" : m;
+  });
+}
+
+/** A Slack ts made from the clock during the run (H6): `t0`..`t1` less one
+ *  of `offsets` seconds (`Case.nowTs`), give or take a millisecond. */
+export function nowTs(text: string, t0: number, t1: number, offsets: number[] = []): string {
+  if (!offsets.length) return text;
+  return text.replace(/(?<![\d.])\d{10}\.\d{6}(?![\d.])/g, (m) => {
+    const v = Number(m) * 1000;
+    for (const d of offsets) {
+      if (v >= t0 - d * 1000 - 1 && v <= t1 - d * 1000 + 1) return d ? `<now-${d}>` : "<now>";
+    }
+    return m;
+  });
+}
+
+/** The pinlog footer's stamp (ts/pinlog.ts formatJst) of a minute this run
+ *  was alive in is `<now> JST` (H3): `最終更新 2026-12-03 15:10 JST` sits in
+ *  the HEAD a `pinlog new`/`set` posts — its preview, the request body, the
+ *  sent log — with minute resolution, so two runs can straddle a minute. Any
+ *  other stamp (a fixture's footer, `pinlog get`'s times) stays as it is. */
+export function jstNow(text: string, t0: number, t1: number): string {
+  if (!text.includes(" JST")) return text;
+  const stamps = new Set<string>();
+  for (let t = Math.floor(t0 / 60_000) * 60_000; t <= t1; t += 60_000) stamps.add(formatJst(new Date(t)));
+  return text.replace(/\b\d{4}-\d{2}-\d{2} \d{2}:\d{2} JST/g, (m) => stamps.has(m) ? "<now> JST" : m);
+}
+
+/** SLACK_HUB_TIMING=1's stderr lines (ts/slack.ts timing, and main()'s at
+ *  exit): the seconds since the process started and a call's milliseconds
+ *  are the run's own. What was called and its status are compared, and
+ *  where the lines fall among the rest; within a run of consecutive timing
+ *  lines, not their order: the TypeScript prints one as each answer comes
+ *  in, and answers to requests sent side by side come in as the network
+ *  decides. */
+export function timings(text: string): string {
+  const lines = text.split("\n").map((l) => l.replace(/slack-hub timing: \d+\.\d{2}s (\S+)(?: (\S+) \d+ms)?/g, (_m, what: string, status?: string) => `slack-hub timing: <s>s ${what}${status === undefined ? "" : ` ${status} <ms>ms`}`));
+  const out: string[] = [];
+  let run: string[] = [];
+  for (const l of lines) {
+    if (l.includes("slack-hub timing: ")) { run.push(l); continue; }
+    out.push(...run.sort(), l);
+    run = [];
+  }
+  out.push(...run.sort());
+  return out.join("\n");
 }
 
 /** The `mask` of a case, as one function for a whole run: a value keeps its
@@ -139,15 +361,68 @@ export type Impl = { cmd: string; args: string[] };
 export const TS_IMPL: Impl = { cmd: "bun", args: [process.env.PARITY_TS === "dist" ? join(ROOT, "dist", "cli.js") : TS_ENTRY] };
 export const RS_IMPL: Impl = SELF ? TS_IMPL : { cmd: RUST_BIN, args: [] };
 
+/** How long the mock holds each answer: long enough that requests a client
+ *  sends side by side are seen in flight together, whichever arrives first. */
+const ANSWER_DELAY_MS = 5;
+
+/** For each request of an outcome, whether it was in flight together with
+ *  the one before it (or one before that, still unanswered); and whether its
+ *  case has a racy tail. */
+const SIDE_BY_SIDE = new WeakMap<Outcome, { joined: boolean[]; racyTail: boolean }>();
+
+function sideBySide(requests: { at?: number; done?: number }[]): boolean[] {
+  let open = -Infinity;
+  return requests.map((r) => {
+    const at = r.at ?? 0;
+    const joined = at < open;
+    open = joined ? Math.max(open, r.done ?? at) : (r.done ?? at);
+    return joined;
+  });
+}
+
+/** The two outcomes of a case are the same. Requests sent side by side
+ *  (ts/cli.ts cmdSend starts its lookups together; the binary sends them one
+ *  after another) reach the mock in an order the network decides: a run of
+ *  requests that either outcome had in flight together is compared as a
+ *  set; every other request in its place. */
+export function same(rs: Outcome, ts: Outcome): void {
+  const ra = SIDE_BY_SIDE.get(rs);
+  const rb = SIDE_BY_SIDE.get(ts);
+  let a = ra?.joined ?? [];
+  let b = rb?.joined ?? [];
+  // A racy tail (`racyTail`): what both have is compared.
+  if (ra?.racyTail || rb?.racyTail) {
+    const n = Math.min(rs.requests.length, ts.requests.length);
+    rs = { ...rs, requests: rs.requests.slice(0, n) };
+    ts = { ...ts, requests: ts.requests.slice(0, n) };
+    a = a.slice(0, n);
+    b = b.slice(0, n);
+  }
+  const settled = (o: Outcome): Outcome => {
+    if (rs.requests.length !== ts.requests.length) return o;
+    const out: Req[] = [];
+    let run: Req[] = [];
+    const flush = () => { out.push(...run.sort((x, y) => (JSON.stringify(x) < JSON.stringify(y) ? -1 : JSON.stringify(x) > JSON.stringify(y) ? 1 : 0))); run = []; };
+    o.requests.forEach((r, i) => {
+      if (!(a[i] || b[i])) flush();
+      run.push(r);
+    });
+    flush();
+    return { ...o, requests: out };
+  };
+  expect(settled(rs)).toEqual(settled(ts));
+}
+
 export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: Env = {}): Promise<Outcome> {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "slack-parity-")));
   const home = join(base, "home");
   const cwd = join(home, "work");
   mkdirSync(cwd, { recursive: true });
-  const mock = await startMock(c.fixtures === "recorded" ? {} : { inline: c.fixtures ?? DEPLOY });
+  const mock = await startMock({ ...(c.fixtures === "recorded" ? {} : { inline: c.fixtures ?? DEPLOY }), rememberEdits: c.rememberEdits === true, writeDefaults: true, answerDelayMs: ANSWER_DELAY_MS });
   const subst = (s: string): string => s.replaceAll("{home}", home).replaceAll("{base}", base).replaceAll("{mock}", mock.baseUrl);
   try {
-    writeFiles(home, c.files, subst, c.modes);
+    writeFiles(home, c.files, subst, c.modes, c.ages, c.sqlite);
+    c.build?.(home);
     const env: Record<string, string> = {
       PATH: process.env.PATH ?? "",
       HOME: home,
@@ -161,6 +436,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
       else env[k] = subst(v);
     }
     const t0 = Date.now();
+    let pid: number | undefined;
     const res = await new Promise<{ exit: number | null; signal: string | null; stdout: Buffer; stderr: Buffer }>((resolve, reject) => {
       const child = spawn(impl.cmd, [...impl.args, ...c.args.map(subst)], { cwd, env, stdio: [c.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
       if (c.stdin !== undefined) {
@@ -168,37 +444,68 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
         child.stdin!.on("error", () => {});
         child.stdin!.end(c.stdin);
       }
+      pid = child.pid;
+      const kill = c.killAfter === undefined ? undefined : setTimeout(() => child.kill("SIGTERM"), c.killAfter);
       const out: Buffer[] = [];
       const err: Buffer[] = [];
       // Piped (above), so never null; a stdin that may be "ignore" or
       // "pipe" leaves TypeScript only spawn's general overload.
-      child.stdout!.on("data", (d: Buffer) => out.push(d));
-      child.stderr!.on("data", (d: Buffer) => err.push(d));
+      // `stop`: the signal, once `when` has been printed (or from the start).
+      let armed = false;
+      const arm = (): void => {
+        if (!c.stop || armed) return;
+        if (c.stop.when !== undefined && !Buffer.concat([...out, ...err]).toString("utf8").includes(c.stop.when)) return;
+        armed = true;
+        const stop = c.stop;
+        setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill(stop.signal); }, stop.after ?? 0);
+      };
+      child.stdout!.on("data", (d: Buffer) => { out.push(d); arm(); });
+      child.stderr!.on("data", (d: Buffer) => { err.push(d); arm(); });
+      arm();
       child.on("error", reject);
-      child.on("close", (exit, signal) => resolve({ exit, signal, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }));
+      child.on("close", (exit, signal) => {
+        clearTimeout(kill);
+        resolve({ exit, signal, stdout: Buffer.concat(out), stderr: Buffer.concat(err) });
+      });
     });
+    if (c.settle) {
+      for (const until = Date.now() + 30_000; !c.settle(home) && Date.now() < until;) await new Promise((r) => setTimeout(r, 25));
+    }
     const t1 = Date.now();
-    // The run's own temp path and mock port are what differ between two runs.
+    // The run's own temp path, mock port, ISO times (isoNow) and pinlog stamps (jstNow) are what differ between two runs.
     const mask = masker(c.mask);
-    const clean = (s: string): string => mask(s.replaceAll(base, "<tmp>").replaceAll(mock.baseUrl, "<mock>"));
-    return {
+    const clean = (s: string): string => mask(nowTs(jstNow(isoNow(outboxName(s.replaceAll(base, "<tmp>").replaceAll(mock.baseUrl, "<mock>"), t0, t1, pid), t0, t1), t0, t1), t0, t1, c.nowTs));
+    const header = (h: string | string[] | undefined): string | null => (h === undefined ? null : clean(Array.isArray(h) ? h.join(", ") : h));
+    const outcome: Outcome = {
       exit: res.exit,
       signal: res.signal,
-      stdout: clean(res.stdout.toString("utf8")),
-      stderr: clean(res.stderr.toString("utf8")),
+      stdout: clock(clean(res.stdout.toString("utf8")), t0, t1),
+      stderr: timings(clock(clean(res.stderr.toString("utf8")), t0, t1)),
       requests: mock.requests.map((r) => ({
         http: r.httpMethod,
         method: r.method,
-        params: r.params,
-        body: r.body,
+        params: Object.fromEntries(Object.entries(r.params).map(([k, v]) => [k, clean(v)])),
+        body: perRunBody(clean(r.body), pid, t0, t1),
         auth: (r.headers.authorization as string | undefined) ?? null,
         cookie: (r.headers.cookie as string | undefined) ?? null,
         // How a POST body is sent (JSON, a form, raw bytes) is part of the request.
         contentType: (r.headers["content-type"] as string | undefined) ?? null,
       })),
-      files: snapshot(home, t0, t1, clean),
-      modes: modesOf(home),
+      sockets: mock.sockets.map((k) => ({
+        kind: k.kind,
+        method: k.method,
+        params: Object.fromEntries(Object.entries(k.params).map(([p, v]) => [p, clean(v)])),
+        protocol: header(k.headers["sec-websocket-protocol"]),
+        auth: header(k.headers.authorization),
+        accept: header(k.headers.accept),
+        cookie: header(k.headers.cookie),
+        received: k.received.map(clean),
+      })),
+      files: snapshot(home, t0, t1, clean, pid, mask),
+      modes: modesOf(home, pid, t0, t1, mask),
     };
+    SIDE_BY_SIDE.set(outcome, { joined: sideBySide(mock.requests), racyTail: c.racyTail === true });
+    return outcome;
   } finally {
     await mock.stop();
     rmSync(base, { recursive: true, force: true });
@@ -332,7 +639,7 @@ export function parity(title: string, cases: Case[]): void {
         expect(tsOut.signal).toBeNull();
         const rsOut = await run(RS_IMPL, c);
         dump(c.name, { ts: tsOut, rs: rsOut });
-        expect(rsOut).toEqual(tsOut);
+        same(rsOut, tsOut);
       });
     }
   });
@@ -380,7 +687,7 @@ export function nativeWithRoot(title: string, cases: Case[]): void {
         try {
           const tsOut = await run(TS_IMPL, c);
           const rsOut = await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: root });
-          expect(rsOut).toEqual(tsOut);
+          same(rsOut, tsOut);
         } finally {
           rmSync(root, { recursive: true, force: true });
         }
@@ -392,15 +699,58 @@ export function nativeWithRoot(title: string, cases: Case[]): void {
 // ─────────────────────────────── terminals ───────────────────────────────
 // The runs above have no terminal. On one, bun prints console.error in red
 // (unless NO_COLOR is set), so the binary has to as well; python3's pty module
-// gives both implementations the same terminal on Linux and macOS.
+// gives both implementations the same terminal on Linux and macOS. A case's
+// `typed` keys are written to it as a user would type them, each once its
+// prompt has appeared: the prompts, the echo and the cursor movement
+// readline writes are part of the output compared.
 
+// argv: the keys to type (JSON, as `typed`), then the command.
 export const PTY = [
-  "import os, pty, sys",
-  "pid, fd = pty.fork()",
+  "import json, os, pty, sys, termios, time, fcntl",
+  "typed = json.loads(sys.argv[1])",
+  "fd, slave = pty.openpty()",
+  "name = os.ttyname(slave)",
+  "pid = os.fork()",
   "if pid == 0:",
-  "    os.execvp(sys.argv[1], sys.argv[1:])",
+  "    os.close(fd)",
+  "    os.setsid()",
+  "    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)",
+  "    for n in (0, 1, 2):",
+  "        os.dup2(slave, n)",
+  "    if slave > 2:",
+  "        os.close(slave)",
+  "    os.execvp(sys.argv[2], sys.argv[2:])",
+  "os.close(slave)",
+  // Keys are typed once the program has put the terminal in raw mode (as
+  // readline does before it reads), or after 2 s for a prompt that never
+  // does: typed earlier, the line discipline would echo them itself, at a
+  // moment that depends on scheduling.
+  "def raw():",
+  "    try:",
+  "        s = os.open(name, os.O_RDWR | os.O_NOCTTY)",
+  "    except OSError:",
+  "        return True",
+  "    try:",
+  "        return not (termios.tcgetattr(s)[3] & termios.ICANON)",
+  "    except termios.error:",
+  "        return True",
+  "    finally:",
+  "        os.close(s)",
+  "def type_keys(keys):",
+  "    deadline = time.monotonic() + 2",
+  "    while not raw() and time.monotonic() < deadline:",
+  "        time.sleep(0.01)",
+  "    os.write(fd, keys.encode())",
   "out = bytearray()",
+  "mark = 0",
   "while True:",
+  "    while typed:",
+  "        after = typed[0][0].encode()",
+  "        i = out.find(after, mark)",
+  "        if i == -1:",
+  "            break",
+  "        mark = i + len(after)",
+  "        type_keys(typed.pop(0)[1])",
   "    try:",
   "        b = os.read(fd, 65536)",
   "    except OSError:",
@@ -415,18 +765,18 @@ export const PTY = [
 export const HAVE_PTY = process.platform !== "win32" && spawnSync("python3", ["-I", "-B", "-c", "import pty"]).status === 0;
 if (BIN_DIR && !HAVE_PTY) throw new Error("RUSTIFY_BIN_DIR is set, but python3's pty module is missing: the terminal cases would be skipped");
 // -I -B: python itself must leave nothing in HOME (bytecode caches).
-export const onTerminal = (impl: Impl): Impl => ({ cmd: "python3", args: ["-I", "-B", "-c", PTY, impl.cmd, ...impl.args] });
+export const onTerminal = (impl: Impl, typed: Case["typed"] = []): Impl => ({ cmd: "python3", args: ["-I", "-B", "-c", PTY, JSON.stringify(typed), impl.cmd, ...impl.args] });
 
 /** Cases on a terminal: both implementations under the same pty. */
 export function onATerminal(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED || !HAVE_PTY)(title, () => {
     for (const c of cases) {
       test(c.name, { timeout: 60_000 }, async () => {
-        const tsOut = await run(onTerminal(TS_IMPL), c);
+        const tsOut = await run(onTerminal(TS_IMPL, c.typed), c);
         c.check?.(tsOut);
-        const rsOut = await run(onTerminal(RS_IMPL), c);
+        const rsOut = await run(onTerminal(RS_IMPL, c.typed), c);
         dump(c.name, { ts: tsOut, rs: rsOut });
-        expect(rsOut).toEqual(tsOut);
+        same(rsOut, tsOut);
       });
     }
   });

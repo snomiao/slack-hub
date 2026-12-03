@@ -18,6 +18,31 @@ pub fn count(argv: &Argv, key: &str) -> Option<usize> {
     argv.get(key)?.as_u64().filter(|n| *n <= 999_999_999).map(|n| n as usize)
 }
 
+/// A number option as the TypeScript's handler gets it, for a value it only
+/// writes (`String(limit)` into a query) or does arithmetic with: any finite
+/// number yargs gives (`1.5`, `-1`, `1e21`). NaN and the infinities never get
+/// here (yargs.rs hands them back); an array (the option given twice) is
+/// handed back too.
+pub fn number(argv: &Argv, key: &str) -> Option<f64> {
+    argv.get(key)?.as_f64().filter(|n| n.is_finite())
+}
+
+/// `argv[key]` read as JavaScript reads a flag: its truthiness (`--json`,
+/// `--json --json`, `--no-json`).
+pub fn flag(argv: &Argv, key: &str) -> bool {
+    js::truthy(argv.get(key))
+}
+
+/// An optional string option or positional: `Some(None)` when it is
+/// undefined, `None` (hand back) when it is not a string (given twice).
+pub fn opt_str(argv: &Argv, key: &str) -> Option<Option<String>> {
+    match argv.get(key) {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::String(s)) => Some(Some(s.clone())),
+        Some(_) => None,
+    }
+}
+
 /// `--workspace`/`-w`: `Some(None)` when not given; `None` (hand back) for an
 /// empty name, one that starts with `-`, or the option given twice.
 pub fn workspace(argv: &Argv) -> Option<Option<String>> {
@@ -144,7 +169,7 @@ pub fn fail(message: &str) -> ! {
 /// JavaScript.
 pub fn serve(ready: &Ready, answer: impl FnOnce(&Api, &str, Option<&str>) -> Result<Vec<String>, Fail>) -> ! {
     let Some(token) = ready.token.as_deref() else { out::hand_back() };
-    ready.cfg.prepare_cli_token(ready.workspace.as_deref());
+    ready.tok();
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
     match answer(&api, token, ready.cookie.as_deref()) {
         Ok(lines) => {
@@ -153,6 +178,23 @@ pub fn serve(ready: &Ready, answer: impl FnOnce(&Api, &str, Option<&str>) -> Res
             }
             out::exit(0)
         }
+        Err(Fail::HandBack) => out::hand_back(),
+        Err(e) => fail(&e.message()),
+    }
+}
+
+/// `serve` for a command that prints as it goes, to both streams, and may
+/// fail after printing some: `answer` prints with `out::out_held` and
+/// `out::err`, which hold every line, in order, until the command answers
+/// (or a rate-limit wait shows them, as the TypeScript would have by then).
+/// An error comes after the lines so far (exit 1); `Fail::HandBack` drops
+/// what is held and gives the invocation to the JavaScript.
+pub fn serve_as_it_goes(ready: &Ready, answer: impl FnOnce(&Api, &str, Option<&str>) -> Result<(), Fail>) -> ! {
+    let Some(token) = ready.token.as_deref() else { out::hand_back() };
+    ready.tok();
+    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    match answer(&api, token, ready.cookie.as_deref()) {
+        Ok(()) => out::exit(0),
         Err(Fail::HandBack) => out::hand_back(),
         Err(e) => fail(&e.message()),
     }

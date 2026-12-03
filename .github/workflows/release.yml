@@ -78,9 +78,15 @@ jobs:
       # The PII scan and the typecheck used to run in prepublishOnly. Packages
       # are now published as packed here, so they run before packing instead.
       js-build: bun install --frozen-lockfile && bun run scan-pii:all && bun run typecheck && bun run build
-      # `--version` is answered by the binary itself; `--help` is handed back
-      # to the JavaScript, so both paths are checked on every machine.
+      # Every parity suite (tests/parity.test.ts and tests/parity/, one file
+      # per command group) against the binary just built, on Linux and on
+      # macOS (Apple's ICU names zones its own way, and auth reads the
+      # Keychain there): a release is cut only when both pass.
       parity: bun install --frozen-lockfile && bun test tests/parity.test.ts tests/parity/ --timeout 90000
+      parity-platforms: '["linux-x64", "darwin-arm64"]'
+      # Close to 3,000 cases, two runs each: some 18 minutes on a developer
+      # machine, more on a hosted runner.
+      parity-timeout-minutes: 60
       smoke: slack --version
       smoke-extra: |
         slack --help => slack <command>

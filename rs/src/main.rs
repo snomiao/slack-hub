@@ -40,40 +40,101 @@
 //! taking its options from `argv` instead of `cli::parse`, and `ready`
 //! instead of `middleware::ready(…)`.
 
+mod agent;
+mod alias;
 mod api;
+mod ask;
+mod attribution;
 mod auth;
+mod auth_import;
+mod browser;
 mod bot_intent;
 mod cache;
 mod channel;
+mod channel_write;
 mod cli;
 mod cli_table;
 mod config;
+mod conversations;
+mod delete;
+mod doctor;
 mod dotenv;
+mod drafts;
+mod dump;
+mod edit;
+mod escapes;
+mod files;
+mod gate;
+mod gitleaks;
+mod guards;
 mod identity;
+mod inbox;
+mod jobs;
 mod js;
 mod js_fallback;
+mod jsre;
 mod legacy;
+mod lists;
+mod locales;
+mod mentions;
 mod middleware;
 mod msgfmt;
 mod newlines;
 mod news;
 mod out;
+mod outbox;
+mod pinlog;
+// bun's answers about time zones, recorded by rs/*.gen.mjs from bun on each
+// platform: on macOS bun uses Apple's ICU, which names and knows zones its
+// own way, so the *_macos.rs tables are its; everywhere else bun's own ICU's.
+// A build carries its platform's; `cargo test` checks both.
+#[cfg(any(test, not(target_os = "macos")))]
+mod postat_zones;
+#[cfg(any(test, target_os = "macos"))]
+mod postat_zones_macos;
 mod profiles_write;
+mod quiet;
+#[cfg(any(test, not(target_os = "macos")))]
+mod quiet_zones;
+#[cfg(any(test, target_os = "macos"))]
+mod quiet_zones_macos;
+mod react;
+mod read;
+mod readback;
+mod readline;
+mod realtime;
+mod relay;
+mod redact;
 mod relay_init;
+mod reply;
 mod resolve;
+mod schedule;
+mod scope;
 mod search;
+mod send;
+mod sent;
+mod sentlog;
+mod session;
 mod settings;
 mod slack;
+mod stream;
+mod tail;
 mod target;
 mod thread;
+mod todo;
+mod todos;
 mod tz;
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(test, not(target_os = "macos")))]
 mod tznames;
-#[cfg(target_os = "macos")]
-#[path = "tznames_macos.rs"]
-mod tznames;
+#[cfg(any(test, target_os = "macos"))]
+mod tznames_macos;
 mod unicode;
+mod urlguard;
 mod user;
+mod ws;
+mod writers;
+#[cfg(test)]
+mod write_text;
 mod yaml;
 mod yargs;
 
@@ -110,11 +171,31 @@ pub enum Native {
 const NATIVE: &[(&str, Native)] = &[
     ("search", Native::Handler(search::run)),
     ("news", Native::Handler(news::run)),
+    ("read", Native::Handler(read::run)),
+    ("send", Native::Handler(send::run)),
+    ("reply", Native::Handler(reply::run)),
+    ("edit", Native::Handler(edit::edit)),
+    ("tick", Native::Handler(edit::tick)),
+    ("delete", Native::Handler(delete::run)),
+    ("react", Native::Handler(react::run)),
+    ("schedule send", Native::Handler(schedule::send)),
+    ("schedule ls", Native::Handler(schedule::ls)),
+    ("schedule rm", Native::Handler(schedule::rm)),
+    ("doctor", Native::Handler(doctor::run)),
     ("thread", Native::Handler(thread::run)),
+    ("dump", Native::Handler(dump::run)),
     ("channel ls", Native::Handler(channel::ls)),
     ("channel get", Native::Handler(channel::get)),
+    ("channel invite", Native::Handler(channel_write::invite)),
+    ("channel create", Native::Handler(channel_write::create)),
+    ("channel rename", Native::Handler(channel_write::rename)),
+    ("files ls", Native::Handler(files::ls)),
+    ("download", Native::Handler(files::download)),
+    ("upload", Native::Handler(files::upload)),
     ("user ls", Native::Handler(user::ls)),
     ("user get", Native::Handler(user::get)),
+    ("ask", Native::Handler(ask::run)),
+    ("poll", Native::Handler(ask::poll::run)),
     ("auth $0", Native::Handler(auth::help)),
     ("auth token", Native::Handler(auth::token)),
     ("auth env", Native::Handler(auth::env)),
@@ -124,9 +205,60 @@ const NATIVE: &[(&str, Native)] = &[
     ("auth use", Native::Handler(auth::use_)),
     ("auth logout", Native::Handler(auth::logout)),
     ("auth login $0", Native::Handler(auth::login)),
+    ("auth login chrome", Native::Handler(auth_import::login_chrome)),
+    ("auth login firefox", Native::Handler(auth_import::login_firefox)),
+    ("auth app", Native::Handler(auth_import::app)),
+    ("auth cookie", Native::Handler(auth_import::cookie)),
+    ("auth firefox", Native::Handler(auth_import::firefox)),
     ("login", Native::Handler(auth::login)),
     ("relay init", Native::Handler(relay_init::init)),
     ("relay health", Native::Handler(relay_init::health)),
+    ("init", Native::Handler(alias::init)),
+    ("alias ls", Native::Handler(alias::ls)),
+    ("alias set", Native::Handler(alias::set)),
+    ("alias unset", Native::Handler(alias::unset)),
+    ("alias who", Native::Handler(alias::who)),
+    ("alias import", Native::Handler(alias::import)),
+    ("inbox ls", Native::Handler(inbox::ls)),
+    ("inbox nudge", Native::Handler(inbox::nudge)),
+    ("inbox listen", Native::Handler(inbox::listen)),
+    ("done", Native::Handler(inbox::done)),
+    ("todos ls", Native::Handler(todos::ls)),
+    ("todos add", Native::Handler(todos::add)),
+    ("todos done", Native::Handler(todos::done)),
+    ("todos edit", Native::Handler(todos::edit)),
+    ("todos rm", Native::Handler(todos::rm)),
+    ("drafts ls", Native::Handler(drafts::ls)),
+    ("drafts new", Native::Handler(drafts::new)),
+    ("drafts get", Native::Handler(drafts::get)),
+    ("drafts edit", Native::Handler(drafts::edit)),
+    ("drafts delete", Native::Handler(drafts::delete)),
+    ("lists $0", Native::Handler(lists::read)),
+    ("lists create", Native::Handler(lists::create)),
+    ("lists add", Native::Handler(lists::add)),
+    ("lists set", Native::Handler(lists::set)),
+    ("lists share", Native::Handler(lists::share)),
+    ("outbox add", Native::Handler(outbox::add)),
+    ("outbox ls", Native::Handler(outbox::ls)),
+    ("outbox flush", Native::Handler(outbox::flush)),
+    ("sent", Native::Handler(sent::run)),
+    ("jobs", Native::Handler(jobs::jobs)),
+    ("_post-worker", Native::Handler(jobs::worker)),
+    ("pinlog new", Native::Handler(pinlog::new)),
+    ("pinlog set", Native::Handler(pinlog::set)),
+    ("pinlog note", Native::Handler(pinlog::note)),
+    ("pinlog get", Native::Handler(pinlog::get)),
+    ("pinlog ls", Native::Handler(pinlog::ls)),
+    ("pinlog pin", Native::Handler(pinlog::pin)),
+    ("todo ls", Native::Handler(todo::ls)),
+    ("todo set", Native::Handler(todo::set)),
+    ("todo flag", Native::Handler(todo::flag)),
+    ("todo doctor", Native::Handler(todo::doctor)),
+    ("mytodo ls", Native::Handler(todo::mytodo_ls)),
+    ("agent status", Native::Handler(agent::status)),
+    ("agent run", Native::Handler(agent::run)),
+    ("tail", Native::Handler(tail::run)),
+    ("stream", Native::Handler(stream::run)),
 ];
 
 /// `SLACK_HUB_NO_NATIVE=1` hands every command back to the JavaScript: the
@@ -136,6 +268,7 @@ fn native() -> bool {
 }
 
 fn main() {
+    out::start_clock();
     let Ok(args) = std::env::args_os().skip(1).map(|a| a.into_string()).collect::<Result<Vec<String>, _>>() else {
         js_fallback::run(JS_ENTRY)
     };
@@ -148,12 +281,14 @@ fn main() {
     if std::env::var_os("YARGS_MIN_NODE_VERSION").is_some() {
         out::hand_back()
     }
-    // Queueing is owned by the TypeScript worker; preserve raw arguments.
-    if args.iter().take_while(|a| a.as_str() != "--").any(|a| a == "--async" || a.starts_with("--async-callback")) {
-        out::hand_back()
-    }
-    // main() up to yargs: the dotenv files, then `@who`.
+    // main() up to yargs: the dotenv files, `ask --choices`, then `@who`.
     let pre = middleware::prelude(args).unwrap_or_else(|stop| stop.finish());
+    // `--async` (any command): queued for the worker, before yargs.
+    match jobs::async_command_args(&pre.who_rest) {
+        Err(message) => cli::fail(&message),
+        Ok(q) if q.enabled => jobs::queue(&pre.cfg, pre.who.as_deref(), q),
+        Ok(_) => {}
+    }
     // yargs' own text is answered only as it was generated (English, 80 columns).
     let as_generated = yargs::text_as_generated(|k| pre.cfg.env.get(k).map(str::to_string));
     match yargs::parse(&pre.rest) {

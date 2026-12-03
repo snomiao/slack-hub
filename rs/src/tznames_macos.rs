@@ -1,4 +1,4 @@
-//! Written by rs/tz.gen.mjs from bun (ICU 78); do not edit.
+//! Written by rs/tz.gen.mjs from bun on macOS (ICU 78); do not edit.
 //! `bun rs/tz.gen.mjs` writes it again, `--check` fails when the bun at hand
 //! says otherwise for any row. rs/src/tz.rs answers from it.
 

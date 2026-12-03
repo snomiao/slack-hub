@@ -21,7 +21,8 @@ use std::path::{Path, PathBuf};
 pub struct HandBack;
 
 /// `process.env`: the environment, then the dotenv files' values for keys it
-/// did not have.
+/// did not have. A clone is `{ ...process.env }`.
+#[derive(Clone)]
 pub struct Env {
     vars: Vec<(String, String)>,
 }
@@ -60,6 +61,11 @@ impl Env {
             Some(slot) => slot.1 = value.to_string(),
             None => self.vars.push((key.to_string(), value.to_string())),
         }
+    }
+
+    /// Every variable, as a child process started by the TypeScript gets them.
+    pub fn vars(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.vars.iter().map(|(k, v)| (k.as_str(), v.as_str()))
     }
 
     /// `delete process.env[key]`.
@@ -108,6 +114,10 @@ pub struct Config {
     /// profiles.json's `users`: identity → shared cookie.
     users: Map<String, Value>,
     warned: Cell<bool>,
+    /// ts/profiles.ts tokenSource(): where resolveToken's last answer came
+    /// from, by name: (name, from the environment, profiles it won over).
+    token_source: RefCell<Option<(String, bool, bool)>>,
+    /// ts/slack.ts authSourceLabel: set by the handler's `tok(argv)`.
     auth_source: RefCell<Option<String>>,
     token_note_shown: Cell<bool>,
     cookie_memo: RefCell<Option<Option<String>>>,
@@ -225,10 +235,6 @@ impl Config {
                 }
             }
         }
-        // Timing includes runtime-relative clocks; keep its exact diagnostics in TypeScript.
-        if ["SLACK_HUB_TIMING", "SLACK_TERM_TIMING"].iter().any(|k| env.get(k) == Some("1")) {
-            return Err(HandBack);
-        }
         if NET_VARS.iter().any(|k| env.get(k).is_some()) {
             return Err(HandBack);
         }
@@ -242,6 +248,7 @@ impl Config {
             profiles: Vec::new(),
             users: Map::new(),
             warned: Cell::new(false),
+            token_source: RefCell::new(None),
             auth_source: RefCell::new(None),
             token_note_shown: Cell::new(false),
             cookie_memo: RefCell::new(None),
@@ -277,6 +284,7 @@ impl Config {
             profiles: Vec::new(),
             users: Map::new(),
             warned: Cell::new(false),
+            token_source: RefCell::new(None),
             auth_source: RefCell::new(None),
             token_note_shown: Cell::new(false),
             cookie_memo: RefCell::new(None),
@@ -418,23 +426,30 @@ impl Config {
     /// ts/profiles.ts resolveToken. `Err` is the error's message.
     pub fn resolve_token(&self, workspace: Option<&str>) -> Result<Result<String, String>, HandBack> {
         let not_found = |w: &str| format!("Workspace \"{w}\" not found. Available: {}", if self.profiles.is_empty() { "(none)".into() } else { self.names() });
+        // srcd(): the answer, with where it came from.
+        let src = |t: String, name: String, env: bool, shadowed: bool| -> String {
+            *self.token_source.borrow_mut() = Some((name, env, shadowed));
+            t
+        };
+        let has_profiles = !self.profiles.is_empty();
         if let Some(w) = workspace.filter(|w| !w.is_empty()) {
-            return Ok(self.lookup(w)?.map(|p| p.token.clone()).ok_or_else(|| not_found(w)));
+            return Ok(self.lookup(w)?.map(|p| src(p.token.clone(), format!("profile \"{w}\" (--workspace)"), false, false)).ok_or_else(|| not_found(w)));
         }
         if let Some(t) = self.env.truthy("SLACK_TOKEN") {
-            return Ok(Ok(t.to_string()));
+            return Ok(Ok(src(t.to_string(), "SLACK_TOKEN".into(), true, has_profiles)));
         }
         let bot = self.env.get("SLACK_BOT_TOKEN");
         let legacy_xoxp = self.env.get("SLACK_MCP_XOXP_TOKEN");
         let legacy = bot.or(legacy_xoxp);
         if let Some(t) = legacy.filter(|t| !t.is_empty()) {
-            if self.profiles.is_empty() {
-                return Ok(Ok(t.to_string()));
+            if !has_profiles {
+                let name = if bot.is_some_and(|b| !b.is_empty()) { "SLACK_BOT_TOKEN" } else { "SLACK_MCP_XOXP_TOKEN" };
+                return Ok(Ok(src(t.to_string(), name.into(), true, false)));
             }
         }
         let legacy_user = [bot, legacy_xoxp].into_iter().flatten().find(|t| !t.is_empty() && !t.starts_with("xoxb-"));
         if let Some(lu) = legacy_user {
-            if !self.profiles.is_empty() {
+            if has_profiles {
                 let env_file = self.walk_dir_env(&["SLACK_BOT_TOKEN", "SLACK_MCP_XOXP_TOKEN"]);
                 if env_file.as_deref() != Some(lu) && !self.warned.replace(true) {
                     crate::out::err(
@@ -444,18 +459,24 @@ impl Config {
             }
         }
         if let Some(t) = self.walk_dir_env(&["SLACK_TOKEN"]) {
-            return Ok(Ok(t));
+            return Ok(Ok(src(t, "SLACK_TOKEN (from an env file above the current directory)".into(), true, has_profiles)));
         }
         if let Some(sel) = self.env.truthy("SLACK_WORKSPACE") {
-            return Ok(self.lookup(sel)?.map(|p| p.token.clone()).ok_or_else(|| not_found(sel)));
+            return Ok(self.lookup(sel)?.map(|p| src(p.token.clone(), format!("profile \"{sel}\" (SLACK_WORKSPACE)"), false, false)).ok_or_else(|| not_found(sel)));
         }
         if let Some(local) = self.read_lockfile(&self.local_lockfile()) {
-            return Ok(self.lookup(&local)?.map(|p| p.token.clone()).ok_or_else(|| format!("Workspace \"{local}\" (from .slack-cli/workspace) not found in profiles.")));
+            return Ok(self
+                .lookup(&local)?
+                .map(|p| src(p.token.clone(), format!("profile \"{local}\" (.slack-cli/workspace)"), false, false))
+                .ok_or_else(|| format!("Workspace \"{local}\" (from .slack-cli/workspace) not found in profiles.")));
         }
         if let Some(global) = self.read_lockfile(&self.global_lockfile()) {
-            return Ok(self.lookup(&global)?.map(|p| p.token.clone()).ok_or_else(|| format!("Workspace \"{global}\" (from ~/.slack-cli/workspace) not found in profiles.")));
+            return Ok(self
+                .lookup(&global)?
+                .map(|p| src(p.token.clone(), format!("profile \"{global}\" (~/.slack-cli/workspace)"), false, false))
+                .ok_or_else(|| format!("Workspace \"{global}\" (from ~/.slack-cli/workspace) not found in profiles.")));
         }
-        if !self.profiles.is_empty() {
+        if has_profiles {
             return Ok(Err(format!(
                 "Workspace not selected ({} available).\n  Select locally:  slack auth use <name>          (writes .slack-cli/workspace)\n  Select globally: slack auth use -g <name>       (writes ~/.slack-cli/workspace)",
                 self.names()
@@ -464,27 +485,23 @@ impl Config {
         Ok(Err("No Slack token found.\n  Run one of:\n    slack auth login          — interactive wizard (desktop / browser / token / new app)\n    slack auth login chrome   — import workspaces from Chrome (all platforms)\n    slack auth cookie         — attach the xoxd cookie from Chrome (macOS/Windows)\n    slack auth firefox        — attach the xoxd cookie from Firefox (all platforms)\n    slack auth token --token xoxp-...   — paste an existing token\n  Or set SLACK_TOKEN=xoxp-... in .slack-hub/.env.local".into()))
     }
 
-    /// The handler's tok(argv) labels the selected source without retaining or printing credentials.
+    /// ts/cli.ts main()'s `tok(argv)`, which a handler calls for the user
+    /// token: resolveToken again, then the source named (never the value)
+    /// for an auth failure to point at (authSourceHint), and once per run a
+    /// note when an environment token wins over profiles.json. An identity
+    /// (`slack @who`) put the token there on purpose: it is named as such.
     pub fn prepare_cli_token(&self, workspace: Option<&str>) {
-        let (name, is_env, shadowed) = if let Some(w) = workspace.filter(|w| !w.is_empty()) {
-            (format!("profile \"{w}\" (--workspace)"), false, false)
-        } else if self.env.truthy("SLACK_TOKEN").is_some() {
-            ("SLACK_TOKEN".to_string(), true, !self.profiles.is_empty())
-        } else if self.profiles.is_empty() && self.env.get("SLACK_BOT_TOKEN").or(self.env.get("SLACK_MCP_XOXP_TOKEN")).is_some_and(|s| !s.is_empty()) {
-            (if self.env.truthy("SLACK_BOT_TOKEN").is_some() { "SLACK_BOT_TOKEN" } else { "SLACK_MCP_XOXP_TOKEN" }.to_string(), true, false)
-        } else if self.walk_dir_env(&["SLACK_TOKEN"]).is_some() {
-            ("SLACK_TOKEN (from an env file above the current directory)".to_string(), true, !self.profiles.is_empty())
-        } else if let Some(w) = self.env.truthy("SLACK_WORKSPACE") {
-            (format!("profile \"{w}\" (SLACK_WORKSPACE)"), false, false)
-        } else if let Some(w) = self.read_lockfile(&self.local_lockfile()) {
-            (format!("profile \"{w}\" (.slack-cli/workspace)"), false, false)
-        } else if let Some(w) = self.read_lockfile(&self.global_lockfile()) {
-            (format!("profile \"{w}\" (~/.slack-cli/workspace)"), false, false)
-        } else { return };
-        let identity = self.env.truthy("SLACK_HUB_IDENTITY");
+        if !matches!(self.resolve_token(workspace), Ok(Ok(_))) {
+            return;
+        }
+        let Some((name, is_env, shadowed)) = self.token_source.borrow().clone() else { return };
+        let identity = self.env.get("SLACK_HUB_IDENTITY").filter(|i| !i.is_empty());
         let file = is_env.then(|| self.dotenv_source.iter().find(|(k, _)| k == "SLACK_TOKEN").map(|(_, p)| p.as_str())).flatten();
-        let label = if let Some(who) = identity.filter(|_| is_env) { format!("identity @{who}") }
-            else if let Some(file) = file { format!("{name} in {file}") } else { name };
+        let label = match (identity.filter(|_| is_env), file) {
+            (Some(who), _) => format!("identity @{who}"),
+            (None, Some(file)) => format!("{name} in {file}"),
+            (None, None) => name,
+        };
         if identity.is_none() && is_env && shadowed && !self.token_note_shown.replace(true) {
             let cookie = if self.env.truthy("SLACK_COOKIE").is_some() { " (and SLACK_COOKIE)" } else { "" };
             crate::out::err(&format!("note: using {label}{cookie}, which overrides profiles.json ({}); unset it or pass --workspace <name> to use a profile", self.names()));
@@ -492,6 +509,8 @@ impl Config {
         *self.auth_source.borrow_mut() = Some(label);
     }
 
+    /// ts/slack.ts authSourceHint: after an auth failure, which credential
+    /// it was, by name.
     pub fn auth_source_hint(&self, error: &str, token: &str) -> String {
         if !["invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive"].contains(&error) { return String::new(); }
         if token.starts_with("xoxb-") {

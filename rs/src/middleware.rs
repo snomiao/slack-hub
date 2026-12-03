@@ -74,15 +74,88 @@ pub struct Prelude {
     /// `@who`, when given.
     pub who: Option<String>,
     pub kind: Option<Kind>,
-    /// The arguments yargs parses: everything after `@who`.
+    /// The arguments yargs parses: everything after `@who` (`ask`'s
+    /// `--choices` taken out).
     pub rest: Vec<String>,
+    /// Everything after `@who`, as given: what `--async` queues.
+    pub who_rest: Vec<String>,
+    /// `ask --choices "A|B"`: the choices the flags named.
+    pub ask_choices: Vec<String>,
+}
+
+/// ts/cli.ts ASK_EXIT_ERROR.
+const ASK_EXIT_ERROR: i32 = 3;
+
+/// ts/ask.ts askPositionalFlags: `--choices=A|B` / `--choices A|B`
+/// (repeatable, split on `|`) taken out of the arguments after `ask`, and
+/// `--question` / `--target` refused: all three name positionals, which
+/// yargs would let silently win. `Ok((choices, rest))`, or the error.
+pub fn ask_positional_flags(args: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
+    let mut raw: Vec<String> = Vec::new();
+    let mut rest: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if a == "--" {
+            rest.extend_from_slice(&args[i..]);
+            break;
+        }
+        let flag = ["choices", "question", "target"].into_iter().find_map(|n| {
+            let bare = format!("--{n}");
+            if *a == bare {
+                Some((n, None))
+            } else {
+                a.strip_prefix(&format!("{bare}=")).map(|v| (n, Some(v.to_string())))
+            }
+        });
+        let Some((name, given)) = flag else {
+            rest.push(a.clone());
+            i += 1;
+            continue;
+        };
+        if name != "choices" {
+            return Err(format!("--{name} is not a flag: the {name} is positional — slack ask <target> \"<question>\" [choice…]"));
+        }
+        let inline = given.is_some();
+        let val = match given {
+            Some(v) => Some(v),
+            None => {
+                i += 1;
+                args.get(i).cloned()
+            }
+        };
+        match val {
+            Some(v) if inline || !v.starts_with("--") => raw.push(v),
+            _ => return Err("--choices needs a value, e.g. --choices \"Yes|No\" (or pass the choices as arguments after the question)".into()),
+        }
+        i += 1;
+    }
+    let choices = raw.iter().flat_map(|v| v.split('|')).map(js::trim).filter(|c| !c.is_empty()).map(str::to_string).collect();
+    Ok((choices, rest))
 }
 
 /// ts/cli.ts main() up to yargs: the dotenv files, then `@who`.
 pub fn prelude(args: &[String]) -> Result<Prelude, Stop> {
     let mut cfg = Config::load()?;
+    // enableReadCache() is always on here (rs/src/api.rs); the exit line of
+    // SLACK_HUB_TIMING=1 counts from now on, @who's errors included.
+    crate::out::set_timing(crate::attribution::hub_env(&cfg, "TIMING") == Some("1"));
     let (who, rest) = identity::split_who(args);
-    let rest = rest.to_vec();
+    let who_rest = rest.to_vec();
+    let mut rest = who_rest.clone();
+    // `ask --choices "A|B"`: taken out before yargs, and before `@who` is
+    // applied.
+    let mut ask_choices = Vec::new();
+    if let Some(at) = who_rest.iter().position(|a| !a.starts_with('-')).filter(|&at| who_rest[at] == "ask") {
+        match ask_positional_flags(&who_rest[at + 1..]) {
+            Err(e) => return Err(Stop::Exit { code: ASK_EXIT_ERROR, message: format!("Error: {e}") }),
+            Ok((choices, after)) => {
+                rest = who_rest[..=at].to_vec();
+                rest.extend(after);
+                ask_choices = choices;
+            }
+        }
+    }
     let mut kind = None;
     if let Some(w) = &who {
         let ids = identity::list_identities(&cfg)?;
@@ -91,7 +164,7 @@ pub fn prelude(args: &[String]) -> Result<Prelude, Stop> {
             Err(e) => return Err(Stop::Exit { code: 2, message: format!("Error: {e}") }),
         }
     }
-    Ok(Prelude { cfg, who, kind, rest })
+    Ok(Prelude { cfg, who, kind, rest, who_rest, ask_choices })
 }
 
 /// What a command handler gets.
@@ -111,10 +184,20 @@ pub struct Ready {
     pub cookie: Option<String>,
     /// listIdentities(), as the middleware read it (`None` where it did not).
     pub identities: Option<Vec<(String, Identity)>>,
+    /// `ask --choices`: added to the positional choices.
+    pub ask_choices: Vec<String>,
 }
 
 #[allow(dead_code)]
 impl Ready {
+    /// The handler's `tok(argv)` (ts/cli.ts main()): the user token resolved
+    /// again, its source named for an auth failure, and the once-per-run
+    /// note when an environment token wins over profiles.json. Called where
+    /// the TypeScript handler calls it; the token is `self.token`.
+    pub fn tok(&self) {
+        self.cfg.prepare_cli_token(self.workspace.as_deref());
+    }
+
     /// readSettings(findScope()): the nearest scope's settings, read when a
     /// handler asks (the middleware does not read them).
     pub fn settings(&self) -> Result<Settings, Stop> {
@@ -139,7 +222,7 @@ const NO_TOKEN: &[&str] = &["", "auth", "login", "agent", "sent", "relay", "jobs
 /// as the TypeScript does, where the command has --as-bot. The command path is
 /// `argv._` as typed, aliases unfolded: what the TypeScript looks at.
 pub fn run(pre: Prelude, argv: &mut Value) -> Result<Ready, Stop> {
-    let Prelude { cfg, who, kind, .. } = pre;
+    let Prelude { cfg, who, kind, ask_choices, .. } = pre;
     let obj = argv.as_object_mut().ok_or(Stop::HandBack)?;
     let path = obj.get("_").and_then(Value::as_array).map(|a| a.iter().map(word).collect::<Result<Vec<_>, _>>()).transpose()?.unwrap_or_default();
     let cmd = path.first().cloned().unwrap_or_default();
@@ -162,7 +245,7 @@ pub fn run(pre: Prelude, argv: &mut Value) -> Result<Ready, Stop> {
     let cookie = cfg.resolve_cookie(workspace.as_deref());
     let bot = cfg.resolve_bot_token();
     if NO_TOKEN.contains(&cmd.as_str()) {
-        return Ok(Ready { cfg, who, kind, workspace, token: None, bot_token: bot, cookie, identities: None });
+        return Ok(Ready { cfg, who, kind, workspace, token: None, bot_token: bot, cookie, identities: None, ask_choices });
     }
     // A throw here reaches yargs' fail handler: the message, exit 1.
     let active = match cfg.resolve_token(workspace.as_deref())? {
@@ -200,7 +283,7 @@ pub fn run(pre: Prelude, argv: &mut Value) -> Result<Ready, Stop> {
     if let Some(message) = identity::user_session_refusal(&check) {
         return Err(Stop::Exit { code: 2, message });
     }
-    Ok(Ready { cfg, who, kind, workspace, token: Some(active), bot_token: bot, cookie, identities: Some(ids) })
+    Ok(Ready { cfg, who, kind, workspace, token: Some(active), bot_token: bot, cookie, identities: Some(ids), ask_choices })
 }
 
 /// For a handler written before yargs.rs (main.rs' `Native::Legacy`), which

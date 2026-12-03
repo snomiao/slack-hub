@@ -10,9 +10,9 @@
 //     (rs/src/middleware.rs, rs/src/bot_intent.rs).
 //
 // The cases run search, news and thread, the commands served natively, so
-// every outcome below is the Rust's own. The refusals of writes (`send`,
-// `react`, …) pass through the hand-back until a write command is dispatched
-// natively; from then on they are the proof that its middleware refuses alike.
+// every outcome below is the Rust's own. The refusals of writes are the
+// binary's own for `send`; the other writes (`react`, …) pass through the
+// hand-back until each is dispatched natively.
 //
 // settings-yaml.ts holds a corpus of settings.yml documents; the test at the
 // bottom checks that bun still reads each as settings-yaml.json records,
@@ -20,7 +20,7 @@
 import { describe, test, expect } from "../harness.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ENABLED, HERE, ONE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, parity, run, type Case, type InlineFixtures, type Outcome, type Route } from "./runner.ts";
+import { ENABLED, HERE, ONE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, parity, run, same, type Case, type InlineFixtures, type Outcome, type Route } from "./runner.ts";
 import { YAML_CASES, bunReads } from "./settings-yaml.ts";
 
 const THREAD: InlineFixtures = { "conversations.replies": { ok: true, messages: [{ user: "U00000001", ts: "1700000000.000100", text: "root" }] }, "users.info__user=U00000001": { ok: true, user: { id: "U00000001", name: "alice" } } };
@@ -184,10 +184,11 @@ const DOTENV: Case[] = [
   { name: "bun .env: an identity's env var from it", args: ["@ops-bot", "search", "q"], files: { ...ID_FILES, "work/.env": "OPS_TOKEN=xoxb-from-env\n" }, fixtures: ONE(), check: auth("xoxb-from-env") },
 ];
 
-// Writes the middleware refuses before any handler runs. No write command is
-// served natively yet, so the binary hands these to the package's JavaScript
-// (the real ts/cli.ts here); once one is dispatched natively, these cases are
-// the proof that its middleware refuses exactly as the TypeScript does.
+// Writes the middleware refuses before any handler runs. `send` is served
+// natively (tests/parity/send.test.ts has its own refusal cases), so its
+// cases here are the binary's own; the other writes are still handed to the
+// package's JavaScript (the real ts/cli.ts here), and these cases become the
+// proof for each as it is dispatched natively.
 const REFUSALS: Case[] = [
   { name: "refused: send with SLACK_BOT_TOKEN exported", args: ["send", "#general", "hi"], env: { SLACK_TOKEN: null, SLACK_BOT_TOKEN: "xoxb-exported" }, files: { ...PROFILES_FILE, ".slack-cli/workspace": "other" }, check: all(exits(2), has("stderr", "SLACK_BOT_TOKEN is exported in the environment"), noRequests) },
   { name: "refused: react has no --as-bot default", args: ["react", "#general:1700000000.000100", "eyes"], env: { SLACK_TOKEN: null }, files: { ...PROFILES_FILE, ".slack-cli/workspace": "other", "work/.slack-cli/.env.local": "SLACK_BOT_TOKEN=xoxb-project\n" }, check: has("stderr", "set in <tmp>/home/work/.slack-cli/.env.local") },
@@ -211,7 +212,7 @@ describe.skipIf(!ENABLED || SELF)("parity: writes the middleware refuses", () =>
       c.check?.(tsOut);
       const rsOut = await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: ROOT });
       dump(c.name, { ts: tsOut, rs: rsOut });
-      expect(rsOut).toEqual(tsOut);
+      same(rsOut, tsOut);
     });
   }
 });
@@ -234,7 +235,7 @@ const HANDED_BACK: Route[] = [
   ].map((yaml) => ({ name: `settings.yml: ${JSON.stringify(yaml)}`, args: ["search", "q"], files: { [GLOBAL_SETTINGS]: yaml } })),
   { name: "settings.local.yml bun fails on (it skips it)", args: ["search", "q"], files: { ".config/slack-hub/settings.local.yml": "a: [b\n" } },
   { name: "@who: settings.yml bun fails on", args: ["@x", "search", "q"], files: { [GLOBAL_SETTINGS]: "a: b: c\n" } },
-  { name: "@who: a command not served natively", args: ["@b", "read", "#general"], files: { [GLOBAL_SETTINGS]: "identities: {b: {kind: bot}}\n" }, env: { SLACK_BOT_TOKEN: "xoxb-b" } },
+  { name: "@who: a command not served natively", args: ["@b", "stream", "-e", "("], files: { [GLOBAL_SETTINGS]: "identities: {b: {kind: bot}}\n" }, env: { SLACK_BOT_TOKEN: "xoxb-b" } },
 ];
 
 handedBack("parity: what the middleware hands back to the JavaScript", HANDED_BACK);

@@ -262,17 +262,18 @@ onATerminal("cli: on a terminal", [
 
 // yargs wraps its help at the terminal's width when that is under 80
 // columns; the generated text is for 80, so a narrower terminal is handed back.
-// PTY, with the terminal's size (its first argument) set before the command starts.
+// PTY, with the terminal's size (its first argument) set in the child, once
+// the terminal is its stdout, before the command starts.
 const NARROW = PTY
-  .replace("pid, fd = pty.fork()", "import fcntl, struct, termios\ncols = int(sys.argv.pop(1))\npid, fd = pty.fork()")
-  .replace("if pid == 0:\n", "if pid == 0:\n    fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack('HHHH', 24, cols, 0, 0))\n");
+  .replace("typed = json.loads(sys.argv[1])", "import fcntl, struct, termios\ncols = int(sys.argv.pop(1))\ntyped = json.loads(sys.argv[1])")
+  .replace("    os.execvp(", "    fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack('HHHH', 24, cols, 0, 0))\n    os.execvp(");
 describe.skipIf(!ENABLED || SELF || !HAVE_PTY)("cli: terminal width", () => {
   for (const [cols, native] of [[60, false], [79, false], [80, true], [120, true]] as const) {
     test(`${cols} columns: ${native ? "native" : "handed back"}`, { timeout: 60_000 }, async () => {
       const root = pkg();
       try {
         writeFileSync(join(root, "package.json"), JSON.stringify({ name: "slack-hub", version: "9.8.7" }));
-        const impl = { cmd: "python3", args: ["-I", "-B", "-c", NARROW, String(cols), RS_IMPL.cmd, ...RS_IMPL.args] };
+        const impl = { cmd: "python3", args: ["-I", "-B", "-c", NARROW, String(cols), "[]", RS_IMPL.cmd, ...RS_IMPL.args] };
         const out = await run(impl, { args: ["--help"] }, { SLACK_HUB_PACKAGE_ROOT: root });
         if (native) expect(out.stdout).toContain("slack <command>");
         else expect(out.stdout).toContain('"handedBack":["--help"]');
@@ -286,16 +287,14 @@ describe.skipIf(!ENABLED || SELF || !HAVE_PTY)("cli: terminal width", () => {
 // ─────────────────────────────── handed back ───────────────────────────────
 
 const HANDED_BACK: Route[] = [
-  // Commands not ported: they pass the middleware and yargs, then go.
-  { name: "read", args: ["read", "#general"] },
-  { name: "sent", args: ["sent", "q"] },
-  { name: "agent run: --help after -- is the command's", args: ["agent", "run", "x", "--", "--help"] },
-  { name: "an identity before a command not ported", args: ["@ops-bot", "read", "#general"], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT },
+  // A command in a state not served natively (stream's --grep in a form only
+  // JavaScriptCore words the error of): it passes the middleware and yargs, then goes.
+  { name: "a command handed back", args: ["stream", "-e", "("] },
+  { name: "an identity before a command handed back", args: ["@ops-bot", "stream", "-e", "("], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT },
   // Values the native commands do not take.
   { name: "search --count NaN", args: ["search", "q", "--count", "abc"] },
   { name: "search --count Infinity", args: ["search", "q", "--count", "Infinity"] },
   { name: "search -w twice", args: ["search", "q", "-w", "a", "-w", "b"] },
-  { name: "thread --format tsv", args: ["thread", "C00000001", "1700000000.000100", "--format", "tsv"] },
   // Help and errors in another language, or wrapped otherwise.
   { name: "LANG=ja_JP.UTF-8", args: ["--help"], env: { LANG: "ja_JP.UTF-8" } },
   { name: "LC_ALL=zh_CN", args: ["search"], env: { LC_ALL: "zh_CN" } },
@@ -314,8 +313,6 @@ const HANDED_BACK: Route[] = [
   { name: "HOME unset", args: ["--help"], env: { HOME: null } },
   { name: "BUN_OPTIONS", args: ["--help"], env: { BUN_OPTIONS: "--smol" } },
   { name: "YARGS_MIN_NODE_VERSION", args: ["--help"], env: { YARGS_MIN_NODE_VERSION: "99" } },
-  { name: "SLACK_HUB_TIMING=1", args: ["search", "q"], env: { SLACK_HUB_TIMING: "1" } },
-  { name: "SLACK_TERM_TIMING=1", args: ["search", "q"], env: { SLACK_TERM_TIMING: "1" } },
   { name: "SLACK_HUB_NO_NATIVE=1", args: ["--help"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   // A package without a version: yargs would print "unknown".
   { name: "--version, no version in package.json", args: ["--version"] },

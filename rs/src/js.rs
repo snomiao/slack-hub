@@ -446,7 +446,7 @@ fn table_lower(c: char) -> Option<&'static str> {
 }
 
 /// Whether the table's Unicode assigns `c`.
-fn assigned(c: char) -> bool {
+pub fn assigned(c: char) -> bool {
     let code = c as u32;
     let at = unicode::ASSIGNED.partition_point(|&(from, _)| from <= code);
     at > 0 && code <= unicode::ASSIGNED[at - 1].1
@@ -568,9 +568,31 @@ pub fn replace_all(haystack: &str, needle: &str, replacement: &str) -> String {
     out
 }
 
+/// `JSON.parse(text)` where a throw is caught: `Ok(None)` when it throws,
+/// `Ok(Some(value))` when serde_json reads it as JSON.parse does, and
+/// `Err(())` for JSON that serde_json does not take (numbers out of range,
+/// lone surrogates, deep nesting): what that JavaScript does with it cannot
+/// be reproduced here.
+pub fn json_parse(text: &str) -> Result<Option<Value>, ()> {
+    match serde_json::from_str::<Value>(text) {
+        Ok(v) => Ok(Some(v)),
+        Err(_) if crate::api::js_json_parses(text) => Err(()),
+        Err(_) => Ok(None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_parse_is_json_parse_in_a_try() {
+        assert_eq!(json_parse(r#"{"a":[1]}"#), Ok(Some(serde_json::json!({ "a": [1] }))));
+        assert_eq!(json_parse("{not json"), Ok(None));
+        assert_eq!(json_parse("\u{feff}{}"), Ok(None));
+        assert_eq!(json_parse(r#"{"x":1e400}"#), Err(()));
+        assert_eq!(json_parse(r#""\ud800""#), Err(()));
+    }
 
     #[test]
     fn numbers_print_as_javascript_does() {

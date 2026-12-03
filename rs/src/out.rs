@@ -15,6 +15,9 @@
 
 use std::cell::RefCell;
 use std::io::{IsTerminal, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+use std::time::Instant;
 
 const EPIPE_EXIT: i32 = 141;
 
@@ -25,10 +28,71 @@ struct State {
     /// The Slack method of the write that was sent, if one was: from then on
     /// nothing may be handed back, or the JavaScript would send it again.
     wrote: Option<String>,
+    /// Whether a line reached stdout: from then on nothing may be handed
+    /// back either, or the JavaScript would print it again.
+    printed: bool,
 }
 
 thread_local! {
-    static STATE: RefCell<State> = const { RefCell::new(State { held: Some(Vec::new()), wrote: None }) };
+    static STATE: RefCell<State> = const { RefCell::new(State { held: Some(Vec::new()), wrote: None, printed: false }) };
+    /// What runs when the process ends (`process.once("exit", f)`).
+    static AT_EXIT: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// When the process started: bun's `performance.now()` counts from there.
+static STARTED: OnceLock<Instant> = OnceLock::new();
+
+/// SLACK_HUB_TIMING=1 (after the dotenv files): ts/cli.ts main() then
+/// prints one line per Slack call and one when the process exits (from
+/// whichever thread ends it: `tail`'s SIGINT).
+static TIMING: AtomicBool = AtomicBool::new(false);
+
+/// The first thing main() does: the clock `timing` lines count from.
+pub fn start_clock() {
+    STARTED.get_or_init(Instant::now);
+}
+
+/// `hubEnv("TIMING") === "1"`, as main() reads it once the dotenv files are
+/// loaded: from then on every exit says when it happened.
+pub fn set_timing(on: bool) {
+    TIMING.store(on, Ordering::SeqCst);
+}
+
+/// `slack-hub timing: <seconds since start>s <what>` on stderr, under
+/// SLACK_HUB_TIMING=1 (ts/slack.ts timing, and main()'s exit line).
+pub fn timing(what: &str) {
+    if TIMING.load(Ordering::SeqCst) {
+        err(&timing_line(what));
+    }
+}
+
+fn timing_line(what: &str) -> String {
+    let secs = STARTED.get().map_or(0.0, |t| t.elapsed().as_secs_f64());
+    format!("slack-hub timing: {secs:.2}s {what}")
+}
+
+/// main()'s `process.on("exit")` under SLACK_HUB_TIMING=1: registered before
+/// any command's own, so it runs first. Once. For an exit that does not go
+/// through `exit` (a signal's, on another thread), call it first.
+pub fn timing_exit() {
+    if TIMING.swap(false, Ordering::SeqCst) {
+        let _ = std::io::stderr().write_all(stderr_text(&timing_line("exit")).as_bytes());
+    }
+}
+
+/// `process.once("exit", f)`: `f` runs when the command ends — `exit`, a
+/// failed write of the output, or before the hand-back (the JavaScript then
+/// runs as this same process, and must not find what `f` cleans up).
+pub fn at_exit(f: impl FnOnce() + 'static) {
+    AT_EXIT.with(|h| h.borrow_mut().push(Box::new(f)));
+}
+
+/// Every `at_exit` hook, once, in the order they were added.
+fn run_at_exit() {
+    let hooks = AT_EXIT.with(|h| std::mem::take(&mut *h.borrow_mut()));
+    for f in hooks {
+        f();
+    }
 }
 
 /// The error's code as Node names it (`err.code`): the errno's symbol.
@@ -64,11 +128,15 @@ fn write_all(fd: i32, bytes: &[u8]) {
     };
     if let Err(e) = result {
         if e.kind() == std::io::ErrorKind::BrokenPipe {
+            timing_exit();
+            run_at_exit();
             std::process::exit(EPIPE_EXIT);
         }
         if fd != 2 {
             let _ = std::io::stderr().write_all(format!("slack: cannot write output ({}); output is incomplete\n", errno_name(&e)).as_bytes());
         }
+        timing_exit();
+        run_at_exit();
         std::process::exit(1);
     }
 }
@@ -109,9 +177,15 @@ fn hold(fd: i32, line: &str) -> bool {
     })
 }
 
+/// The held fd of a line written to stderr as it is (`process.stderr.write`).
+const PLAIN_STDERR: i32 = 3;
+
 fn write_line(fd: i32, line: &str) {
     if fd == 1 {
+        STATE.with(|s| s.borrow_mut().printed = true);
         write_all(1, format!("{line}\n").as_bytes());
+    } else if fd == PLAIN_STDERR {
+        write_all(2, format!("{line}\n").as_bytes());
     } else {
         write_all(2, stderr_text(line).as_bytes());
     }
@@ -121,6 +195,13 @@ fn write_line(fd: i32, line: &str) {
 pub fn err(line: &str) {
     if !hold(2, line) {
         write_line(2, line);
+    }
+}
+
+/// `process.stderr.write(line + "\n")`: stderr, never coloured.
+pub fn err_plain(line: &str) {
+    if !hold(PLAIN_STDERR, line) {
+        write_line(PLAIN_STDERR, line);
     }
 }
 
@@ -146,9 +227,20 @@ pub fn out(line: &str) {
     write_line(1, line);
 }
 
+/// `process.stdout.write(text)`: what readline writes (prompts, echo,
+/// cursor movement), no newline added.
+pub fn raw(text: &str) {
+    commit();
+    STATE.with(|s| s.borrow_mut().printed = true);
+    write_all(1, text.as_bytes());
+}
+
 /// `process.exit(code)`.
 pub fn exit(code: i32) -> ! {
     commit();
+    timing_exit();
+    run_at_exit();
+    crate::readline::restore_terminal();
     std::process::exit(code)
 }
 
@@ -164,6 +256,21 @@ pub fn commit_write(method: &str) {
     STATE.with(|s| s.borrow_mut().wrote = Some(method.to_string()));
 }
 
+/// Has a write been sent (`commit_write`)? From then on nothing is handed back.
+pub fn wrote() -> bool {
+    STATE.with(|s| s.borrow().wrote.is_some())
+}
+
+/// Is the hand-back gone: a write sent, or something on stdout (a line, a
+/// prompt)? `hand_back` then ends the command instead, so a failure the
+/// TypeScript reports in words of its own is better reported here.
+pub fn past_hand_back() -> bool {
+    STATE.with(|s| {
+        let s = s.borrow();
+        s.wrote.is_some() || s.printed
+    })
+}
+
 /// What a native command says, after a write, where the JavaScript's report
 /// would come from its runtime.
 pub fn write_failed(method: &str) -> String {
@@ -172,13 +279,22 @@ pub fn write_failed(method: &str) -> String {
 
 /// Hand this invocation to the JavaScript, unchanged. Only before anything
 /// reached stdout. What was held is dropped, since the JavaScript prints it
-/// again; lines already written (a rate-limit wait) will appear twice. After
-/// a write (`commit_write`) it ends the command with exit code 1 instead.
+/// again; lines already written to stderr (a rate-limit wait) will appear
+/// twice. After a write (`commit_write`) it ends the command with exit code
+/// 1 instead; after a line reached stdout (a command printing as it goes,
+/// held lines committed by a rate-limit wait) too, rather than have the
+/// JavaScript print it all again.
 pub fn hand_back() -> ! {
     if let Some(method) = STATE.with(|s| s.borrow().wrote.clone()) {
         err(&write_failed(&method));
         exit(1);
     }
+    if STATE.with(|s| s.borrow().printed) {
+        err("slack: the output above is incomplete, and only the JavaScript can answer the rest; to see it all, run the command again with SLACK_HUB_NO_NATIVE=1");
+        exit(1);
+    }
     STATE.with(|s| s.borrow_mut().held = None);
+    run_at_exit();
+    crate::readline::restore_terminal();
     crate::js_fallback::run(crate::JS_ENTRY)
 }

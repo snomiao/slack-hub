@@ -5,14 +5,23 @@
 //! the TypeScript's own words (ts/slack.ts fetchOrSay, jsonOrSay), so it is
 //! reported natively, after a write too. What is still the runtime's alone —
 //! an answer that is JSON to bun but not to serde (a lone surrogate escape, a
-//! number past f64), a `null` answer, a base URL bun answers itself (`file:`,
-//! `data:`) — is `Fail::HandBack`: the JavaScript does the read again.
+//! number past f64), a base URL bun answers itself (`file:`, `data:`) — is
+//! `Fail::HandBack`: the JavaScript does the read again. So is a `null`
+//! answer, until the hand-back is gone (`out::past_hand_back`: a write sent,
+//! a prompt or a line printed); then it is the TypeError bun throws at
+//! `body.ok`, in bun's words.
+//!
+//! Header values go out as bun's fetch sends them: a character up to U+00FF
+//! as one byte (latin1), and one past it makes fetch throw before sending
+//! (fetchOrSay's "no answer").
 
 use crate::config::Config;
 use crate::{js, out};
 use reqwest::blocking::Response;
-use std::{cell::RefCell, collections::HashMap, time::{Duration, Instant}};
 use serde_json::Value;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 pub enum Fail {
     HandBack,
@@ -35,10 +44,11 @@ impl Fail {
 
 pub type Res = Result<Value, Fail>;
 
-/// How a request goes out: a GET, or a POST with this body.
+/// How a request goes out: a GET, or a POST with this body (and, for
+/// agentPost, the moment its `AbortSignal.timeout` fires).
 enum How {
     Get,
-    Post { content_type: &'static str, body: String },
+    Post { content_type: &'static str, body: String, deadline: Option<std::time::Instant> },
 }
 
 /// What ts/slack.ts authScopes returns: each field `?? ""` (any JSON value
@@ -53,15 +63,28 @@ pub struct AuthScopes {
     pub scopes: Vec<String>,
 }
 
-/// A response read whole, as raw_get and raw_post give it. `reason` is the
-/// standard reason phrase of the status: bun's `statusText` is the one the
-/// server sent, which may differ, so a caller that prints it hands back
-/// (before a write) unless the status is one it has proved.
-#[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
+/// A response as raw_get and raw_post give it.
 pub struct Raw {
     pub status: u16,
-    pub reason: Option<&'static str>,
+    /// `res.statusText`: the reason phrase the server sent (hyper keeps the
+    /// one that is not the standard phrase of the status, and bun gives the
+    /// server's). `None` where bun's could be another text (a byte past
+    /// ASCII, an answer with no status line of HTTP/1): a caller hands back
+    /// rather than print it.
+    pub reason: Option<String>,
+    /// The body, whole (raw_get); raw_post does not read it, as uploadFile
+    /// does not.
     pub body: Vec<u8>,
+    /// A Content-Encoding other than `identity`: bun's fetch decodes such a
+    /// body, so the bytes the JavaScript gets are not these.
+    pub encoded: bool,
+}
+
+impl Raw {
+    /// `res.ok`.
+    pub fn ok(&self) -> bool {
+        (200..=299).contains(&self.status)
+    }
 }
 
 /// `res.status === 429`: a RateLimitError with Retry-After (default 60).
@@ -110,9 +133,21 @@ fn json_body(what: &str, res: Response) -> Res {
     };
     if body.is_null() {
         // `null.ok` is a TypeError in the JavaScript.
-        return Err(Fail::HandBack);
+        return Err(if out::past_hand_back() { Fail::Error(NULL_OK.into()) } else { Fail::HandBack });
     }
     Ok(body)
+}
+
+/// What bun throws at `body.ok` of a `null` answer (callOnce,
+/// callSessionOnce and authScopes all name it `body`).
+const NULL_OK: &str = "null is not an object (evaluating 'body.ok')";
+
+/// A header value as bun's fetch puts it on the wire: each character up to
+/// U+00FF as one byte; `None` where fetch throws (a character past U+00FF)
+/// or the value is not one HTTP takes.
+fn header(value: &str) -> Option<reqwest::header::HeaderValue> {
+    let bytes = value.chars().map(|c| u8::try_from(u32::from(c)).ok()).collect::<Option<Vec<u8>>>()?;
+    reqwest::header::HeaderValue::from_bytes(&bytes).ok()
 }
 
 /// Whether `JSON.parse(text)` succeeds: ECMA-404's grammar, any depth, any
@@ -270,14 +305,45 @@ fn slack_error(body: &Value) -> (Option<Value>, String) {
     (err, text)
 }
 
-/// A bare fetchOrSay(`what`, url): no answer is that error; a body that
-/// cannot be read whole is the runtime's (`arrayBuffer()`), so handed back.
-#[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
-fn raw(what: &str, url: &str, req: reqwest::blocking::RequestBuilder) -> Result<Raw, Fail> {
+/// `res.statusText` as bun gives it for an HTTP/1 answer: the phrase of the
+/// status line. See `Raw::reason`.
+fn status_text(res: &Response) -> Option<String> {
+    if !matches!(res.version(), reqwest::Version::HTTP_10 | reqwest::Version::HTTP_11) {
+        return None;
+    }
+    let phrase = match res.extensions().get::<hyper::ext::ReasonPhrase>() {
+        Some(p) => p.as_bytes(),
+        None => res.status().canonical_reason()?.as_bytes(),
+    };
+    phrase.is_ascii().then(|| String::from_utf8_lossy(phrase).into_owned())
+}
+
+/// Where fetch would not simply send this request to this URL: a scheme bun
+/// answers itself (`file:`, `data:`) or refuses in its own words, a URL with
+/// a user name or password in it. A URL that is not one at all is fetch's
+/// "no answer", as with reqwest.
+pub fn fetch_answers_itself(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| !matches!(u.scheme(), "http" | "https") || !u.username().is_empty() || u.password().is_some())
+}
+
+/// A bare fetchOrSay(`what`, url), with `body` whether the caller reads the
+/// answer's body: no answer is that error; a body that cannot be read whole
+/// is the runtime's (`arrayBuffer()`), so handed back. fetch follows a
+/// redirect, with rules of its own about which headers go along: an answer
+/// that redirects is handed back (raw_client follows none).
+fn raw(what: &str, url: &str, req: reqwest::blocking::RequestBuilder, body: bool) -> Result<Raw, Fail> {
+    if fetch_answers_itself(url) {
+        return Err(Fail::HandBack);
+    }
     let res = req.send().map_err(|_| no_answer(what, url))?;
-    let status = res.status();
-    let body = res.bytes().map_err(|_| Fail::HandBack)?.to_vec();
-    Ok(Raw { status: status.as_u16(), reason: status.canonical_reason(), body })
+    let status = res.status().as_u16();
+    if matches!(status, 301 | 302 | 303 | 307 | 308) && res.headers().contains_key("location") {
+        return Err(Fail::HandBack);
+    }
+    let reason = status_text(&res);
+    let encoded = header_value(&res, "content-encoding").is_some_and(|e| !js::trim(&e).eq_ignore_ascii_case("identity"));
+    let body = if body { res.bytes().map_err(|_| Fail::HandBack)?.to_vec() } else { Vec::new() };
+    Ok(Raw { status, reason, body, encoded })
 }
 
 /// `new URLSearchParams(params).toString()`.
@@ -299,10 +365,50 @@ pub fn query_string(params: &[(&str, &str)]) -> String {
 pub struct Api<'a> {
     cfg: &'a Config,
     client: reqwest::blocking::Client,
+    /// For raw_get and raw_post: follows no redirect (see `raw`).
+    raw_client: std::cell::OnceCell<reqwest::blocking::Client>,
     /// SLACK_RATELIMIT_WAIT_SEC, read when ts/slack.ts is imported: before the
     /// dotenv files are loaded, so only the process's own environment counts.
     wait_budget: f64,
-    reads: RefCell<HashMap<String, (Instant, Value)>>,
+}
+
+/// ts/slack.ts READ_CACHE_METHODS: the lookups one command repeats (the
+/// gate, the guards, the preview), which ts/cli.ts main() turns the read
+/// cache on for (enableReadCache).
+const READ_CACHE_METHODS: &[&str] = &["auth.test", "conversations.info", "users.info"];
+/// READ_CACHE_MS: an answer is reused for a minute, so a long-running
+/// watcher still sees renames and joins.
+const READ_CACHE: Duration = Duration::from_secs(60);
+
+thread_local! {
+    /// ts/slack.ts readCache: one per process, as the module's own map,
+    /// whichever client asks. An answer is kept with the moment its request
+    /// went out; a failed one is not kept.
+    static READS: RefCell<HashMap<String, (Instant, Value)>> = RefCell::new(HashMap::new());
+    /// An authScopes answer the TypeScript has not taken in yet (see
+    /// `Api::auth_scopes_started`): it reaches the read cache once the next
+    /// request is out, or the answer is waited for.
+    static PENDING_SEED: RefCell<Option<(String, Value)>> = const { RefCell::new(None) };
+}
+
+/// The pending authScopes answer, into the read cache (see
+/// `Api::auth_scopes_started`).
+pub fn land_seed() {
+    if let Some((key, body)) = PENDING_SEED.with(|p| p.borrow_mut().take()) {
+        READS.with(|r| r.borrow_mut().insert(key, (Instant::now(), body)));
+    }
+}
+
+/// ts/slack.ts timing: with SLACK_HUB_TIMING=1, one stderr line per Slack
+/// call (method, status, ms), never the token, the arguments or the answer.
+fn timing(method: &str, status: &str, started: Option<Instant>) {
+    let ms = started.map_or(0.0, |t| t.elapsed().as_secs_f64() * 1000.0);
+    out::timing(&format!("{method} {status} {}ms", ms.round()));
+}
+
+/// `method` without its `?query`.
+fn bare(method: &str) -> &str {
+    method.split_once('?').map_or(method, |(m, _)| m)
 }
 
 impl<'a> Api<'a> {
@@ -320,7 +426,14 @@ impl<'a> Api<'a> {
         }
         let v = cfg.start_env.get("SLACK_RATELIMIT_WAIT_SEC").map_or(f64::NAN, js::string_to_number);
         let wait_budget = if v.is_finite() && v >= 0.0 { v } else { 120.0 };
-        Ok(Api { cfg, client, wait_budget, reads: RefCell::new(HashMap::new()) })
+        Ok(Api { cfg, client, raw_client: std::cell::OnceCell::new(), wait_budget })
+    }
+
+    /// ts/slack.ts setRateLimitWait: how long a call may wait out 429s from
+    /// now on (`ask --pending` sets 0: a throttled pass says so instead;
+    /// `stream` sets 0: it schedules around Retry-After itself).
+    pub fn set_rate_limit_wait(&mut self, sec: f64) {
+        self.wait_budget = sec;
     }
 
     /// The configuration the client was made with.
@@ -340,11 +453,21 @@ impl<'a> Api<'a> {
         let url = format!("{}/{method}", self.base());
         let mut req = match how {
             How::Get => self.client.get(&url),
-            How::Post { content_type, body } => self.client.post(&url).header("Content-Type", *content_type).body(body.clone()),
+            How::Post { content_type, body, deadline } => {
+                let req = self.client.post(&url).header("Content-Type", *content_type).body(body.clone());
+                match deadline {
+                    // The signal fired already (a rate-limit wait used it up): fetch rejects at once.
+                    Some(d) => match d.checked_duration_since(std::time::Instant::now()).filter(|left| !left.is_zero()) {
+                        Some(left) => req.timeout(left),
+                        None => return Err(no_answer(what, &url)),
+                    },
+                    None => req,
+                }
+            }
         };
-        req = req.header("Authorization", format!("Bearer {token}"));
+        req = req.header("Authorization", header(&format!("Bearer {token}")).ok_or_else(|| no_answer(what, &url))?);
         if let Some(c) = cookie.filter(|c| !c.is_empty()) {
-            req = req.header("Cookie", format!("d={c}"));
+            req = req.header("Cookie", header(&format!("d={c}")).ok_or_else(|| no_answer(what, &url))?);
         }
         req.send().map_err(|_| no_answer(what, &url))
     }
@@ -362,7 +485,11 @@ impl<'a> Api<'a> {
     /// ts/slack.ts callOnce; `method` carries `?query` for a GET.
     fn call_once(&self, token: &str, method: &str, how: &How, cookie: Option<&str>) -> Res {
         let cookie = self.public_cookie(token, cookie);
-        let res = self.send(token, method, method, how, cookie.as_deref())?;
+        let started = Instant::now();
+        let res = self.send(token, method, method, how, cookie.as_deref());
+        land_seed();
+        let res = res?;
+        timing(bare(method), res.status().as_str(), Some(started));
         if let Some(e) = rate_limited(&res, method) {
             return Err(e);
         }
@@ -400,7 +527,11 @@ impl<'a> Api<'a> {
     /// and the cookie only as given.
     #[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
     fn call_session_once(&self, token: &str, method: &str, how: &How, cookie: Option<&str>) -> Res {
-        let res = self.send(token, method, method, how, cookie)?;
+        let started = Instant::now();
+        let res = self.send(token, method, method, how, cookie);
+        land_seed();
+        let res = res?;
+        timing(bare(method), res.status().as_str(), Some(started));
         if let Some(e) = rate_limited(&res, method) {
             return Err(e);
         }
@@ -444,30 +575,76 @@ impl<'a> Api<'a> {
         }
     }
 
-    /// ts/slack.ts `get`: the params as a query string.
+    /// ts/slack.ts readCacheKey: the base URL, the token, the cookie a
+    /// desktop token goes out with, the method and the query.
+    fn read_key(&self, token: &str, method: &str, query: &str, cookie: Option<&str>) -> String {
+        let cookie = self.public_cookie(token, cookie);
+        js::stringify(&serde_json::json!([self.base(), token, cookie, method, query]))
+    }
+
+    /// ts/slack.ts `get`: the params as a query string; auth.test,
+    /// conversations.info and users.info answered from the read cache when
+    /// this process asked the same within the minute (cachedGet).
     pub fn get(&self, token: &str, method: &str, params: &[(&str, &str)], cookie: Option<&str>) -> Res {
         let query = query_string(params);
-        let cached = ["auth.test", "conversations.info", "users.info"].contains(&method);
-        let effective_cookie = self.public_cookie(token, cookie);
-        let key = serde_json::to_string(&(token, &effective_cookie, method, &query)).unwrap();
+        let cached = READ_CACHE_METHODS.contains(&method);
+        let key = if cached { self.read_key(token, method, &query, cookie) } else { String::new() };
         if cached {
-            if let Some((at, value)) = self.reads.borrow().get(&key) {
-                if at.elapsed() < Duration::from_secs(60) { return Ok(value.clone()); }
+            let hit = READS.with(|r| r.borrow().get(&key).filter(|(at, _)| at.elapsed() < READ_CACHE).map(|(_, v)| v.clone()));
+            if let Some(v) = hit {
+                timing(method, "cached", None);
+                return Ok(v);
             }
         }
-        let method = format!("{method}?{query}");
-        let started = Instant::now();
-        let value = self.wait(|| self.call_once(token, &method, &How::Get, cookie))?;
-        if cached { self.reads.borrow_mut().insert(key, (started, value.clone())); }
+        let at = Instant::now();
+        let full = format!("{method}?{query}");
+        let value = self.wait(|| self.call_once(token, &full, &How::Get, cookie))?;
+        if cached {
+            READS.with(|r| r.borrow_mut().insert(key, (at, value.clone())));
+        }
         Ok(value)
     }
 
     /// ts/slack.ts `post`: `JSON.stringify(body)` as an application/json
-    /// body. A write calls `out::commit_write` before it.
+    /// body. A write may change what the lookups answer: the read cache is
+    /// emptied first. A write calls `out::commit_write` before it.
     pub fn post(&self, token: &str, method: &str, body: &Value, cookie: Option<&str>) -> Res {
-        self.reads.borrow_mut().clear();
-        let how = How::Post { content_type: "application/json", body: js::stringify(body) };
+        READS.with(|r| r.borrow_mut().clear());
+        let how = How::Post { content_type: "application/json", body: js::stringify(body), deadline: None };
         self.wait(|| self.call_once(token, method, &how, cookie))
+    }
+
+    /// ts/slack.ts reactionAdd: reactions.add, and for a bot that is not in
+    /// a public channel (chat:write.public posts there without membership,
+    /// but cannot react), conversations.join and the reaction once more.
+    pub fn reaction_add(&self, token: &str, channel: &str, ts: &Value, name: &str, cookie: Option<&str>) -> Res {
+        let params = serde_json::json!({ "channel": channel, "timestamp": ts, "name": name });
+        match self.post(token, "reactions.add", &params, cookie) {
+            Err(Fail::Error(m)) if token.starts_with("xoxb-") && channel.starts_with('C') && m == "Slack error on reactions.add: not_in_channel" => {
+                match self.post(token, "conversations.join", &serde_json::json!({ "channel": channel }), cookie) {
+                    Ok(_) => {}
+                    Err(Fail::HandBack) => return Err(Fail::HandBack),
+                    Err(e) => {
+                        return Err(Fail::Error(format!(
+                            "Could not join channel to add reaction: {}\n  Invite the bot to the channel, or grant channels:join for public channels.",
+                            e.message()
+                        )))
+                    }
+                }
+                self.post(token, "reactions.add", &params, cookie)
+            }
+            r => r,
+        }
+    }
+
+    /// `post` with `signal: AbortSignal.timeout(ms)` (ts/slack.ts agentPost,
+    /// which leaves the read cache as it is): one deadline for every try,
+    /// rate-limit waits included; past it the request is fetchOrSay's "no
+    /// answer" (an answer cut off by it, "cut off").
+    pub fn post_within(&self, token: &str, method: &str, body: &Value, ms: u64) -> Res {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        let how = How::Post { content_type: "application/json", body: js::stringify(body), deadline: Some(deadline) };
+        self.wait(|| self.call_once(token, method, &how, None))
     }
 
     /// ts/slack.ts postSession: `new URLSearchParams({ token, ...params })` as
@@ -482,17 +659,31 @@ impl<'a> Api<'a> {
                 None => fields.push((k, v)),
             }
         }
-        let how = How::Post { content_type: "application/x-www-form-urlencoded", body: query_string(&fields) };
+        let how = How::Post { content_type: "application/x-www-form-urlencoded", body: query_string(&fields), deadline: None };
         self.wait(|| self.call_session_once(token, method, &how, cookie))
     }
 
     /// ts/slack.ts authScopes: auth.test fetched directly, outside
     /// withRateLimitWait (a 429 is thrown at once), with the scopes from its
     /// `x-oauth-scopes` header.
-    #[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
     pub fn auth_scopes(&self, token: &str, cookie: Option<&str>) -> Result<AuthScopes, Fail> {
+        let r = self.auth_scopes_started(token, cookie);
+        land_seed();
+        r
+    }
+
+    /// authScopes started and not waited for yet (cmdSend's `selfPending`,
+    /// which other requests go out beside): its answer reaches the read
+    /// cache as bun would take it in, once the next request is out (after
+    /// a write's emptying of the cache) or when `land_seed` says it is
+    /// waited for.
+    pub fn auth_scopes_started(&self, token: &str, cookie: Option<&str>) -> Result<AuthScopes, Fail> {
         let cookie = self.public_cookie(token, cookie);
-        let res = self.send(token, "auth.test", "auth.test", &How::Get, cookie.as_deref())?;
+        let started = Instant::now();
+        let res = self.send(token, "auth.test", "auth.test", &How::Get, cookie.as_deref());
+        land_seed();
+        let res = res?;
+        timing("auth.test", res.status().as_str(), Some(started));
         if let Some(e) = rate_limited(&res, "auth.test") {
             return Err(e);
         }
@@ -501,6 +692,9 @@ impl<'a> Api<'a> {
         if !ok(&body) {
             return Err(Fail::Error(format!("Slack error on auth.test: {}", slack_error(&body).1)));
         }
+        // A later authTest() for the same token is answered from this one.
+        let key = self.read_key(token, "auth.test", "", cookie.as_deref());
+        PENDING_SEED.with(|p| *p.borrow_mut() = Some((key, body.clone())));
         let field = |k: &str| js::coalesce(js::get(Some(&body), k), None).cloned().unwrap_or_else(|| Value::String(String::new()));
         Ok(AuthScopes {
             user_id: field("user_id"),
@@ -512,23 +706,32 @@ impl<'a> Api<'a> {
         })
     }
 
-    /// `fetchOrSay(what, url, { headers })` (a download, `what` "the
-    /// download"): no rate-limit wait, no JSON.
-    #[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
-    pub fn raw_get(&self, what: &str, url: &str, headers: &[(&str, &str)]) -> Result<Raw, Fail> {
-        let mut req = self.client.get(url);
-        for &(k, v) in headers {
-            req = req.header(k, v);
+    /// The client raw_get and raw_post send with: as `client`, but it
+    /// follows no redirect.
+    fn raw_client(&self) -> Result<&reqwest::blocking::Client, Fail> {
+        if let Some(c) = self.raw_client.get() {
+            return Ok(c);
         }
-        raw(what, url, req)
+        let c = reqwest::blocking::Client::builder().timeout(None).redirect(reqwest::redirect::Policy::none()).build().map_err(|_| Fail::HandBack)?;
+        Ok(self.raw_client.get_or_init(|| c))
+    }
+
+    /// `fetchOrSay(what, url, { headers })` (a download, `what` "the
+    /// download"): no rate-limit wait, no JSON; the body read whole. A header
+    /// value fetch would refuse is its "no answer", as in `send`.
+    pub fn raw_get(&self, what: &str, url: &str, headers: &[(&str, &str)]) -> Result<Raw, Fail> {
+        let mut req = self.raw_client()?.get(url);
+        for &(k, v) in headers {
+            req = req.header(k, header(v).ok_or_else(|| no_answer(what, url))?);
+        }
+        raw(what, url, req, true)
     }
 
     /// `fetchOrSay(what, url, { method: "POST", headers: { "Content-Type": … },
     /// body })` (the upload slot, `what` "the upload"): no Authorization, no
-    /// rate-limit wait, no JSON.
-    #[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
+    /// rate-limit wait, no JSON, and the answer's body left unread.
     pub fn raw_post(&self, what: &str, url: &str, content_type: &str, body: Vec<u8>) -> Result<Raw, Fail> {
-        raw(what, url, self.client.post(url).header("Content-Type", content_type).body(body))
+        raw(what, url, self.raw_client()?.post(url).header("Content-Type", content_type).body(body), false)
     }
 
     /// ts/todo.ts withRateLimitRetry: back off and retry a 429 three times.
@@ -717,6 +920,27 @@ mod tests {
     }
 
     #[test]
+    fn headers_as_bun_sends_them() {
+        assert_eq!(header("Bearer xoxp-ü·ÿ").unwrap().as_bytes(), b"Bearer xoxp-\xfc\xb7\xff");
+        assert_eq!(header("Bearer a\tb").unwrap().as_bytes(), b"Bearer a\tb");
+        assert!(header("Bearer 日本").is_none());
+        assert!(header("Bearer 😀").is_none());
+    }
+
+    #[test]
+    fn null_once_the_hand_back_is_gone() {
+        let (base, _) = server(|_| (200, vec![], "null"));
+        let cfg = config(&base);
+        let api = Api::new(&cfg).ok().unwrap();
+        assert!(matches!(api.get("xoxp-t", "auth.test", &[], None), Err(Fail::HandBack)));
+        // This thread's output state: as after a write (or a prompt).
+        out::commit_write("chat.postMessage");
+        assert_eq!(message(api.get("xoxp-t", "auth.test", &[], None)), "null is not an object (evaluating 'body.ok')");
+        // fetch refuses a header past latin1 before sending: no request.
+        assert_eq!(message(api.get("xoxp-日", "auth.test", &[], None)), format!("Slack request failed on auth.test?: no answer from {base}"));
+    }
+
+    #[test]
     fn origins_as_whatwg_writes_them() {
         assert_eq!(origin_of("http://127.0.0.1:1/api/auth.test?"), "http://127.0.0.1:1");
         assert_eq!(origin_of("HTTP://Example.COM:80/x"), "http://example.com");
@@ -792,8 +1016,15 @@ mod tests {
         let cfg = config(&base);
         let api = Api::new(&cfg).ok().unwrap();
         let r = api.raw_post("the upload", &format!("{base}/api/upload-slot"), "application/octet-stream", vec![0, 1, 255]).ok().unwrap();
-        assert_eq!((r.status, r.reason, r.body.as_slice()), (200, Some("OK"), &b"uploaded"[..]));
-        api.raw_get("the download", &format!("{base}/files/x"), &[("Authorization", "Bearer xoxp-t"), ("Cookie", "d=c")]).ok().unwrap();
+        // The reason phrase the server sent; the body unread, as uploadFile leaves it.
+        assert_eq!((r.status, r.reason.as_deref(), r.body.as_slice(), r.ok(), r.encoded), (200, Some("Whatever"), &b""[..], true, false));
+        let r = api.raw_get("the download", &format!("{base}/files/x"), &[("Authorization", "Bearer xoxp-t"), ("Cookie", "d=c")]).ok().unwrap();
+        assert_eq!(r.body.as_slice(), &b"uploaded"[..]);
+        // What fetch would answer itself, or follow: the JavaScript's.
+        assert!(matches!(api.raw_get("the download", "file:///etc/hostname", &[]), Err(Fail::HandBack)));
+        assert!(matches!(api.raw_get("the download", &base.replace("://", "://u:p@"), &[]), Err(Fail::HandBack)));
+        assert_eq!(message(api.raw_get("the download", "not a url", &[])), "Slack request failed on the download: no answer from not a url");
+        assert_eq!(message(api.raw_get("the download", &format!("{base}/files/x"), &[("Cookie", "d=\u{100}")])), format!("Slack request failed on the download: no answer from {base}"));
         let seen = seen.lock().unwrap();
         assert_eq!((seen[0].line.as_str(), seen[0].header("content-type"), seen[0].header("authorization"), seen[0].body.as_slice()), ("POST /api/upload-slot HTTP/1.1", Some("application/octet-stream"), None, &[0u8, 1, 255][..]));
         assert_eq!((seen[1].line.as_str(), seen[1].header("authorization"), seen[1].header("cookie")), ("GET /files/x HTTP/1.1", Some("Bearer xoxp-t"), Some("d=c")));

@@ -8,10 +8,9 @@
 // recorded from bun. See tests/parity/runner.ts for what a case compares.
 import { describe, test, expect } from "../harness.ts";
 import { spawnSync } from "node:child_process";
-import { rmSync } from "node:fs";
 import { join } from "node:path";
 import {
-  ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, all, exits, handedBack, has, nativeWithRoot, onATerminal, parity, pkg, run,
+  PROFILES_FILE, ROOT, all, exits, handedBack, has, nativeWithRoot, onATerminal, parity,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 
@@ -236,8 +235,18 @@ const USER_LS: Case[] = [
   { name: "user ls: Slack's error", args: ["user", "ls"], fixtures: { [USERS_LIST]: { ok: false, error: "missing_scope" } }, check: exits(1) },
   { name: "user ls: a desktop token without its cookie", args: ["user", "ls"], env: { SLACK_TOKEN: "xoxc-x" }, fixtures: { [USERS_LIST]: { ok: false, error: "invalid_auth" } }, check: has("stderr", "Desktop app token") },
   { name: "user ls -w: a desktop profile", args: ["user", "ls", "-w", "acme-alice"], files: PROFILES_FILE, env: { SLACK_TOKEN: null }, fixtures: ROSTER_FX, check: (o) => expect(o.requests[0]?.cookie).toBe("d=xoxd-shared") },
-  // The local zone, as bun names it from TZ.
-  { name: "user ls: TZ=Asia/Calcutta uses the runtime canonical name", args: ["user", "ls"], env: { TZ: "Asia/Calcutta" }, fixtures: ROSTER_FX, check: (o) => { if (process.platform === "linux") expect(o.stdout).not.toContain("Asia/Kolkata"); } },
+  // The local zone, as bun names it from TZ: Asia/Kolkata, but Asia/Calcutta
+  // on macOS, where bun asks Apple's ICU (rs/src/tznames_macos.rs). The one
+  // bun names is not shown, the other is.
+  {
+    name: "user ls: TZ=Asia/Calcutta is Asia/Kolkata (Asia/Calcutta on macOS)", args: ["user", "ls"], env: { TZ: "Asia/Calcutta" },
+    fixtures: { [USERS_LIST]: page("members", [{ ...MEMBERS[0], tz: "Asia/Kolkata" }, { ...MEMBERS[1], tz: "Asia/Calcutta" }]) },
+    check: (o) => {
+      const [local, other] = process.platform === "darwin" ? ["Asia/Calcutta", "Asia/Kolkata"] : ["Asia/Kolkata", "Asia/Calcutta"];
+      expect(o.stdout).not.toContain(local);
+      expect(o.stdout).toContain(other);
+    },
+  },
   { name: "user ls: TZ=Etc/UTC is UTC", args: ["user", "ls"], env: { TZ: "Etc/UTC" }, fixtures: { [USERS_LIST]: page("members", [{ ...MEMBERS[0], tz: "UTC" }, { ...MEMBERS[1], tz: "Etc/UTC" }]) } },
   { name: "user ls: TZ=US/Pacific", args: ["user", "ls"], env: { TZ: "US/Pacific" }, fixtures: { [USERS_LIST]: page("members", [{ ...MEMBERS[0], tz: "America/Los_Angeles" }, { ...MEMBERS[1], tz: "US/Pacific" }]) } },
   { name: "user ls: no one has a zone, any TZ", args: ["user", "ls"], env: { TZ: "Not/AZone" }, fixtures: { [USERS_LIST]: page("members", [MEMBERS[2]]) } },
@@ -377,12 +386,6 @@ const HANDED_BACK: Route[] = [
   ...[
     ["channel", "ls", "--limit", "abc"], ["channel", "ls", "-n", "-1"], ["channel", "ls", "-n", "1.5"], ["channel", "ls", "-n", "1", "-n", "2"],
     ["channel", "ls", "-f", "a", "-f", "b"], ["user", "ls", "--filter", "a", "--filter", "b"], ["user", "ls", "--limit", "1e10"],
-    ["thread", "#general", "1700000000.000100", "-n", "0.5"],
-  ].map((args) => ({ name: `hand-back: ${args.join(" ")}`, args })),
-  // The group's writes, and thread's formats, are not ported.
-  ...[
-    ["channel", "invite", "#general", "@alice"], ["channel", "create", "x"], ["channel", "new", "x"], ["channel", "rename", "a", "b"], ["channel", "mv", "a", "b"],
-    ["thread", "#general", "1700000000.000100", "--json"], ["thread", "#general", "1700000000.000100", "--format", "tsv"], ["thread", "@alice", "1700000000.000100", "--since", "0"],
   ].map((args) => ({ name: `hand-back: ${args.join(" ")}`, args })),
   // A lower case this binary is not sure of, before any request.
   { name: "hand-back: a filter with a capital sigma", args: ["channel", "ls", "-f", "Σ"] },
@@ -435,23 +438,15 @@ nativeWithRoot("parity: channel/user/thread installed from npm", INSTALLED);
 
 // conversations.open is a write: once it is sent, the binary cannot hand the
 // invocation back (the JavaScript would send it again). Its failures are the
-// TypeScript's own texts (FAILURES above); what is still only bun's to say —
-// here a `null` answer, whose `.ok` is a TypeError — ends the command
-// natively, saying how to see that report. A known difference, which only an
-// answer made on purpose produces.
-describe.skipIf(!ENABLED || SELF)("parity: after a write, nothing is handed back", () => {
-  test("conversations.open answers `null`", { timeout: 60_000 }, async () => {
-    const root = pkg();
-    try {
-      const out = await run(RS_IMPL, { args: ["channel", "get", "@me"], fixtures: { ...NO_SELF_DM, "conversations.open": { __raw: "null" } } }, { SLACK_HUB_PACKAGE_ROOT: root });
-      expect(out.requests.filter((r) => r.method === "conversations.open").length).toBe(1);
-      expect({ stdout: out.stdout, exit: out.exit }).toEqual({ stdout: "", exit: 1 });
-      expect(out.stderr).toBe("slack: conversations.open was sent, but what followed can only be reported by the JavaScript; to see that report, run the command again with SLACK_HUB_NO_NATIVE=1\n");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-});
+// TypeScript's own texts (FAILURES above), and so is a `null` answer's: the
+// TypeError bun throws at `body.ok`, which rs/src/api.rs gives once the
+// hand-back is gone.
+parity("parity: after a write, nothing is handed back", [
+  {
+    name: "conversations.open answers `null`", args: ["channel", "get", "@me"], fixtures: { ...NO_SELF_DM, "conversations.open": { __raw: "null" } },
+    check: all(exits(1), has("stderr", "null is not an object (evaluating 'body.ok')"), requested("conversations.open", 1)),
+  },
+]);
 
 // The tables the binary answers `toLowerCase` and the local zone from were
 // recorded under bun; this bun must still say the same.

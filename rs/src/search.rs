@@ -74,52 +74,61 @@ fn search_all(api: &Api, token: &str, query: &str, max: usize, cookie: Option<&s
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
     let Some(opts) = opts(argv) else { out::hand_back() };
     let cfg = &ready.cfg;
-    cfg.prepare_cli_token(ready.workspace.as_deref());
+    ready.tok();
     let Some(token) = ready.token.clone() else { out::hand_back() };
-    let cookie = ready.cookie.clone();
     let api = match Api::new(cfg) {
         Ok(a) => a,
         Err(_) => out::hand_back(),
     };
-
-    let mut search_token = token.clone();
-    let mut search_cookie = cookie;
-    let resp = match search_all(&api, &search_token, &opts.query, opts.count, search_cookie.as_deref()) {
-        Ok(r) => r,
+    let cache = Cache::new(cfg.home().join(".config").join("slack-cli").join("cache.json"));
+    match cmd_search(&api, &token, &opts.query, opts.count, opts.json, ready.cookie.as_deref(), cache) {
+        Ok(()) => out::exit(0),
         Err(Fail::HandBack) => out::hand_back(),
+        Err(e) => cli::fail(&e.message()),
+    }
+}
+
+/// ts/cli.ts cmdSearch: every match (or the response, `json`) on stdout.
+/// What it throws is the `Err` (a RateLimitError as `Fail::RateLimit`, which
+/// `todo ls` retries); a bot token without a user-token profile to fall back
+/// to ends the command here, as there.
+pub fn cmd_search(api: &Api, token: &str, query: &str, count: usize, json: bool, cookie: Option<&str>, cache: Cache) -> Result<(), Fail> {
+    let cfg = api.cfg();
+    let mut search_token = token.to_string();
+    let mut search_cookie = cookie.map(str::to_string);
+    let resp = match search_all(api, &search_token, query, count, search_cookie.as_deref()) {
+        Ok(r) => r,
+        Err(Fail::HandBack) => return Err(Fail::HandBack),
         Err(e) => {
             let msg = e.message();
             if !(token.starts_with("xoxb-") && msg.contains("not_allowed_token_type")) {
-                cli::fail(&msg);
+                return Err(e);
             }
-            let Some((name, profile)) = cfg.user_token_profile(&token) else {
-                cli::fail("Error: search requires a user token (xoxp-/xoxc-) — the active profile is a bot token (xoxb-), which Slack rejects for search.messages.\n  Add a user-token profile:  slack auth login   (or slack auth login --token <token>)\n  Then select it:            slack auth use <name>   (or pass --workspace <name>)");
+            let Some((name, profile)) = cfg.user_token_profile(token) else {
+                out::err("Error: search requires a user token (xoxp-/xoxc-) — the active profile is a bot token (xoxb-), which Slack rejects for search.messages.\n  Add a user-token profile:  slack auth login   (or slack auth login --token <token>)\n  Then select it:            slack auth use <name>   (or pass --workspace <name>)");
+                out::exit(1)
             };
             out::err(&format!("Note: search.messages needs a user token — the active profile is a bot token (xoxb-); falling back to profile \"{name}\"."));
             search_token = profile.token;
             search_cookie = profile.cookie;
-            match search_all(&api, &search_token, &opts.query, opts.count, search_cookie.as_deref()) {
-                Ok(r) => r,
-                Err(Fail::HandBack) => out::hand_back(),
-                Err(e) => cli::fail(&e.message()),
-            }
+            search_all(api, &search_token, query, count, search_cookie.as_deref())?
         }
     };
 
-    if opts.json {
+    if json {
         out::out(&js::stringify_pretty(&resp));
-        out::exit(0);
+        return Ok(());
     }
     let matches: Vec<Value> = js::array(js::get(js::get(Some(&resp), "messages"), "matches")).to_vec();
     cli::check_mentions(&matches);
-    let mut fmt = Fmt::new(&api, Cache::new(cfg.home().join(".config").join("slack-cli").join("cache.json")));
+    let mut fmt = Fmt::new(api, cache);
     let cookie = search_cookie.as_deref();
     for m in &matches {
         let label = cli::channel_label(&mut fmt, &search_token, m, cookie);
         let line = fmt.line(&search_token, m, Some(&label), cookie);
         out::out(&line);
     }
-    out::exit(0)
+    Ok(())
 }
 
 #[cfg(test)]
