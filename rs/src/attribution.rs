@@ -23,8 +23,19 @@ const AGENT_PROCESS_NAMES: &[(&str, &str)] = &[
     ("amp", "amp"),
 ];
 
-fn agent_cli(comm: &str) -> Option<&'static str> {
+/// `AGENT_PROCESS_NAMES[comm]`: the agent CLI a process name stands for.
+pub fn agent_cli(comm: &str) -> Option<&'static str> {
     AGENT_PROCESS_NAMES.iter().find(|(k, _)| *k == comm).map(|(_, v)| *v)
+}
+
+/// `Object.values(AGENT_PROCESS_NAMES).includes(cli)`.
+pub fn is_known_cli(cli: &str) -> bool {
+    AGENT_PROCESS_NAMES.iter().any(|(_, v)| *v == cli)
+}
+
+/// `path.basename(p)` (posix): the last segment, trailing slashes dropped.
+pub fn basename(p: &str) -> String {
+    p.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string()
 }
 
 /// Attribution: every field best-effort.
@@ -83,6 +94,72 @@ fn run(cfg: &Config, program: &str, args: &[&str], cwd: &std::path::Path) -> Opt
     };
     let out = reader.join().unwrap_or_default();
     Some((status, String::from_utf8_lossy(&out).into_owned()))
+}
+
+/// What `spawnSync(program, args, { encoding: "utf8", timeout })` gives:
+/// `status` (`None` when a signal ended it, or it never ran), stdout and
+/// stderr as text, and `error` when it could not be started or ran past its
+/// time (then killed with SIGTERM, as Node does).
+pub struct Spawned {
+    pub status: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub error: bool,
+}
+
+/// spawnSync with the TypeScript's `process.env` (`cfg.env`: the dotenv
+/// files' values and an identity's tokens included) and its working
+/// directory; stdin a pipe closed at once, or /dev/null with `stdin_ignore`.
+pub fn spawn_sync(cfg: &Config, program: &std::ffi::OsStr, args: &[String], timeout_ms: u64, stdin_ignore: bool) -> Spawned {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let failed = || Spawned { status: None, stdout: String::new(), stderr: String::new(), error: true };
+    let mut cmd = Command::new(program);
+    cmd.args(args).current_dir(&cfg.cwd).env_clear().envs(cfg.env.vars()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(if stdin_ignore { Stdio::null() } else { Stdio::piped() });
+    let Ok(mut child) = cmd.spawn() else { return failed() };
+    drop(child.stdin.take());
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        })
+    };
+    let out = drain(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let err = drain(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s.code(),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            Ok(None) if !timed_out => {
+                timed_out = true;
+                #[cfg(unix)]
+                // SAFETY: the child is ours and not reaped yet.
+                unsafe {
+                    libc::kill(child.id() as i32, libc::SIGTERM);
+                }
+                #[cfg(not(unix))]
+                let _ = child.kill();
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+            Err(_) => break None,
+        }
+    };
+    let text = |h: std::thread::JoinHandle<Vec<u8>>| String::from_utf8_lossy(&h.join().unwrap_or_default()).into_owned();
+    Spawned { status: if timed_out { None } else { status }, stdout: text(out), stderr: text(err), error: timed_out }
+}
+
+/// `spawnSync("ps", args, { encoding: "utf8", timeout: 2000 }).stdout`:
+/// `None` when ps could not be started.
+pub fn run_ps(cfg: &Config, args: &[&str]) -> Option<String> {
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    let r = spawn_sync(cfg, std::ffi::OsStr::new("ps"), &args, 2000, false);
+    (!r.error || !r.stdout.is_empty()).then_some(r.stdout)
 }
 
 /// procInfo: the parent and command name of `pid`, from `ps`.

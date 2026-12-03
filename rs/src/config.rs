@@ -21,7 +21,8 @@ use std::path::{Path, PathBuf};
 pub struct HandBack;
 
 /// `process.env`: the environment, then the dotenv files' values for keys it
-/// did not have.
+/// did not have. A clone is `{ ...process.env }`.
+#[derive(Clone)]
 pub struct Env {
     vars: Vec<(String, String)>,
 }
