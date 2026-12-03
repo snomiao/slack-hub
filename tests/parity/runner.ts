@@ -10,7 +10,7 @@
 
 import { describe, test, expect } from "../harness.ts";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,6 +49,11 @@ export type Setup = {
   /** Modes to give some of those files (or directories) once written, e.g.
    *  `{ ".config/slack-cli/profiles.json": 0o644 }`. */
   modes?: Record<string, number>;
+  /** How long before the run (ms) some of those files were last modified
+   *  (H9): `inbox nudge` measures waiting from an inbox file's mtime, and a
+   *  lock file older than 10 s is a crashed writer's. Set when the files are
+   *  written, so every run sees the same ages. */
+  ages?: Record<string, number>;
   /** Added to the base environment; null removes a variable. */
   env?: Env;
   /** The mock's fixtures (default: DEPLOY); "recorded": tests/fixtures/mock/. */
@@ -115,7 +120,7 @@ export function modesOf(dir: string): Record<string, string> {
   return out;
 }
 
-export function writeFiles(home: string, files: Record<string, string> | undefined, subst: (s: string) => string, modes: Record<string, number> = {}): void {
+export function writeFiles(home: string, files: Record<string, string> | undefined, subst: (s: string) => string, modes: Record<string, number> = {}, ages: Record<string, number> = {}): void {
   for (const [rel, content] of Object.entries(files ?? {})) {
     const p = join(home, rel);
     if (rel.endsWith("/")) { mkdirSync(p, { recursive: true }); continue; }
@@ -123,6 +128,20 @@ export function writeFiles(home: string, files: Record<string, string> | undefin
     writeFileSync(p, subst(content));
   }
   for (const [rel, mode] of Object.entries(modes)) chmodSync(join(home, rel), mode);
+  for (const [rel, age] of Object.entries(ages)) {
+    const t = new Date(Date.now() - age);
+    utimesSync(join(home, rel), t, t);
+  }
+}
+
+/** `new Date().toISOString()` of a moment the run was alive in (an alias's
+ *  `added`, an inbox entry's `nudged_at`) is `<now>`, so that two runs
+ *  compare; any other time stays as it is. */
+export function isoNow(text: string, t0: number, t1: number): string {
+  return text.replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\b/g, (m) => {
+    const t = Date.parse(m);
+    return t >= t0 && t <= t1 ? "<now>" : m;
+  });
 }
 
 /** The `mask` of a case, as one function for a whole run: a value keeps its
@@ -147,7 +166,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
   const mock = await startMock(c.fixtures === "recorded" ? {} : { inline: c.fixtures ?? DEPLOY });
   const subst = (s: string): string => s.replaceAll("{home}", home).replaceAll("{base}", base).replaceAll("{mock}", mock.baseUrl);
   try {
-    writeFiles(home, c.files, subst, c.modes);
+    writeFiles(home, c.files, subst, c.modes, c.ages);
     const env: Record<string, string> = {
       PATH: process.env.PATH ?? "",
       HOME: home,
@@ -178,9 +197,9 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
       child.on("close", (exit, signal) => resolve({ exit, signal, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }));
     });
     const t1 = Date.now();
-    // The run's own temp path and mock port are what differ between two runs.
+    // The run's own temp path, mock port and ISO times (isoNow) are what differ between two runs.
     const mask = masker(c.mask);
-    const clean = (s: string): string => mask(s.replaceAll(base, "<tmp>").replaceAll(mock.baseUrl, "<mock>"));
+    const clean = (s: string): string => mask(isoNow(s.replaceAll(base, "<tmp>").replaceAll(mock.baseUrl, "<mock>"), t0, t1));
     return {
       exit: res.exit,
       signal: res.signal,
