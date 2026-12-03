@@ -3,9 +3,8 @@
 use crate::api::{Api, Fail};
 use crate::cache::Cache;
 use crate::cli::{self, Kind, Opt, GLOBAL};
-use crate::config::Config;
 use crate::msgfmt::Fmt;
-use crate::{js, newlines, out};
+use crate::{identity, js, middleware, newlines, out};
 
 const LIMIT: Opt = Opt { names: &["--limit", "-n"], kind: Kind::Number };
 
@@ -37,15 +36,14 @@ fn parse(args: &[String]) -> Option<Opts> {
     })
 }
 
+/// `args`: the arguments, `@who` included.
 pub fn run(args: &[String]) -> ! {
-    let Some(opts) = parse(&args[1..]) else { out::hand_back() };
-    let cfg = cli::hand_back_on(Config::load(opts.workspace.as_deref()));
-    let token = match cli::hand_back_on(cfg.resolve_token(opts.workspace.as_deref())) {
-        Ok(t) => t,
-        Err(message) => cli::fail(&message),
-    };
-    let cookie = cfg.resolve_cookie(opts.workspace.as_deref());
-    let api = match Api::new(&cfg) { Ok(a) => a, Err(_) => out::hand_back() };
+    let Some(opts) = parse(&identity::split_who(args).1[1..]) else { out::hand_back() };
+    let ready = middleware::ready(args, &["thread"], opts.workspace.as_deref());
+    let cfg = &ready.cfg;
+    let Some(token) = ready.token.clone() else { out::hand_back() };
+    let cookie = ready.cookie.clone();
+    let api = match Api::new(cfg) { Ok(a) => a, Err(_) => out::hand_back() };
     let mut resp = match api.get(&token, "conversations.replies", &[
         ("channel", opts.channel.as_str()), ("ts", opts.ts.as_str()), ("limit", opts.limit.as_str()),
     ], cookie.as_deref()) {
