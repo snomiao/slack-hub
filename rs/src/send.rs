@@ -295,19 +295,20 @@ pub fn post_message(api: &Api, token: &str, p: Post, cookie: Option<&str>) -> Re
             body.insert("reply_broadcast".into(), Value::Bool(true));
         }
     }
-    let resp = match p.metadata {
-        None => api.post(token, "chat.postMessage", &Value::Object(body), cookie)?,
-        Some(md) => {
-            let mut with = body.clone();
-            with.insert("metadata".into(), md);
-            match api.post(token, "chat.postMessage", &Value::Object(with), cookie) {
-                Ok(r) => r,
-                Err(e) if is_metadata_error(&e) => api.post(token, "chat.postMessage", &Value::Object(body), cookie)?,
-                Err(e) => return Err(e),
-            }
-        }
-    };
+    let resp = post_with_metadata(api, token, "chat.postMessage", body, p.metadata, cookie)?;
     Ok(js::coalesce(js::get(Some(&resp), "ts"), None).cloned().unwrap_or_else(|| Value::String(String::new())))
+}
+
+/// ts/slack.ts postWithMetadata: `body` with the metadata last, posted once
+/// more without it when Slack refuses the metadata itself.
+pub fn post_with_metadata(api: &Api, token: &str, method: &str, body: Map<String, Value>, metadata: Option<Value>, cookie: Option<&str>) -> Result<Value, Fail> {
+    let Some(md) = metadata else { return api.post(token, method, &Value::Object(body), cookie) };
+    let mut with = body.clone();
+    with.insert("metadata".into(), md);
+    match api.post(token, method, &Value::Object(with), cookie) {
+        Err(e) if is_metadata_error(&e) => api.post(token, method, &Value::Object(body), cookie),
+        r => r,
+    }
 }
 
 /// isMetadataError: `/: (invalid_metadata\w*|metadata_\w+)$/`.
