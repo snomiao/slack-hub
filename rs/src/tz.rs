@@ -5,19 +5,29 @@
 //! (`Asia/Calcutta` → `Asia/Kolkata`, `Etc/UTC` → `UTC`), or, without TZ, the
 //! zone /etc/localtime links to. rs/src/tznames.rs holds bun's answer for
 //! every name it was asked about (rs/tz.gen.mjs); anything else is handed
-//! back.
+//! back. bun on macOS answers from Apple's ICU, which keeps the older names
+//! (`Asia/Calcutta`, `Europe/Kiev`) and knows no `EST5EDT`: there the table
+//! is rs/src/tznames_macos.rs, recorded on a Mac, and without TZ the zone is
+//! handed back.
 //!
 //! `new Date(ms)`'s local getters (`getFullYear`, `getHours`, …) are
 //! answered from chrono's local zone, where it is the one bun uses
 //! ([`check_local_clock`]) and for 1970–2099 ([`local_time`]).
 
 use crate::config::{Config, HandBack};
+#[cfg(target_os = "macos")]
+use crate::tznames_macos::LOCAL_ZONE;
+#[cfg(not(target_os = "macos"))]
 use crate::tznames::LOCAL_ZONE;
 use chrono::{Datelike, TimeZone, Timelike};
 
 fn canonical(name: &str) -> Option<&'static str> {
-    let at = LOCAL_ZONE.binary_search_by(|(n, _)| (*n).cmp(name)).ok()?;
-    Some(LOCAL_ZONE[at].1)
+    canonical_in(&LOCAL_ZONE, name)
+}
+
+fn canonical_in(table: &[(&str, &'static str)], name: &str) -> Option<&'static str> {
+    let at = table.binary_search_by(|(n, _)| (*n).cmp(name)).ok()?;
+    Some(table[at].1)
 }
 
 /// The local zone's name, as the TypeScript's `Intl` gives it.
@@ -120,13 +130,27 @@ mod tests {
 
     #[test]
     fn names_as_bun_gives_them() {
-        assert!(LOCAL_ZONE.windows(2).all(|w| w[0].0 < w[1].0));
-        assert_eq!(canonical("Asia/Tokyo"), Some("Asia/Tokyo"));
-        assert_eq!(canonical("Etc/UTC"), Some("UTC"));
-        assert_eq!(canonical("GMT"), Some("UTC"));
-        assert_eq!(canonical("Asia/Calcutta"), Some("Asia/Kolkata"));
-        assert_eq!(canonical("asia/tokyo"), None);
-        assert_eq!(canonical(":Asia/Tokyo"), None);
-        assert_eq!(canonical(""), None);
+        let linux = &crate::tznames::LOCAL_ZONE[..];
+        let macos = &crate::tznames_macos::LOCAL_ZONE[..];
+        for table in [linux, macos] {
+            assert!(table.windows(2).all(|w| w[0].0 < w[1].0));
+            assert_eq!(canonical_in(table, "Asia/Tokyo"), Some("Asia/Tokyo"));
+            assert_eq!(canonical_in(table, "Etc/UTC"), Some("UTC"));
+            assert_eq!(canonical_in(table, "GMT"), Some("UTC"));
+            assert_eq!(canonical_in(table, "US/Pacific"), Some("America/Los_Angeles"));
+            assert_eq!(canonical_in(table, "asia/tokyo"), None);
+            assert_eq!(canonical_in(table, ":Asia/Tokyo"), None);
+            assert_eq!(canonical_in(table, ""), None);
+        }
+        // bun's own ICU gives IANA's names; Apple's keeps CLDR's, and has no
+        // POSIX-style zones.
+        assert_eq!(canonical_in(linux, "Asia/Calcutta"), Some("Asia/Kolkata"));
+        assert_eq!(canonical_in(macos, "Asia/Calcutta"), Some("Asia/Calcutta"));
+        assert_eq!(canonical_in(macos, "Asia/Kolkata"), Some("Asia/Calcutta"));
+        assert_eq!(canonical_in(linux, "Europe/Kiev"), Some("Europe/Kyiv"));
+        assert_eq!(canonical_in(macos, "Europe/Kyiv"), Some("Europe/Kiev"));
+        assert_eq!(canonical_in(linux, "EST5EDT"), Some("America/New_York"));
+        assert_eq!(canonical_in(macos, "EST5EDT"), None);
+        assert_eq!(canonical("Asia/Calcutta"), Some(if cfg!(target_os = "macos") { "Asia/Calcutta" } else { "Asia/Kolkata" }));
     }
 }
