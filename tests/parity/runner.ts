@@ -73,7 +73,8 @@ export function snapshot(dir: string, t0: number, t1: number, clean: (s: string)
       const p = join(d, name);
       const rel = perRunName(relative(dir, p).split(sep).join("/"), pid);
       if (statSync(p).isDirectory()) { out[`${rel}/`] = ""; walk(p); continue; }
-      let text = clean(readFileSync(p, "utf8"));
+      const bytes = readFileSync(p);
+      let text = isSqlite(bytes) ? sqliteDump(p, t0, t1, clean, pid) : clean(bytes.toString("utf8"));
       if (name === "cache.json") {
         text = text.replace(/"expires": (\d+)/g, (m, n: string) => {
           const v = Number(n);
@@ -85,6 +86,40 @@ export function snapshot(dir: string, t0: number, t1: number, clean: (s: string)
   };
   walk(dir);
   return out;
+}
+
+const isSqlite = (b: Buffer): boolean => b.subarray(0, 16).toString("latin1") === "SQLite format 3\0";
+
+/** A SQLite file (sent.sqlite) as what it holds (H2): its mode, its schema
+ *  and every table's rows, read with bun:sqlite. Its bytes are not compared:
+ *  they carry the SQLite library's version, which is bun's in one run and the
+ *  binary's own in the other. Per run: a `pid` column holding the run's pid
+ *  is `<pid>`, an `*_at` column holding a time within the run is `<now>`,
+ *  text is cleaned as everything else is. */
+export function sqliteDump(path: string, t0: number, t1: number, clean: (s: string) => string, pid?: number): string {
+  // Required here, not imported: bun:sqlite does not resolve under node.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
+  const db = new Database(path, { readonly: true });
+  try {
+    const schema = db.query("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name").all() as { type: string; name: string; sql: string | null }[];
+    const value = (col: string, v: unknown): unknown => {
+      if (typeof v === "string") return clean(v);
+      if (typeof v === "number" && col === "pid" && v === pid) return "<pid>";
+      if (typeof v === "number" && col.endsWith("_at") && v >= t0 && v <= t1) return "<now>";
+      if (v instanceof Uint8Array) return { blob: Buffer.from(v).toString("base64") };
+      return v;
+    };
+    const tables: Record<string, unknown[]> = {};
+    for (const t of schema.filter((r) => r.type === "table")) {
+      tables[t.name] = (db.query(`SELECT * FROM "${t.name.replaceAll('"', '""')}" ORDER BY rowid`).all() as Record<string, unknown>[])
+        .map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, value(k, v)])));
+    }
+    const mode = process.platform === "win32" ? undefined : (statSync(path).mode & 0o777).toString(8);
+    return JSON.stringify({ sqlite: { mode, schema, tables } }, null, 2);
+  } finally {
+    db.close();
+  }
 }
 
 /** A file name with the run's pid in it (atomicWrite's `.tmp-<pid>-<ms>`,
