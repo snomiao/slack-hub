@@ -62,6 +62,7 @@ mod dump;
 mod edit;
 mod escapes;
 mod gate;
+mod gitleaks;
 mod guards;
 mod identity;
 mod inbox;
@@ -77,6 +78,7 @@ mod msgfmt;
 mod newlines;
 mod news;
 mod out;
+mod outbox;
 mod postat_zones;
 mod profiles_write;
 mod quiet;
@@ -84,6 +86,7 @@ mod quiet_zones;
 mod react;
 mod read;
 mod readline;
+mod redact;
 mod relay_init;
 mod reply;
 mod resolve;
@@ -91,6 +94,7 @@ mod schedule;
 mod scope;
 mod search;
 mod send;
+mod sent;
 mod sentlog;
 mod session;
 mod settings;
@@ -202,6 +206,10 @@ const NATIVE: &[(&str, Native)] = &[
     ("lists add", Native::Handler(lists::add)),
     ("lists set", Native::Handler(lists::set)),
     ("lists share", Native::Handler(lists::share)),
+    ("outbox add", Native::Handler(outbox::add)),
+    ("outbox ls", Native::Handler(outbox::ls)),
+    ("outbox flush", Native::Handler(outbox::flush)),
+    ("sent", Native::Handler(sent::run)),
 ];
 
 /// `SLACK_HUB_NO_NATIVE=1` hands every command back to the JavaScript: the

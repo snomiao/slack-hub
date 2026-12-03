@@ -144,7 +144,7 @@ pub fn read_dir(dir: &Path) -> Result<Vec<String>, Fault> {
 /// The Error bun's fs functions throw, for the errors whose words are known
 /// here; any other is the JavaScript's to report.
 fn fs_error(e: &std::io::Error, syscall: &str, path: &Path) -> Fault {
-    let text = match e.raw_os_error() {
+    let text: (&str, &str) = match e.raw_os_error() {
         #[cfg(unix)]
         Some(libc::ENOENT) => ("ENOENT", "no such file or directory"),
         #[cfg(unix)]

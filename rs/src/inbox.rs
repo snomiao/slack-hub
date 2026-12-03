@@ -27,18 +27,18 @@ pub struct Listed {
 }
 
 impl Listed {
-    fn str(&self, key: &str) -> &str {
+    pub fn str(&self, key: &str) -> &str {
         self.entry.get(key).and_then(Js::as_str).unwrap_or_default()
     }
 
     /// `${entry[key]}`.
-    fn text(&self, key: &str) -> String {
+    pub fn text(&self, key: &str) -> String {
         self.entry.get(key).map_or_else(|| "undefined".into(), Js::js_string)
     }
 }
 
 /// JavaScript's truthiness of a property (absent: false).
-fn truthy(v: Option<&Js>) -> bool {
+pub fn truthy(v: Option<&Js>) -> bool {
     match v {
         None | Some(Js::Null) => false,
         Some(Js::Bool(b)) => *b,
@@ -53,12 +53,11 @@ fn js_sort(names: &mut [String]) {
     names.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
 }
 
-/// ts/inbox.ts listInbox: inbox/*.yml that hold an entry (string ts, channel
-/// and text), by file name, then by `Number(ts)`. A file that cannot be read
-/// is skipped, as the JavaScript skips it.
-pub fn list_inbox(scope: &Scope) -> Result<Vec<Listed>, Fail> {
-    let dir = settings::join(&scope.dir, "inbox");
-    let Ok(read) = std::fs::read_dir(&dir) else { return Ok(Vec::new()) };
+/// ts/inbox.ts listDir: the `*.yml` files of `dir` that hold an entry (an
+/// object with a string under each of `keys`), by file name. A file that
+/// cannot be read, or holds no entry, is skipped, as the JavaScript skips it.
+pub fn list_dir(dir: &str, keys: &[&str]) -> Result<Vec<Listed>, Fail> {
+    let Ok(read) = std::fs::read_dir(dir) else { return Ok(Vec::new()) };
     let mut names = Vec::new();
     for e in read {
         let e = e.map_err(|_| Fail::HandBack)?;
@@ -70,19 +69,26 @@ pub fn list_inbox(scope: &Scope) -> Result<Vec<Listed>, Fail> {
     js_sort(&mut names);
     let mut out = Vec::new();
     for f in names {
-        let p = settings::join(&dir, &f);
+        let p = settings::join(dir, &f);
         let text = match settings::read_file(&p) {
             Ok(Some(t)) => t,
             Ok(None) | Err(settings::Fail::Error(_)) => continue,
             Err(settings::Fail::HandBack) => return Err(Fail::HandBack),
         };
         let Js::Obj(entry) = settings::parse(&text)? else { continue };
-        if !["ts", "channel", "text"].iter().all(|k| matches!(entry.get(k), Some(Js::Str(_)))) {
+        if !keys.iter().all(|k| matches!(entry.get(k), Some(Js::Str(_)))) {
             continue;
         }
         let Some(mtime_ms) = std::fs::metadata(&p).ok().and_then(|m| scope::mtime_ms(&m)) else { continue };
         out.push(Listed { file: p, entry, mtime_ms });
     }
+    Ok(out)
+}
+
+/// ts/inbox.ts listInbox: inbox/*.yml that hold an entry (string ts, channel
+/// and text), by file name, then by `Number(ts)`.
+pub fn list_inbox(scope: &Scope) -> Result<Vec<Listed>, Fail> {
+    let out = list_dir(&settings::join(&scope.dir, "inbox"), &["ts", "channel", "text"])?;
     // `(a, b) => Number(a.ts) - Number(b.ts)`: with a NaN in it the comparator
     // is no order, and what JavaScriptCore's sort makes of it is its own.
     let keys: Vec<f64> = out.iter().map(|i| js::string_to_number(i.str("ts"))).collect();
