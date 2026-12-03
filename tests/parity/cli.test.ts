@@ -1,0 +1,270 @@
+// Parity: the command line, read as yargs reads it (rs/src/yargs.rs).
+//
+// What yargs answers before any command handler runs is the binary's to
+// answer: --help for every command path, --version, the usage errors yargs
+// finds before the global middleware ("Not enough non-option arguments") and,
+// for the commands whose middleware lets everything through (none named,
+// auth, login, agent, sent, relay), every other usage error. These cases
+// compare it with the TypeScript; the hand-back cases list what still has to
+// reach the JavaScript (a usage error that the middleware decides on, another
+// language, a narrow terminal, …).
+//
+// The command table and the help texts are generated from ts/cli.ts into
+// rs/src/cli_table.rs by scripts/cli-table.ts; the first test fails while that
+// file is stale.
+
+import { spawnSync } from "node:child_process";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, test } from "../harness.ts";
+import {
+  AUTH, DEPLOY_MATCHES, ENABLED, HAVE_PTY, PTY, ROOT, RS_IMPL, SELF, USERS, all, ch, exits, handedBack, has, onATerminal, page,
+  parity, pkg, run, type InlineFixtures, type Route,
+} from "./runner.ts";
+
+// ─────────────────────────────── the table ───────────────────────────────
+
+describe("cli table", () => {
+  test("rs/src/cli_table.rs and rs/src/cli_corpus.json are generated from the current ts/cli.ts", { timeout: 180_000 }, () => {
+    const r = spawnSync(process.execPath, [join(ROOT, "scripts", "cli-table.ts"), "--check"], { encoding: "utf8" });
+    expect({ status: r.status, stderr: r.stderr }).toEqual({ status: 0, stderr: "" });
+  });
+});
+
+/** Every command path in the generated table, as typed (aliases included). */
+const TABLE = readFileSync(join(ROOT, "rs", "src", "cli_table.rs"), "utf8");
+const PATHS: string[] = [...TABLE.slice(TABLE.indexOf("pub const HELP: &[(&str, u16)] = &[")).split("\n];")[0]!.matchAll(/^ {4}\(("[^"]*"), \d+\),$/gm)].map((m) => JSON.parse(m[1]!));
+if (PATHS.length < 100) throw new Error(`only ${PATHS.length} command paths read from rs/src/cli_table.rs`);
+const words = (path: string): string[] => (path ? path.split(" ") : []);
+
+/** The package's own root: --version reads its package.json, as yargs does. */
+const WITH_ROOT = { SLACK_HUB_PACKAGE_ROOT: ROOT };
+
+// ─────────────────────────────── help ───────────────────────────────
+
+parity("cli: --help for every command path", PATHS.map((p) => ({
+  name: `slack ${p}${p ? " " : ""}--help`, args: [...words(p), "--help"], check: all(exits(0), has("stdout", "Options:")),
+})));
+
+parity("cli: help, asked for other ways", [
+  { name: "-h", args: ["-h"], check: exits(0) },
+  { name: "help", args: ["help"], check: has("stdout", "slack <command>") },
+  { name: "search help", args: ["search", "help"], check: has("stdout", "slack search <query>") },
+  { name: "help as the last word, after positionals", args: ["send", "#general", "help"], check: has("stdout", "slack send <target> <message>") },
+  { name: "channel ls help", args: ["channel", "ls", "help"], check: exits(0) },
+  { name: "ch list -h (aliases, as typed)", args: ["ch", "list", "-h"], check: has("stdout", "slack ch ls") },
+  { name: "channels --help", args: ["channels", "--help"], check: has("stdout", "slack channels ls") },
+  { name: "msgs --help: the command's own name, not the alias typed", args: ["msgs", "--help"], check: has("stdout", "slack read [target]") },
+  { name: "--help before the command", args: ["--help", "search"], check: has("stdout", "slack search <query>") },
+  { name: "--help with an unknown command", args: ["bogus", "--help"], check: has("stdout", "slack <command>") },
+  { name: "--help with an unknown option", args: ["search", "--bogus", "--help"], check: exits(0) },
+  { name: "--help without its positionals", args: ["thread", "--help"], check: exits(0) },
+  { name: "--help wins over --version", args: ["--version", "--help"], check: has("stdout", "Commands:") },
+  { name: "-h with a value", args: ["-h", "true"], check: exits(0) },
+  { name: "a default command's parent: lists --help", args: ["lists", "--help"], check: exits(0) },
+  { name: "lists <ref> --help is still lists' help", args: ["lists", "x", "--help"], check: exits(0) },
+  { name: "todos --help", args: ["todos", "--help"], check: exits(0) },
+  { name: "auth login --help", args: ["auth", "login", "--help"], check: exits(0) },
+  { name: "a hidden command: login --help", args: ["login", "--help"], check: exits(0) },
+  { name: "bun drops a leading --", args: ["--", "--help"], check: has("stdout", "Commands:") },
+  { name: "--help=false is no help", args: ["--help=false"], check: exits(1) },
+  { name: "LANG=C", args: ["--help"], env: { LANG: "C.UTF-8" }, check: exits(0) },
+  { name: "LC_ALL=en_US.UTF-8", args: ["search", "--help"], env: { LC_ALL: "en_US.UTF-8", LANG: "ja_JP.UTF-8" }, check: exits(0) },
+  { name: "LANG=en_GB", args: ["--help"], env: { LANG: "en_GB.UTF-8" }, check: exits(0) },
+  { name: "an empty YARGS_DISABLE_WRAP", args: ["--help"], env: { YARGS_DISABLE_WRAP: "" }, check: exits(0) },
+  { name: "help, with a settings.yml", args: ["search", "--help"], files: { ".config/slack-hub/settings.yml": "prefix: \"[x]\"\n" }, check: exits(0) },
+]);
+
+// ─────────────────────────────── --version ───────────────────────────────
+
+parity("cli: --version", [
+  { name: "--version", args: ["--version"], env: WITH_ROOT, check: all(exits(0), (o) => expect(o.stdout).toMatch(/^\d+\.\d+\.\d+/)) },
+  { name: "--version after a command", args: ["search", "q", "--version"], env: WITH_ROOT, check: exits(0) },
+  { name: "--version without the command's positionals", args: ["thread", "--version"], env: WITH_ROOT, check: exits(0) },
+  { name: "--version with an unknown command", args: ["bogus", "--version"], env: WITH_ROOT, check: exits(0) },
+  { name: "--version with an unknown option", args: ["--version", "--bogus"], env: WITH_ROOT, check: exits(0) },
+  { name: "--version=true", args: ["--version=true"], env: WITH_ROOT, check: exits(0) },
+]);
+
+// The cases above would pass by handing back too (the package root is the
+// real one); with a stand-in package whose JavaScript only reports that it ran,
+// the binary must answer --version itself, with its package's version.
+describe.skipIf(!ENABLED || SELF)("cli: --version is answered by the binary", () => {
+  test("the version in the package root's package.json", { timeout: 60_000 }, async () => {
+    const root = pkg();
+    try {
+      writeFileSync(join(root, "package.json"), JSON.stringify({ name: "slack-hub", version: "9.8.7" }));
+      const out = await run(RS_IMPL, { args: ["search", "--version"] }, { SLACK_HUB_PACKAGE_ROOT: root });
+      expect({ stdout: out.stdout, stderr: out.stderr, exit: out.exit }).toEqual({ stdout: "9.8.7\n", stderr: "", exit: 0 });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+// ─────────────────────────────── usage errors ───────────────────────────────
+
+const fails = (text: string) => all(exits(1), has("stderr", text));
+
+parity("cli: usage errors before the global middleware", [
+  { name: "no arguments", args: [], check: fails("Specify a command. Run with --help for usage.\n\nslack <command>") },
+  { name: "an unknown option, no command", args: ["--bogus"], check: fails("Specify a command.") },
+  { name: "only global options", args: ["-w", "acme", "--as-user"], check: fails("Specify a command.") },
+  { name: "search without a query", args: ["search"], check: fails("Not enough non-option arguments: got 0, need at least 1") },
+  { name: "search -- q: arguments after -- are not positionals", args: ["search", "--", "q"], check: fails("got 0, need at least 1") },
+  { name: "search without a query, no token", args: ["search", "--bogus"], env: { SLACK_TOKEN: null }, check: fails("Not enough non-option arguments") },
+  { name: "thread without positionals", args: ["thread"], check: fails("got 0, need at least 2") },
+  { name: "thread with one", args: ["thread", "C00000001"], check: fails("got 1, need at least 2") },
+  { name: "send without a message", args: ["send", "#general"], check: fails("got 1, need at least 2") },
+  { name: "done without a ref (variadic)", args: ["done"], check: fails("need at least 1") },
+  { name: "upload without files (variadic)", args: ["upload", "#general"], check: fails("got 1, need at least 2") },
+  { name: "channel invite without users", args: ["ch", "invite", "#general"], check: fails("slack ch invite <channel> <users..>") },
+  { name: "edit without its new text", args: ["edit", "x"], check: fails("need at least 2") },
+  { name: "lists: its $0 default command needs a ref", args: ["lists"], check: fails("slack lists") },
+  { name: "lists with an unknown option", args: ["lists", "--bogus"], check: fails("need at least 1") },
+  { name: "pinlog set without a board", args: ["pinlog", "set"], check: fails("need at least 1") },
+  { name: "agent run without a target", args: ["agent", "run"], check: fails("need at least 1") },
+  { name: "agent status without a status", args: ["agent", "status", "x"], check: fails("got 1, need at least 2") },
+  { name: "a usage error after a global option", args: ["-w", "acme", "download"], check: fails("need at least 1") },
+]);
+
+parity("cli: usage errors where the middleware lets everything through", [
+  { name: "sent with an unknown option", args: ["sent", "--bogus"], check: fails("Unknown argument: bogus\n\nslack sent [query]") },
+  { name: "sent with two queries", args: ["sent", "a", "b"], check: fails("Unknown argument: b") },
+  { name: "sent --kind with no such kind", args: ["sent", "--kind", "post"], check: fails("Invalid values:\n  Argument: kind, Given: \"post\", Choices: \"send\", \"ask\", \"poll\", \"edit\"") },
+  { name: "sent --kind twice, both wrong", args: ["sent", "--kind", "a", "--kind", "b"], check: fails("Given: \"a\", \"b\"") },
+  { name: "sent --kind as a number", args: ["sent", "--kind=5"], check: fails("Given: \"5\"") },
+  { name: "sent: kebab and camel case of an unknown option", args: ["sent", "--foo-bar"], check: fails("Unknown arguments: foo-bar, fooBar") },
+  { name: "sent: a short option cluster", args: ["sent", "-abc"], check: fails("Unknown arguments: a, b, c") },
+  { name: "sent: numeric options come first", args: ["sent", "--b", "x", "--5", "y", "--a", "z"], check: fails("Unknown arguments: 5, b, a") },
+  { name: "sent: a dotted option", args: ["sent", "--a.b", "1"], check: fails("Unknown argument: a") },
+  { name: "sent: --=a=b", args: ["sent", "--=a=b"], check: fails("Unknown arguments: -, \"\"") },
+  { name: "sent: an option given an empty value", args: ["sent", "--x="], check: fails("Unknown argument: x") },
+  { name: "sent: -x5", args: ["sent", "-x5"], check: fails("Unknown argument: x") },
+  { name: "sent: --no-x", args: ["sent", "--no-x"], check: fails("Unknown argument: x") },
+  { name: "sent: a positional and extra ones after --", args: ["sent", "q", "r", "--", "s"], check: fails("Unknown argument: r") },
+  { name: "an unknown command after --", args: ["--", "--", "x"], check: exits(0) },
+  { name: "global options and -- only: yargs does nothing", args: ["--workspace", "x", "--", "y"], check: all(exits(0), (o) => expect(o.stdout + o.stderr).toBe("")) },
+  { name: "auth with an unknown subcommand", args: ["auth", "bogus"], check: fails("Unknown argument: bogus\n\nslack auth") },
+  { name: "auth save without --envfile", args: ["auth", "save"], check: fails("Missing required argument: envfile") },
+  { name: "auth token --bogus", args: ["auth", "token", "--bogus"], check: fails("Unknown argument: bogus") },
+  { name: "auth login (its $0) with an unknown option", args: ["auth", "login", "--bogus"], check: fails("Unknown argument: bogus") },
+  { name: "login --bogus (a hidden command)", args: ["login", "--bogus"], check: fails("Unknown argument: bogus") },
+  { name: "relay without a subcommand", args: ["relay"], check: fails("Specify a relay subcommand (init, health)\n\nslack relay") },
+  { name: "relay with an unknown subcommand", args: ["relay", "bogus"], check: fails("Unknown argument: bogus") },
+  { name: "relay init with two dirs", args: ["relay", "init", "a", "b"], check: fails("Unknown argument: b") },
+  { name: "agent without a subcommand", args: ["agent"], check: fails("Choose agent status or agent run.") },
+  { name: "agent status with no such status", args: ["agent", "status", "C00000001:1700000000.000100", "busy"], check: fails("Invalid values:\n  Argument: status, Given: \"busy\"") },
+  { name: "agent status --bogus", args: ["agent", "status", "x", "active", "--bogus"], check: fails("Unknown argument: bogus") },
+  { name: "agent run: -- arguments are the command, not unknown", args: ["agent", "run", "x", "--bogus", "--", "sleep", "1"], check: fails("Unknown argument: bogus") },
+  { name: "a usage error with no token at all", args: ["sent", "--bogus"], env: { SLACK_TOKEN: null }, check: fails("Unknown argument: bogus") },
+]);
+
+// ─────────────────────── shapes search, news, thread now take ───────────────────────
+
+const THREAD: InlineFixtures = { "conversations.replies": { ok: true, messages: DEPLOY_MATCHES.slice(0, 3) }, ...USERS, ...AUTH };
+const NEWS: InlineFixtures = { ...USERS, ...AUTH, "search.messages": page([{ type: "message", user: "U00000001", ts: "1700000000.000100", text: "hi <@U00000009>", channel: ch("general") }]) };
+
+parity("cli: option shapes the native commands take", [
+  { name: "search -n10 (attached value)", args: ["search", "deploy", "-n10"] },
+  { name: "search -n=10", args: ["search", "deploy", "-n=10"] },
+  { name: "search --count 010 (Number() reads 10)", args: ["search", "deploy", "--count", "010"] },
+  { name: "search --count 1e1", args: ["search", "deploy", "--count", "1e1"] },
+  { name: "search --count with no value (its default)", args: ["search", "deploy", "--count"] },
+  { name: "search --json twice", args: ["search", "deploy", "--json", "--json"], check: has("stdout", '"matches"') },
+  { name: "search --no-json", args: ["search", "deploy", "--no-json"] },
+  { name: "search --json=false", args: ["search", "deploy", "--json=false"] },
+  { name: "search --json false", args: ["search", "deploy", "--json", "false"] },
+  { name: "search --asUser", args: ["search", "deploy", "--asUser"] },
+  { name: "search with a dash-led query", args: ["search", "-5"], fixtures: { "search.messages": page([]) } },
+  { name: "search with -- arguments after the query", args: ["search", "deploy", "--", "x"] },
+  { name: "search: a global option before the command", args: ["-w", "acme", "search", "deploy"], check: has("stderr", "Workspace \"acme\" not found") },
+  { name: "search: the query is not a number", args: ["search", "0x10"], fixtures: { "search.messages": page([]) } },
+  { name: "search -- first (bun drops it)", args: ["--", "search", "deploy"] },
+  { name: "news --limit with no value (its default)", args: ["news", "--limit"], fixtures: NEWS },
+  { name: "news -l5", args: ["news", "-l5"], fixtures: NEWS },
+  { name: "news -l=2", args: ["news", "-l=2"], fixtures: NEWS },
+  { name: "thread -n5", args: ["thread", "C00000001", "1700000000.000100", "-n5"], fixtures: THREAD },
+  { name: "thread --limit 050", args: ["thread", "C00000001", "1700000000.000100", "--limit", "050"], fixtures: THREAD },
+  { name: "thread --format text", args: ["thread", "C00000001", "1700000000.000100", "--format", "text"], fixtures: THREAD },
+  { name: "thread --no-json", args: ["thread", "C00000001", "1700000000.000100", "--no-json"], fixtures: THREAD },
+]);
+
+// ─────────────────────────────── on a terminal ───────────────────────────────
+
+onATerminal("cli: on a terminal", [
+  { name: "terminal: --help", args: ["--help"], check: has("stdout", "slack <command>") },
+  { name: "terminal: search --help", args: ["search", "--help"], check: exits(0) },
+  { name: "terminal: a usage error is red", args: ["search"], check: has("stdout", "\x1b[31mNot enough non-option arguments") },
+  { name: "terminal: an unknown argument", args: ["sent", "--bogus"], check: exits(1) },
+  { name: "terminal: NO_COLOR=1", args: ["sent", "--bogus"], env: { NO_COLOR: "1" }, check: (o) => expect(o.stdout).not.toContain("\x1b[") },
+]);
+
+// yargs wraps its help at the terminal's width when that is under 80
+// columns; the generated text is for 80, so a narrower terminal is handed back.
+// PTY, with the terminal's size (its first argument) set before the command starts.
+const NARROW = PTY
+  .replace("pid, fd = pty.fork()", "import fcntl, struct, termios\ncols = int(sys.argv.pop(1))\npid, fd = pty.fork()")
+  .replace("if pid == 0:\n", "if pid == 0:\n    fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack('HHHH', 24, cols, 0, 0))\n");
+describe.skipIf(!ENABLED || SELF || !HAVE_PTY)("cli: terminal width", () => {
+  for (const [cols, native] of [[60, false], [79, false], [80, true], [120, true]] as const) {
+    test(`${cols} columns: ${native ? "native" : "handed back"}`, { timeout: 60_000 }, async () => {
+      const root = pkg();
+      try {
+        writeFileSync(join(root, "package.json"), JSON.stringify({ name: "slack-hub", version: "9.8.7" }));
+        const impl = { cmd: "python3", args: ["-I", "-B", "-c", NARROW, String(cols), RS_IMPL.cmd, ...RS_IMPL.args] };
+        const out = await run(impl, { args: ["--help"] }, { SLACK_HUB_PACKAGE_ROOT: root });
+        if (native) expect(out.stdout).toContain("slack <command>");
+        else expect(out.stdout).toContain('"handedBack":["--help"]');
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
+// ─────────────────────────────── handed back ───────────────────────────────
+
+const HANDED_BACK: Route[] = [
+  // The global middleware runs before these errors; it is not ported.
+  { name: "an unknown command", args: ["bogus"] },
+  { name: "help is not a command", args: ["help", "search"] },
+  { name: "agent run: --help after -- is the command's", args: ["agent", "run", "x", "--", "--help"] },
+  { name: "search with an unknown flag", args: ["search", "q", "--bogus"] },
+  { name: "channel without a subcommand (its message is null)", args: ["channel"] },
+  { name: "read --format xml", args: ["read", "#general", "--format", "xml"] },
+  { name: "todos (its $0) with an unknown option", args: ["todos", "--bogus"] },
+  { name: "todos edit --todo --saved (conflicts)", args: ["todos", "edit", "x", "--todo", "--saved"] },
+  { name: "alias import without its options", args: ["alias", "import", "x"] },
+  // Commands not ported.
+  { name: "read", args: ["read", "#general"] },
+  { name: "sent", args: ["sent", "q"] },
+  { name: "auth ls", args: ["auth", "ls"] },
+  // Values the native commands do not take.
+  { name: "search --count NaN", args: ["search", "q", "--count", "abc"] },
+  { name: "search --count Infinity", args: ["search", "q", "--count", "Infinity"] },
+  { name: "search -w twice", args: ["search", "q", "-w", "a", "-w", "b"] },
+  { name: "thread --format tsv", args: ["thread", "C00000001", "1700000000.000100", "--format", "tsv"] },
+  // Help and errors in another language, or wrapped otherwise.
+  { name: "LANG=ja_JP.UTF-8", args: ["--help"], env: { LANG: "ja_JP.UTF-8" } },
+  { name: "LC_ALL=zh_CN", args: ["search"], env: { LC_ALL: "zh_CN" } },
+  { name: "LANGUAGE=de", args: ["--help"], env: { LANGUAGE: "de" } },
+  { name: "LC_MESSAGES=pt_BR.UTF-8 over LANG", args: ["--help"], env: { LC_MESSAGES: "pt_BR.UTF-8", LANG: "en_US.UTF-8" } },
+  { name: "LANG from a dotenv file", args: ["--help"], files: { ".config/slack-cli/.env": "LANG=fr_FR.UTF-8\n" } },
+  { name: "YARGS_DISABLE_WRAP", args: ["--help"], env: { YARGS_DISABLE_WRAP: "1" } },
+  // yargs throws a TypeError building this help.
+  { name: "an unknown option that camel-cases to toString", args: ["sent", "--to-string"] },
+  { name: "--help with it", args: ["search", "--help", "--value-of"] },
+  // Hidden options shown (`--undefined`, yargs' lost `--show-hidden`).
+  { name: "todo ls --help --undefined", args: ["todo", "ls", "--help", "--undefined"] },
+  // What runs before yargs: an identity, files bun reads itself.
+  { name: "an identity", args: ["@alice", "--help"] },
+  { name: "a .env in the cwd", args: ["--help"], files: { "work/.env": "X=1\n" } },
+  { name: "a dotenv file that is a directory", args: ["--help"], files: { ".config/slack-cli/.env/": "" } },
+  { name: "HOME unset", args: ["--help"], env: { HOME: null } },
+  { name: "BUN_OPTIONS", args: ["--help"], env: { BUN_OPTIONS: "--smol" } },
+  { name: "SLACK_HUB_NO_NATIVE=1", args: ["--help"], env: { SLACK_HUB_NO_NATIVE: "1" } },
+  // A package without a version: yargs would print "unknown".
+  { name: "--version, no version in package.json", args: ["--version"] },
+];
+handedBack("cli: what the binary hands back to the JavaScript", HANDED_BACK);
