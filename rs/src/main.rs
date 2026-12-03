@@ -7,6 +7,7 @@
 //! https://github.com/snomiao/rustify/blob/main/docs/porting.md.
 
 mod api;
+mod auth;
 mod cache;
 mod cli;
 mod config;
@@ -43,6 +44,8 @@ fn main() {
         Some("search") if native() => search::run(&args),
         Some("news") if native() => news::run(&args),
         Some("thread") if native() => thread::run(&args),
+        Some("auth") if native() => auth::run(&args),
+        Some("login") if native() => auth::run_login(&args),
         _ => js_fallback::run(JS_ENTRY),
     }
 }
