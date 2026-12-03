@@ -10,7 +10,7 @@
 
 import { describe, test, expect } from "../harness.ts";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,23 +46,35 @@ export type Env = Record<string, string | null>;
 export type Setup = {
   /** Files to create, relative to HOME. The command runs in HOME/work. */
   files?: Record<string, string>;
+  /** Modes to give some of those files (or directories) once written, e.g.
+   *  `{ ".config/slack-cli/profiles.json": 0o644 }`. */
+  modes?: Record<string, number>;
   /** Added to the base environment; null removes a variable. */
   env?: Env;
   /** The mock's fixtures (default: DEPLOY); "recorded": tests/fixtures/mock/. */
   fixtures?: InlineFixtures | "recorded";
-  /** What the command reads on stdin: written to a pipe, which is then
-   *  closed. Without it, stdin is /dev/null (empty, at its end at once). */
+  /** Written to the command's stdin, which is then closed. Without it stdin
+   *  is /dev/null (not a terminal, and at its end at once). */
   stdin?: string;
+  /** Values that differ from run to run by design (`relay init`'s random
+   *  RELAY_TOKEN): each match becomes `<masked N>` in stdout, stderr and the
+   *  files, N numbering the run's distinct matches in order of appearance,
+   *  so the outcome still shows where one value recurs. */
+  mask?: RegExp[];
 };
 export type Case = Setup & {
   name: string;
+  /** `{home}`, `{base}` and `{mock}` stand for the run's own paths and mock
+   *  URL here too, as in `files` and `env` (`relay health --url {mock}`). */
   args: string[];
   /** Checked on the TypeScript's outcome, so a case cannot silently stop
    *  exercising what its name says. */
   check?: (o: Outcome) => void;
 };
 export type Req = { http: string; method: string; params: Record<string, string>; body: string; auth: string | null; cookie: string | null; contentType: string | null };
-export type Outcome = { exit: number | null; signal: string | null; stdout: string; stderr: string; requests: Req[]; files: Record<string, string> };
+/** `modes`: the permission bits of every file and directory under HOME, in
+ *  octal (profiles.json and the .env files the CLI writes are 0600). */
+export type Outcome = { exit: number | null; signal: string | null; stdout: string; stderr: string; requests: Req[]; files: Record<string, string>; modes: Record<string, string> };
 
 export const HOUR = 60 * 60 * 1000;
 
@@ -82,6 +94,22 @@ export function snapshot(dir: string, t0: number, t1: number, clean: (s: string)
         });
       }
       out[rel] = text;
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+/** The permission bits of everything under `dir`, keyed as snapshot() keys it. */
+export function modesOf(dir: string, pid?: number): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (d: string): void => {
+    for (const name of readdirSync(d).sort()) {
+      const p = join(d, name);
+      const rel = perRunName(relative(dir, p).split(sep).join("/"), pid);
+      const st = statSync(p);
+      out[st.isDirectory() ? `${rel}/` : rel] = (st.mode & 0o7777).toString(8);
+      if (st.isDirectory()) walk(p);
     }
   };
   walk(dir);
@@ -168,13 +196,24 @@ export function perRunBody(body: string, pid: number | undefined, t0: number, t1
   });
 }
 
-export function writeFiles(home: string, files: Record<string, string> | undefined, subst: (s: string) => string): void {
+export function writeFiles(home: string, files: Record<string, string> | undefined, subst: (s: string) => string, modes: Record<string, number> = {}): void {
   for (const [rel, content] of Object.entries(files ?? {})) {
     const p = join(home, rel);
     if (rel.endsWith("/")) { mkdirSync(p, { recursive: true }); continue; }
     mkdirSync(dirname(p), { recursive: true });
     writeFileSync(p, subst(content));
   }
+  for (const [rel, mode] of Object.entries(modes)) chmodSync(join(home, rel), mode);
+}
+
+/** The `mask` of a case, as one function for a whole run: a value keeps its
+ *  number from stdout through stderr to the files. */
+export function masker(patterns: RegExp[] = []): (s: string) => string {
+  const seen = new Map<string, number>();
+  return (s) => patterns.reduce((text, re) => text.replace(new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`), (m) => {
+    if (!seen.has(m)) seen.set(m, seen.size + 1);
+    return `<masked ${seen.get(m)}>`;
+  }), s);
 }
 
 export type Impl = { cmd: string; args: string[] };
@@ -189,7 +228,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
   const mock = await startMock(c.fixtures === "recorded" ? {} : { inline: c.fixtures ?? DEPLOY });
   const subst = (s: string): string => s.replaceAll("{home}", home).replaceAll("{base}", base).replaceAll("{mock}", mock.baseUrl);
   try {
-    writeFiles(home, c.files, subst);
+    writeFiles(home, c.files, subst, c.modes);
     const env: Record<string, string> = {
       PATH: process.env.PATH ?? "",
       HOME: home,
@@ -205,15 +244,17 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
     const t0 = Date.now();
     let pid: number | undefined;
     const res = await new Promise<{ exit: number | null; signal: string | null; stdout: Buffer; stderr: Buffer }>((resolve, reject) => {
-      const child = spawn(impl.cmd, [...impl.args, ...c.args], { cwd, env, stdio: [c.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+      const child = spawn(impl.cmd, [...impl.args, ...c.args.map(subst)], { cwd, env, stdio: [c.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
       if (c.stdin !== undefined) {
-        // A command that exits without reading it all closes the pipe early: not this run's failure.
+        // A command may end without reading it all.
         child.stdin!.on("error", () => {});
         child.stdin!.end(c.stdin);
       }
       pid = child.pid;
       const out: Buffer[] = [];
       const err: Buffer[] = [];
+      // Piped (above), so never null; a stdin that may be "ignore" or
+      // "pipe" leaves TypeScript only spawn's general overload.
       child.stdout!.on("data", (d: Buffer) => out.push(d));
       child.stderr!.on("data", (d: Buffer) => err.push(d));
       child.on("error", reject);
@@ -221,7 +262,8 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
     });
     const t1 = Date.now();
     // The run's own temp path and mock port are what differ between two runs.
-    const clean = (s: string): string => s.replaceAll(base, "<tmp>").replaceAll(mock.baseUrl, "<mock>");
+    const mask = masker(c.mask);
+    const clean = (s: string): string => mask(s.replaceAll(base, "<tmp>").replaceAll(mock.baseUrl, "<mock>"));
     return {
       exit: res.exit,
       signal: res.signal,
@@ -238,6 +280,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
         contentType: (r.headers["content-type"] as string | undefined) ?? null,
       })),
       files: snapshot(home, t0, t1, clean, pid),
+      modes: modesOf(home, pid),
     };
   } finally {
     await mock.stop();

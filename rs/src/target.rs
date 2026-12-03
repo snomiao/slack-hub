@@ -213,23 +213,10 @@ pub fn split_ref_ts(s: &str) -> Result<Ref, String> {
     Ok(with_ts(s, None))
 }
 
-/// ts/scope.ts validAliasName.
-#[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
-pub fn valid_alias_name(name: &str) -> bool {
-    let b = name.as_bytes();
-    !b.is_empty()
-        && b.len() <= 64
-        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
-        && b.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-'))
-        && !is_slack_ts(name)
-}
-
 /// ts/cli.ts parseTargetThread; `ts` is the thread. A message permalink
 /// names its thread (`?thread_ts=`, else its own ts) when
-/// `permalink_threads`. Anything else that is a bare name is looked up as an
-/// alias in the nearest scope (ts/scope.ts lookupAlias, rs/src/settings.rs):
-/// a settings file that cannot be read is the error it throws, one only bun
-/// can read is a hand-back.
+/// `permalink_threads`; a bare name may be an alias of the nearest scope or
+/// the global one (settings::lookup_alias), whose error is the TypeScript's.
 #[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
 pub fn parse_target_thread(cfg: &Config, s: &str, permalink_threads: bool) -> Result<Result<Ref, String>, HandBack> {
     if let Some(url) = parse_slack_permalink(s) {
@@ -242,9 +229,9 @@ pub fn parse_target_thread(cfg: &Config, s: &str, permalink_threads: bool) -> Re
         Ok(None) => {}
     }
     match settings::lookup_alias(cfg, s) {
-        Ok(Some(alias)) => Ok(Ok(with_ts(&alias.sub.channel, alias.sub.thread_ts))),
+        Ok(Some(a)) => Ok(Ok(with_ts(&a.sub.channel, a.sub.thread_ts))),
         Ok(None) => Ok(Ok(with_ts(s, None))),
-        Err(settings::Fail::Error(message)) => Ok(Err(message)),
+        Err(settings::Fail::Error(e)) => Ok(Err(e)),
         Err(settings::Fail::HandBack) => Err(HandBack),
     }
 }
@@ -299,7 +286,5 @@ mod tests {
         assert_eq!(split_ref_ts("#a:2026-01-01T"), Err("Invalid message timestamp \"2026-01-01T\" — expected 2026-05-11T06:01:04.000100".into()));
         assert_eq!(split_ref_ts(":1700000000.000100"), r(":1700000000.000100", None));
         assert_eq!(split_ref_ts("https://acme.slack.com/archives/C1/p1700000000000100?thread_ts=1699999999.000001"), r("C1", Some("1700000000.000100")));
-        assert!(valid_alias_name("deploy-1.x") && !valid_alias_name("Deploy") && !valid_alias_name("1700000000.000100") && !valid_alias_name("-a"));
-        assert!(valid_alias_name(&"a".repeat(64)) && !valid_alias_name(&"a".repeat(65)) && !valid_alias_name(""));
     }
 }

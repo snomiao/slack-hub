@@ -14,6 +14,11 @@
 //! Either step returns a `Stop` — the exit the TypeScript makes, with its
 //! exact message, or a hand-back — or what the handler needs (`Ready`).
 //!
+//! main.rs runs them for every command line, in ts/cli.ts' order: `prelude`,
+//! yargs.rs' parse of `Prelude::rest`, `run` with the argv yargs gives the
+//! middleware (`yargs::Pending::argv`), yargs' validation, the handler (a
+//! `Native::Handler` gets the `Ready`).
+//!
 //! The middleware's "No profiles configured" branch (an interactive login)
 //! cannot be reached: nothing it calls throws a message starting so. Should it
 //! ever be, the invocation is handed back.
@@ -64,8 +69,6 @@ impl From<Fail> for Stop {
 }
 
 /// The process after main()'s first steps.
-// `rest` is for the yargs-shaped parser's dispatch.
-#[allow(dead_code)]
 pub struct Prelude {
     pub cfg: Config,
     /// `@who`, when given.
@@ -200,9 +203,12 @@ pub fn run(pre: Prelude, argv: &mut Value) -> Result<Ready, Stop> {
     Ok(Ready { cfg, who, kind, workspace, token: Some(active), bot_token: bot, cookie, identities: Some(ids) })
 }
 
-/// For the handlers served today (search, news, thread): main()'s steps
-/// before their handler, with the argv their parse gives — `_` and, when
-/// given, `workspace`. Exits or hands back itself.
+/// For a handler written before yargs.rs (main.rs' `Native::Legacy`), which
+/// parses its arguments itself: main()'s steps before it, with the argv its
+/// parse gives (`_` and, when given, `workspace`). Exits or hands back
+/// itself. A handler in main.rs' NATIVE table as `Native::Handler` is given
+/// its `Ready` instead.
+#[allow(dead_code)]
 pub fn ready(args: &[String], path: &[&str], workspace: Option<&str>) -> Ready {
     let go = || -> Result<Ready, Stop> {
         let pre = prelude(args)?;

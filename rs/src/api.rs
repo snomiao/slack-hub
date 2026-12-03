@@ -1,12 +1,12 @@
 //! The Slack Web API as ts/slack.ts calls it: the same request, the same
 //! errors (their text carries the query string), the same rate-limit waiting.
 //!
-//! A request that gets no answer, or an answer that is not JSON, is reported
-//! by ts/slack.ts in words of its own (fetchOrSay, jsonOrSay). Before a write
-//! is sent such a failure is `Fail::HandBack` and the invocation goes to the
-//! JavaScript, which for a read simply does it again; once a write has gone
-//! out (`out::commit_write`) nothing can be handed back, and the failure is
-//! the TypeScript's error, word for word.
+//! A request that gets no answer, or an answer that is not JSON, fails with
+//! the TypeScript's own words (ts/slack.ts fetchOrSay, jsonOrSay), so it is
+//! reported natively, after a write too. What is still the runtime's alone —
+//! an answer that is JSON to bun but not to serde (a lone surrogate escape, a
+//! number past f64), a `null` answer, a base URL bun answers itself (`file:`,
+//! `data:`) — is `Fail::HandBack`: the JavaScript does the read again.
 
 use crate::config::Config;
 use crate::{js, out};
@@ -79,42 +79,179 @@ fn header_value(res: &Response, name: &str) -> Option<String> {
     (!values.is_empty()).then(|| values.join(", "))
 }
 
-/// A failure ts/slack.ts reports in its own words: handed back before a
-/// write, that error after one.
-fn said(message: String) -> Fail {
-    if out::wrote() {
-        Fail::Error(message)
-    } else {
-        Fail::HandBack
-    }
-}
-
-/// ts/slack.ts originOf: the URL's origin, or the text when it is not a URL.
-fn origin_of(url: &str) -> String {
+/// ts/slack.ts originOf: the URL's origin (WHATWG), or the text itself when
+/// it is not a URL.
+pub fn origin_of(url: &str) -> String {
     match reqwest::Url::parse(url) {
         Ok(u) => u.origin().ascii_serialization(),
         Err(_) => url.to_string(),
     }
 }
 
-/// fetchOrSay's error: `what` got no answer from `url`.
+/// ts/slack.ts fetchOrSay's error: `what` got no answer at all.
 fn no_answer(what: &str, url: &str) -> Fail {
-    said(format!("Slack request failed on {what}: no answer from {}", origin_of(url)))
+    Fail::Error(format!("Slack request failed on {what}: no answer from {}", origin_of(url)))
 }
 
-/// jsonOrSay, as `await res.json()` reads it where the JavaScript gets a
-/// value it can read `.ok` of. `null` is a TypeError in the runtime's words.
-fn json_body(res: Response, what: &str) -> Res {
+/// ts/slack.ts jsonOrSay, where the JavaScript then reads `.ok` of the value:
+/// the body as text (UTF-8, a BOM dropped), then JSON.
+fn json_body(what: &str, res: Response) -> Res {
     let status = res.status().as_u16();
-    let bytes = res.bytes().map_err(|_| said(format!("Slack request failed on {what}: the answer (HTTP {status}) was cut off")))?;
+    let bytes = res.bytes().map_err(|_| Fail::Error(format!("Slack request failed on {what}: the answer (HTTP {status}) was cut off")))?;
     let text = String::from_utf8_lossy(&bytes);
-    // Response.text() decodes UTF-8 the WHATWG way, which drops a BOM.
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
-    let body: Value = serde_json::from_str(text).map_err(|_| said(format!("Slack error on {what}: the answer (HTTP {status}) is not JSON")))?;
+    let body: Value = match serde_json::from_str(text) {
+        Ok(v) => v,
+        // JSON.parse takes what serde does not (a lone surrogate escape, a
+        // number past f64): the JavaScript reads it, this binary cannot.
+        Err(_) if js_json_parses(text) => return Err(Fail::HandBack),
+        Err(_) => return Err(Fail::Error(format!("Slack error on {what}: the answer (HTTP {status}) is not JSON"))),
+    };
     if body.is_null() {
-        return Err(said("null is not an object (evaluating 'body.ok')".into()));
+        // `null.ok` is a TypeError in the JavaScript.
+        return Err(Fail::HandBack);
     }
     Ok(body)
+}
+
+/// Whether `JSON.parse(text)` succeeds: ECMA-404's grammar, any depth, any
+/// `\uXXXX` (lone surrogates included) and any number, however large.
+pub fn js_json_parses(text: &str) -> bool {
+    let b = text.as_bytes();
+    let mut i = 0;
+    let ws = |i: &mut usize| {
+        while *i < b.len() && matches!(b[*i], b' ' | b'\t' | b'\n' | b'\r') {
+            *i += 1;
+        }
+    };
+    let digits = |i: &mut usize| -> bool {
+        let start = *i;
+        while *i < b.len() && b[*i].is_ascii_digit() {
+            *i += 1;
+        }
+        *i > start
+    };
+    // What each open array (`[`) or object (`{`) expects next is kept on a
+    // stack, so depth costs no recursion.
+    let mut stack: Vec<u8> = Vec::new();
+    loop {
+        // A value.
+        ws(&mut i);
+        match b.get(i) {
+            Some(b'{') | Some(b'[') => {
+                let open = b[i];
+                i += 1;
+                ws(&mut i);
+                let close = if open == b'{' { b'}' } else { b']' };
+                if b.get(i) == Some(&close) {
+                    i += 1;
+                } else {
+                    stack.push(open);
+                    if open == b'{' {
+                        if !string(b, &mut i) {
+                            return false;
+                        }
+                        ws(&mut i);
+                        if b.get(i) != Some(&b':') {
+                            return false;
+                        }
+                        i += 1;
+                    }
+                    continue;
+                }
+            }
+            Some(b'"') => {
+                if !string(b, &mut i) {
+                    return false;
+                }
+            }
+            Some(b't') if b[i..].starts_with(b"true") => i += 4,
+            Some(b'f') if b[i..].starts_with(b"false") => i += 5,
+            Some(b'n') if b[i..].starts_with(b"null") => i += 4,
+            Some(b'-' | b'0'..=b'9') => {
+                if b[i] == b'-' {
+                    i += 1;
+                }
+                match b.get(i) {
+                    Some(b'0') => i += 1,
+                    Some(b'1'..=b'9') => {
+                        digits(&mut i);
+                    }
+                    _ => return false,
+                }
+                if b.get(i) == Some(&b'.') {
+                    i += 1;
+                    if !digits(&mut i) {
+                        return false;
+                    }
+                }
+                if matches!(b.get(i), Some(b'e' | b'E')) {
+                    i += 1;
+                    if matches!(b.get(i), Some(b'+' | b'-')) {
+                        i += 1;
+                    }
+                    if !digits(&mut i) {
+                        return false;
+                    }
+                }
+            }
+            _ => return false,
+        }
+        // After a value: the end, or what its array or object goes on with.
+        loop {
+            ws(&mut i);
+            let Some(&open) = stack.last() else { return i == b.len() };
+            let close = if open == b'{' { b'}' } else { b']' };
+            match b.get(i) {
+                Some(&c) if c == close => {
+                    i += 1;
+                    stack.pop();
+                }
+                Some(b',') => {
+                    i += 1;
+                    if open == b'{' {
+                        ws(&mut i);
+                        if !string(b, &mut i) {
+                            return false;
+                        }
+                        ws(&mut i);
+                        if b.get(i) != Some(&b':') {
+                            return false;
+                        }
+                        i += 1;
+                    }
+                    break;
+                }
+                _ => return false,
+            }
+        }
+    }
+}
+
+/// A JSON string at `b[*i]` (its opening quote), moving past it.
+fn string(b: &[u8], i: &mut usize) -> bool {
+    if b.get(*i) != Some(&b'"') {
+        return false;
+    }
+    *i += 1;
+    while let Some(&c) = b.get(*i) {
+        match c {
+            b'"' => {
+                *i += 1;
+                return true;
+            }
+            b'\\' => {
+                match b.get(*i + 1) {
+                    Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => *i += 2,
+                    Some(b'u') if b.len() >= *i + 6 && b[*i + 2..*i + 6].iter().all(u8::is_ascii_hexdigit) => *i += 6,
+                    _ => return false,
+                }
+            }
+            0..=0x1f => return false,
+            _ => *i += 1,
+        }
+    }
+    false
 }
 
 /// `body.ok === true`.
@@ -132,9 +269,11 @@ fn slack_error(body: &Value) -> (Option<Value>, String) {
     (err, text)
 }
 
+/// A bare fetchOrSay(`what`, url): no answer is that error; a body that
+/// cannot be read whole is the runtime's (`arrayBuffer()`), so handed back.
 #[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
-fn raw(req: reqwest::blocking::RequestBuilder) -> Result<Raw, Fail> {
-    let res = req.send().map_err(|_| Fail::HandBack)?;
+fn raw(what: &str, url: &str, req: reqwest::blocking::RequestBuilder) -> Result<Raw, Fail> {
+    let res = req.send().map_err(|_| no_answer(what, url))?;
     let status = res.status();
     let body = res.bytes().map_err(|_| Fail::HandBack)?.to_vec();
     Ok(Raw { status: status.as_u16(), reason: status.canonical_reason(), body })
@@ -166,7 +305,17 @@ pub struct Api<'a> {
 
 impl<'a> Api<'a> {
     pub fn new(cfg: &'a Config) -> Result<Api<'a>, Fail> {
-        let client = reqwest::blocking::Client::builder().build().map_err(|_| Fail::HandBack)?;
+        // bun's fetch sets no time limit; reqwest's blocking client would
+        // give up after 30 s, where the JavaScript is still waiting.
+        let client = reqwest::blocking::Client::builder().timeout(None).build().map_err(|_| Fail::HandBack)?;
+        // A base URL whose scheme bun's fetch answers itself (`file:`,
+        // `data:`, `s3:`) or rejects in its own words: the JavaScript's. One
+        // that is no URL at all makes every request fail with fetchOrSay's
+        // text, which this binary gives too.
+        let base = cfg.env.get("SLACK_API_BASE").unwrap_or("https://slack.com/api");
+        if reqwest::Url::parse(base).is_ok_and(|u| !matches!(u.scheme(), "http" | "https")) {
+            return Err(Fail::HandBack);
+        }
         let v = cfg.start_env.get("SLACK_RATELIMIT_WAIT_SEC").map_or(f64::NAN, js::string_to_number);
         let wait_budget = if v.is_finite() && v >= 0.0 { v } else { 120.0 };
         Ok(Api { cfg, client, wait_budget })
@@ -184,18 +333,18 @@ impl<'a> Api<'a> {
 
     /// The request as `fetch` sends it from callOnce, callSessionOnce and
     /// authScopes: the Authorization header, and the Cookie header when
-    /// `cookie` is not empty.
-    fn send(&self, token: &str, method: &str, how: &How, cookie: Option<&str>) -> Result<Response, Fail> {
+    /// `cookie` is not empty. `what` names the request in fetchOrSay's error.
+    fn send(&self, token: &str, method: &str, what: &str, how: &How, cookie: Option<&str>) -> Result<Response, Fail> {
         let url = format!("{}/{method}", self.base());
         let mut req = match how {
-            How::Get => self.client.get(url),
-            How::Post { content_type, body } => self.client.post(url).header("Content-Type", *content_type).body(body.clone()),
+            How::Get => self.client.get(&url),
+            How::Post { content_type, body } => self.client.post(&url).header("Content-Type", *content_type).body(body.clone()),
         };
         req = req.header("Authorization", format!("Bearer {token}"));
         if let Some(c) = cookie.filter(|c| !c.is_empty()) {
             req = req.header("Cookie", format!("d={c}"));
         }
-        req.send().map_err(|_| no_answer(method, &format!("{}/{method}", self.base())))
+        req.send().map_err(|_| no_answer(what, &url))
     }
 
     /// `cookie ?? resolveCookie()` for a desktop token, and no cookie for any
@@ -211,11 +360,11 @@ impl<'a> Api<'a> {
     /// ts/slack.ts callOnce; `method` carries `?query` for a GET.
     fn call_once(&self, token: &str, method: &str, how: &How, cookie: Option<&str>) -> Res {
         let cookie = self.public_cookie(token, cookie);
-        let res = self.send(token, method, how, cookie.as_deref())?;
+        let res = self.send(token, method, method, how, cookie.as_deref())?;
         if let Some(e) = rate_limited(&res, method) {
             return Err(e);
         }
-        let body = json_body(res, method)?;
+        let body = json_body(method, res)?;
         if ok(&body) {
             return Ok(body);
         }
@@ -249,11 +398,11 @@ impl<'a> Api<'a> {
     /// and the cookie only as given.
     #[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
     fn call_session_once(&self, token: &str, method: &str, how: &How, cookie: Option<&str>) -> Res {
-        let res = self.send(token, method, how, cookie)?;
+        let res = self.send(token, method, method, how, cookie)?;
         if let Some(e) = rate_limited(&res, method) {
             return Err(e);
         }
-        let body = json_body(res, method)?;
+        let body = json_body(method, res)?;
         if ok(&body) {
             return Ok(body);
         }
@@ -328,12 +477,12 @@ impl<'a> Api<'a> {
     #[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
     pub fn auth_scopes(&self, token: &str, cookie: Option<&str>) -> Result<AuthScopes, Fail> {
         let cookie = self.public_cookie(token, cookie);
-        let res = self.send(token, "auth.test", &How::Get, cookie.as_deref())?;
+        let res = self.send(token, "auth.test", "auth.test", &How::Get, cookie.as_deref())?;
         if let Some(e) = rate_limited(&res, "auth.test") {
             return Err(e);
         }
         let header = header_value(&res, "x-oauth-scopes").unwrap_or_default();
-        let body = json_body(res, "auth.test")?;
+        let body = json_body("auth.test", res)?;
         if !ok(&body) {
             return Err(Fail::Error(format!("Slack error on auth.test: {}", slack_error(&body).1)));
         }
@@ -348,22 +497,23 @@ impl<'a> Api<'a> {
         })
     }
 
-    /// A bare `fetch(url, { headers })` (a download): no rate-limit wait, no
-    /// JSON. `Fail::HandBack` where fetch would throw.
+    /// `fetchOrSay(what, url, { headers })` (a download, `what` "the
+    /// download"): no rate-limit wait, no JSON.
     #[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
-    pub fn raw_get(&self, url: &str, headers: &[(&str, &str)]) -> Result<Raw, Fail> {
+    pub fn raw_get(&self, what: &str, url: &str, headers: &[(&str, &str)]) -> Result<Raw, Fail> {
         let mut req = self.client.get(url);
         for &(k, v) in headers {
             req = req.header(k, v);
         }
-        raw(req)
+        raw(what, url, req)
     }
 
-    /// `fetch(url, { method: "POST", headers: { "Content-Type": … }, body })`
-    /// (the upload slot): no Authorization, no rate-limit wait, no JSON.
+    /// `fetchOrSay(what, url, { method: "POST", headers: { "Content-Type": … },
+    /// body })` (the upload slot, `what` "the upload"): no Authorization, no
+    /// rate-limit wait, no JSON.
     #[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
-    pub fn raw_post(&self, url: &str, content_type: &str, body: Vec<u8>) -> Result<Raw, Fail> {
-        raw(self.client.post(url).header("Content-Type", content_type).body(body))
+    pub fn raw_post(&self, what: &str, url: &str, content_type: &str, body: Vec<u8>) -> Result<Raw, Fail> {
+        raw(what, url, self.client.post(url).header("Content-Type", content_type).body(body))
     }
 
     /// ts/todo.ts withRateLimitRetry: back off and retry a 429 three times.
@@ -520,6 +670,57 @@ mod tests {
     }
 
     #[test]
+    fn json_parse_acceptance_is_ecma_404() {
+        for ok in [
+            "null", " 1 ", "-0.5e+10", "\"\\ud800\"", "1e400", "[]", "{}", "[1,[2,{\"a\":[]}],\"x\"]", "{\"a\":1,\"a\":2}", "\"\u{2028}\\/\"", "\t\r\n[]",
+            &format!("{}{}", "[".repeat(5000), "]".repeat(5000)),
+        ] {
+            assert!(js_json_parses(ok), "{ok:?}");
+        }
+        for bad in ["", "<html>", "[1,]", "{\"a\"}", "{a:1}", "01", "1.", ".5", "+1", "\"\\x\"", "\"\\u12\"", "\"\t\"", "[1] 2", "nul", "\u{feff}[]", "{\"a\":1,}", "[", "\"", "-", "1e"] {
+            assert!(!js_json_parses(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn origins_as_whatwg_writes_them() {
+        assert_eq!(origin_of("http://127.0.0.1:1/api/auth.test?"), "http://127.0.0.1:1");
+        assert_eq!(origin_of("HTTP://Example.COM:80/x"), "http://example.com");
+        assert_eq!(origin_of("https://ex.com:443/a"), "https://ex.com");
+        assert_eq!(origin_of("http://[::1]:1/a"), "http://[::1]:1");
+        assert_eq!(origin_of("http://ünï.example:8080/a"), "http://xn--n-nga1b.example:8080");
+        assert_eq!(origin_of("http://0x7f.1:1/a"), "http://127.0.0.1:1");
+        assert_eq!(origin_of("file:///nonexistent/a"), "null");
+        assert_eq!(origin_of("/auth.test?"), "/auth.test?");
+    }
+
+    #[test]
+    fn failures_in_the_typescripts_words() {
+        let (base, _) = server(|r| match r.line.as_str() {
+            l if l.contains("/html") => (502, vec![], "<html>bad gateway</html>"),
+            l if l.contains("/surrogate") => (200, vec![], r#"{"ok":true,"x":"\ud800"}"#),
+            l if l.contains("/null") => (200, vec![], "null"),
+            _ => (200, vec![], r#"{"ok":true}"#),
+        });
+        let cfg = config(&base);
+        let api = Api::new(&cfg).ok().unwrap();
+        assert_eq!(message(api.get("xoxp-t", "html", &[("a", "1")], None)), "Slack error on html?a=1: the answer (HTTP 502) is not JSON");
+        assert_eq!(message(api.post("xoxp-t", "html", &json!({}), None)), "Slack error on html: the answer (HTTP 502) is not JSON");
+        assert_eq!(message(api.post_session("xoxc-t", "html", &[], Some("c"))), "Slack error on html: the answer (HTTP 502) is not JSON");
+        assert!(matches!(api.get("xoxp-t", "surrogate", &[], None), Err(Fail::HandBack)));
+        assert!(matches!(api.get("xoxp-t", "null", &[], None), Err(Fail::HandBack)));
+        let nowhere = Config::for_tests(&[("SLACK_API_BASE", "http://127.0.0.1:1/api")]);
+        let api = Api::new(&nowhere).ok().unwrap();
+        assert_eq!(message(api.get("xoxp-t", "users.list", &[("limit", "200")], None)), "Slack request failed on users.list?limit=200: no answer from http://127.0.0.1:1");
+        assert_eq!(message(api.auth_scopes("xoxp-t", None)), "Slack request failed on auth.test: no answer from http://127.0.0.1:1");
+        assert_eq!(message(api.raw_post("the upload", "http://127.0.0.1:1/up", "application/octet-stream", vec![])), "Slack request failed on the upload: no answer from http://127.0.0.1:1");
+        let relative = Config::for_tests(&[("SLACK_API_BASE", "")]);
+        let api = Api::new(&relative).ok().unwrap();
+        assert_eq!(message(api.get("xoxp-t", "auth.test", &[], None)), "Slack request failed on auth.test?: no answer from /auth.test?");
+        assert!(Api::new(&Config::for_tests(&[("SLACK_API_BASE", "file:///tmp")])).is_err());
+    }
+
+    #[test]
     fn post_sends_json_stringify() {
         let (base, seen) = server(|_| (200, vec![], r#"{"ok":true}"#));
         let cfg = config(&base);
@@ -556,9 +757,9 @@ mod tests {
         let (base, seen) = server(|_| (200, vec![], "uploaded"));
         let cfg = config(&base);
         let api = Api::new(&cfg).ok().unwrap();
-        let r = api.raw_post(&format!("{base}/api/upload-slot"), "application/octet-stream", vec![0, 1, 255]).ok().unwrap();
+        let r = api.raw_post("the upload", &format!("{base}/api/upload-slot"), "application/octet-stream", vec![0, 1, 255]).ok().unwrap();
         assert_eq!((r.status, r.reason, r.body.as_slice()), (200, Some("OK"), &b"uploaded"[..]));
-        api.raw_get(&format!("{base}/files/x"), &[("Authorization", "Bearer xoxp-t"), ("Cookie", "d=c")]).ok().unwrap();
+        api.raw_get("the download", &format!("{base}/files/x"), &[("Authorization", "Bearer xoxp-t"), ("Cookie", "d=c")]).ok().unwrap();
         let seen = seen.lock().unwrap();
         assert_eq!((seen[0].line.as_str(), seen[0].header("content-type"), seen[0].header("authorization"), seen[0].body.as_slice()), ("POST /api/upload-slot HTTP/1.1", Some("application/octet-stream"), None, &[0u8, 1, 255][..]));
         assert_eq!((seen[1].line.as_str(), seen[1].header("authorization"), seen[1].header("cookie")), ("GET /files/x HTTP/1.1", Some("Bearer xoxp-t"), Some("d=c")));

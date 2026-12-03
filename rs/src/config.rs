@@ -163,6 +163,24 @@ fn path_text(p: &Path) -> String {
 }
 
 impl Config {
+    /// `load`, then `check_workspace`.
+    #[allow(dead_code)] // For handlers on their way to main.rs' NATIVE table.
+    pub fn load_for(workspace: Option<&str>) -> Result<Config, HandBack> {
+        let cfg = Config::load()?;
+        cfg.check_workspace(workspace)?;
+        Ok(cfg)
+    }
+
+    /// For commands that name a workspace without the middleware resolving it
+    /// (auth, relay): a `-w` the profile lookup cannot answer as the
+    /// JavaScript does is handed back.
+    pub fn check_workspace(&self, workspace: Option<&str>) -> Result<(), HandBack> {
+        if let Some(w) = workspace {
+            self.lookup(w)?;
+        }
+        Ok(())
+    }
+
     /// ts/cli.ts main() before yargs: the environment bun gives the script,
     /// then loadDotenvFiles. `HandBack` for what only the JavaScript can answer.
     pub fn load() -> Result<Config, HandBack> {
@@ -235,6 +253,26 @@ impl Config {
         Ok(cfg)
     }
 
+    /// A configuration with exactly these environment variables and nothing
+    /// on disk, for unit tests.
+    #[cfg(test)]
+    pub fn for_tests(vars: &[(&str, &str)]) -> Config {
+        let vars: Vec<(String, String)> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let nowhere = PathBuf::from("/nonexistent-slack-hub-test");
+        Config {
+            start_env: Env { vars: vars.clone() },
+            env: Env { vars },
+            cwd: nowhere.clone(),
+            homedir: nowhere,
+            dotenv_source: Vec::new(),
+            global_dotenv_values: Vec::new(),
+            profiles: Vec::new(),
+            users: Map::new(),
+            warned: Cell::new(false),
+            cookie_memo: RefCell::new(None),
+        }
+    }
+
     /// `os.homedir()`.
     pub fn homedir(&self) -> &Path {
         &self.homedir
@@ -255,26 +293,6 @@ impl Config {
     /// ts/cli.ts GLOBAL_DOTENVS.
     pub fn global_dotenvs(&self) -> [String; 2] {
         [path_text(&self.homedir.join(".slack-cli").join(".env.local")), path_text(&self.homedir.join(".config/slack-cli").join(".env"))]
-    }
-
-    /// A configuration with exactly these environment variables and nothing
-    /// on disk, for unit tests.
-    #[cfg(test)]
-    pub fn for_tests(vars: &[(&str, &str)]) -> Config {
-        let vars: Vec<(String, String)> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        let nowhere = PathBuf::from("/nonexistent-slack-hub-test");
-        Config {
-            start_env: Env { vars: vars.clone() },
-            env: Env { vars },
-            cwd: nowhere.clone(),
-            homedir: nowhere,
-            dotenv_source: Vec::new(),
-            global_dotenv_values: Vec::new(),
-            profiles: Vec::new(),
-            users: Map::new(),
-            warned: Cell::new(false),
-            cookie_memo: RefCell::new(None),
-        }
     }
 
     /// `process.env.HOME || homedir()`.

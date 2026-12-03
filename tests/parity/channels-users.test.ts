@@ -8,9 +8,10 @@
 // recorded from bun. See tests/parity/runner.ts for what a case compares.
 import { describe, test, expect } from "../harness.ts";
 import { spawnSync } from "node:child_process";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import {
-  PROFILES_FILE, ROOT, all, exits, handedBack, has, nativeWithRoot, onATerminal, parity,
+  ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, all, exits, handedBack, has, nativeWithRoot, onATerminal, parity, pkg, run,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 
@@ -218,8 +219,6 @@ const EXT: InlineFixtures = {
 const USER_LS: Case[] = [
   { name: "user ls: the roster, local zone hidden", args: ["user", "ls"], fixtures: ROSTER_FX, check: all(exits(0), has("stdout", "@alice  U00000001  Alice / Alice Example  alice@example.com\n"), has("stdout", "[external:T00000009]"), has("stdout", "[single-channel guest]")) },
   { name: "usr list --as-user", args: ["usr", "list", "--as-user"], fixtures: ROSTER_FX },
-  // settings.yml is read natively since the middleware is (build/rs-global).
-  { name: "user ls with a settings.yml, and @who", args: ["@ro", "user", "ls"], files: { ".config/slack-hub/settings.yml": "identities: {ro: {kind: user, env: RO_TOKEN}}\n" }, env: { RO_TOKEN: "xoxp-ro" }, fixtures: ROSTER_FX, check: (o) => expect(o.requests[0]?.auth).toBe("Bearer xoxp-ro") },
   { name: "user ls -n 3", args: ["user", "ls", "-n", "3"], fixtures: ROSTER_FX },
   { name: "user ls --limit=0", args: ["user", "ls", "--limit=0"], fixtures: ROSTER_FX },
   { name: "user ls -f ALI: name, real name or email", args: ["user", "ls", "-f", "ALI"], fixtures: ROSTER_FX },
@@ -298,17 +297,91 @@ const THREAD: Case[] = [
   { name: "thread #nope", args: ["thread", "#nope", "1700000000.000100"], fixtures: THREADS, check: has("stderr", "channel not found: #nope") },
 ];
 
+// ─────────────────────────── no answer, or no JSON ───────────────────────────
+// ts/slack.ts fetchOrSay and jsonOrSay report these in their own words, so
+// they are native: on reads, and after conversations.open has been sent.
+
+const NOT_JSON = { __raw: "<html>bad gateway</html>" };
+const FAILURES: Case[] = [
+  { name: "no JSON: channel ls", args: ["channel", "ls"], fixtures: { [LIST]: NOT_JSON }, check: all(exits(1), has("stderr", "Slack error on conversations.list?limit=200&types=public_channel%2Cprivate_channel%2Cim%2Cmpim: the answer (HTTP 200) is not JSON")) },
+  { name: "no JSON: channel ls, a 502", args: ["channel", "ls"], fixtures: { [LIST]: { ...NOT_JSON, __status: 502 } }, check: has("stderr", "(HTTP 502) is not JSON") },
+  { name: "no JSON: channel ls, an empty body", args: ["channel", "ls"], fixtures: { [LIST]: { __raw: "" } } },
+  { name: "no JSON: channel ls, the second page", args: ["channel", "ls"], fixtures: { [LIST]: page("channels", CHANNELS.slice(0, 2), "p2"), [after(LIST, "p2")]: NOT_JSON } },
+  { name: "no JSON: channel get #general", args: ["channel", "get", "#general"], fixtures: { ...WORLD, [NAMED]: NOT_JSON } },
+  { name: "no JSON: channel get, conversations.info", args: ["channel", "get", "C00000001"], fixtures: { ...WORLD, "conversations.info": NOT_JSON }, check: has("stderr", "Slack error on conversations.info?channel=C00000001: the answer (HTTP 200) is not JSON") },
+  { name: "no JSON: channel get @nobody, a partner's users.info is skipped", args: ["channel", "get", "@nobody"], fixtures: { ...WORLD, [info("U0000000E")]: NOT_JSON }, check: has("stderr", "2 DM partner profile(s) could not be read") },
+  { name: "no JSON: user ls", args: ["user", "ls"], fixtures: { [USERS_LIST]: NOT_JSON }, check: exits(1) },
+  { name: "no JSON: user ls --external skips what it cannot read", args: ["user", "ls", "--external"], fixtures: { ...EXT, [k("conversations.members", { channel: "C00000011", limit: "200" })]: NOT_JSON, [info("U0000000E")]: NOT_JSON } },
+  { name: "no JSON: user get, auth.test", args: ["user", "get", "alice"], fixtures: { ...WORLD, "auth.test": NOT_JSON }, check: has("stderr", "Slack error on auth.test?: the answer (HTTP 200) is not JSON") },
+  { name: "no JSON: thread, conversations.replies", args: ["thread", "#general", "1700000000.000100"], fixtures: { ...THREADS, "conversations.replies": NOT_JSON } },
+  { name: "no JSON: thread, an author's users.info is the id", args: ["thread", "C00000001", "1700000000.000100"], fixtures: { ...THREADS, [info("U00000001")]: NOT_JSON } },
+  { name: "no answer: channel ls, nothing listening", args: ["channel", "ls"], env: { SLACK_API_BASE: "http://127.0.0.1:1/api" }, check: all(exits(1), has("stderr", "Slack request failed on conversations.list?limit=200&types=public_channel%2Cprivate_channel%2Cim%2Cmpim: no answer from http://127.0.0.1:1")) },
+  { name: "no answer: user get, an empty SLACK_API_BASE", args: ["user", "get", "alice"], env: { SLACK_API_BASE: "" }, check: has("stderr", "no answer from /auth.test?") },
+  { name: "no answer: thread, a base that is not a URL", args: ["thread", "@alice", "1700000000.000100"], env: { SLACK_API_BASE: "not a url" }, check: has("stderr", "no answer from not a url/auth.test?") },
+  // After the write: what the TypeScript prints, exactly.
+  {
+    name: "after the write: conversations.open answers with something that is not JSON", args: ["channel", "get", "@me"], fixtures: { ...NO_SELF_DM, "conversations.open": NOT_JSON },
+    check: all(exits(1), has("stderr", "Slack error on conversations.open: the answer (HTTP 200) is not JSON"), requested("conversations.open", 1)),
+  },
+  { name: "after the write: a 502 from conversations.open", args: ["thread", "@me", "1700000000.000100"], fixtures: { ...NO_SELF_DM, "conversations.open": { ...NOT_JSON, __status: 502 }, "conversations.replies": REPLIES }, check: has("stderr", "(HTTP 502)") },
+  { name: "after the write: conversations.info is not JSON", args: ["channel", "get", "@me"], fixtures: { ...NO_SELF_DM, [chInfo("C00000099")]: NOT_JSON }, check: has("stderr", "Slack error on conversations.info?channel=C00000099: the answer (HTTP 200) is not JSON") },
+  { name: "after the write: conversations.replies is not JSON", args: ["thread", "@me", "1700000000.000100"], fixtures: { ...NO_SELF_DM, "conversations.replies": NOT_JSON }, check: exits(1) },
+];
+
+// ─────────────────────────────── settings.yml and @who ───────────────────────────────
+// main()'s steps before the handler are rs/src/middleware.rs's: these only
+// show that the commands go through them (tests/parity/global.test.ts holds
+// the rest).
+
+const IDENTITIES = "identities:\n  deploy-bot: { kind: bot, env_file: ~/bot.env }\n  carol: { kind: user, env: CAROL_TOKEN }\n";
+const ID_FILES = { ".config/slack-hub/settings.yml": IDENTITIES, "bot.env": "SLACK_BOT_TOKEN=xoxb-deploy\n" };
+const auth = (a: string) => (o: Outcome) => expect(o.requests.every((r) => r.auth === `Bearer ${a}`)).toBe(true);
+
+const SETTINGS: Case[] = [
+  { name: "settings: user ls with a global settings.yml", args: ["user", "ls"], files: { ".config/slack-hub/settings.yml": "x: 1\n" }, fixtures: ROSTER_FX },
+  { name: "settings: channel get with the nearest .slack-hub/", args: ["channel", "get", "#general"], files: { "work/.slack-hub/settings.yml": "prefix: \"[lane]\"\nchannel: C00000002\n" }, fixtures: WORLD },
+  { name: "@who: @deploy-bot channel ls acts with its bot token", args: ["@deploy-bot", "channel", "ls"], files: ID_FILES, fixtures: CH, check: all(exits(0), auth("xoxb-deploy")) },
+  { name: "@who: @carol user get alice", args: ["@carol", "user", "get", "alice"], env: { CAROL_TOKEN: "xoxp-carol" }, files: ID_FILES, fixtures: WORLD, check: auth("xoxp-carol") },
+  { name: "@who: @carol thread @alice", args: ["@carol", "thread", "@alice", "1700000000.000100"], env: { CAROL_TOKEN: "xoxp-carol" }, files: ID_FILES, fixtures: THREADS, check: auth("xoxp-carol") },
+  { name: "@who: an unknown identity, before anything else", args: ["@nobody", "ch", "list"], files: ID_FILES, check: all(exits(2), has("stderr", "Known: @carol, @deploy-bot")) },
+  { name: "@who: a user identity without its token", args: ["@carol", "usr", "ls"], files: ID_FILES, check: exits(2) },
+];
+
 // ─────────────────────────────── hand-back ───────────────────────────────
 
-const HANDED_BACK: Route[] = [
+// What yargs answers (rs/src/yargs.rs): help, and the usage errors before or
+// after the middleware; and what it parses that the old per-command parser
+// could not (`-n5`, `--all false`, a filter with no value, a flag given twice).
+const COMMAND_LINE: Case[] = [
   ...[
     ["channel"], ["channels"], ["channel", "--help"], ["channel", "ls", "--help"], ["channel", "ls", "extra"], ["channel", "ls", "--format", "xml"],
-    ["channel", "ls", "-n5"], ["channel", "ls", "--limit", "abc"], ["channel", "ls", "-n", "-1"], ["channel", "ls", "--all", "false"], ["channel", "ls", "--no-all"],
-    ["channel", "ls", "-f"], ["channel", "ls", "-f", ""], ["channel", "ls", "--json", "--json"], ["channel", "-w", "x", "ls"],
-    ["channel", "get"], ["channel", "get", "a", "b"], ["channel", "get", "--", "-x"],
+    ["channel", "get"], ["channel", "get", "a", "b"], ["user"], ["usr"], ["user", "ls", "--format", "csv"], ["user", "ls", "--json", "--format", "csv"],
+    ["user", "ls", "x"], ["user", "get"], ["user", "get", "a", "b"], ["user", "info", "a"], ["usr", "get", "--help"],
+  ].map((args) => ({ name: `yargs: ${args.join(" ")}`, args, check: (o: Outcome) => expect(o.requests).toEqual([]) })),
+  ...[
+    ["channel", "ls", "-n5"], ["channel", "ls", "-n=2"], ["channel", "ls", "--limit", "1e1"], ["channel", "ls", "--all", "false"], ["channel", "ls", "--all", "true"],
+    ["channel", "ls", "--no-all"], ["channel", "ls", "-f"], ["channel", "ls", "-f", ""], ["channel", "ls", "-f", "123"], ["channel", "ls", "--json", "--json"],
+    ["ch", "ls", "--json=false"], ["channel", "--all", "ls"],
+  ].map((args) => ({ name: `parsed: ${args.join(" ")}`, args, fixtures: CH })),
+  { name: "parsed: channel -w x ls (a global option before the subcommand)", args: ["channel", "-w", "x", "ls"], files: PROFILES_FILE, check: has("stderr", 'Workspace "x" not found') },
+  { name: "parsed: channel get -- -x", args: ["channel", "get", "--", "-x"], fixtures: WORLD },
+  { name: "parsed: user ls --external true", args: ["user", "ls", "--external", "true"], fixtures: EXT },
+  { name: "parsed: user ls --external false -n1", args: ["user", "ls", "--external", "false", "-n1"], fixtures: EXT },
+  { name: "parsed: user ls -f", args: ["user", "ls", "-f"], fixtures: ROSTER_FX },
+  { name: "parsed: thread @alice <ts> -n5", args: ["thread", "@alice", "1700000000.000100", "-n5"], fixtures: THREADS },
+];
+
+const HANDED_BACK: Route[] = [
+  // Values the handlers do not answer: a limit that is not a whole number,
+  // an option given twice where the TypeScript would get an array.
+  ...[
+    ["channel", "ls", "--limit", "abc"], ["channel", "ls", "-n", "-1"], ["channel", "ls", "-n", "1.5"], ["channel", "ls", "-n", "1", "-n", "2"],
+    ["channel", "ls", "-f", "a", "-f", "b"], ["user", "ls", "--filter", "a", "--filter", "b"], ["user", "ls", "--limit", "1e10"],
+    ["thread", "#general", "1700000000.000100", "-n", "0.5"],
+  ].map((args) => ({ name: `hand-back: ${args.join(" ")}`, args })),
+  // The group's writes, and thread's formats, are not ported.
+  ...[
     ["channel", "invite", "#general", "@alice"], ["channel", "create", "x"], ["channel", "new", "x"], ["channel", "rename", "a", "b"], ["channel", "mv", "a", "b"],
-    ["user"], ["usr"], ["user", "ls", "--format", "csv"], ["user", "ls", "--json", "--format", "csv"], ["user", "ls", "--external", "true"], ["user", "ls", "x"],
-    ["user", "get"], ["user", "get", "a", "b"], ["user", "info", "a"],
     ["thread", "#general", "1700000000.000100", "--json"], ["thread", "#general", "1700000000.000100", "--format", "tsv"], ["thread", "@alice", "1700000000.000100", "--since", "0"],
   ].map((args) => ({ name: `hand-back: ${args.join(" ")}`, args })),
   // A lower case this binary is not sure of, before any request.
@@ -319,7 +392,10 @@ const HANDED_BACK: Route[] = [
   // States and answers the TypeScript would meet in its runtime's words.
   { name: "hand-back: channel ls with an `updated` that is not a number", args: ["channel", "ls"], fixtures: { [LIST]: page("channels", [{ id: "C1", is_member: true, updated: "soon" }, { id: "C2", is_member: true }]) }, requests: "some" },
   { name: "hand-back: channel ls with `channels` a string", args: ["channel", "ls"], fixtures: { [LIST]: { ok: true, channels: "ab" } }, requests: "some" },
-  { name: "hand-back: channel ls, a body that is not JSON", args: ["channel", "ls"], fixtures: { [LIST]: { __raw: "<html>" } }, requests: "some" },
+  { name: "hand-back: channel ls, JSON bun reads and serde does not (a lone surrogate)", args: ["channel", "ls"], fixtures: { [LIST]: { __raw: String.raw`{"ok":true,"channels":[{"id":"C1","is_member":true,"name":"\ud800"}]}` } }, requests: "some" },
+  { name: "hand-back: channel ls, a number past f64", args: ["channel", "ls"], fixtures: { [LIST]: { __raw: '{"ok":true,"channels":[{"id":"C1","is_member":true,"updated":1e400}]}' } }, requests: "some" },
+  { name: "hand-back: user ls, a null answer", args: ["user", "ls"], fixtures: { [USERS_LIST]: { __raw: "null" } }, requests: "some" },
+  { name: "hand-back: a base URL bun answers itself", args: ["channel", "ls"], env: { SLACK_API_BASE: "file:///nonexistent-slack-hub/api" } },
   { name: "hand-back: channel get #x, a null among the channels", args: ["channel", "get", "#x"], fixtures: { ...WORLD, [NAMED]: page("channels", [null]) }, requests: "some" },
   { name: "hand-back: channel get @x, a handle that is not a string", args: ["channel", "get", "@x"], fixtures: { ...WORLD, [USERS_LIST]: page("members", [{ id: "U1", name: 5 }]) }, requests: "some" },
   { name: "hand-back: channel get #σ…, a capital sigma to decide", args: ["channel", "get", "#σταθησ-team"], fixtures: WORLD, requests: "some" },
@@ -350,22 +426,32 @@ parity("parity: channel get, and resolveChannel", CHANNEL_GET);
 parity("parity: user ls", USER_LS);
 parity("parity: user get, and resolveUserId", USER_GET);
 parity("parity: thread by every target form", THREAD);
+parity("parity: channel/user/thread with settings.yml and @who", SETTINGS);
+parity("parity: channel/user/thread, no answer or no JSON", FAILURES);
+parity("parity: channel/user/thread command lines as yargs reads them", COMMAND_LINE);
 handedBack("parity: channel/user/thread shapes handed back", HANDED_BACK);
 onATerminal("parity: channel/user on a terminal", TERMINAL);
 nativeWithRoot("parity: channel/user/thread installed from npm", INSTALLED);
 
 // conversations.open is a write: once it is sent, the binary cannot hand the
-// invocation back (the JavaScript would send it again). A request that then
-// gets no answer, or an answer that is not JSON, is reported in the
-// TypeScript's own words (ts/slack.ts fetchOrSay, jsonOrSay), natively.
-const AFTER_A_WRITE: Case[] = [
-  {
-    name: "after a write: conversations.open answers with something that is not JSON",
-    args: ["channel", "get", "@me"], fixtures: { ...NO_SELF_DM, "conversations.open": { __raw: "<html>" } },
-    check: all(exits(1), has("stderr", "Slack error on conversations.open: the answer (HTTP 200) is not JSON")),
-  },
-];
-parity("parity: after a write, nothing is handed back", AFTER_A_WRITE);
+// invocation back (the JavaScript would send it again). Its failures are the
+// TypeScript's own texts (FAILURES above); what is still only bun's to say —
+// here a `null` answer, whose `.ok` is a TypeError — ends the command
+// natively, saying how to see that report. A known difference, which only an
+// answer made on purpose produces.
+describe.skipIf(!ENABLED || SELF)("parity: after a write, nothing is handed back", () => {
+  test("conversations.open answers `null`", { timeout: 60_000 }, async () => {
+    const root = pkg();
+    try {
+      const out = await run(RS_IMPL, { args: ["channel", "get", "@me"], fixtures: { ...NO_SELF_DM, "conversations.open": { __raw: "null" } } }, { SLACK_HUB_PACKAGE_ROOT: root });
+      expect(out.requests.filter((r) => r.method === "conversations.open").length).toBe(1);
+      expect({ stdout: out.stdout, exit: out.exit }).toEqual({ stdout: "", exit: 1 });
+      expect(out.stderr).toBe("slack: conversations.open was sent, but what followed can only be reported by the JavaScript; to see that report, run the command again with SLACK_HUB_NO_NATIVE=1\n");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
 
 // The tables the binary answers `toLowerCase` and the local zone from were
 // recorded under bun; this bun must still say the same.

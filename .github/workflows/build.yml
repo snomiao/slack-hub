@@ -18,6 +18,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
+        with:
+          # The bun the parity suite and its YAML corpora were recorded with;
+          # Bun.YAML changes between releases (1.4.5 writes `key: ` with a
+          # trailing space). Bump it together with the recordings.
+          bun-version-file: .bun-version
       - run: bun install
       # Whole-tree PII scan. The commit hook only sees added lines, so data
       # already in the tree is invisible to it — that is how real workspace data

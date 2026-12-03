@@ -1,13 +1,47 @@
-//! What every native command shares: the argument shapes it takes (a narrow
-//! subset of what yargs accepts), the error exit of a yargs command handler,
-//! and the steps of reading messages from search.messages.
+//! What every native command shares: the option values it answers (from the
+//! argv yargs.rs reads), the error exit of a yargs command handler, and the
+//! steps of reading messages from search.messages.
 
 use crate::api::{Api, Fail};
 use crate::config::HandBack;
 use crate::msgfmt::{self, Fmt};
-use crate::{identity, js, middleware, newlines, out};
+use crate::middleware::Ready;
+use crate::yargs::Argv;
+use crate::{js, newlines, out};
 use serde_json::Value;
 
+/// A count option as the native commands answer it: a whole number up to
+/// 999,999,999 (`--count 10`, `-n10`, `--count=1e3`). Anything else yargs
+/// lets through (NaN, a fraction, a negative number, an array when the option
+/// is repeated) goes to the JavaScript.
+pub fn count(argv: &Argv, key: &str) -> Option<usize> {
+    argv.get(key)?.as_u64().filter(|n| *n <= 999_999_999).map(|n| n as usize)
+}
+
+/// `--workspace`/`-w`: `Some(None)` when not given; `None` (hand back) for an
+/// empty name, one that starts with `-`, or the option given twice.
+pub fn workspace(argv: &Argv) -> Option<Option<String>> {
+    match argv.get("workspace") {
+        None => Some(None),
+        Some(Value::String(w)) if !w.is_empty() && !w.starts_with('-') => Some(Some(w.clone())),
+        Some(_) => None,
+    }
+}
+
+/// A boolean option (always set: they all have a default here).
+pub fn boolean(argv: &Argv, key: &str) -> Option<bool> {
+    argv.get(key)?.as_bool()
+}
+
+// ─────────────── the old narrow parser, for `Native::Legacy` handlers ───────────────
+//
+// Before rs/src/yargs.rs, each native command parsed its own arguments with
+// `parse` below and ran main()'s steps itself (`middleware::ready`). Such a
+// handler can be listed in main.rs' NATIVE table as `Native::Legacy` as it is;
+// move it to `Native::Handler` (read the argv, take the `Ready` it is given)
+// and drop its use of `parse`.
+
+#[allow(dead_code)]
 pub enum Kind {
     /// A boolean option: `--json`.
     Flag,
@@ -17,14 +51,17 @@ pub enum Kind {
     Name,
 }
 
+#[allow(dead_code)]
 pub struct Opt {
     pub names: &'static [&'static str],
     pub kind: Kind,
 }
 
 /// The global options every command takes (ts/cli.ts main()).
+#[allow(dead_code)]
 pub const GLOBAL: [Opt; 2] = [Opt { names: &["-w", "--workspace"], kind: Kind::Name }, Opt { names: &["--as-user"], kind: Kind::Flag }];
 
+#[allow(dead_code)]
 pub struct Parsed {
     /// One per option, in the order given: its value, `"true"` for a flag.
     pub values: Vec<Option<String>>,
@@ -34,6 +71,7 @@ pub struct Parsed {
 /// Parse the arguments after the command name, or `None` for a shape this
 /// port does not answer (it is handed back then). Every option at most once;
 /// a value never starts with `-`; numbers are plain decimals of up to 9 digits.
+#[allow(dead_code)]
 pub fn parse(args: &[String], opts: &[&Opt], max_positionals: usize) -> Option<Parsed> {
     let mut values: Vec<Option<String>> = vec![None; opts.len()];
     let mut positionals = Vec::new();
@@ -99,23 +137,15 @@ pub fn fail(message: &str) -> ! {
     out::exit(1)
 }
 
-/// What a native read does once its arguments are parsed: main()'s steps
-/// before the handler (rs/src/middleware.rs, run on the process's own
-/// arguments, `@who` included: the configuration, the token — its error is
-/// the command's, exit 1 — and the cookie) and the client; then `answer`
-/// works out every line, which is printed only once it is all there. An
-/// error is the handler's (message, exit 1); `Fail::HandBack` gives the
-/// invocation to the JavaScript.
-pub fn serve(workspace: Option<&str>, answer: impl FnOnce(&Api, &str, Option<&str>) -> Result<Vec<String>, Fail>) -> ! {
-    // main() has made sure every argument is UTF-8.
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let command: Vec<&str> = identity::split_who(&args).1.first().map(String::as_str).into_iter().collect();
-    let ready = middleware::ready(&args, &command, workspace);
-    let Some(token) = ready.token.clone() else { out::hand_back() };
-    let cookie = ready.cookie.clone();
-    let cfg = &ready.cfg;
-    let Ok(api) = Api::new(cfg) else { out::hand_back() };
-    match answer(&api, &token, cookie.as_deref()) {
+/// What a native read does with main()'s context (`ready`: the token, the
+/// cookie, the config with any `@who` applied): `answer` works out every
+/// line, which is printed only once it is all there. An error is the
+/// handler's (message, exit 1); `Fail::HandBack` gives the invocation to the
+/// JavaScript.
+pub fn serve(ready: &Ready, answer: impl FnOnce(&Api, &str, Option<&str>) -> Result<Vec<String>, Fail>) -> ! {
+    let Some(token) = ready.token.as_deref() else { out::hand_back() };
+    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    match answer(&api, token, ready.cookie.as_deref()) {
         Ok(lines) => {
             for line in &lines {
                 out::out(line);
