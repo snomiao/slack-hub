@@ -56,6 +56,10 @@ export type Setup = {
   /** Written to the command's stdin, which is then closed. Without it stdin
    *  is /dev/null (not a terminal, and at its end at once). */
   stdin?: string;
+  /** Files a case makes itself, after `files`: binary ones (a browser's
+   *  SQLite cookie database, LevelDB tables), built the same for each run.
+   *  Called with the run's HOME. */
+  build?: (home: string) => void;
   /** Values that differ from run to run by design (`relay init`'s random
    *  RELAY_TOKEN): each match becomes `<masked N>` in stdout, stderr and the
    *  files, N numbering the run's distinct matches in order of appearance,
@@ -153,6 +157,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
   const subst = (s: string): string => s.replaceAll("{home}", home).replaceAll("{base}", base).replaceAll("{mock}", mock.baseUrl);
   try {
     writeFiles(home, c.files, subst, c.modes);
+    c.build?.(home);
     const env: Record<string, string> = {
       PATH: process.env.PATH ?? "",
       HOME: home,
