@@ -134,6 +134,8 @@ const SENT: Case[] = [
   { name: "sent: a top-level message", args: ["send", "#general", "hello"], fixtures: BASE, check: all(exits(0), posted, has("stdout", "✓ Sent: https://acme.slack.com/archives/C00000001/p1700000000000100\n")) },
   { name: "sent: --json", args: ["send", "#general", "hello", "--json"], fixtures: BASE, check: has("stdout", '{"ok":true,"channel":"C00000001","ts":"1700000000.000100","permalink":') },
   { name: "sent: --json in a thread, no permalink", args: ["send", "#general:1700000000.000100", "hello", "--json"], fixtures: { ...THREAD, "chat.getPermalink": { ok: false, error: "nope" } }, check: has("stdout", '{"ok":true,"channel":"C00000001","ts":"1700000000.000100","thread_ts":"1700000000.000100"}\n') },
+  { name: "sent: --json twice is --json", args: ["send", "#general", "hello", "--json", "--json"], fixtures: BASE, check: has("stdout", '{"ok":true,') },
+  { name: "sent: camelCase options", args: ["send", "#whatever", "see:https://x.example", "--channelId", "C00000001", "--allowUrlAdjacent", "--anyThread"], fixtures: BASE, check: all(posted, has("stderr", "⚠ Warning: Ambiguous URL boundary")) },
   { name: "sent: no permalink", args: ["send", "#general", "hello"], fixtures: { ...BASE, "chat.getPermalink": { ok: false, error: "nope" } }, check: has("stdout", "✓ Sent (ts: 1700000000.000100)\n") },
   { name: "sent: a thread reply with --broadcast", args: ["send", "#general:1700000000.000100", "hello", "--broadcast"], fixtures: THREAD, check: body('"thread_ts":"1700000000.000100","reply_broadcast":true') },
   { name: "sent: --broadcast at top level is not sent", args: ["send", "#general", "hello", "--broadcast"], fixtures: BASE, check: body('"blocks":[{"type":"markdown","text":"hello"}]}') },
@@ -319,22 +321,36 @@ confirmed("parity: send with attribution and the sent log", LOGGED);
 
 // ─────────────────────────────── hand-backs ───────────────────────────────
 
-// What the binary leaves to the JavaScript: argument shapes it does not parse
-// (yet), and states it cannot vouch for, before anything is sent.
-const HANDED_BACK: Route[] = [
+// Every shape yargs takes, read by rs/src/yargs.rs: usage errors and help are
+// yargs' own (answered before the handler), the rest reaches the handler as
+// the TypeScript's argv.
+const SHAPES: Case[] = [
   ...[
     ["send"], ["send", "#general"], ["send", "#general", "a", "b"], ["send", "--help"], ["send", "#general", "x", "-h"], ["send", "-", "x"],
     ["send", "#general", "-", "-"], ["send", "#general", "x", "--code"], ["send", "#general", "x", "--code", "-"], ["send", "#general", "x", "--code="],
-    ["send", "#general", "x", "--mentions", "--no-mentions"], ["send", "#general", "x", "--json", "true"], ["send", "#general", "x", "--no-json"],
-    ["send", "#general", "x", "--allowUrlAdjacent"], ["send", "#general", "x", "--channelId", "C1"], ["send", "#general", "x", "-n", "1"],
-    ["send", "#general", "x", "--json", "--json"], ["send", "--", "#general", "x"], ["send", "#general", "x", "--as-bot=true"],
-  ].map((args) => ({ name: `hand-back: ${args.join(" ")}`, args })),
+    ["send", "#general", "x", "--mentions", "--no-mentions"], ["send", "#general", "@alice", "--no-mentions", "--mentions"], ["send", "#general", "x", "--json", "true"],
+    ["send", "#general", "x", "--no-json"], ["send", "#general", "see:https://x.example", "--allowUrlAdjacent"], ["send", "#whatever", "x", "--channelId", "C00000001"],
+    ["send", "#general", "x", "-n", "1"], ["send", "#general", "x", "--json", "--json"], ["send", "--", "#general", "x"], ["send", "#general", "x", "--", "--json"],
+    ["send", "#general", "x", "--as-bot=true"], ["send", "#general", "x", "--code", "a", "--code", "b"], ["send", "#general", "@alice", "--mentions=false"],
+    ["send", "#general", "see:https://x.example/内", "--fixUrls"], ["send", "#general", "see:https://x.example", "--allow-url-adjacent", "false"],
+    ["send", "#general", "x", "--to"], ["send", "#general", "x", "--any-thread", "--to=#general:1700000100.000100"], ["send", "#general", "x", "-w=other"],
+    ["send", "#general", "x", "--workspace", "other", "--as-user", "--json=false"], ["send", "#general", "123"], ["send", "#general", "--", "-x"],
+  ].map((args) => ({ name: `shape: ${args.join(" ")}`, args, files: PROFILES_FILE, fixtures: BASE })),
+];
+
+// What the binary leaves to the JavaScript: argv values it does not carry,
+// and states it cannot vouch for, before anything is sent.
+const HANDED_BACK: Route[] = [
+  { name: "hand-back: --channel-id given twice", args: ["send", "#general", "x", "--channel-id", "C00000001", "--channel-id", "C00000002"], env: QUIET },
+  { name: "hand-back: --user-id given twice", args: ["send", "@alice", "x", "--user-id", "U1", "--user-id", "U2"], env: QUIET },
+  { name: "hand-back: --to given twice", args: ["send", "#general", "x", "--to", "a", "--to", "b"], env: QUIET },
   { name: "hand-back: a pack whose choice_patterns is an object", args: ["send", "#general", "x"], env: QUIET, files: { "work/.slack-hub/locales/en.json": '{"lang":"en","choice_patterns":{"a":"x"}}' } },
   { name: "hand-back: auth.test's user id is not a string", args: ["send", "#general", "x"], env: QUIET, fixtures: { ...BASE, "auth.test": { ok: true, user_id: 5, user: "me" } }, requests: "some" },
   { name: "hand-back: a name with a capital sigma to compare", args: ["send", "#general", "@alice"], env: QUIET, fixtures: { ...BASE, "users.list": { ok: true, members: [{ id: "U1", name: "ΣΑΣ" }] } }, requests: "some" },
   { name: "hand-back: a recipient in a zone whose rules the binary does not share", args: ["send", "D00000001", "x"], env: { SLACK_HUB_ATTRIBUTION: "off" }, fixtures: { ...DM_OPEN, "users.info__user=U00000001": user("U00000001", "alice", { tz: "Africa/Casablanca" }) }, requests: "some" },
 ];
-handedBack("parity: send shapes and states handed back", HANDED_BACK);
+sendParity("parity: send's command lines, as yargs reads them", SHAPES.map(q));
+handedBack("parity: send states handed back", HANDED_BACK);
 
 // A hand-back after stdin was read: the binary puts the message back where
 // the JavaScript reads it. The real package answers, so only what it prints

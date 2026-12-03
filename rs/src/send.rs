@@ -7,111 +7,104 @@
 //! then the post (with attribution metadata), its permalink, the sent log,
 //! and after a bot DM the bot's messaging diagnosis.
 //!
-//! `parse` takes the argument shapes answered here and hands back the rest;
-//! it stands alone so the yargs-shaped parser can replace it. Before the post
-//! (or a conversations.open) anything this port cannot vouch for is handed
-//! back, with stdin given back if it was read; from the post on, every
-//! failure is reported here, as the TypeScript reports it.
+//! main() has parsed the command line (rs/src/yargs.rs) and run the global
+//! middleware before `run` is called; `opts` reads the argv as runSend does.
+//! Before the post (or a conversations.open) anything this port cannot vouch
+//! for is handed back, with stdin given back if it was read; from the post
+//! on, every failure is reported here, as the TypeScript reports it.
 
 use crate::api::{Api, Fail};
 use crate::attribution::{attribution_enabled, attribution_metadata, capture_attribution};
 use crate::cache::{Cache, Lookups};
-use crate::cli::{self, Kind, Opt, GLOBAL};
+use crate::cli;
 use crate::config::{Config, HandBack};
 use crate::gate::{self, SelfId};
 use crate::locales::Packs;
 use crate::mentions::{self, Reason};
 use crate::sentlog::{record_sent, RecordSent};
 use crate::target::{self, Ref};
-use crate::{escapes, guards, identity, js, middleware, newlines, out, resolve, urlguard};
+use crate::middleware::Ready;
+use crate::yargs::Argv;
+use crate::{escapes, guards, js, newlines, out, resolve, urlguard};
 use serde_json::{json, Map, Value};
 
-const CODE: Opt = Opt { names: &["--code"], kind: Kind::Name };
-const ALLOW_URL_ADJACENT: Opt = Opt { names: &["--allow-url-adjacent"], kind: Kind::Flag };
-const FIX_URLS: Opt = Opt { names: &["--fix-urls"], kind: Kind::Flag };
-const CHANNEL_ID: Opt = Opt { names: &["--channel-id"], kind: Kind::Name };
-const USER_ID: Opt = Opt { names: &["--user-id"], kind: Kind::Name };
-const AS_BOT: Opt = Opt { names: &["--as-bot"], kind: Kind::Flag };
-const BROADCAST: Opt = Opt { names: &["--broadcast"], kind: Kind::Flag };
-const MENTIONS: Opt = Opt { names: &["--mentions"], kind: Kind::Flag };
-const NO_MENTIONS: Opt = Opt { names: &["--no-mentions"], kind: Kind::Flag };
-const TO: Opt = Opt { names: &["--to"], kind: Kind::Name };
-const JSON: Opt = Opt { names: &["--json"], kind: Kind::Flag };
-const ANY_THREAD: Opt = Opt { names: &["--any-thread"], kind: Kind::Flag };
+/// `--code` as runSend keeps it (only when truthy): a string, or the array
+/// yargs makes of a repeated option, which never equals a code.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Code {
+    /// `${args.code}`.
+    pub text: String,
+    /// Whether `args.code !== code` can be false.
+    pub matchable: bool,
+}
 
-/// The options that take a value: a `-` after one is not the message.
-const VALUED: [&str; 6] = ["--code", "--channel-id", "--user-id", "--to", "-w", "--workspace"];
-
-/// What stands for a lone `-` while the arguments are parsed.
-const DASH: &str = "\u{0}-";
-
-/// The send command's argv, as runSend reads it.
+/// The send command's argv, as the handler and runSend read it.
 #[derive(Debug, PartialEq)]
 pub struct Opts {
     pub target: String,
     /// As yargs gives it: `""` for a lone `-`.
     pub message: String,
-    pub code: Option<String>,
+    pub code: Option<Code>,
+    /// `argv["allow-url-adjacent"] === true`.
     pub allow_url_adjacent: bool,
     pub fix_urls: bool,
     pub channel_id: Option<String>,
     pub user_id: Option<String>,
     pub as_bot: bool,
     pub broadcast: bool,
+    /// `argv.mentions !== false`.
     pub mentions: bool,
     pub to: Option<String>,
     pub json: bool,
     pub any_thread: bool,
-    pub workspace: Option<String>,
-    pub as_user: bool,
 }
 
-/// The argument shapes answered natively (the arguments after `send`).
-/// `None` hands the invocation back.
-pub fn parse(args: &[String]) -> Option<Opts> {
-    let mut a: Vec<String> = Vec::with_capacity(args.len());
-    for (i, x) in args.iter().enumerate() {
-        if x == "-" {
-            if (i > 0 && VALUED.contains(&args[i - 1].as_str())) || a.iter().any(|y| y == DASH) {
-                return None;
-            }
-            a.push(DASH.into());
-        } else if x.starts_with('\u{0}') {
-            return None;
-        } else {
-            a.push(x.clone());
-        }
+/// A string option read as `if (argv[key])`: `Some` when truthy; `None`
+/// (hand back) for a truthy value that is not a string — the array of a
+/// repeated option, which would travel on as an array.
+fn truthy_str(argv: &Argv, key: &str) -> Option<Option<String>> {
+    match argv.get(key) {
+        Some(Value::String(s)) if !s.is_empty() => Some(Some(s.clone())),
+        v if js::truthy(v) => None,
+        _ => Some(None),
     }
-    let opts = [
-        &CODE, &ALLOW_URL_ADJACENT, &FIX_URLS, &CHANNEL_ID, &USER_ID, &AS_BOT, &BROADCAST, &MENTIONS, &NO_MENTIONS, &TO, &JSON, &ANY_THREAD, &GLOBAL[0],
-        &GLOBAL[1],
-    ];
-    let p = cli::parse(&a, &opts, 2)?;
-    if p.positionals.len() != 2 || p.positionals[0] == DASH || (p.values[7].is_some() && p.values[8].is_some()) {
-        return None;
-    }
-    let mut pos = p.positionals.into_iter();
-    let target = pos.next()?;
-    let message = pos.next().map(|m| if m == DASH { String::new() } else { m })?;
-    let v = |i: usize| p.values[i].clone();
-    let on = |i: usize| p.values[i].is_some();
+}
+
+/// The argv as the send command's handler and runSend read it; `None` hands
+/// the invocation back.
+pub fn opts(argv: &Argv) -> Option<Opts> {
+    let code = match argv.get("code") {
+        Some(Value::String(c)) if !c.is_empty() => Some(Code { text: c.clone(), matchable: true }),
+        Some(v @ Value::Array(_)) => Some(Code { text: js::to_string(Some(v)), matchable: false }),
+        v if js::truthy(v) => return None,
+        _ => None,
+    };
+    let flag = |k: &str| js::truthy(argv.get(k));
     Some(Opts {
-        target,
-        message,
-        code: v(0),
-        allow_url_adjacent: on(1),
-        fix_urls: on(2),
-        channel_id: v(3),
-        user_id: v(4),
-        as_bot: on(5),
-        broadcast: on(6),
-        mentions: !on(8),
-        to: v(9),
-        json: on(10),
-        any_thread: on(11),
-        workspace: v(12),
-        as_user: on(13),
+        target: argv.str("target")?.to_string(),
+        message: argv.str("message")?.to_string(),
+        code,
+        allow_url_adjacent: argv.get("allow-url-adjacent") == Some(&Value::Bool(true)),
+        fix_urls: flag("fix-urls"),
+        channel_id: truthy_str(argv, "channel-id")?,
+        user_id: truthy_str(argv, "user-id")?,
+        as_bot: flag("as-bot"),
+        broadcast: flag("broadcast"),
+        mentions: argv.get("mentions") != Some(&Value::Bool(false)),
+        to: truthy_str(argv, "to")?,
+        json: flag("json"),
+        any_thread: flag("any-thread"),
     })
+}
+
+/// `process.argv.slice(2)`: the arguments as given (`@who` included), less
+/// the `--` bun drops when it comes right after the script.
+fn raw_args() -> Vec<String> {
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    match args.first() {
+        Some(a) if a == "--" => args[1..].to_vec(),
+        _ => args,
+    }
 }
 
 /// A hand-back from here: stdin first put back if it was read.
@@ -239,7 +232,7 @@ fn to_check(api: &Api, cfg: &Config, token: &str, cookie: Option<&str>, target_s
 struct Args<'a> {
     target: &'a str,
     message: String,
-    code: Option<String>,
+    code: Option<Code>,
     allow_url_adjacent: bool,
     channel_id: Option<String>,
     user_id: Option<String>,
@@ -508,7 +501,7 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
     let self_user = s.as_ref().map(|s| s.user_id.clone()).unwrap_or_default();
     let code = gate::safety_code(&[&channel_id, thread_ts.as_deref().unwrap_or(""), &last_text, &message, &self_user]);
 
-    if a.code.as_deref() != Some(code.as_str()) {
+    if !a.code.as_ref().is_some_and(|c| c.matchable && c.text == code) {
         let dest = gate::dest_label(api, token, &channel_id, &place.r#ref, cookie);
         let from = gate::from_line(s.as_ref(), a.as_bot, None);
         let mut lines: Vec<String> = Vec::new();
@@ -538,7 +531,7 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
         lines.push(format!("  Message: {message}"));
         lines.push("--------------------------------────────────".into());
         let clock = gate::clock_line(cfg, crate::quiet::now_ms(), recipient_tz.as_deref())?;
-        gate::require_code(a.code.as_deref(), &code, &lines, clock.as_deref());
+        gate::require_code(a.code.as_ref().map(|c| c.text.as_str()), &code, &lines, clock.as_deref());
     }
 
     // The post: from here on nothing is handed back.
@@ -595,26 +588,15 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
     Ok(())
 }
 
-/// `args`: the arguments, `@who` included.
-pub fn run(args: &[String]) -> ! {
-    let rest = identity::split_who(args).1;
-    let Some(o) = parse(&rest[1..]) else { out::hand_back() };
+/// The handler: the command's --to check, then runSend.
+pub fn run(ready: &Ready, argv: &Argv) -> ! {
+    let Some(o) = opts(argv) else { out::hand_back() };
+    let args = raw_args();
     // stdin can be put back for the JavaScript only on Unix.
-    if cfg!(not(unix)) && escapes::is_stdin_arg(Some(&o.message), args) {
+    if cfg!(not(unix)) && escapes::is_stdin_arg(Some(&o.message), &args) {
         out::hand_back();
     }
-    let pre = middleware::prelude(args).unwrap_or_else(|s| s.finish());
-    let mut argv = json!({ "_": ["send"], "as-bot": o.as_bot, "asBot": o.as_bot });
-    if o.as_user {
-        argv["as-user"] = Value::Bool(true);
-        argv["asUser"] = Value::Bool(true);
-    }
-    if let Some(w) = &o.workspace {
-        argv["workspace"] = Value::from(w.clone());
-        argv["w"] = Value::from(w.clone());
-    }
-    let ready = middleware::run(pre, &mut argv).unwrap_or_else(|s| s.finish());
-    let as_bot = argv["as-bot"] == Value::Bool(true);
+    let as_bot = o.as_bot;
     let cfg = &ready.cfg;
     let Some(user_token) = ready.token.clone() else { out::hand_back() };
     // ck(argv) as given to a call, and as runSend keeps it (only when truthy).
@@ -645,7 +627,7 @@ pub fn run(args: &[String]) -> ! {
     // runSend.
     let packs = hand_back_on(Packs::new(cfg));
     let mut message = o.message.clone();
-    if escapes::is_stdin_arg(Some(&message), args) {
+    if escapes::is_stdin_arg(Some(&message), &args) {
         message = escapes::stdin_text();
     }
     if js::trim(&message).is_empty() {
@@ -658,7 +640,7 @@ pub fn run(args: &[String]) -> ! {
     let mut a = Args {
         target: &o.target,
         message,
-        code: o.code.clone().filter(|c| !c.is_empty()),
+        code: o.code.clone(),
         allow_url_adjacent: o.allow_url_adjacent,
         channel_id: o.channel_id.clone().filter(|c| !c.is_empty()),
         user_id: o.user_id.clone().filter(|u| !u.is_empty()),
@@ -706,26 +688,23 @@ mod tests {
     use super::*;
 
     fn p(args: &[&str]) -> Option<Opts> {
-        parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+        let argv = crate::yargs::handler_argv(&[&["send"], args].concat()).expect("yargs lets it through");
+        opts(&argv)
     }
 
     #[test]
-    fn shapes() {
+    fn options_as_run_send_reads_them() {
         let o = p(&["#general", "hi"]).unwrap();
-        assert_eq!((o.target.as_str(), o.message.as_str(), o.mentions, o.code.as_deref()), ("#general", "hi", true, None));
+        assert_eq!((o.target.as_str(), o.message.as_str(), o.mentions, o.code.clone()), ("#general", "hi", true, None));
         let o = p(&["#general", "-", "--code", "ab12", "--no-mentions", "--as-bot", "-w", "acme", "--json"]).unwrap();
-        assert_eq!((o.message.as_str(), o.code.as_deref(), o.mentions, o.as_bot, o.workspace.as_deref(), o.json), ("", Some("ab12"), false, true, Some("acme"), true));
-        let o = p(&["--to=https://acme.slack.com/archives/C1/p1700000000000100", "C1:1700000000.000100", "x", "--any-thread", "--broadcast", "--fix-urls", "--allow-url-adjacent", "--channel-id", "C00000001", "--user-id", "U1", "--as-user", "--mentions"]).unwrap();
-        assert!(o.any_thread && o.broadcast && o.fix_urls && o.allow_url_adjacent && o.as_user && o.mentions);
-        assert_eq!((o.channel_id.as_deref(), o.user_id.as_deref()), (Some("C00000001"), Some("U1")));
-        assert_eq!(p(&["#general", ""]).unwrap().message, "");
-        for bad in [
-            &[][..], &["#general"], &["#general", "a", "b"], &["-", "x"], &["#g", "-", "-"], &["#g", "x", "--code", "-"], &["#g", "x", "--code"],
-            &["#g", "x", "--code="], &["#g", "x", "--mentions", "--no-mentions"], &["#g", "x", "--json", "true"], &["#g", "x", "--no-json"],
-            &["#g", "x", "--allowUrlAdjacent"], &["#g", "x", "--help"], &["--", "#g", "x"], &["#g", "x", "-n", "1"], &["#g", "\u{0}-"],
-        ] {
-            assert_eq!(p(bad), None, "{bad:?}");
-        }
+        assert_eq!((o.message.as_str(), o.code.as_ref().map(|c| c.text.as_str()), o.mentions, o.as_bot, o.json), ("", Some("ab12"), false, true, true));
+        let o = p(&["#g", "x", "--allowUrlAdjacent", "--channelId=C00000001", "--mentions", "false", "--anyThread", "--fix-urls=true"]).unwrap();
+        assert!(o.allow_url_adjacent && o.any_thread && o.fix_urls && !o.mentions);
+        assert_eq!(o.channel_id.as_deref(), Some("C00000001"));
+        let o = p(&["#g", "x", "--code", "a", "--code", "b"]).unwrap();
+        assert_eq!(o.code, Some(Code { text: "a,b".into(), matchable: false }));
+        assert_eq!(p(&["#g", "x", "--code", ""]).unwrap().code, None);
+        assert_eq!(p(&["#g", "x", "--channel-id", "C1", "--channel-id", "C2"]), None);
     }
 
     #[test]

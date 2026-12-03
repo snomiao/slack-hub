@@ -120,7 +120,7 @@ pub enum Native {
 const NATIVE: &[(&str, Native)] = &[
     ("search", Native::Handler(search::run)),
     ("news", Native::Handler(news::run)),
-    ("send", Native::Legacy(send::run)),
+    ("send", Native::Handler(send::run)),
     ("thread", Native::Handler(thread::run)),
     ("channel ls", Native::Handler(channel::ls)),
     ("channel get", Native::Handler(channel::get)),
