@@ -75,15 +75,21 @@ export type Setup = {
    *  database the SQL given makes, run by bun:sqlite (H9: a seeded
    *  sent.sqlite). `{home}` and `{base}` stand for the run's paths here too. */
   sqlite?: Record<string, string>;
+  /** A command that leaves work running on its own once it exits
+   *  (`--async` starts a detached worker that runs the command): the outcome
+   *  is read once this holds for the run's HOME (polled, for up to 30 s),
+   *  with the mock still answering. */
+  settle?: (home: string) => boolean;
   /** A command that never exits (`ask --pending --push --watch`) is ended
    *  with SIGTERM this many ms after it starts: what it printed and did by
    *  then is the outcome (its `signal` is "SIGTERM"). Long enough for its
    *  first pass, which then cannot depend on the clock. */
   killAfter?: number;
   /** Values that differ from run to run by design (`relay init`'s random
-   *  RELAY_TOKEN): each match becomes `<masked N>` in stdout, stderr and the
-   *  files, N numbering the run's distinct matches in order of appearance,
-   *  so the outcome still shows where one value recurs. */
+   *  RELAY_TOKEN, a directory mkdtemp named): each match becomes
+   *  `<masked N>` in stdout, stderr, the files and their names, N numbering
+   *  the run's distinct matches in order of appearance, so the outcome still
+   *  shows where one value recurs. */
   mask?: RegExp[];
 };
 export type Case = Setup & {
@@ -107,12 +113,12 @@ export type Outcome = { exit: number | null; signal: string | null; stdout: stri
 
 export const HOUR = 60 * 60 * 1000;
 
-export function snapshot(dir: string, t0: number, t1: number, clean: (s: string) => string, pid?: number): Record<string, string> {
+export function snapshot(dir: string, t0: number, t1: number, clean: (s: string) => string, pid?: number, mask: (s: string) => string = (s) => s): Record<string, string> {
   const out: Record<string, string> = {};
   const walk = (d: string): void => {
     for (const name of readdirSync(d).sort()) {
       const p = join(d, name);
-      const rel = outboxName(perRunName(relative(dir, p).split(sep).join("/"), pid), t0, t1, pid);
+      const rel = mask(outboxName(perRunName(relative(dir, p).split(sep).join("/"), pid), t0, t1, pid));
       if (statSync(p).isDirectory()) { out[`${rel}/`] = ""; walk(p); continue; }
       const bytes = readFileSync(p);
       // A file that is not UTF-8 (a downloaded image) as its bytes in base64:
@@ -133,12 +139,12 @@ export function snapshot(dir: string, t0: number, t1: number, clean: (s: string)
 }
 
 /** The permission bits of everything under `dir`, keyed as snapshot() keys it. */
-export function modesOf(dir: string, pid?: number, t0 = 0, t1 = -1): Record<string, string> {
+export function modesOf(dir: string, pid?: number, t0 = 0, t1 = -1, mask: (s: string) => string = (s) => s): Record<string, string> {
   const out: Record<string, string> = {};
   const walk = (d: string): void => {
     for (const name of readdirSync(d).sort()) {
       const p = join(d, name);
-      const rel = outboxName(perRunName(relative(dir, p).split(sep).join("/"), pid), t0, t1, pid);
+      const rel = mask(outboxName(perRunName(relative(dir, p).split(sep).join("/"), pid), t0, t1, pid));
       const st = statSync(p);
       out[st.isDirectory() ? `${rel}/` : rel] = (st.mode & 0o7777).toString(8);
       if (st.isDirectory()) walk(p);
@@ -287,6 +293,14 @@ export function jstNow(text: string, t0: number, t1: number): string {
   return text.replace(/\b\d{4}-\d{2}-\d{2} \d{2}:\d{2} JST/g, (m) => stamps.has(m) ? "<now> JST" : m);
 }
 
+/** SLACK_HUB_TIMING=1's stderr lines (ts/slack.ts timing, and main()'s at
+ *  exit): the seconds since the process started and a call's milliseconds
+ *  are the run's own. What was called, its status, and where the lines fall
+ *  among the rest are compared. */
+export function timings(text: string): string {
+  return text.replace(/slack-hub timing: \d+\.\d{2}s (\S+)(?: (\S+) \d+ms)?/g, (_m, what: string, status?: string) => `slack-hub timing: <s>s ${what}${status === undefined ? "" : ` ${status} <ms>ms`}`);
+}
+
 /** The `mask` of a case, as one function for a whole run: a value keeps its
  *  number from stdout through stderr to the files. */
 export function masker(patterns: RegExp[] = []): (s: string) => string {
@@ -346,6 +360,9 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
         resolve({ exit, signal, stdout: Buffer.concat(out), stderr: Buffer.concat(err) });
       });
     });
+    if (c.settle) {
+      for (const until = Date.now() + 30_000; !c.settle(home) && Date.now() < until;) await new Promise((r) => setTimeout(r, 25));
+    }
     const t1 = Date.now();
     // The run's own temp path, mock port, ISO times (isoNow) and pinlog stamps (jstNow) are what differ between two runs.
     const mask = masker(c.mask);
@@ -354,7 +371,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
       exit: res.exit,
       signal: res.signal,
       stdout: clock(clean(res.stdout.toString("utf8")), t0, t1),
-      stderr: clock(clean(res.stderr.toString("utf8")), t0, t1),
+      stderr: timings(clock(clean(res.stderr.toString("utf8")), t0, t1)),
       requests: mock.requests.map((r) => ({
         http: r.httpMethod,
         method: r.method,
@@ -365,8 +382,8 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
         // How a POST body is sent (JSON, a form, raw bytes) is part of the request.
         contentType: (r.headers["content-type"] as string | undefined) ?? null,
       })),
-      files: snapshot(home, t0, t1, clean, pid),
-      modes: modesOf(home, pid, t0, t1),
+      files: snapshot(home, t0, t1, clean, pid, mask),
+      modes: modesOf(home, pid, t0, t1, mask),
     };
   } finally {
     await mock.stop();
