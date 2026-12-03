@@ -10,7 +10,7 @@
 // makes them `<now-N>`. The relay (`/ws`, `/stream`) and RTM are the mock's
 // scripted WebSocket and SSE endpoints; those connections are compared apart
 // from the Web API calls (`sockets`).
-import { AUTH, USERS, all, exits, has, parity, type Case, type InlineFixtures, type Outcome } from "./runner.ts";
+import { AUTH, USERS, all, exits, handedBack, has, parity, type Case, type InlineFixtures, type Outcome, type Route } from "./runner.ts";
 import { expect } from "../harness.ts";
 
 const noRequests = (o: Outcome) => expect(o.requests).toEqual([]);
@@ -511,6 +511,19 @@ const RELAY_CASES: Case[] = [
   },
 ];
 
+// ─────────────────────────────── handed back ───────────────────────────────
+
+const HANDED_BACK: Route[] = [
+  { name: "stream: a --grep whose error only JavaScriptCore words", args: ["stream", "-e", "a**"] },
+  { name: "stream: \\u{…} without the u flag", args: ["stream", "-e", "\\u{41}", "--once"] },
+  { name: "stream -i: a pattern that is not ASCII", args: ["stream", "-e", "ärger", "-i", "--once"] },
+  { name: "stream -i: a \\u escape", args: ["stream", "-e", "\\u0041", "-i", "--once"] },
+  { name: "stream: an interval past setTimeout's range", args: ["stream", "-e", "x", "--interval", "30d"] },
+  { name: "stream: an empty --state", args: ["stream", "-e", "x", "--state="] },
+  { name: "stream: a state file only JSON.parse words the error of", args: ["stream", "-e", "x", "--once", "--state", "s.json"], env: BOT_ENV, fixtures: AUTH, files: { "work/s.json": "{not json" }, requests: "some" },
+  { name: "tail: a negative --interval", args: ["tail", "#general", "--interval", "-1"] },
+];
+
 parity("parity: agent status", AGENT_STATUS);
 parity("parity: agent run", AGENT_RUN);
 parity("parity: inbox listen", INBOX_LISTEN);
@@ -518,3 +531,4 @@ parity("parity: tail", TAIL_CASES);
 parity("parity: tail over RTM", RTM_CASES);
 parity("parity: stream", STREAM_CASES);
 parity("parity: stream over the relay", RELAY_CASES);
+handedBack("parity: long-running commands handed back to the JavaScript", HANDED_BACK);

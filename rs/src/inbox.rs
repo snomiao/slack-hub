@@ -223,6 +223,10 @@ pub fn done(ready: &Ready, argv: &Argv) -> ! {
 }
 
 pub fn listen(ready: &Ready, argv: &Argv) -> ! {
+    // Each line names its file as node's path.join writes it: with `\` on Windows.
+    if cfg!(windows) {
+        out::hand_back()
+    }
     scope::serve(|| cmd_listen(ready, argv))
 }
 
