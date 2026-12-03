@@ -33,6 +33,7 @@ mod quiet;
 mod quiet_zones;
 mod resolve;
 mod search;
+mod send;
 mod sentlog;
 mod settings;
 mod slack;
@@ -69,6 +70,7 @@ fn main() {
         Some("--version") if args.len() == 1 && native() => println!("{}", env!("CARGO_PKG_VERSION")),
         Some("search") if native() => search::run(&args),
         Some("news") if native() => news::run(&args),
+        Some("send") if native() => send::run(&args),
         Some("thread") if native() => thread::run(rest),
         Some("channel" | "channels" | "ch") if native() => channel::run(rest),
         Some("user" | "usr") if native() => user::run(rest),
