@@ -1,10 +1,44 @@
 //! slack-hub's `slack` command.
 //!
-//! Installed from npm, this binary is the command users run. A command runs
-//! here once it has been ported and tests/parity.test.ts shows it behaves like
-//! the TypeScript; until then it is handed back to the JavaScript the package
-//! still ships, so nothing changes for users. See
+//! Installed from npm, this binary is the command users run. Every command
+//! line goes through the steps ts/cli.ts main() takes, in its order:
+//!
+//! 1. `middleware::prelude`: the dotenv files, then `slack @<who> …` (its
+//!    errors exit 2 before anything is parsed);
+//! 2. `yargs::parse`: the command line read as yargs reads it, driven by the
+//!    command table generated from ts/cli.ts; `--help`, `--version` and
+//!    "Not enough non-option arguments" stop here;
+//! 3. `middleware::run`: the global middleware (token, refusals), with the
+//!    argv yargs gives it;
+//! 4. `Pending::validate`: the rest of yargs' usage errors;
+//! 5. the command's handler, from [`NATIVE`] if it is ported, else the
+//!    JavaScript the package still ships (the hand-back), so nothing changes
+//!    for users.
+//!
+//! A command runs here once the parity suites (tests/parity.test.ts,
+//! tests/parity/) show it behaves like the TypeScript. See
 //! https://github.com/snomiao/rustify/blob/main/docs/porting.md.
+//!
+//! # Adding a command
+//!
+//! Write its handler as a [`Handler`]: `pub fn run(ready: &Ready, argv: &Argv) -> !`.
+//! `argv` holds every option under all its names, as yargs gives it to the
+//! TypeScript's handler (`argv.str("target")`, `argv.get("limit")`, and the
+//! helpers in cli.rs: `cli::count`, `cli::workspace`, `cli::boolean`);
+//! `ready` is what main() has by then: the config with any `@who` applied
+//! (`ready.cfg`), the token the middleware resolved (`ready.token`, `None`
+//! for the commands that need none), `ready.cookie`, `ready.bot_token`,
+//! `ready.who`/`ready.kind`. It exits with `out::exit`, fails like a thrown
+//! error with `cli::fail`, and hands back with `out::hand_back()` (only
+//! before anything reached stdout). Then add one line to [`NATIVE`] under
+//! the command's level key (`"channel ls"`, `"auth login $0"`; see
+//! rs/src/cli_table.rs), and parity cases.
+//!
+//! A handler written the old way, `pub fn run(args: &[String]) -> !` that
+//! parses with `cli::parse` and calls `middleware::ready`, can be listed as
+//! it is with [`Native::Legacy`]; moving it to [`Native::Handler`] means
+//! taking its options from `argv` instead of `cli::parse`, and `ready`
+//! instead of `middleware::ready(…)`.
 
 mod alias;
 mod api;
@@ -13,6 +47,7 @@ mod bot_intent;
 mod cache;
 mod channel;
 mod cli;
+mod cli_table;
 mod config;
 mod dotenv;
 mod identity;
@@ -39,11 +74,68 @@ mod tznames;
 mod unicode;
 mod user;
 mod yaml;
+mod yargs;
+
+use middleware::{Prelude, Ready};
+use serde_json::Value;
+use yargs::{Argv, Fail, Outcome, Pending, Validated};
 
 /// The package's JavaScript entry, relative to the package root: what the
 /// published `slack` runs today. That is `bin` (ts/cli.ts, under bun), not
 /// `publishConfig.bin` (the bundle dist/cli.js), which npm does not apply.
 pub const JS_ENTRY: &str = "ts/cli.ts";
+
+/// A ported command handler: see "Adding a command" above.
+pub type Handler = fn(&Ready, &Argv) -> !;
+
+/// How a command is answered here.
+#[allow(dead_code)] // `Legacy` is for handlers on their way here.
+pub enum Native {
+    Handler(Handler),
+    /// A handler from before yargs.rs: `run(args)` with the arguments as
+    /// given (`@who` included), which parses them itself and runs main()'s
+    /// steps itself (`middleware::ready`). It is called when yargs finds
+    /// nothing wrong and the command line starts with the command as typed
+    /// (what the old main()'s match on the first word let through); else
+    /// the command line is handed back. A usage error is answered here,
+    /// after the middleware, as for any command.
+    Legacy(fn(&[String]) -> !),
+}
+
+/// The commands answered here, by yargs level key: the handler keys from the
+/// top (`"channel ls"`; a `$0` default command is `"auth login $0"`, or its
+/// first alias, `"todos ls"`). Every other command's handler is the
+/// JavaScript's.
+const NATIVE: &[(&str, Native)] = &[
+    ("search", Native::Handler(search::run)),
+    ("news", Native::Handler(news::run)),
+    ("thread", Native::Handler(thread::run)),
+    ("channel ls", Native::Handler(channel::ls)),
+    ("channel get", Native::Handler(channel::get)),
+    ("user ls", Native::Handler(user::ls)),
+    ("user get", Native::Handler(user::get)),
+    ("auth $0", Native::Handler(auth::help)),
+    ("auth token", Native::Handler(auth::token)),
+    ("auth env", Native::Handler(auth::env)),
+    ("auth tokens", Native::Handler(auth::tokens)),
+    ("auth save", Native::Handler(auth::save)),
+    ("auth ls", Native::Handler(auth::ls)),
+    ("auth use", Native::Handler(auth::use_)),
+    ("auth logout", Native::Handler(auth::logout)),
+    ("auth login $0", Native::Handler(auth::login)),
+    ("login", Native::Handler(auth::login)),
+    ("relay init", Native::Handler(relay_init::init)),
+    ("relay health", Native::Handler(relay_init::health)),
+    ("init", Native::Legacy(alias::run_init)),
+    ("alias ls", Native::Legacy(alias::run)),
+    ("alias set", Native::Legacy(alias::run)),
+    ("alias unset", Native::Legacy(alias::run)),
+    ("alias who", Native::Legacy(alias::run)),
+    ("alias import", Native::Legacy(alias::run)),
+    ("inbox ls", Native::Legacy(inbox::run)),
+    ("inbox nudge", Native::Legacy(inbox::run)),
+    ("done", Native::Legacy(inbox::run_done)),
+];
 
 /// `SLACK_HUB_NO_NATIVE=1` hands every command back to the JavaScript: the
 /// way out for a user if a ported command misbehaves.
@@ -55,29 +147,95 @@ fn main() {
     let Ok(args) = std::env::args_os().skip(1).map(|a| a.into_string()).collect::<Result<Vec<String>, _>>() else {
         js_fallback::run(JS_ENTRY)
     };
-    // `slack @<who> <command> …`: the command is the word after it.
-    let (who, rest) = identity::split_who(&args);
-    match rest.first().map(String::as_str) {
-        // `slack --version`, answered by the binary itself.
-        Some("--version") if args.len() == 1 && native() => println!("{}", env!("CARGO_PKG_VERSION")),
-        Some("search") if native() => search::run(&args),
-        Some("news") if native() => news::run(&args),
-        Some("thread") if native() => thread::run(&args),
-        Some("channel" | "channels" | "ch") if native() => channel::run(&args),
-        Some("user" | "usr") if native() => user::run(&args),
-        Some("init") if native() => alias::run_init(&args),
-        Some("alias") if native() => alias::run(&args),
-        Some("inbox") if native() => inbox::run(&args),
-        Some("done") if native() => inbox::run_done(&args),
-        // Not after `@<who>` yet: the identity would have to be applied first.
-        Some("auth") if who.is_none() && native() => auth::run(&args),
-        Some("login") if who.is_none() && native() => auth::run_login(&args),
-        Some("relay") if who.is_none() && native() => relay_init::run(&args),
-        // An identity's errors come before any command is parsed.
-        _ if who.is_some() && native() => match middleware::prelude(&args) {
-            Ok(_) => js_fallback::run(JS_ENTRY),
-            Err(stop) => stop.finish(),
-        },
-        _ => js_fallback::run(JS_ENTRY),
+    if !native() {
+        js_fallback::run(JS_ENTRY)
+    }
+    // bun drops a `--` that comes right after the script: ts/cli.ts never sees it.
+    let args = if args.first().is_some_and(|a| a == "--") { &args[1..] } else { &args[..] };
+    // yargs-parser refuses to load on a node older than this says.
+    if std::env::var_os("YARGS_MIN_NODE_VERSION").is_some() {
+        out::hand_back()
+    }
+    // main() up to yargs: the dotenv files, then `@who`.
+    let pre = middleware::prelude(args).unwrap_or_else(|stop| stop.finish());
+    // yargs' own text is answered only as it was generated (English, 80 columns).
+    let as_generated = yargs::text_as_generated(|k| pre.cfg.env.get(k).map(str::to_string));
+    match yargs::parse(&pre.rest) {
+        Outcome::Help(text) => {
+            if !as_generated {
+                out::hand_back()
+            }
+            out::out(text);
+            out::exit(0)
+        }
+        Outcome::Version => {
+            out::out(&version());
+            out::exit(0)
+        }
+        Outcome::Fail(fail) => usage_error(fail, as_generated),
+        Outcome::HandBack => out::hand_back(),
+        Outcome::Pending(pending) => dispatch(args, pre, *pending, as_generated),
+    }
+}
+
+/// The global middleware, yargs' validation, then the handler.
+fn dispatch(args: &[String], pre: Prelude, pending: Pending, as_generated: bool) -> ! {
+    let Ok(before) = pending.argv() else { out::hand_back() };
+    let native = NATIVE.iter().find(|(path, _)| *path == pending.path()).map(|(_, n)| n);
+    let typed = pending.typed().to_vec();
+    // yargs validates after the middleware; it reads nothing the middleware
+    // changes, so it can be worked out first (and printed after).
+    let validated = pending.validate();
+    if let (Some(Native::Legacy(run)), Validated::Run(_)) = (native, &validated) {
+        if pre.rest.starts_with(&typed) {
+            run(args)
+        }
+        out::hand_back()
+    }
+    let mut argv = Value::Object(before.0.clone());
+    let ready = middleware::run(pre, &mut argv).unwrap_or_else(|stop| stop.finish());
+    match validated {
+        Validated::HandBack => out::hand_back(),
+        Validated::Fail(fail) => usage_error(fail, as_generated),
+        Validated::Nothing => out::exit(0),
+        Validated::Run(mut run) => {
+            // What the middleware set (`@bot`: --as-bot) the handler sees too.
+            if let Value::Object(after) = argv {
+                for (k, v) in after {
+                    if before.get(&k) != Some(&v) {
+                        run.argv.0.insert(k, v);
+                    }
+                }
+            }
+            match native {
+                Some(Native::Handler(handler)) => handler(&ready, &run.argv),
+                _ => out::hand_back(),
+            }
+        }
+    }
+}
+
+/// ts/cli.ts's `.fail()`: the message, an empty line, the help; exit 1.
+fn usage_error(fail: Fail, as_generated: bool) -> ! {
+    if !as_generated {
+        out::hand_back()
+    }
+    match &fail.message {
+        Some(m) => out::err(m),
+        None => out::err_null(),
+    }
+    out::err("");
+    out::err(fail.help);
+    out::exit(1)
+}
+
+/// `--version`: the version in the package.json of the npm package this
+/// binary was installed with (yargs prints its package's), else the binary's.
+fn version() -> String {
+    let Some(root) = js_fallback::package_root() else { return env!("CARGO_PKG_VERSION").to_string() };
+    let text = std::fs::read_to_string(root.join("package.json")).unwrap_or_default();
+    match serde_json::from_str::<serde_json::Value>(&text).ok().as_ref().and_then(|p| p.get("version")) {
+        Some(serde_json::Value::String(v)) if !v.is_empty() => v.clone(),
+        _ => out::hand_back(),
     }
 }

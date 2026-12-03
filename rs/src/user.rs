@@ -1,19 +1,16 @@
 //! `slack user ls` and `slack user get` (group alias `usr`; `ls` also as
-//! `list`): the inline handlers of ts/cli.ts. Every shape not parsed here is
-//! handed back. tests/parity/channels-users.test.ts holds the proof.
+//! `list`): the inline handlers of ts/cli.ts, as main.rs' NATIVE table
+//! dispatches them. The option values `ls_opts` does not answer go to the
+//! JavaScript. tests/parity/channels-users.test.ts holds the proof.
 
 use crate::api::{Api, Fail};
 use crate::channel::{list_conversations, record};
-use crate::cli::{self, Kind, Opt, GLOBAL};
+use crate::cli;
+use crate::middleware::Ready;
 use crate::resolve::{self, elements, next_cursor};
-use crate::{identity, js, out, tz};
+use crate::yargs::Argv;
+use crate::{js, out, tz};
 use serde_json::Value;
-
-const LIMIT: Opt = Opt { names: &["--limit", "-n"], kind: Kind::Number };
-const FILTER: Opt = Opt { names: &["--filter", "-f"], kind: Kind::Name };
-const FORMAT: Opt = Opt { names: &["--format"], kind: Kind::Name };
-const JSON: Opt = Opt { names: &["--json"], kind: Kind::Flag };
-const EXTERNAL: Opt = Opt { names: &["--external"], kind: Kind::Flag };
 
 #[derive(Debug, PartialEq)]
 enum Format {
@@ -27,54 +24,47 @@ struct LsOpts {
     filter: Option<String>,
     format: Format,
     external: bool,
-    workspace: Option<String>,
 }
 
-/// `user ls`'s argument shapes; `None` hands the invocation back.
-fn parse_ls(args: &[String]) -> Option<LsOpts> {
-    let p = cli::parse(args, &[&LIMIT, &FILTER, &FORMAT, &JSON, &EXTERNAL, &GLOBAL[0], &GLOBAL[1]], 0)?;
-    let format = match (p.values[3].is_some(), p.values[2].as_deref().unwrap_or("text")) {
-        (true, "text" | "jsonl" | "yaml") | (_, "jsonl") => Format::Jsonl,
-        (_, "text") => Format::Text,
-        (_, "yaml") => Format::Yaml,
-        _ => return None,
+/// `user ls`'s argv (`argv.limit`, `argv.filter`, `argv.json ? "jsonl" :
+/// argv.format`, `argv.external`); `None` hands back a value this port does
+/// not answer.
+fn ls_opts(argv: &Argv) -> Option<LsOpts> {
+    cli::workspace(argv)?;
+    let filter = match argv.get("filter") {
+        None => None,
+        Some(Value::String(f)) => Some(f.clone()),
+        Some(_) => return None,
     };
-    Some(LsOpts {
-        limit: p.values[0].as_deref().map_or(Some(200), |v| v.parse().ok())?,
-        filter: p.values[1].clone(),
-        format,
-        external: p.values[4].is_some(),
-        workspace: p.values[5].clone(),
-    })
-}
-
-struct GetOpts {
-    user: String,
-    workspace: Option<String>,
-}
-
-/// `user get <user>`'s argument shapes.
-fn parse_get(args: &[String]) -> Option<GetOpts> {
-    let p = cli::parse(args, &[&GLOBAL[0], &GLOBAL[1]], 1)?;
-    Some(GetOpts { user: p.positionals.into_iter().next()?, workspace: p.values[0].clone() })
-}
-
-/// `args`: the arguments, `@who` included.
-pub fn run(args: &[String]) -> ! {
-    let rest = identity::split_who(args).1;
-    let (Some(group), Some(sub)) = (rest.first(), rest.get(1)) else { out::hand_back() };
-    let path = [group.as_str(), sub.as_str()];
-    match sub.as_str() {
-        "ls" | "list" => {
-            let Some(o) = parse_ls(&rest[2..]) else { out::hand_back() };
-            cli::serve(args, &path, o.workspace.as_deref(), |api, token, cookie| ls(api, token, cookie, &o))
+    let format = if cli::boolean(argv, "json")? {
+        Format::Jsonl
+    } else {
+        match argv.str("format")? {
+            "text" => Format::Text,
+            "jsonl" => Format::Jsonl,
+            "yaml" => Format::Yaml,
+            _ => return None,
         }
-        "get" => {
-            let Some(o) = parse_get(&rest[2..]) else { out::hand_back() };
-            cli::serve(args, &path, o.workspace.as_deref(), |api, token, cookie| get(api, token, cookie, &o))
-        }
-        _ => out::hand_back(),
-    }
+    };
+    Some(LsOpts { limit: cli::count(argv, "limit")?, filter, format, external: cli::boolean(argv, "external")? })
+}
+
+/// `user get <user>`'s argv.
+fn get_opts(argv: &Argv) -> Option<String> {
+    cli::workspace(argv)?;
+    Some(argv.str("user")?.to_string())
+}
+
+/// The `user ls` handler.
+pub fn ls(ready: &Ready, argv: &Argv) -> ! {
+    let Some(o) = ls_opts(argv) else { out::hand_back() };
+    cli::serve(ready, |api, token, cookie| answer_ls(api, token, cookie, &o))
+}
+
+/// The `user get` handler.
+pub fn get(ready: &Ready, argv: &Argv) -> ! {
+    let Some(user) = get_opts(argv) else { out::hand_back() };
+    cli::serve(ready, |api, token, cookie| answer_get(api, token, cookie, &user))
 }
 
 /// ts/slack.ts listUsers: users.list, every page.
@@ -216,7 +206,7 @@ fn yaml_val(v: &Value, indent: &str) -> String {
 }
 
 /// The inline `user ls` handler.
-fn ls(api: &Api, token: &str, cookie: Option<&str>, o: &LsOpts) -> Result<Vec<String>, Fail> {
+fn answer_ls(api: &Api, token: &str, cookie: Option<&str>, o: &LsOpts) -> Result<Vec<String>, Fail> {
     // `argv.filter?.toLowerCase()` comes after users.list there; it has no
     // effect of its own, so an uncertain one declines before any request.
     let filter = o.filter.as_deref().map(resolve::lower).transpose()?;
@@ -296,8 +286,8 @@ fn ls(api: &Api, token: &str, cookie: Option<&str>, o: &LsOpts) -> Result<Vec<St
 
 /// The inline `user get` handler. resolveUserId's error is printed by the
 /// handler itself (message, exit 1), the same as yargs' `.fail` prints it.
-fn get(api: &Api, token: &str, cookie: Option<&str>, o: &GetOpts) -> Result<Vec<String>, Fail> {
-    let r = if o.user.starts_with('@') { o.user.clone() } else { format!("@{}", o.user) };
+fn answer_get(api: &Api, token: &str, cookie: Option<&str>, user: &str) -> Result<Vec<String>, Fail> {
+    let r = if user.starts_with('@') { user.to_string() } else { format!("@{user}") };
     let user_id = resolve::resolve_user_id(api, token, &r, cookie)?;
     let resp = api.get(token, "users.info", &[("user", user_id.as_str())], cookie)?;
     let u = record(js::get(Some(&resp), "user").unwrap_or(&Value::Null));
@@ -326,22 +316,24 @@ fn get(api: &Api, token: &str, cookie: Option<&str>, o: &GetOpts) -> Result<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::yargs::handler_argv;
 
-    fn args(a: &[&str]) -> Vec<String> {
-        a.iter().map(|s| s.to_string()).collect()
+    fn ls(a: &[&str]) -> Option<LsOpts> {
+        handler_argv(&[&["user", "ls"], a].concat()).and_then(|argv| ls_opts(&argv))
     }
 
     #[test]
-    fn shapes() {
-        let o = parse_ls(&args(&["-n", "3", "--filter=al", "--format", "yaml", "--external", "--workspace", "w"])).unwrap();
-        assert_eq!((o.limit, o.filter.as_deref(), &o.format, o.external, o.workspace.as_deref()), (3, Some("al"), &Format::Yaml, true, Some("w")));
-        assert_eq!(parse_ls(&args(&["--json", "--format", "yaml"])).unwrap().format, Format::Jsonl);
-        assert_eq!(parse_ls(&args(&[])).unwrap().format, Format::Text);
-        for bad in [&["x"][..], &["--format", "csv"], &["--json", "--format", "csv"], &["-n", "-1"], &["--external", "true"]] {
-            assert!(parse_ls(&args(bad)).is_none(), "{bad:?}");
+    fn values() {
+        let o = ls(&["-n", "3", "--filter=al", "--format", "yaml", "--external", "--workspace", "w"]).unwrap();
+        assert_eq!((o.limit, o.filter.as_deref(), &o.format, o.external), (3, Some("al"), &Format::Yaml, true));
+        assert_eq!(ls(&["--json", "--format", "yaml"]).unwrap().format, Format::Jsonl);
+        assert_eq!(ls(&[]).unwrap().format, Format::Text);
+        assert!(!ls(&["--external", "false"]).unwrap().external);
+        for bad in [&["-n", "-1"][..], &["--filter", "a", "--filter", "b"]] {
+            assert!(ls(bad).is_none(), "{bad:?}");
         }
-        assert_eq!(parse_get(&args(&["@alice"])).unwrap().user, "@alice");
-        assert!(parse_get(&args(&[])).is_none());
+        let get = |a: &[&str]| handler_argv(&[&["user", "get"], a].concat()).and_then(|argv| get_opts(&argv));
+        assert_eq!(get(&["@alice"]).as_deref(), Some("@alice"));
     }
 
     #[test]

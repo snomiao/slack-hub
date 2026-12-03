@@ -1,13 +1,13 @@
 //! `slack relay init [dir]` and `slack relay health`: ts/relayInit.ts, as
-//! ts/cli.ts dispatches them (8655-8693). Bare `relay`, `--help` and every
-//! argument shape not parsed here stay with the JavaScript.
+//! ts/cli.ts dispatches them (8655-8693), with the options yargs.rs reads.
 //!
 //! `init` writes the relay Worker's folder and prints a fresh RELAY_TOKEN;
 //! `health` GETs `<url>/health` (not under /api) with a 10 s time limit.
 
-use crate::cli::{self, Kind, Opt, GLOBAL};
 use crate::config::{Config, HandBack};
+use crate::middleware::Ready;
 use crate::profiles_write as pw;
+use crate::yargs::Argv;
 use crate::{js, js_fallback, out};
 use serde_json::{json, Value};
 #[cfg(unix)]
@@ -20,12 +20,6 @@ const COMPATIBILITY_DATE: &str = "2026-07-01";
 const DEFAULT_DIR: &str = "slack-hub-relay";
 const RELAY_DOCS_URL: &str = "https://github.com/snomiao/slack-hub/blob/main/worker/README.md";
 
-const NAME: Opt = Opt { names: &["--name"], kind: Kind::Name };
-const FORCE: Opt = Opt { names: &["--force"], kind: Kind::Flag };
-const SLACK_HUB: Opt = Opt { names: &["--slack-hub"], kind: Kind::Name };
-const URL: Opt = Opt { names: &["--url"], kind: Kind::Name };
-const TOKEN: Opt = Opt { names: &["--token"], kind: Kind::Name };
-
 struct InitOpts {
     dir: String,
     name: Option<String>,
@@ -34,14 +28,24 @@ struct InitOpts {
     workspace: Option<String>,
 }
 
-fn parse_init(args: &[String]) -> Option<InitOpts> {
-    let p = cli::parse(args, &[&NAME, &FORCE, &SLACK_HUB, &GLOBAL[0], &GLOBAL[1]], 1)?;
-    Some(InitOpts {
-        dir: p.positionals.into_iter().next().unwrap_or_else(|| DEFAULT_DIR.into()),
-        name: p.values[0].clone(),
-        force: p.values[1].is_some(),
-        slack_hub: p.values[2].clone(),
-        workspace: p.values[3].clone(),
+/// A string option: absent, or one string; given twice (an array), it goes
+/// to the JavaScript.
+fn string(argv: &Argv, key: &str) -> Result<Option<String>, HandBack> {
+    match argv.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(_) => Err(HandBack),
+    }
+}
+
+/// `relay init [dir] [--name n] [--force] [--slack-hub spec]`; `dir` has its default.
+fn init_opts(argv: &Argv) -> Result<InitOpts, HandBack> {
+    Ok(InitOpts {
+        dir: string(argv, "dir")?.ok_or(HandBack)?,
+        name: string(argv, "name")?,
+        force: argv.get("force").and_then(Value::as_bool).ok_or(HandBack)?,
+        slack_hub: string(argv, "slack-hub")?,
+        workspace: string(argv, "workspace")?,
     })
 }
 
@@ -51,26 +55,26 @@ struct HealthOpts {
     workspace: Option<String>,
 }
 
-fn parse_health(args: &[String]) -> Option<HealthOpts> {
-    let p = cli::parse(args, &[&URL, &TOKEN, &GLOBAL[0], &GLOBAL[1]], 0)?;
-    Some(HealthOpts { url: p.values[0].clone(), token: p.values[1].clone(), workspace: p.values[2].clone() })
+fn health_opts(argv: &Argv) -> Result<HealthOpts, HandBack> {
+    Ok(HealthOpts { url: string(argv, "url")?, token: string(argv, "token")?, workspace: string(argv, "workspace")? })
 }
 
-/// `slack relay …`; `args[0]` is `relay`.
-pub fn run(args: &[String]) -> ! {
-    match js_fallback::attempt(|| answer(args).map_err(|HandBack| js_fallback::HandBack)) {
+/// Prints the answer and exits with its code, or hands back.
+fn serve(command: impl FnOnce() -> Result<i32, HandBack>) -> ! {
+    match js_fallback::attempt(|| command().map_err(|HandBack| js_fallback::HandBack)) {
         Some(code) => out::exit(code),
         None => out::hand_back(),
     }
 }
 
-/// The exit code, after printing the answer; or a hand-back.
-fn answer(args: &[String]) -> Result<i32, HandBack> {
-    match args.get(1).map(String::as_str) {
-        Some("init") => init(parse_init(&args[2..]).ok_or(HandBack)?),
-        Some("health") => health(parse_health(&args[2..]).ok_or(HandBack)?),
-        _ => Err(HandBack),
-    }
+/// `slack relay init` (main.rs' NATIVE table).
+pub fn init(ready: &Ready, argv: &Argv) -> ! {
+    serve(|| cmd_init(&ready.cfg, init_opts(argv)?))
+}
+
+/// `slack relay health`.
+pub fn health(ready: &Ready, argv: &Argv) -> ! {
+    serve(|| cmd_health(&ready.cfg, health_opts(argv)?))
 }
 
 // ─────────────────────────────── init ───────────────────────────────
@@ -265,14 +269,14 @@ fn preflight(root: &Path, files: &[(&'static str, String)]) -> Result<(), HandBa
 
 /// path.resolve and the files are written as on Linux and macOS.
 #[cfg(not(unix))]
-fn init(_: InitOpts) -> Result<i32, HandBack> {
+fn cmd_init(_: &Config, _: InitOpts) -> Result<i32, HandBack> {
     Err(HandBack)
 }
 
 /// ts/relayInit.ts initRelay, and initReport printed.
 #[cfg(unix)]
-fn init(o: InitOpts) -> Result<i32, HandBack> {
-    let cfg = Config::load_for(o.workspace.as_deref())?;
+fn cmd_init(cfg: &Config, o: InitOpts) -> Result<i32, HandBack> {
+    cfg.check_workspace(o.workspace.as_deref())?;
     let cwd = cfg.cwd.to_str().ok_or(HandBack)?.to_string();
     let root = pw::resolve(&cfg.cwd, &o.dir);
     let name = match o.name {
@@ -378,8 +382,8 @@ fn utf16_prefix(s: &str, n: usize) -> String {
 
 /// ts/relayInit.ts relayHealth: 0 ok, 1 unhealthy or unreachable, 2 not
 /// configured.
-fn health(o: HealthOpts) -> Result<i32, HandBack> {
-    let cfg = Config::load_for(o.workspace.as_deref())?;
+fn cmd_health(cfg: &Config, o: HealthOpts) -> Result<i32, HandBack> {
+    cfg.check_workspace(o.workspace.as_deref())?;
     let url = o.url.or_else(|| cfg.env.get("SLACK_RELAY_URL").map(str::to_string)).unwrap_or_default();
     let token = o.token.or_else(|| cfg.env.get("SLACK_RELAY_TOKEN").map(str::to_string)).unwrap_or_default();
     if url.is_empty() || token.is_empty() {

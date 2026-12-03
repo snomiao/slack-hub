@@ -1,72 +1,61 @@
 //! `slack channel ls` and `slack channel get` (group aliases `channels`,
 //! `ch`; `ls` also as `list`): ts/cli.ts cmdChannels and the inline `get`
-//! handler. The group's writes (`invite`, `create`, `rename`) and every
-//! shape not parsed here are handed back. tests/parity/channels-users.test.ts
-//! holds the proof.
+//! handler, as main.rs' NATIVE table dispatches them (yargs.rs has parsed the
+//! command line, the middleware has run). The group's writes (`invite`,
+//! `create`, `rename`) stay with the JavaScript, as do the option values
+//! `ls_opts` does not answer. tests/parity/channels-users.test.ts holds the
+//! proof.
 
 use crate::api::{Api, Fail};
-use crate::cli::{self, Kind, Opt, GLOBAL};
+use crate::cli;
+use crate::middleware::Ready;
 use crate::resolve::{self, elements, next_cursor};
-use crate::{identity, js, out};
+use crate::yargs::Argv;
+use crate::{js, out};
 use serde_json::{Map, Value};
-
-const LIMIT: Opt = Opt { names: &["--limit", "-n"], kind: Kind::Number };
-const FILTER: Opt = Opt { names: &["--filter", "-f"], kind: Kind::Name };
-const ALL: Opt = Opt { names: &["--all"], kind: Kind::Flag };
-const FORMAT: Opt = Opt { names: &["--format"], kind: Kind::Name };
-const JSON: Opt = Opt { names: &["--json"], kind: Kind::Flag };
 
 struct LsOpts {
     limit: usize,
     filter: Option<String>,
     all: bool,
     jsonl: bool,
-    workspace: Option<String>,
 }
 
-/// `channel ls`'s argument shapes; `None` hands the invocation back.
-fn parse_ls(args: &[String]) -> Option<LsOpts> {
-    let p = cli::parse(args, &[&LIMIT, &FILTER, &ALL, &FORMAT, &JSON, &GLOBAL[0], &GLOBAL[1]], 0)?;
-    let format = p.values[3].as_deref().unwrap_or("text");
-    if !matches!(format, "text" | "jsonl") {
-        return None;
-    }
+/// `channel ls`'s argv: `cmdChannels(tok, argv.limit, argv.filter, argv.all,
+/// argv.json ? "jsonl" : argv.format, ck)`. `None` hands back a value this
+/// port does not answer (a limit that is not a whole number, a filter or a
+/// format given twice, an odd workspace).
+fn ls_opts(argv: &Argv) -> Option<LsOpts> {
+    cli::workspace(argv)?;
+    let filter = match argv.get("filter") {
+        None => None,
+        Some(Value::String(f)) => Some(f.clone()),
+        Some(_) => return None,
+    };
     Some(LsOpts {
-        limit: p.values[0].as_deref().map_or(Some(200), |v| v.parse().ok())?,
-        filter: p.values[1].clone(),
-        all: p.values[2].is_some(),
-        jsonl: p.values[4].is_some() || format == "jsonl",
-        workspace: p.values[5].clone(),
+        limit: cli::count(argv, "limit")?,
+        filter,
+        all: cli::boolean(argv, "all")?,
+        jsonl: cli::boolean(argv, "json")? || argv.str("format")? == "jsonl",
     })
 }
 
-struct GetOpts {
-    channel: String,
-    workspace: Option<String>,
+/// `channel get <channel>`'s argv.
+fn get_opts(argv: &Argv) -> Option<String> {
+    cli::workspace(argv)?;
+    Some(argv.str("channel")?.to_string())
 }
 
-/// `channel get <channel>`'s argument shapes.
-fn parse_get(args: &[String]) -> Option<GetOpts> {
-    let p = cli::parse(args, &[&GLOBAL[0], &GLOBAL[1]], 1)?;
-    Some(GetOpts { channel: p.positionals.into_iter().next()?, workspace: p.values[0].clone() })
+/// The `channel ls` handler.
+pub fn ls(ready: &Ready, argv: &Argv) -> ! {
+    let Some(o) = ls_opts(argv) else { out::hand_back() };
+    cli::serve(ready, |api, token, cookie| answer_ls(api, token, cookie, &o))
 }
 
-/// `args`: the arguments, `@who` included.
-pub fn run(args: &[String]) -> ! {
-    let rest = identity::split_who(args).1;
-    let (Some(group), Some(sub)) = (rest.first(), rest.get(1)) else { out::hand_back() };
-    let path = [group.as_str(), sub.as_str()];
-    match sub.as_str() {
-        "ls" | "list" => {
-            let Some(o) = parse_ls(&rest[2..]) else { out::hand_back() };
-            cli::serve(args, &path, o.workspace.as_deref(), |api, token, cookie| ls(api, token, cookie, &o))
-        }
-        "get" => {
-            let Some(o) = parse_get(&rest[2..]) else { out::hand_back() };
-            cli::serve(args, &path, o.workspace.as_deref(), |api, token, cookie| get(api, token, cookie, &o))
-        }
-        _ => out::hand_back(),
-    }
+/// The `channel get` handler.
+pub fn get(ready: &Ready, argv: &Argv) -> ! {
+    let Some(channel) = get_opts(argv) else { out::hand_back() };
+    cli::serve(ready, |api, token, cookie| answer_get(api, token, cookie, &channel))
 }
 
 /// ts/slack.ts listConversations: every conversation type, every page.
@@ -112,7 +101,7 @@ pub fn sort_desc_by_number(list: &mut [Value], key: impl Fn(&Value) -> f64) -> R
 }
 
 /// ts/cli.ts cmdChannels.
-fn ls(api: &Api, token: &str, cookie: Option<&str>, o: &LsOpts) -> Result<Vec<String>, Fail> {
+fn answer_ls(api: &Api, token: &str, cookie: Option<&str>, o: &LsOpts) -> Result<Vec<String>, Fail> {
     let filter = o.filter.as_deref().map(resolve::lower).transpose()?;
     let mut channels = Vec::new();
     for c in list_conversations(api, token, cookie)?.iter().map(record) {
@@ -158,9 +147,8 @@ fn ls(api: &Api, token: &str, cookie: Option<&str>, o: &LsOpts) -> Result<Vec<St
 
 /// The inline `channel get` handler: no catch of its own, so every error
 /// goes to yargs' `.fail` (its message, exit 1).
-fn get(api: &Api, token: &str, cookie: Option<&str>, o: &GetOpts) -> Result<Vec<String>, Fail> {
-    let r = &o.channel;
-    let channel_ref = if r.starts_with(['#', '@', 'C', 'G', 'D']) { r.clone() } else { format!("#{r}") };
+fn answer_get(api: &Api, token: &str, cookie: Option<&str>, r: &str) -> Result<Vec<String>, Fail> {
+    let channel_ref = if r.starts_with(['#', '@', 'C', 'G', 'D']) { r.to_string() } else { format!("#{r}") };
     let channel_id = resolve::resolve_channel(api, token, &channel_ref, cookie)?;
     let resp = api.get(token, "conversations.info", &[("channel", channel_id.as_str())], cookie)?;
     let ch = record(js::get(Some(&resp), "channel").unwrap_or(&Value::Null));
@@ -192,24 +180,25 @@ fn get(api: &Api, token: &str, cookie: Option<&str>, o: &GetOpts) -> Result<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::yargs::handler_argv;
 
-    fn args(a: &[&str]) -> Vec<String> {
-        a.iter().map(|s| s.to_string()).collect()
+    fn ls(a: &[&str]) -> Option<LsOpts> {
+        handler_argv(&[&["channel", "ls"], a].concat()).and_then(|argv| ls_opts(&argv))
     }
 
     #[test]
-    fn shapes() {
-        let o = parse_ls(&args(&["-n", "5", "-f", "gen", "--all", "--format", "jsonl", "-w", "acme"])).unwrap();
-        assert_eq!((o.limit, o.filter.as_deref(), o.all, o.jsonl, o.workspace.as_deref()), (5, Some("gen"), true, true, Some("acme")));
-        let o = parse_ls(&args(&["--json", "--format=text"])).unwrap();
+    fn values() {
+        let o = ls(&["-n", "5", "-f", "gen", "--all", "--format", "jsonl", "-w", "acme"]).unwrap();
+        assert_eq!((o.limit, o.filter.as_deref(), o.all, o.jsonl), (5, Some("gen"), true, true));
+        let o = ls(&["--json", "--format=text"]).unwrap();
         assert!(o.jsonl && o.limit == 200 && !o.all);
-        for bad in [&["x"][..], &["--format", "xml"], &["-n5"], &["--filter"], &["-f", ""], &["--all", "false"], &["--bogus"]] {
-            assert!(parse_ls(&args(bad)).is_none(), "{bad:?}");
+        let o = ls(&["-n5", "--all", "false", "-f"]).unwrap();
+        assert_eq!((o.limit, o.all, o.filter.as_deref()), (5, false, Some("")));
+        for bad in [&["--limit", "abc"][..], &["-n", "1.5"], &["-f", "a", "-f", "b"], &["-w", ""]] {
+            assert!(ls(bad).is_none(), "{bad:?}");
         }
-        assert_eq!(parse_get(&args(&["general", "--as-user"])).unwrap().channel, "general");
-        for bad in [&[][..], &["a", "b"], &["a", "--json"]] {
-            assert!(parse_get(&args(bad)).is_none(), "{bad:?}");
-        }
+        let get = |a: &[&str]| handler_argv(&[&["channel", "get"], a].concat()).and_then(|argv| get_opts(&argv));
+        assert_eq!(get(&["general", "--as-user"]).as_deref(), Some("general"));
     }
 
     #[test]

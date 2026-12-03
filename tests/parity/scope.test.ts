@@ -308,17 +308,9 @@ parity("parity: done", DONE);
 
 const HANDED_BACK: Route[] = [
   { name: "alias set: subscriptions that are a list", args: ["alias", "set", "board", "C00000001"], files: { [`${SCOPE}/settings.local.yml`]: "subscriptions: [{channel: C1}]\n" } },
-  { name: "alias set: three words", args: ["alias", "set", "a", "b", "c"] },
-  { name: "alias: no subcommand", args: ["alias"] },
-  { name: "inbox: no subcommand", args: ["inbox"] },
   { name: "inbox listen", args: ["inbox", "listen", "--timeout", "0"] },
-  { name: "init --help", args: ["init", "--help"] },
-  { name: "init: two directories", args: ["init", "a", "b"] },
   { name: "init: --asBot", args: ["init", "--asBot"] },
   { name: "init: an empty --prefix", args: ["init", "--prefix", ""] },
-  { name: "done: no ref", args: ["done"] },
-  { name: "alias import: a word after --lane-dir's value", args: ["alias", "import", "--channel", "C1", "--lane-dir", "x=a", "t.tsv"] },
-  { name: "alias import: no --channel", args: ["alias", "import", "t.tsv", "--lane-dir", "x=a"] },
   { name: "alias ls: settings.yml the reader does not prove", args: ["alias", "ls"], files: { [`${SCOPE}/settings.yml`]: "a: &x 1\nb: *x\n" } },
   { name: "init: the registry is a directory", args: ["init"], files: { [`${REGISTRY}/`]: "" } },
   { name: "inbox ls: an inbox file the reader does not prove", args: ["inbox", "ls"], files: { [inboxFile("1")]: "ts: !!str 1\nchannel: C\ntext: x\n" } },
