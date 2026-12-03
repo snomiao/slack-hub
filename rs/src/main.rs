@@ -48,7 +48,9 @@ mod channel;
 mod cli;
 mod cli_table;
 mod config;
+mod conversations;
 mod dotenv;
+mod dump;
 mod identity;
 mod js;
 mod js_fallback;
@@ -59,6 +61,7 @@ mod newlines;
 mod news;
 mod out;
 mod profiles_write;
+mod read;
 mod relay_init;
 mod resolve;
 mod search;
@@ -70,6 +73,7 @@ mod tz;
 mod tznames;
 mod unicode;
 mod user;
+mod writers;
 mod yaml;
 mod yargs;
 
@@ -106,7 +110,9 @@ pub enum Native {
 const NATIVE: &[(&str, Native)] = &[
     ("search", Native::Handler(search::run)),
     ("news", Native::Handler(news::run)),
+    ("read", Native::Handler(read::run)),
     ("thread", Native::Handler(thread::run)),
+    ("dump", Native::Handler(dump::run)),
     ("channel ls", Native::Handler(channel::ls)),
     ("channel get", Native::Handler(channel::get)),
     ("user ls", Native::Handler(user::ls)),

@@ -5,7 +5,7 @@
 
 use crate::api::{Api, Fail};
 use crate::cache::{Cache, Lookups};
-use crate::js;
+use crate::{js, writers};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 
@@ -147,6 +147,13 @@ pub fn regex_safe(uid: &str) -> bool {
     !uid.contains(['\\', '^', '$', '.', '?', '*', '+', '(', ')', '[', ']', '{', '}'])
 }
 
+/// Whether every id resolveMentions finds in `text` is `regex_safe`: else
+/// the TypeScript would build a RegExp it cannot (or that matches something
+/// else), which only the JavaScript can answer.
+pub fn mentions_safe(text: &str) -> bool {
+    mention_ids(text).iter().all(|id| regex_safe(id))
+}
+
 /// One mention resolved in `text`: `<@UID>` and `<@UID|label>` become `@name`.
 fn apply_mention(text: &str, uid: &str, display: &Value) -> String {
     let rep = format!("@{}", js::to_string(Some(display)));
@@ -185,6 +192,25 @@ pub struct Att {
     title: Option<String>,
     pub text: String,
     permalink: Option<String>,
+}
+
+impl Att {
+    /// The Attachment object ts/attachments.ts parseAttachments returns, as
+    /// `JSON.stringify` writes it (slimMsg's `attachments`).
+    pub fn to_json(&self) -> Value {
+        let opt = |v: &Option<String>| v.as_ref().map_or(Value::Null, |s| Value::String(s.clone()));
+        let mut o = serde_json::Map::new();
+        o.insert("shared".into(), Value::Bool(self.shared));
+        o.insert("unfurl".into(), Value::Bool(self.unfurl));
+        o.insert("author_id".into(), opt(&self.author_id));
+        o.insert("author_name".into(), opt(&self.author_name));
+        o.insert("channel_id".into(), opt(&self.channel_id));
+        o.insert("ts".into(), opt(&self.ts));
+        o.insert("title".into(), opt(&self.title));
+        o.insert("text".into(), Value::String(self.text.clone()));
+        o.insert("permalink".into(), opt(&self.permalink));
+        Value::Object(o)
+    }
 }
 
 /// `str(v) || null`.
@@ -260,17 +286,6 @@ fn attachment_lines(atts: &[Att]) -> String {
     out
 }
 
-/// ts/cli.ts fmtSize.
-fn fmt_size(n: f64) -> String {
-    if n < 1024.0 {
-        format!("{} B", js::num_to_string(n))
-    } else if n < 1_048_576.0 {
-        format!("{} KB", js::to_fixed(n / 1024.0, 1))
-    } else {
-        format!("{} MB", js::to_fixed(n / 1_048_576.0, 1))
-    }
-}
-
 /// `x.length > 0` for a display name of any JSON type.
 fn has_length(v: &Value) -> bool {
     match v {
@@ -326,6 +341,29 @@ impl<'a> Fmt<'a> {
             self.lookups.cache.set_user(&scope, uid, handle.clone());
         }
         handle
+    }
+
+    /// ts/cli.ts displayUser: the author's display name through the Map
+    /// (key: the user id, shared with resolveMentions), looked up by userName
+    /// without a cookie; else the bot's `username`, else `bot`.
+    pub fn display_user(&mut self, token: &str, m: &Value) -> String {
+        match (js::get(Some(m), "user"), js::get(Some(m), "username")) {
+            (Some(Value::String(uid)), _) => {
+                if !self.mem.contains_key(uid) {
+                    let name = self.user_name(token, uid, None);
+                    self.mem.insert(uid.clone(), name);
+                }
+                js::to_string(js::coalesce(self.mem.get(uid), Some(&s(uid))))
+            }
+            (_, Some(Value::String(u))) => u.clone(),
+            _ => "bot".to_string(),
+        }
+    }
+
+    /// ts/format.ts resolveMentions on one text, through the Map. The caller
+    /// has checked `mentions_safe(text)`.
+    pub fn resolve_mentions(&mut self, token: &str, text: &str, cookie: Option<&str>) -> String {
+        self.resolve_mentions_all(token, vec![text.to_string()], cookie).remove(0)
     }
 
     /// Runs resolveMentions over `texts` at once, as `Promise.all` does: each
@@ -417,7 +455,7 @@ impl<'a> Fmt<'a> {
                     _ => "(file)".to_string(),
                 };
                 let size = match js::get(f, "size") {
-                    Some(Value::Number(n)) => format!("  ({})", fmt_size(n.as_f64().unwrap_or(f64::NAN))),
+                    Some(Value::Number(n)) => format!("  ({})", writers::fmt_size(n.as_f64().unwrap_or(f64::NAN))),
                     _ => String::new(),
                 };
                 let id = match js::get(f, "id") {

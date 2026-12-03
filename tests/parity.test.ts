@@ -307,7 +307,7 @@ const NEWS_CASES: Case[] = [
 // ts/cli.ts only prints its arguments and runtime; its dist/cli.js, a decoy,
 // fails.
 const HANDED_BACK: Route[] = [
-  { name: "another command", args: ["read", "#general"] },
+  { name: "another command", args: ["tail", "#general"] },
   { name: "news --limit abc", args: ["news", "--limit", "abc"] },
   { name: "news --limit twice", args: ["news", "-l", "1", "--limit", "2"] },
   { name: "news: TZ in POSIX form", args: ["news"], env: { TZ: "EST5EDT" } },
@@ -381,10 +381,8 @@ const THREAD_CASES: Case[] = [
   { name: "thread: rate limit, no wait budget", args: ["thread", "C00000001", "1700000000.000100"], env: { SLACK_RATELIMIT_WAIT_SEC: "0" }, fixtures: { "conversations.replies": { __status: 429, __headers: { "retry-after": "1" }, ok: false } } },
 ];
 HANDED_BACK.push(
-  // Targets other than an id, and ISO stamps, are native now: tests/parity/channels-users.test.ts.
-  ...[["C00000001", "1700000000.000100", "--json"], ["C00000001", "1700000000.000100", "--format", "tsv"],
-    ["C00000001", "1700000000.000100", "--since", "0"]
-  ].map(args => ({ name: `thread hand-back: ${args.join(" ")}`, args: ["thread", ...args] })),
+  // Targets other than an id, and ISO stamps, are native: tests/parity/channels-users.test.ts;
+  // --json, --format and --since too: tests/parity/read.test.ts.
   { name: "thread: no-native override", args: ["thread", "C00000001", "1700000000.000100"], env: { SLACK_HUB_NO_NATIVE: "1" } },
 );
 
@@ -410,7 +408,7 @@ describe.skipIf(!ENABLED || SELF)("parity: without bun", () => {
     const path = realpathSync(mkdtempSync(join(tmpdir(), "slack-parity-path-")));
     try {
       writeFileSync(join(path, "node"), '#!/bin/sh\necho "node was given $1" >&2\nexit 9\n', { mode: 0o755 });
-      const out = await run(RS_IMPL, { args: ["read", "#general"] }, { SLACK_HUB_PACKAGE_ROOT: root, PATH: path });
+      const out = await run(RS_IMPL, { args: ["tail", "#general"] }, { SLACK_HUB_PACKAGE_ROOT: root, PATH: path });
       const script = join(root, "ts", "cli.ts");
       expect({ stdout: out.stdout, stderr: out.stderr, exit: out.exit }).toEqual({
         stdout: "",
