@@ -9,6 +9,9 @@
 //! thread (a relay bell, a child's exit). The main thread does all the
 //! printing, since rs/src/out.rs keeps its state per thread.
 
+// Windows hands these commands back: what only they use is unused there.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;

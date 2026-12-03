@@ -221,6 +221,52 @@ fn regexp_source(p: &str) -> String {
     out
 }
 
+/// `--grep` as `new RegExp(pattern, flags)` (flags "" or "i") runs it.
+pub struct Grep {
+    re: Re,
+    icase: bool,
+}
+
+impl Grep {
+    /// `re.test(text)`. With -i (no `u` flag), JavaScriptCore folds case by
+    /// toUpperCase, which leaves alone a character whose upper case is ASCII
+    /// while it is not (ſ, ı) and the Kelvin sign; regress folds them onto
+    /// s, i and k. The pattern being ASCII (`grep_regex`), such a character
+    /// is matched only as any other non-ASCII one is (`.`, `\W`, `[^…]`):
+    /// as one that folds to nothing, `×`.
+    pub fn test(&self, text: &str) -> bool {
+        if !self.icase {
+            return self.re.test(text);
+        }
+        let t: String = text.chars().map(|c| if matches!(c, '\u{212a}' | '\u{17f}' | '\u{130}' | '\u{131}') { '\u{d7}' } else { c }).collect();
+        self.re.test(&t)
+    }
+}
+
+/// `new RegExp(pattern, flags)` (flags "" or "i") where regress runs it as
+/// JavaScriptCore does; `Err` where it does not compile, or where regress's
+/// Annex B reading (no `u` flag) is not JavaScriptCore's: `\u{…}` (`u`
+/// repeated there, a code point here), and with -i anything but ASCII
+/// (regress folds astral characters and some others otherwise), `\u` and
+/// `\x` escapes included.
+fn grep_regex(pattern: &str, flags: &str) -> Result<Grep, ()> {
+    let icase = flags.contains('i');
+    if icase && !pattern.is_ascii() {
+        return Err(());
+    }
+    let mut chars = pattern.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('u') if chars.peek() == Some(&'{') => return Err(()),
+                Some('u' | 'x') if icase => return Err(()),
+                _ => {}
+            }
+        }
+    }
+    Ok(Grep { re: Re::new(pattern, flags).map_err(|_| ())?, icase })
+}
+
 /// `[...strings].sort()`: by UTF-16 code units.
 fn js_sorted(mut v: Vec<String>) -> Vec<String> {
     v.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
@@ -390,7 +436,7 @@ impl Client<'_> {
 // ─────────────────────────────── options ───────────────────────────────
 
 struct Opts {
-    grep: Re,
+    grep: Grep,
     replies_to: Option<HashSet<String>>,
     channels: Option<Vec<String>>,
     self_users: HashSet<String>,
@@ -493,7 +539,7 @@ fn setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<
     let ignore_case = cli::flag(argv, "ignore-case");
     let flags = if ignore_case { "i" } else { "" };
     // An invalid pattern's error is JavaScriptCore's to word.
-    let re = Re::new(&grep, flags).map_err(|_| Stop::HandBack)?;
+    let re = grep_regex(&grep, flags).map_err(|()| Stop::HandBack)?;
     let dur = |key: &str| -> Result<Option<f64>, Stop> {
         match cli::opt_str(argv, key).ok_or(Stop::HandBack)? {
             None => Ok(None),
@@ -1669,7 +1715,7 @@ impl<'a> Stream<'a> {
 
     /// One poll cycle: refresh every tenth, then each channel as planned.
     fn cycle_once(&mut self, now_sec: f64, last_skip: &mut String) -> Result<(), E> {
-        if self.cycle % 10 == 0 {
+        if self.cycle.is_multiple_of(10) {
             self.refresh(now_sec)?;
         }
         let period_sec = self.opts.thread_scan_sec.max(0.0);
@@ -1886,16 +1932,70 @@ mod tests {
             ("[", "ERR"),
             ("a**", "ERR"),
         ];
+        let mut wrong = Vec::new();
         for (p, want) in bun {
-            match Re::new(p, "") {
-                Err(_) => {}
-                Ok(re) => {
-                    assert_ne!(want, "ERR", "{p:?}: bun refuses it, regress takes it");
-                    let got: String = texts.iter().map(|t| if re.test(t) { '1' } else { '0' }).collect();
-                    assert_eq!(got, want, "{p:?}");
+            if let Ok(re) = grep_regex(p, "") {
+                let got: String = texts.iter().map(|t| if re.test(t) { '1' } else { '0' }).collect();
+                if got != want {
+                    wrong.push(format!("{p:?}: bun {want}, here {got}"));
                 }
             }
         }
+        // -i, over Unicode text (UTF-16 code units, as JavaScript holds it).
+        let texts = ["a\nb", "a\u{2028}b", "\u{feff}", "ÄRGER", "Σ", "ς", "s", "K", "\u{212a}", "ÿ", "Deploy now", "x rollback", "deploy\nnext", "xy zy", "é", "🎉", "a🎉"];
+        let bun = [
+            (".", "11111111111111111"),
+            ("a.b", "00000000000000000"),
+            ("\\s", "11100000001111000"),
+            ("ärger", "00010000000000000"),
+            ("σ", "00001100000000000"),
+            ("ſ", "00000000000000000"),
+            ("k", "00000001000100000"),
+            ("\\w+", "11010011001111001"),
+            ("[a-z]+", "11010011001111001"),
+            ("deploy|rollback", "00000000001110000"),
+            ("^deploy", "00000000001010000"),
+            ("deploy$", "00000000000000000"),
+            ("(?<!x)y", "00000000001011000"),
+            ("\\bé", "00000000000000000"),
+            ("🎉", "00000000000000011"),
+            ("[🎉]", "00000000000000011"),
+            (".🎉", "00000000000000001"),
+            ("\\uD83C", "00000000000000011"),
+        ];
+        for (p, want) in bun {
+            if let Ok(re) = grep_regex(p, "i") {
+                let got: String = texts.iter().map(|t| if re.test(t) { '1' } else { '0' }).collect();
+                if got != want {
+                    wrong.push(format!("{p:?} -i: bun {want}, here {got}"));
+                }
+            }
+        }
+        let texts = ["🎉 Deploy", "a🎉b", "ı", "İ", "ſ", "\u{212a}", "x🎉", "🎉", "ÿ", "Ÿ"];
+        let bun = [
+            ("deploy", "1000000000"),
+            ("i", "0000000000"),
+            ("I", "0000000000"),
+            ("s", "0000000000"),
+            ("k", "0000000000"),
+            (".", "1111111111"),
+            ("\\W", "1111111111"),
+            ("[^a-z]", "1111111111"),
+            ("a.b", "0000000000"),
+            ("\\S\\S", "1100001100"),
+            ("x\\b", "0000001000"),
+            ("^.$", "0011110011"),
+            ("^..$", "0000000100"),
+        ];
+        for (p, want) in bun {
+            if let Ok(re) = grep_regex(p, "i") {
+                let got: String = texts.iter().map(|t| if re.test(t) { '1' } else { '0' }).collect();
+                if got != want {
+                    wrong.push(format!("{p:?} -i: bun {want}, here {got}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]

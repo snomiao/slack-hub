@@ -10,6 +10,9 @@
 //! as `process.stderr.write` does. On Windows (no SIGINT to catch) it is the
 //! JavaScript's.
 
+// Windows hands these commands back: what only they use is unused there.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+
 use crate::api::{Api, Fail};
 use crate::cache::Cache;
 use crate::middleware::Ready;
