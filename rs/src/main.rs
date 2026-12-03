@@ -36,6 +36,8 @@ mod settings;
 mod thread;
 mod slack;
 mod urlguard;
+#[cfg(test)]
+mod write_text;
 mod yaml;
 
 /// The package's JavaScript entry, relative to the package root: what the
