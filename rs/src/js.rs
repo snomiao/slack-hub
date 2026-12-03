@@ -6,6 +6,7 @@
 //! the key order `JSON.stringify` writes — this module does what the language
 //! does. Each function names the JavaScript it stands for.
 
+use crate::unicode;
 use serde_json::{Map, Value};
 
 /// `Number.prototype.toString()`: the shortest digits that read back as the
@@ -299,11 +300,21 @@ pub fn key_order(m: &Map<String, Value>) -> Vec<&String> {
 /// `JSON.stringify(value, null, 2)`.
 pub fn stringify_pretty(v: &Value) -> String {
     let mut out = String::new();
-    write_json(&mut out, v, 0);
+    write_json(&mut out, v, Some(0));
     out
 }
 
-fn write_json(out: &mut String, v: &Value, depth: usize) {
+/// `JSON.stringify(value)`: compact, keys in JavaScript's order, numbers as
+/// JavaScript writes them (what a jsonl line and a POST body hold).
+pub fn stringify(v: &Value) -> String {
+    let mut out = String::new();
+    write_json(&mut out, v, None);
+    out
+}
+
+/// One value; `depth` is `None` for the compact form.
+fn write_json(out: &mut String, v: &Value, depth: Option<usize>) {
+    let inner = depth.map(|d| d + 1);
     match v {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -317,15 +328,14 @@ fn write_json(out: &mut String, v: &Value, depth: usize) {
                 out.push_str("[]");
                 return;
             }
-            out.push_str("[\n");
+            out.push('[');
             for (i, e) in a.iter().enumerate() {
                 if i > 0 {
-                    out.push_str(",\n");
+                    out.push(',');
                 }
-                indent(out, depth + 1);
-                write_json(out, e, depth + 1);
+                indent(out, inner);
+                write_json(out, e, inner);
             }
-            out.push('\n');
             indent(out, depth);
             out.push(']');
         }
@@ -334,24 +344,26 @@ fn write_json(out: &mut String, v: &Value, depth: usize) {
                 out.push_str("{}");
                 return;
             }
-            out.push_str("{\n");
+            out.push('{');
             for (i, k) in key_order(m).into_iter().enumerate() {
                 if i > 0 {
-                    out.push_str(",\n");
+                    out.push(',');
                 }
-                indent(out, depth + 1);
+                indent(out, inner);
                 quote(out, k);
-                out.push_str(": ");
-                write_json(out, &m[k.as_str()], depth + 1);
+                out.push_str(if depth.is_some() { ": " } else { ":" });
+                write_json(out, &m[k.as_str()], inner);
             }
-            out.push('\n');
             indent(out, depth);
             out.push('}');
         }
     }
 }
 
-fn indent(out: &mut String, depth: usize) {
+/// A line break and the indent of `depth`; nothing in the compact form.
+fn indent(out: &mut String, depth: Option<usize>) {
+    let Some(depth) = depth else { return };
+    out.push('\n');
     for _ in 0..depth {
         out.push_str("  ");
     }
@@ -390,6 +402,117 @@ pub fn pad_end_slice(s: &str, n: usize, fill: char) -> String {
     }
     units.truncate(n);
     String::from_utf16_lossy(&units)
+}
+
+/// `s.slice(0, n)` in UTF-16 code units, as UTF-8 writes the result: a
+/// surrogate pair cut in half becomes U+FFFD (`Buffer.from(text, "utf8")`).
+pub fn slice_utf16(s: &str, n: usize) -> String {
+    let units: Vec<u16> = s.encode_utf16().take(n).collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// Characters whose `toLowerCase` the binary does not answer for, because a
+/// runtime may give another lower case than the one recorded from bun in
+/// rs/src/unicode.rs (rustdesk.skill's reasoning and blocks, whose generator
+/// this crate's is):
+///
+/// - the capital sigma, whose lower case depends on what is around it;
+/// - the blocks whose case pairs came with Unicode 14 or later, which a bun
+///   with an older ICU lower-cases otherwise or not at all;
+/// - every code point the table's Unicode leaves unassigned, which a later
+///   Unicode may give a lower case;
+/// - every code point whose lower case in Rust's own tables is not the
+///   table's: those follow the toolchain that built the binary.
+///
+/// The answer itself always comes from the table, never from Rust's tables.
+pub fn lowercase_unsure(c: char) -> bool {
+    matches!(c as u32,
+        0x3a3 // Σ: σ or ς by its neighbours
+        | 0x1c80..=0x1c8f // Cyrillic Extended-C
+        | 0x2c00..=0x2c5f // Glagolitic
+        | 0xa720..=0xa7ff // Latin Extended-D
+        | 0x10570..=0x105bf // Vithkuqi
+        | 0x10d40..=0x10d8f // Garay
+        | 0x16ea0..=0x16edf // Beria Erfe
+        | 0x1e900..=0x1e95f // Adlam
+    ) || !assigned(c)
+        || !rust_agrees(c)
+}
+
+/// The table's lower case of `c`, `None` where that is `c` itself.
+fn table_lower(c: char) -> Option<&'static str> {
+    let at = unicode::LOWER.binary_search_by_key(&(c as u32), |&(code, _)| code).ok()?;
+    Some(unicode::LOWER[at].1)
+}
+
+/// Whether the table's Unicode assigns `c`.
+fn assigned(c: char) -> bool {
+    let code = c as u32;
+    let at = unicode::ASSIGNED.partition_point(|&(from, _)| from <= code);
+    at > 0 && code <= unicode::ASSIGNED[at - 1].1
+}
+
+/// Whether Rust's `to_lowercase` gives what the table says.
+fn rust_agrees(c: char) -> bool {
+    match table_lower(c) {
+        Some(lower) => c.to_lowercase().eq(lower.chars()),
+        None => c.to_lowercase().eq([c]),
+    }
+}
+
+/// `text.toLowerCase()`, or `None` where the runtime's answer is not certain
+/// (the caller hands back then).
+pub fn to_lower(text: &str) -> Option<String> {
+    if text.is_ascii() {
+        return Some(text.to_ascii_lowercase());
+    }
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if lowercase_unsure(c) {
+            return None;
+        }
+        match table_lower(c) {
+            Some(lower) => out.push_str(lower),
+            None => out.push(c),
+        }
+    }
+    Some(out)
+}
+
+/// `text.toLowerCase()` for comparing with a text whose lower case is known.
+/// A capital sigma becomes σ or ς by its neighbours; it is written σ here
+/// and `sigma` says it was there. Either way it is a letter only a text
+/// holding σ or ς can meet, so `equals` and `includes` are certain unless the
+/// other text holds one (`None` then: hand back).
+pub struct Lower {
+    pub text: String,
+    pub sigma: bool,
+}
+
+impl Lower {
+    fn unsure_against(&self, other: &str) -> bool {
+        self.sigma && other.contains(['σ', 'ς'])
+    }
+
+    /// `this === other`.
+    pub fn equals(&self, other: &str) -> Option<bool> {
+        (!self.unsure_against(other)).then(|| self.text == other)
+    }
+
+    /// `this.includes(needle)`.
+    pub fn includes(&self, needle: &str) -> Option<bool> {
+        (!self.unsure_against(needle)).then(|| self.text.contains(needle))
+    }
+}
+
+/// `text.toLowerCase()` as a `Lower`; `None` where any other character's
+/// lower case is not certain.
+pub fn to_lower_sigma(text: &str) -> Option<Lower> {
+    if !text.contains('Σ') {
+        return to_lower(text).map(|text| Lower { text, sigma: false });
+    }
+    let parts: Option<Vec<String>> = text.split('Σ').map(to_lower).collect();
+    Some(Lower { text: parts?.join("σ"), sigma: true })
 }
 
 /// String.prototype.replace's GetSubstitution for a match without capture
@@ -490,6 +613,44 @@ mod tests {
     #[test]
     fn replacement_patterns() {
         assert_eq!(replace_all("a<x>b", "<x>", "$&-$$-$`-$'-$1"), "a<x>-$-a-b-$1b");
+    }
+
+    #[test]
+    fn compact_json_is_json_stringify() {
+        let v: Value = serde_json::from_str(r#"{"b":[1.0,-0.0,1e21,{"x":null}],"2":"two","a":{},"e":[],"s":"q\"\\\u0001\u2028"}"#).unwrap();
+        assert_eq!(stringify(&v), "{\"2\":\"two\",\"b\":[1,0,1e+21,{\"x\":null}],\"a\":{},\"e\":[],\"s\":\"q\\\"\\\\\\u0001\u{2028}\"}");
+        assert_eq!(stringify_pretty(&serde_json::json!({"a": [1, {}], "b": []})), "{\n  \"a\": [\n    1,\n    {}\n  ],\n  \"b\": []\n}");
+    }
+
+    #[test]
+    fn slices_and_lower_case() {
+        assert_eq!(slice_utf16("ab😀c", 3), "ab\u{FFFD}");
+        assert_eq!(slice_utf16("ab😀c", 4), "ab😀");
+        assert_eq!(slice_utf16("ab", 60), "ab");
+        assert_eq!(to_lower("GENERAL-Ünï"), Some("general-ünï".into()));
+        assert_eq!(to_lower("İD Kelvin \u{212a}"), Some("i\u{307}d kelvin k".into()));
+        assert_eq!(to_lower("ΣΑ"), None);
+        for unsure in ["\u{ab6c}", "\u{1df40}", "\u{1c89}", "\u{10ffff}"] {
+            assert_eq!(to_lower(unsure), None, "{unsure:?}");
+        }
+    }
+
+    #[test]
+    fn lower_case_answers_from_the_table_alone() {
+        assert!(unicode::LOWER.windows(2).all(|w| w[0].0 < w[1].0));
+        assert!(unicode::ASSIGNED.windows(2).all(|w| w[0].1 + 1 < w[1].0));
+        let mut disagree = 0;
+        for c in (0..=0x10ffffu32).filter_map(char::from_u32) {
+            let table: String = table_lower(c).map_or_else(|| c.to_string(), String::from);
+            if let Some(ours) = to_lower(&c.to_string()) {
+                assert_eq!(ours, table, "U+{:04X}", c as u32);
+            }
+            if c.to_lowercase().collect::<String>() != table {
+                assert!(lowercase_unsure(c), "U+{:04X}", c as u32);
+                disagree += 1;
+            }
+        }
+        eprintln!("this toolchain and bun's Unicode {} disagree on {disagree} code point(s)", unicode::VERSION);
     }
 
     #[test]
