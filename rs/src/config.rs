@@ -8,7 +8,7 @@
 //! what this port does not read (bunfig.toml, a .env form bun's parser has not
 //! been shown to read like rs/src/dotenv.rs). For those, `Config::load`
 //! returns `HandBack`: the invocation goes to the JavaScript, which is exact
-//! by definition. So, for now, does any settings.yml.
+//! by definition. settings.yml is rs/src/settings.rs's.
 
 use crate::dotenv::{self, cli_line as env_line};
 use crate::js;
@@ -220,7 +220,6 @@ impl Config {
             warned: Cell::new(false),
             cookie_memo: RefCell::new(None),
         };
-        cfg.check_scope()?;
         cfg.load_profiles()?;
         for lock in [cfg.local_lockfile(), cfg.global_lockfile()] {
             if unreadable(&lock) {
@@ -261,36 +260,6 @@ impl Config {
     /// `process.env.HOME || homedir()`.
     pub fn home(&self) -> PathBuf {
         self.env.truthy("HOME").map(PathBuf::from).unwrap_or_else(|| self.homedir.clone())
-    }
-
-    /// ts/identity.ts listIdentities reads settings.yml from the nearest
-    /// `.slack-hub/` and the global one, with bun's YAML parser, and fails the
-    /// command when it cannot. No Rust crate is that parser: hand back whenever
-    /// one is there.
-    fn check_scope(&self) -> Result<(), HandBack> {
-        let global = match self.env.get("SLACK_HUB_HOME").or_else(|| self.env.get("SLACK_TERM_HOME")) {
-            Some(h) => PathBuf::from(h),
-            None => prefer_existing(self.homedir.join(".config").join("slack-hub"), self.homedir.join(".config").join("slack-term")),
-        };
-        let mut dirs = vec![global];
-        let mut d = self.cwd.as_path();
-        loop {
-            if let Some(found) = [".slack-hub", ".slack-term"].iter().map(|n| d.join(n)).find(|c| c.is_dir()) {
-                dirs.push(found);
-                break;
-            }
-            match d.parent() {
-                Some(up) => d = up,
-                None => break,
-            }
-        }
-        for dir in dirs {
-            match std::fs::metadata(dir.join("settings.yml")) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                _ => return Err(HandBack),
-            }
-        }
-        Ok(())
     }
 
     fn profiles_path(&self) -> PathBuf {

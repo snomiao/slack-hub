@@ -10,9 +10,8 @@
 use crate::api::{Api, Fail};
 use crate::cache::Cache;
 use crate::cli::{self, Kind, Opt, GLOBAL};
-use crate::config::Config;
 use crate::msgfmt::Fmt;
-use crate::{js, out};
+use crate::{identity, js, middleware, out};
 use serde_json::{Map, Value};
 
 struct Opts {
@@ -72,16 +71,14 @@ fn search_all(api: &Api, token: &str, query: &str, max: usize, cookie: Option<&s
     Ok(last)
 }
 
+/// `args`: the arguments, `@who` included.
 pub fn run(args: &[String]) -> ! {
-    let Some(opts) = parse(&args[1..]) else { out::hand_back() };
-    let cfg = cli::hand_back_on(Config::load());
-    let ws = opts.workspace.as_deref();
-    let token = match cli::hand_back_on(cfg.resolve_token(ws)) {
-        Ok(t) => t,
-        Err(message) => cli::fail(&message),
-    };
-    let cookie = cfg.resolve_cookie(ws);
-    let api = match Api::new(&cfg) {
+    let Some(opts) = parse(&identity::split_who(args).1[1..]) else { out::hand_back() };
+    let ready = middleware::ready(args, &["search"], opts.workspace.as_deref());
+    let cfg = &ready.cfg;
+    let Some(token) = ready.token.clone() else { out::hand_back() };
+    let cookie = ready.cookie.clone();
+    let api = match Api::new(cfg) {
         Ok(a) => a,
         Err(_) => out::hand_back(),
     };

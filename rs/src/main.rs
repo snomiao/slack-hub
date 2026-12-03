@@ -7,18 +7,22 @@
 //! https://github.com/snomiao/rustify/blob/main/docs/porting.md.
 
 mod api;
+mod bot_intent;
 mod cache;
 mod cli;
 mod config;
 mod dotenv;
+mod identity;
 mod js;
 mod js_fallback;
 mod legacy;
+mod middleware;
 mod msgfmt;
 mod newlines;
 mod news;
 mod out;
 mod search;
+mod settings;
 mod thread;
 mod slack;
 mod yaml;
@@ -38,12 +42,19 @@ fn main() {
     let Ok(args) = std::env::args_os().skip(1).map(|a| a.into_string()).collect::<Result<Vec<String>, _>>() else {
         js_fallback::run(JS_ENTRY)
     };
-    match args.first().map(String::as_str) {
+    // `slack @<who> <command> …`: the command is the word after it.
+    let (who, rest) = identity::split_who(&args);
+    match rest.first().map(String::as_str) {
         // `slack --version`, answered by the binary itself.
         Some("--version") if args.len() == 1 && native() => println!("{}", env!("CARGO_PKG_VERSION")),
         Some("search") if native() => search::run(&args),
         Some("news") if native() => news::run(&args),
         Some("thread") if native() => thread::run(&args),
+        // An identity's errors come before any command is parsed.
+        _ if who.is_some() && native() => match middleware::prelude(&args) {
+            Ok(_) => js_fallback::run(JS_ENTRY),
+            Err(stop) => stop.finish(),
+        },
         _ => js_fallback::run(JS_ENTRY),
     }
 }
