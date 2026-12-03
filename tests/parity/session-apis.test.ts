@@ -158,6 +158,11 @@ const WRITE: InlineFixtures = {
 const HAVE = (extra: Record<string, unknown> = {}): InlineFixtures => ({ ...WRITE, "saved.list": saved([item(C1, TS1, extra)]) });
 
 const TODOS_GATE: Case[] = [
+  // --due through schedule.rs's parsePostAt/fmtPostAt port: the gate's `Due:` line.
+  { name: "todos add --due <unix>: the gate's due line", args: ["todos", "add", LINK1, "--due", "1800000000"], env: { ...SESSION, ...QUIET }, fixtures: WRITE, check: all(exits(1), has("stdout", "  Due:    ")) },
+  { name: "todos add --due <ISO>: parsed as the JavaScript does", args: ["todos", "add", LINK1, "--due", "2026-11-01T18:00"], env: { ...SESSION, ...QUIET }, fixtures: WRITE, check: has("stdout", "  Due:    2026-11-01 18:00:00") },
+  { name: "todos add --due <ISO with Z>", args: ["todos", "add", LINK1, "--due", "2026-11-01T09:00:00Z"], env: { ...SESSION, ...QUIET }, fixtures: WRITE, check: has("stdout", "  Due:    ") },
+  { name: "todos edit --due <ISO>", args: ["todos", "edit", LINK1, "--due", "2026-11-01 18:00"], env: { ...SESSION, ...QUIET }, fixtures: HAVE(), check: has("stdout", "  Due:    ") },
   { name: "todos add: the preview", args: ["todos", "add", LINK1], env: SESSION, fixtures: WRITE, check: all(exits(1), has("stdout", "  Action: add as a to-do"), has("stderr", "Rerun with --code="), notWritten("saved.add")) },
   { name: "todos add --saved: the preview", args: ["todos", "add", "#general:1700000000.000100", "--saved"], env: SESSION, fixtures: WRITE, check: has("stdout", "a saved item (no checkbox)") },
   { name: "todos add: a wrong code", args: ["todos", "add", LINK1, "--code", "zzzz"], env: SESSION, fixtures: WRITE, check: has("stderr", "Code mismatch (got zzzz, expected ") },
@@ -391,8 +396,6 @@ confirmed("parity: lists written", LISTS_WRITTEN);
 
 // What still goes to the JavaScript.
 const HANDED_BACK: Route[] = [
-  { name: "todos add --due <ISO>: parsed by the JavaScript", args: ["todos", "add", LINK1, "--due", "2026-11-01T18:00"], env: SESSION, fixtures: WRITE },
-  { name: "todos add --due <unix>: the gate's due line", args: ["todos", "add", LINK1, "--due", "1800000000"], env: { ...SESSION, ...QUIET }, fixtures: WRITE, requests: "some" },
   { name: "todos: two undated items with a ts that is no number", args: ["todos"], env: SESSION, fixtures: { "saved.list": saved([item(C1, "x"), item(C1, "1.0")]) }, requests: "some" },
   { name: "drafts: a mention id the TypeScript makes a RegExp of", args: ["drafts"], env: SESSION, fixtures: { ...DRAFTS, "drafts.list": { ok: true, drafts: [{ id: "x", text: "hi <@U0000000(1>" }] } }, requests: "some" },
 ];
