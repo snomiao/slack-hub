@@ -17,7 +17,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import {
-  ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, onATerminal, run,
+  ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, onATerminal, run,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 
@@ -362,6 +362,14 @@ const HANDED_BACK: Route[] = [
   { name: "hand-back: an upload URL that is not a string", args: ["upload", "#general", "a.txt", `--code=${safetyCode("C00000001", "a.txt", "a.txt", ME)}`], files: TXT, fixtures: urlFx({ ok: true, upload_url: ["x"], file_id: "F1" }), requests: "some" },
 ];
 
+// A workspace's profile: its token, and for a desktop token its cookie.
+const WORKSPACES: Case[] = [
+  { name: "-w: download with a desktop session", args: ["download", "F00000001", "-w", "acme-alice"], files: PROFILES_FILE, fixtures: DL_FX, check: (o) => expect(o.requests.map((r) => [r.auth, r.cookie])).toEqual([["Bearer xoxc-acme-alice", "d=xoxd-shared"], ["Bearer xoxc-acme-alice", "d=xoxd-shared"]]) },
+  { name: "-w: files ls --as-user", args: ["files", "ls", "-w", "other", "--as-user"], files: PROFILES_FILE, fixtures: FILES_FX, check: (o) => expect(o.requests[0]?.auth).toBe("Bearer xoxp-other") },
+  { name: "-w: rename --dry-run", args: ["channel", "rename", "general", "x", "--dry-run", "-w", "acme-alice"], files: PROFILES_FILE, fixtures: WORLD },
+  { name: "-w: the upload preview", args: ["upload", "#general", "a.txt", "-w", "acme-alice"], files: { ...PROFILES_FILE, ...TXT }, fixtures: WORLD, check: exits(1) },
+];
+
 // On a terminal: stderr in red, as bun's console.error writes it.
 const TERMINAL: Case[] = [
   { name: "terminal: download, not a file ref", args: ["download", "nope"], fixtures: DL_FX, check: has("stdout", "\x1b[31mNot a file ID") },
@@ -389,5 +397,6 @@ native("parity: files ls", FILES_LS);
 native("parity: download", DOWNLOAD);
 native("parity: upload", UPLOAD);
 confirmed("parity: upload, sent", UPLOAD_SENT);
+native("parity: channel writes and files with -w", WORKSPACES);
 handedBack("parity: channel writes and files handed back", HANDED_BACK.map((r) => ({ ...r, env: { ...QUIET, ...r.env } })));
 onATerminal("parity: channel writes and files on a terminal", TERMINAL.map(q));
