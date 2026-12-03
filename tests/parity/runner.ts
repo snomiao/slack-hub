@@ -88,6 +88,29 @@ export function snapshot(dir: string, t0: number, t1: number, clean: (s: string)
   return out;
 }
 
+/** The quiet-hours line of a confirm gate (ts/quietHours.ts) with its time
+ *  as `<now>` (H3): `🕐 Thu, 03/12/2026, 10:48 (Asia/Tokyo, …` has minute
+ *  resolution, so two runs can straddle a minute. Replaced only when the
+ *  stamp is the en-GB time, in the zone the line names, of a minute this run
+ *  was alive in, so a wrong zone or format still differs. Whether it is
+ *  quiet hours is not normalised: a case pins that with SLACK_QUIET_START and
+ *  SLACK_QUIET_END (0 and 24: always; equal: never), or suppresses the line
+ *  with an invalid SLACK_QUIET_TZ. */
+export function clock(text: string, t0: number, t1: number): string {
+  return text.replace(/🕐 (\w{3}, \d{2}\/\d{2}\/\d{4}, \d{2}:\d{2}) \(([^,()]+), /gu, (m, stamp: string, tz: string) => {
+    let fmt: Intl.DateTimeFormat;
+    try {
+      fmt = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour12: false, weekday: "short", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+    } catch {
+      return m;
+    }
+    for (let t = Math.floor(t0 / 60_000) * 60_000; t <= t1; t += 60_000) {
+      if (fmt.format(new Date(t)) === stamp) return `🕐 <now> (${tz}, `;
+    }
+    return m;
+  });
+}
+
 const isSqlite = (b: Buffer): boolean => b.subarray(0, 16).toString("latin1") === "SQLite format 3\0";
 
 /** A SQLite file (sent.sqlite) as what it holds (H2): its mode, its schema
@@ -202,8 +225,8 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
     return {
       exit: res.exit,
       signal: res.signal,
-      stdout: clean(res.stdout.toString("utf8")),
-      stderr: clean(res.stderr.toString("utf8")),
+      stdout: clock(clean(res.stdout.toString("utf8")), t0, t1),
+      stderr: clock(clean(res.stderr.toString("utf8")), t0, t1),
       requests: mock.requests.map((r) => ({
         http: r.httpMethod,
         method: r.method,
