@@ -76,6 +76,10 @@ fn main() {
     if args.first().is_some_and(|a| identity(a)) {
         out::hand_back()
     }
+    // yargs-parser refuses to load on a node older than this says.
+    if std::env::var_os("YARGS_MIN_NODE_VERSION").is_some() {
+        out::hand_back()
+    }
     let Ok(env) = config::startup_env() else { out::hand_back() };
     // yargs' own text is answered only as it was generated (English, 80 columns).
     let as_generated = || yargs::text_as_generated(|k| env.get(k).map(str::to_string));

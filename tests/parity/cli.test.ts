@@ -264,6 +264,7 @@ const HANDED_BACK: Route[] = [
   { name: "a dotenv file that is a directory", args: ["--help"], files: { ".config/slack-cli/.env/": "" } },
   { name: "HOME unset", args: ["--help"], env: { HOME: null } },
   { name: "BUN_OPTIONS", args: ["--help"], env: { BUN_OPTIONS: "--smol" } },
+  { name: "YARGS_MIN_NODE_VERSION", args: ["--help"], env: { YARGS_MIN_NODE_VERSION: "99" } },
   { name: "SLACK_HUB_NO_NATIVE=1", args: ["--help"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   // A package without a version: yargs would print "unknown".
   { name: "--version, no version in package.json", args: ["--version"] },
