@@ -523,12 +523,15 @@ fn yaml_number(n: f64) -> String {
     if int32 {
         return (n as i32).to_string();
     }
-    match n {
-        n if n.is_nan() => ".nan".into(),
-        n if n == f64::INFINITY => ".inf".into(),
-        n if n == f64::NEG_INFINITY => "-.inf".into(),
-        n if n == 0.0 => "-0".into(),
-        n => js::num_to_string(n),
+    if n.is_nan() {
+        ".nan".into()
+    } else if n.is_infinite() {
+        if n > 0.0 { ".inf" } else { "-.inf" }.into()
+    } else if n == 0.0 {
+        // -0: +0 is an int32.
+        "-0".into()
+    } else {
+        js::num_to_string(n)
     }
 }
 
