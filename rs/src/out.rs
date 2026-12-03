@@ -32,6 +32,23 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<State> = const { RefCell::new(State { held: Some(Vec::new()), wrote: None, printed: false }) };
+    /// What runs when the process ends (`process.once("exit", f)`).
+    static AT_EXIT: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// `process.once("exit", f)`: `f` runs when the command ends — `exit`, a
+/// failed write of the output, or before the hand-back (the JavaScript then
+/// runs as this same process, and must not find what `f` cleans up).
+pub fn at_exit(f: impl FnOnce() + 'static) {
+    AT_EXIT.with(|h| h.borrow_mut().push(Box::new(f)));
+}
+
+/// Every `at_exit` hook, once, in the order they were added.
+fn run_at_exit() {
+    let hooks = AT_EXIT.with(|h| std::mem::take(&mut *h.borrow_mut()));
+    for f in hooks {
+        f();
+    }
 }
 
 /// The error's code as Node names it (`err.code`): the errno's symbol.
@@ -67,11 +84,13 @@ fn write_all(fd: i32, bytes: &[u8]) {
     };
     if let Err(e) = result {
         if e.kind() == std::io::ErrorKind::BrokenPipe {
+            run_at_exit();
             std::process::exit(EPIPE_EXIT);
         }
         if fd != 2 {
             let _ = std::io::stderr().write_all(format!("slack: cannot write output ({}); output is incomplete\n", errno_name(&e)).as_bytes());
         }
+        run_at_exit();
         std::process::exit(1);
     }
 }
@@ -173,6 +192,7 @@ pub fn raw(text: &str) {
 /// `process.exit(code)`.
 pub fn exit(code: i32) -> ! {
     commit();
+    run_at_exit();
     crate::readline::restore_terminal();
     std::process::exit(code)
 }
@@ -227,6 +247,7 @@ pub fn hand_back() -> ! {
         exit(1);
     }
     STATE.with(|s| s.borrow_mut().held = None);
+    run_at_exit();
     crate::readline::restore_terminal();
     crate::js_fallback::run(crate::JS_ENTRY)
 }

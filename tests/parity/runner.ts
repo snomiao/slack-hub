@@ -9,6 +9,7 @@
 // handedBack() with the invocations that must still reach the JavaScript).
 
 import { describe, test, expect } from "../harness.ts";
+import { isUtf8 } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,6 +17,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startMock, type InlineFixtures } from "../mock.ts";
 import { markdownToRichText } from "../slack-markdown.ts";
+import { formatJst } from "../../ts/pinlog.ts";
 
 export type { InlineFixtures };
 
@@ -56,7 +58,8 @@ export type Setup = {
   ages?: Record<string, number>;
   /** Added to the base environment; null removes a variable. */
   env?: Env;
-  /** The mock's fixtures (default: DEPLOY); "recorded": tests/fixtures/mock/. */
+  /** The mock's fixtures (default: DEPLOY); "recorded": tests/fixtures/mock/.
+   *  `{mock}` in an answer is the mock's own URL (a download URL, say). */
   fixtures?: InlineFixtures | "recorded";
   /** Written to the command's stdin, which is then closed. Without it stdin
    *  is /dev/null (not a terminal, and at its end at once). */
@@ -123,7 +126,10 @@ export function snapshot(dir: string, t0: number, t1: number, clean: (s: string)
       const rel = outboxName(perRunName(relative(dir, p).split(sep).join("/"), pid), t0, t1, pid);
       if (statSync(p).isDirectory()) { out[`${rel}/`] = ""; walk(p); continue; }
       const bytes = readFileSync(p);
-      let text = isSqlite(bytes) ? sqliteDump(p, t0, t1, clean, pid) : clean(bytes.toString("utf8"));
+      // A file that is not UTF-8 (a downloaded image) as its bytes in base64:
+      // decoding it would let two different files compare equal.
+      let text = isSqlite(bytes) ? sqliteDump(p, t0, t1, clean, pid)
+        : isUtf8(bytes) ? clean(bytes.toString("utf8")) : `base64:${bytes.toString("base64")}`;
       if (name === "cache.json") {
         text = text.replace(/"expires": (\d+)/g, (m, n: string) => {
           const v = Number(n);
@@ -293,6 +299,18 @@ export function nowTs(text: string, t0: number, t1: number, offsets: number[] = 
   });
 }
 
+/** The pinlog footer's stamp (ts/pinlog.ts formatJst) of a minute this run
+ *  was alive in is `<now> JST` (H3): `最終更新 2026-12-03 15:10 JST` sits in
+ *  the HEAD a `pinlog new`/`set` posts — its preview, the request body, the
+ *  sent log — with minute resolution, so two runs can straddle a minute. Any
+ *  other stamp (a fixture's footer, `pinlog get`'s times) stays as it is. */
+export function jstNow(text: string, t0: number, t1: number): string {
+  if (!text.includes(" JST")) return text;
+  const stamps = new Set<string>();
+  for (let t = Math.floor(t0 / 60_000) * 60_000; t <= t1; t += 60_000) stamps.add(formatJst(new Date(t)));
+  return text.replace(/\b\d{4}-\d{2}-\d{2} \d{2}:\d{2} JST/g, (m) => stamps.has(m) ? "<now> JST" : m);
+}
+
 /** The `mask` of a case, as one function for a whole run: a value keeps its
  *  number from stdout through stderr to the files. */
 export function masker(patterns: RegExp[] = []): (s: string) => string {
@@ -312,7 +330,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
   const home = join(base, "home");
   const cwd = join(home, "work");
   mkdirSync(cwd, { recursive: true });
-  const mock = await startMock({ ...(c.fixtures === "recorded" ? {} : { inline: c.fixtures ?? DEPLOY }), rememberEdits: c.rememberEdits === true });
+  const mock = await startMock({ ...(c.fixtures === "recorded" ? {} : { inline: c.fixtures ?? DEPLOY }), rememberEdits: c.rememberEdits === true, writeDefaults: true });
   const subst = (s: string): string => s.replaceAll("{home}", home).replaceAll("{base}", base).replaceAll("{mock}", mock.baseUrl);
   try {
     writeFiles(home, c.files, subst, c.modes, c.ages, c.sqlite);
@@ -359,9 +377,9 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
       child.on("close", (exit, signal) => resolve({ exit, signal, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }));
     });
     const t1 = Date.now();
-    // The run's own temp path, mock port and ISO times (isoNow) are what differ between two runs.
+    // The run's own temp path, mock port, ISO times (isoNow) and pinlog stamps (jstNow) are what differ between two runs.
     const mask = masker(c.mask);
-    const clean = (s: string): string => mask(nowTs(isoNow(outboxName(s.replaceAll(base, "<tmp>").replaceAll(mock.baseUrl, "<mock>"), t0, t1, pid), t0, t1), t0, t1, c.nowTs));
+    const clean = (s: string): string => mask(nowTs(jstNow(isoNow(outboxName(s.replaceAll(base, "<tmp>").replaceAll(mock.baseUrl, "<mock>"), t0, t1, pid), t0, t1), t0, t1), t0, t1, c.nowTs));
     const header = (h: string | string[] | undefined): string | null => (h === undefined ? null : clean(Array.isArray(h) ? h.join(", ") : h));
     return {
       exit: res.exit,

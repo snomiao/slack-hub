@@ -51,6 +51,7 @@ mod browser;
 mod bot_intent;
 mod cache;
 mod channel;
+mod channel_write;
 mod cli;
 mod cli_table;
 mod config;
@@ -62,6 +63,7 @@ mod drafts;
 mod dump;
 mod edit;
 mod escapes;
+mod files;
 mod gate;
 mod gitleaks;
 mod guards;
@@ -80,12 +82,14 @@ mod newlines;
 mod news;
 mod out;
 mod outbox;
+mod pinlog;
 mod postat_zones;
 mod profiles_write;
 mod quiet;
 mod quiet_zones;
 mod react;
 mod read;
+mod readback;
 mod readline;
 mod realtime;
 mod relay;
@@ -106,6 +110,7 @@ mod stream;
 mod tail;
 mod target;
 mod thread;
+mod todo;
 mod todos;
 mod tz;
 mod tznames;
@@ -167,6 +172,12 @@ const NATIVE: &[(&str, Native)] = &[
     ("dump", Native::Handler(dump::run)),
     ("channel ls", Native::Handler(channel::ls)),
     ("channel get", Native::Handler(channel::get)),
+    ("channel invite", Native::Handler(channel_write::invite)),
+    ("channel create", Native::Handler(channel_write::create)),
+    ("channel rename", Native::Handler(channel_write::rename)),
+    ("files ls", Native::Handler(files::ls)),
+    ("download", Native::Handler(files::download)),
+    ("upload", Native::Handler(files::upload)),
     ("user ls", Native::Handler(user::ls)),
     ("user get", Native::Handler(user::get)),
     ("ask", Native::Handler(ask::run)),
@@ -217,6 +228,17 @@ const NATIVE: &[(&str, Native)] = &[
     ("outbox ls", Native::Handler(outbox::ls)),
     ("outbox flush", Native::Handler(outbox::flush)),
     ("sent", Native::Handler(sent::run)),
+    ("pinlog new", Native::Handler(pinlog::new)),
+    ("pinlog set", Native::Handler(pinlog::set)),
+    ("pinlog note", Native::Handler(pinlog::note)),
+    ("pinlog get", Native::Handler(pinlog::get)),
+    ("pinlog ls", Native::Handler(pinlog::ls)),
+    ("pinlog pin", Native::Handler(pinlog::pin)),
+    ("todo ls", Native::Handler(todo::ls)),
+    ("todo set", Native::Handler(todo::set)),
+    ("todo flag", Native::Handler(todo::flag)),
+    ("todo doctor", Native::Handler(todo::doctor)),
+    ("mytodo ls", Native::Handler(todo::mytodo_ls)),
     ("agent status", Native::Handler(agent::status)),
     ("agent run", Native::Handler(agent::run)),
     ("tail", Native::Handler(tail::run)),

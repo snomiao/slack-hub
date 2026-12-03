@@ -60,15 +60,28 @@ pub struct AuthScopes {
     pub scopes: Vec<String>,
 }
 
-/// A response read whole, as raw_get and raw_post give it. `reason` is the
-/// standard reason phrase of the status: bun's `statusText` is the one the
-/// server sent, which may differ, so a caller that prints it hands back
-/// (before a write) unless the status is one it has proved.
-#[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
+/// A response as raw_get and raw_post give it.
 pub struct Raw {
     pub status: u16,
-    pub reason: Option<&'static str>,
+    /// `res.statusText`: the reason phrase the server sent (hyper keeps the
+    /// one that is not the standard phrase of the status, and bun gives the
+    /// server's). `None` where bun's could be another text (a byte past
+    /// ASCII, an answer with no status line of HTTP/1): a caller hands back
+    /// rather than print it.
+    pub reason: Option<String>,
+    /// The body, whole (raw_get); raw_post does not read it, as uploadFile
+    /// does not.
     pub body: Vec<u8>,
+    /// A Content-Encoding other than `identity`: bun's fetch decodes such a
+    /// body, so the bytes the JavaScript gets are not these.
+    pub encoded: bool,
+}
+
+impl Raw {
+    /// `res.ok`.
+    pub fn ok(&self) -> bool {
+        (200..=299).contains(&self.status)
+    }
 }
 
 /// `res.status === 429`: a RateLimitError with Retry-After (default 60).
@@ -289,14 +302,45 @@ fn slack_error(body: &Value) -> (Option<Value>, String) {
     (err, text)
 }
 
-/// A bare fetchOrSay(`what`, url): no answer is that error; a body that
-/// cannot be read whole is the runtime's (`arrayBuffer()`), so handed back.
-#[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
-fn raw(what: &str, url: &str, req: reqwest::blocking::RequestBuilder) -> Result<Raw, Fail> {
+/// `res.statusText` as bun gives it for an HTTP/1 answer: the phrase of the
+/// status line. See `Raw::reason`.
+fn status_text(res: &Response) -> Option<String> {
+    if !matches!(res.version(), reqwest::Version::HTTP_10 | reqwest::Version::HTTP_11) {
+        return None;
+    }
+    let phrase = match res.extensions().get::<hyper::ext::ReasonPhrase>() {
+        Some(p) => p.as_bytes(),
+        None => res.status().canonical_reason()?.as_bytes(),
+    };
+    phrase.is_ascii().then(|| String::from_utf8_lossy(phrase).into_owned())
+}
+
+/// Where fetch would not simply send this request to this URL: a scheme bun
+/// answers itself (`file:`, `data:`) or refuses in its own words, a URL with
+/// a user name or password in it. A URL that is not one at all is fetch's
+/// "no answer", as with reqwest.
+pub fn fetch_answers_itself(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| !matches!(u.scheme(), "http" | "https") || !u.username().is_empty() || u.password().is_some())
+}
+
+/// A bare fetchOrSay(`what`, url), with `body` whether the caller reads the
+/// answer's body: no answer is that error; a body that cannot be read whole
+/// is the runtime's (`arrayBuffer()`), so handed back. fetch follows a
+/// redirect, with rules of its own about which headers go along: an answer
+/// that redirects is handed back (raw_client follows none).
+fn raw(what: &str, url: &str, req: reqwest::blocking::RequestBuilder, body: bool) -> Result<Raw, Fail> {
+    if fetch_answers_itself(url) {
+        return Err(Fail::HandBack);
+    }
     let res = req.send().map_err(|_| no_answer(what, url))?;
-    let status = res.status();
-    let body = res.bytes().map_err(|_| Fail::HandBack)?.to_vec();
-    Ok(Raw { status: status.as_u16(), reason: status.canonical_reason(), body })
+    let status = res.status().as_u16();
+    if matches!(status, 301 | 302 | 303 | 307 | 308) && res.headers().contains_key("location") {
+        return Err(Fail::HandBack);
+    }
+    let reason = status_text(&res);
+    let encoded = header_value(&res, "content-encoding").is_some_and(|e| !js::trim(&e).eq_ignore_ascii_case("identity"));
+    let body = if body { res.bytes().map_err(|_| Fail::HandBack)?.to_vec() } else { Vec::new() };
+    Ok(Raw { status, reason, body, encoded })
 }
 
 /// `new URLSearchParams(params).toString()`.
@@ -318,6 +362,8 @@ pub fn query_string(params: &[(&str, &str)]) -> String {
 pub struct Api<'a> {
     cfg: &'a Config,
     client: reqwest::blocking::Client,
+    /// For raw_get and raw_post: follows no redirect (see `raw`).
+    raw_client: std::cell::OnceCell<reqwest::blocking::Client>,
     /// SLACK_RATELIMIT_WAIT_SEC, read when ts/slack.ts is imported: before the
     /// dotenv files are loaded, so only the process's own environment counts.
     wait_budget: f64,
@@ -338,7 +384,7 @@ impl<'a> Api<'a> {
         }
         let v = cfg.start_env.get("SLACK_RATELIMIT_WAIT_SEC").map_or(f64::NAN, js::string_to_number);
         let wait_budget = if v.is_finite() && v >= 0.0 { v } else { 120.0 };
-        Ok(Api { cfg, client, wait_budget })
+        Ok(Api { cfg, client, raw_client: std::cell::OnceCell::new(), wait_budget })
     }
 
     /// The configuration the client was made with.
@@ -542,23 +588,32 @@ impl<'a> Api<'a> {
         })
     }
 
-    /// `fetchOrSay(what, url, { headers })` (a download, `what` "the
-    /// download"): no rate-limit wait, no JSON.
-    #[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
-    pub fn raw_get(&self, what: &str, url: &str, headers: &[(&str, &str)]) -> Result<Raw, Fail> {
-        let mut req = self.client.get(url);
-        for &(k, v) in headers {
-            req = req.header(k, v);
+    /// The client raw_get and raw_post send with: as `client`, but it
+    /// follows no redirect.
+    fn raw_client(&self) -> Result<&reqwest::blocking::Client, Fail> {
+        if let Some(c) = self.raw_client.get() {
+            return Ok(c);
         }
-        raw(what, url, req)
+        let c = reqwest::blocking::Client::builder().timeout(None).redirect(reqwest::redirect::Policy::none()).build().map_err(|_| Fail::HandBack)?;
+        Ok(self.raw_client.get_or_init(|| c))
+    }
+
+    /// `fetchOrSay(what, url, { headers })` (a download, `what` "the
+    /// download"): no rate-limit wait, no JSON; the body read whole. A header
+    /// value fetch would refuse is its "no answer", as in `send`.
+    pub fn raw_get(&self, what: &str, url: &str, headers: &[(&str, &str)]) -> Result<Raw, Fail> {
+        let mut req = self.raw_client()?.get(url);
+        for &(k, v) in headers {
+            req = req.header(k, header(v).ok_or_else(|| no_answer(what, url))?);
+        }
+        raw(what, url, req, true)
     }
 
     /// `fetchOrSay(what, url, { method: "POST", headers: { "Content-Type": … },
     /// body })` (the upload slot, `what` "the upload"): no Authorization, no
-    /// rate-limit wait, no JSON.
-    #[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
+    /// rate-limit wait, no JSON, and the answer's body left unread.
     pub fn raw_post(&self, what: &str, url: &str, content_type: &str, body: Vec<u8>) -> Result<Raw, Fail> {
-        raw(what, url, self.client.post(url).header("Content-Type", content_type).body(body))
+        raw(what, url, self.raw_client()?.post(url).header("Content-Type", content_type).body(body), false)
     }
 
     /// ts/todo.ts withRateLimitRetry: back off and retry a 429 three times.
@@ -824,8 +879,15 @@ mod tests {
         let cfg = config(&base);
         let api = Api::new(&cfg).ok().unwrap();
         let r = api.raw_post("the upload", &format!("{base}/api/upload-slot"), "application/octet-stream", vec![0, 1, 255]).ok().unwrap();
-        assert_eq!((r.status, r.reason, r.body.as_slice()), (200, Some("OK"), &b"uploaded"[..]));
-        api.raw_get("the download", &format!("{base}/files/x"), &[("Authorization", "Bearer xoxp-t"), ("Cookie", "d=c")]).ok().unwrap();
+        // The reason phrase the server sent; the body unread, as uploadFile leaves it.
+        assert_eq!((r.status, r.reason.as_deref(), r.body.as_slice(), r.ok(), r.encoded), (200, Some("Whatever"), &b""[..], true, false));
+        let r = api.raw_get("the download", &format!("{base}/files/x"), &[("Authorization", "Bearer xoxp-t"), ("Cookie", "d=c")]).ok().unwrap();
+        assert_eq!(r.body.as_slice(), &b"uploaded"[..]);
+        // What fetch would answer itself, or follow: the JavaScript's.
+        assert!(matches!(api.raw_get("the download", "file:///etc/hostname", &[]), Err(Fail::HandBack)));
+        assert!(matches!(api.raw_get("the download", &base.replace("://", "://u:p@"), &[]), Err(Fail::HandBack)));
+        assert_eq!(message(api.raw_get("the download", "not a url", &[])), "Slack request failed on the download: no answer from not a url");
+        assert_eq!(message(api.raw_get("the download", &format!("{base}/files/x"), &[("Cookie", "d=\u{100}")])), format!("Slack request failed on the download: no answer from {base}"));
         let seen = seen.lock().unwrap();
         assert_eq!((seen[0].line.as_str(), seen[0].header("content-type"), seen[0].header("authorization"), seen[0].body.as_slice()), ("POST /api/upload-slot HTTP/1.1", Some("application/octet-stream"), None, &[0u8, 1, 255][..]));
         assert_eq!((seen[1].line.as_str(), seen[1].header("authorization"), seen[1].header("cookie")), ("GET /files/x HTTP/1.1", Some("Bearer xoxp-t"), Some("d=c")));
