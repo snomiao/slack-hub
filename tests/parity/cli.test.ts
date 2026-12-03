@@ -287,15 +287,14 @@ describe.skipIf(!ENABLED || SELF || !HAVE_PTY)("cli: terminal width", () => {
 
 const HANDED_BACK: Route[] = [
   // Commands not ported: they pass the middleware and yargs, then go.
-  { name: "read", args: ["read", "#general"] },
+  { name: "tail", args: ["tail", "#general"] },
   { name: "sent", args: ["sent", "q"] },
   { name: "agent run: --help after -- is the command's", args: ["agent", "run", "x", "--", "--help"] },
-  { name: "an identity before a command not ported", args: ["@ops-bot", "read", "#general"], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT },
+  { name: "an identity before a command not ported", args: ["@ops-bot", "tail", "#general"], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT },
   // Values the native commands do not take.
   { name: "search --count NaN", args: ["search", "q", "--count", "abc"] },
   { name: "search --count Infinity", args: ["search", "q", "--count", "Infinity"] },
   { name: "search -w twice", args: ["search", "q", "-w", "a", "-w", "b"] },
-  { name: "thread --format tsv", args: ["thread", "C00000001", "1700000000.000100", "--format", "tsv"] },
   // Help and errors in another language, or wrapped otherwise.
   { name: "LANG=ja_JP.UTF-8", args: ["--help"], env: { LANG: "ja_JP.UTF-8" } },
   { name: "LC_ALL=zh_CN", args: ["search"], env: { LC_ALL: "zh_CN" } },

@@ -24,6 +24,11 @@ jobs:
           persist-credentials: true
 
       - uses: oven-sh/setup-bun@v2
+        with:
+          # The bun the parity suite and its YAML corpora were recorded with;
+          # Bun.YAML changes between releases (1.4.5 writes `key: ` with a
+          # trailing space). Bump it together with the recordings.
+          bun-version-file: .bun-version
 
       - uses: actions/setup-node@v4
         with:

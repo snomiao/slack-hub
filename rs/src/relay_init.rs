@@ -407,13 +407,9 @@ fn cmd_health(cfg: &Config, o: HealthOpts) -> Result<i32, HandBack> {
         out::err(&format!("slack relay health: HTTP {status} from {target}{tail}"));
         return Ok(1);
     }
-    match js::is_json(&body) {
-        Some(true) => {}
-        Some(false) => {
-            out::err(&format!("slack relay health: not a slack-hub relay (non-JSON reply from {target})"));
-            return Ok(1);
-        }
-        None => return Err(HandBack),
+    if !crate::api::js_json_parses(&body) {
+        out::err(&format!("slack relay health: not a slack-hub relay (non-JSON reply from {target})"));
+        return Ok(1);
     }
     // JSON that serde_json does not take as JSON.parse does (numbers out of
     // range, lone surrogates, deep nesting), and `null`, whose `.ok` throws

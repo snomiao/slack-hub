@@ -4,16 +4,15 @@
 //! and forwarded messages (ts/attachments.ts).
 
 use crate::api::{Api, Fail};
-use crate::cache::Cache;
-use crate::js;
+use crate::cache::{Cache, Lookups};
+use crate::{js, writers};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 
 pub struct Fmt<'a> {
     api: &'a Api<'a>,
-    cache: Cache,
-    /// ts/todo.ts identityMemo: auth.test per token, kept only when it worked.
-    identity: HashMap<String, Value>,
+    /// cache.json and the auth.test memo (ts/todo.ts).
+    pub lookups: Lookups,
     /// The command's in-process Map: `@U…` → handle, `U…` → display name.
     pub mem: HashMap<String, Value>,
 }
@@ -148,6 +147,13 @@ pub fn regex_safe(uid: &str) -> bool {
     !uid.contains(['\\', '^', '$', '.', '?', '*', '+', '(', ')', '[', ']', '{', '}'])
 }
 
+/// Whether every id resolveMentions finds in `text` is `regex_safe`: else
+/// the TypeScript would build a RegExp it cannot (or that matches something
+/// else), which only the JavaScript can answer.
+pub fn mentions_safe(text: &str) -> bool {
+    mention_ids(text).iter().all(|id| regex_safe(id))
+}
+
 /// One mention resolved in `text`: `<@UID>` and `<@UID|label>` become `@name`.
 fn apply_mention(text: &str, uid: &str, display: &Value) -> String {
     let rep = format!("@{}", js::to_string(Some(display)));
@@ -186,6 +192,25 @@ pub struct Att {
     title: Option<String>,
     pub text: String,
     permalink: Option<String>,
+}
+
+impl Att {
+    /// The Attachment object ts/attachments.ts parseAttachments returns, as
+    /// `JSON.stringify` writes it (slimMsg's `attachments`).
+    pub fn to_json(&self) -> Value {
+        let opt = |v: &Option<String>| v.as_ref().map_or(Value::Null, |s| Value::String(s.clone()));
+        let mut o = serde_json::Map::new();
+        o.insert("shared".into(), Value::Bool(self.shared));
+        o.insert("unfurl".into(), Value::Bool(self.unfurl));
+        o.insert("author_id".into(), opt(&self.author_id));
+        o.insert("author_name".into(), opt(&self.author_name));
+        o.insert("channel_id".into(), opt(&self.channel_id));
+        o.insert("ts".into(), opt(&self.ts));
+        o.insert("title".into(), opt(&self.title));
+        o.insert("text".into(), Value::String(self.text.clone()));
+        o.insert("permalink".into(), opt(&self.permalink));
+        Value::Object(o)
+    }
 }
 
 /// `str(v) || null`.
@@ -261,17 +286,6 @@ fn attachment_lines(atts: &[Att]) -> String {
     out
 }
 
-/// ts/cli.ts fmtSize.
-fn fmt_size(n: f64) -> String {
-    if n < 1024.0 {
-        format!("{} B", js::num_to_string(n))
-    } else if n < 1_048_576.0 {
-        format!("{} KB", js::to_fixed(n / 1024.0, 1))
-    } else {
-        format!("{} MB", js::to_fixed(n / 1_048_576.0, 1))
-    }
-}
-
 /// `x.length > 0` for a display name of any JSON type.
 fn has_length(v: &Value) -> bool {
     match v {
@@ -284,7 +298,7 @@ fn has_length(v: &Value) -> bool {
 
 impl<'a> Fmt<'a> {
     pub fn new(api: &'a Api<'a>, cache: Cache) -> Fmt<'a> {
-        Fmt { api, cache, identity: HashMap::new(), mem: HashMap::new() }
+        Fmt { api, lookups: Lookups::new(cache), mem: HashMap::new() }
     }
 
     fn users_info(&self, token: &str, uid: &str, cookie: Option<&str>) -> Result<Value, Fail> {
@@ -312,26 +326,10 @@ impl<'a> Fmt<'a> {
         js::coalesce(js::coalesce(js::get(user, "real_name"), js::get(user, "name")), None).cloned().unwrap_or_else(|| s(uid))
     }
 
-    /// ts/todo.ts cacheScope: the token's team id, or "" when auth.test fails.
-    fn cache_scope(&mut self, token: &str, cookie: Option<&str>) -> Value {
-        if let Some(t) = self.identity.get(token) {
-            return t.clone();
-        }
-        let api = self.api;
-        match api.retry("auth.test", || api.get(token, "auth.test", &[], cookie)) {
-            Ok(resp) => {
-                let team = js::coalesce(js::get(Some(&resp), "team_id"), None).cloned().unwrap_or_else(|| s(""));
-                self.identity.insert(token.to_string(), team.clone());
-                team
-            }
-            Err(_) => s(""),
-        }
-    }
-
     /// ts/todo.ts userHandleCached: cache.json, then users.info.
     fn user_handle_cached(&mut self, token: &str, uid: &str, cookie: Option<&str>) -> Value {
-        let scope = self.cache_scope(token, cookie);
-        if let Some(hit) = self.cache.get_user(&scope, uid) {
+        let scope = self.lookups.cache_scope(self.api, token, cookie);
+        if let Some(hit) = self.lookups.cache.get_user(&scope, uid) {
             return s(&hit);
         }
         let api = self.api;
@@ -340,9 +338,32 @@ impl<'a> Fmt<'a> {
             Err(_) => s(uid),
         };
         if js::truthy(Some(&handle)) && !js::strict_eq(Some(&handle), Some(&s(uid))) {
-            self.cache.set_user(&scope, uid, handle.clone());
+            self.lookups.cache.set_user(&scope, uid, handle.clone());
         }
         handle
+    }
+
+    /// ts/cli.ts displayUser: the author's display name through the Map
+    /// (key: the user id, shared with resolveMentions), looked up by userName
+    /// without a cookie; else the bot's `username`, else `bot`.
+    pub fn display_user(&mut self, token: &str, m: &Value) -> String {
+        match (js::get(Some(m), "user"), js::get(Some(m), "username")) {
+            (Some(Value::String(uid)), _) => {
+                if !self.mem.contains_key(uid) {
+                    let name = self.user_name(token, uid, None);
+                    self.mem.insert(uid.clone(), name);
+                }
+                js::to_string(js::coalesce(self.mem.get(uid), Some(&s(uid))))
+            }
+            (_, Some(Value::String(u))) => u.clone(),
+            _ => "bot".to_string(),
+        }
+    }
+
+    /// ts/format.ts resolveMentions on one text, through the Map. The caller
+    /// has checked `mentions_safe(text)`.
+    pub fn resolve_mentions(&mut self, token: &str, text: &str, cookie: Option<&str>) -> String {
+        self.resolve_mentions_all(token, vec![text.to_string()], cookie).remove(0)
     }
 
     /// Runs resolveMentions over `texts` at once, as `Promise.all` does: each
@@ -434,7 +455,7 @@ impl<'a> Fmt<'a> {
                     _ => "(file)".to_string(),
                 };
                 let size = match js::get(f, "size") {
-                    Some(Value::Number(n)) => format!("  ({})", fmt_size(n.as_f64().unwrap_or(f64::NAN))),
+                    Some(Value::Number(n)) => format!("  ({})", writers::fmt_size(n.as_f64().unwrap_or(f64::NAN))),
                     _ => String::new(),
                 };
                 let id = match js::get(f, "id") {

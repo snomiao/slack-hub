@@ -22,10 +22,16 @@ struct State {
     /// Lines not written yet, with their file descriptor (1 or 2); `None`
     /// once committed.
     held: Option<Vec<(i32, String)>>,
+    /// The Slack method of the write that was sent, if one was: from then on
+    /// nothing may be handed back, or the JavaScript would send it again.
+    wrote: Option<String>,
+    /// Whether a line reached stdout: from then on nothing may be handed
+    /// back either, or the JavaScript would print it again.
+    printed: bool,
 }
 
 thread_local! {
-    static STATE: RefCell<State> = const { RefCell::new(State { held: Some(Vec::new()) }) };
+    static STATE: RefCell<State> = const { RefCell::new(State { held: Some(Vec::new()), wrote: None, printed: false }) };
 }
 
 /// The error's code as Node names it (`err.code`): the errno's symbol.
@@ -108,6 +114,7 @@ fn hold(fd: i32, line: &str) -> bool {
 
 fn write_line(fd: i32, line: &str) {
     if fd == 1 {
+        STATE.with(|s| s.borrow_mut().printed = true);
         write_all(1, format!("{line}\n").as_bytes());
     } else {
         write_all(2, stderr_text(line).as_bytes());
@@ -147,6 +154,7 @@ pub fn out(line: &str) {
 /// cursor movement), no newline added.
 pub fn raw(text: &str) {
     commit();
+    STATE.with(|s| s.borrow_mut().printed = true);
     write_all(1, text.as_bytes());
 }
 
@@ -157,10 +165,55 @@ pub fn exit(code: i32) -> ! {
     std::process::exit(code)
 }
 
+/// About to send a write (`method`): commits, and from here on a hand-back
+/// is impossible. The failures after it are the TypeScript's own texts (no
+/// answer, an answer that is not JSON: rs/src/api.rs); `write_failed` is only
+/// for what the JavaScript would still report in its runtime's words (an
+/// answer that is JSON to bun but not to serde, a `null` answer), so that
+/// such a case never becomes a second write.
+pub fn commit_write(method: &str) {
+    commit();
+    crate::js_fallback::commit();
+    STATE.with(|s| s.borrow_mut().wrote = Some(method.to_string()));
+}
+
+/// Has a write been sent (`commit_write`)? From then on nothing is handed back.
+pub fn wrote() -> bool {
+    STATE.with(|s| s.borrow().wrote.is_some())
+}
+
+/// Is the hand-back gone: a write sent, or something on stdout (a line, a
+/// prompt)? `hand_back` then ends the command instead, so a failure the
+/// TypeScript reports in words of its own is better reported here.
+pub fn past_hand_back() -> bool {
+    STATE.with(|s| {
+        let s = s.borrow();
+        s.wrote.is_some() || s.printed
+    })
+}
+
+/// What a native command says, after a write, where the JavaScript's report
+/// would come from its runtime.
+pub fn write_failed(method: &str) -> String {
+    format!("slack: {method} was sent, but what followed can only be reported by the JavaScript; to see that report, run the command again with SLACK_HUB_NO_NATIVE=1")
+}
+
 /// Hand this invocation to the JavaScript, unchanged. Only before anything
 /// reached stdout. What was held is dropped, since the JavaScript prints it
-/// again; lines already written (a rate-limit wait) will appear twice.
+/// again; lines already written to stderr (a rate-limit wait) will appear
+/// twice. After a write (`commit_write`) it ends the command with exit code
+/// 1 instead; after a line reached stdout (a command printing as it goes,
+/// held lines committed by a rate-limit wait) too, rather than have the
+/// JavaScript print it all again.
 pub fn hand_back() -> ! {
+    if let Some(method) = STATE.with(|s| s.borrow().wrote.clone()) {
+        err(&write_failed(&method));
+        exit(1);
+    }
+    if STATE.with(|s| s.borrow().printed) {
+        err("slack: the output above is incomplete, and only the JavaScript can answer the rest; to see it all, run the command again with SLACK_HUB_NO_NATIVE=1");
+        exit(1);
+    }
     STATE.with(|s| s.borrow_mut().held = None);
     crate::readline::restore_terminal();
     crate::js_fallback::run(crate::JS_ENTRY)

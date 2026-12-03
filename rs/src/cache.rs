@@ -2,8 +2,10 @@
 //! name → id) for an hour, keyed by workspace. Every read and write is
 //! fail-soft, as there.
 
+use crate::api::{Api, Fail};
 use crate::js;
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 const TTL_MS: f64 = 60.0 * 60.0 * 1000.0;
@@ -17,6 +19,16 @@ struct Entry {
 struct Store {
     channels: Vec<(String, Entry)>,
     users: Vec<(String, Entry)>,
+}
+
+/// ts/cache.ts CacheKind.
+#[derive(Clone, Copy)]
+#[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
+pub enum Kind {
+    /// `#name` → channel id.
+    Channels,
+    /// user id → handle.
+    Users,
 }
 
 pub struct Cache {
@@ -58,28 +70,46 @@ impl Cache {
         self.mem.as_mut().unwrap()
     }
 
-    /// cacheGet("users", …).
-    pub fn get_user(&mut self, scope: &Value, key: &str) -> Option<String> {
-        let k = scoped(scope, key)?;
-        let users = &mut self.load().users;
-        let i = users.iter().position(|(ek, _)| *ek == k)?;
-        if users[i].1.expires <= now_ms() {
-            users.remove(i);
-            return None;
+    fn section(&mut self, kind: Kind) -> &mut Vec<(String, Entry)> {
+        let store = self.load();
+        match kind {
+            Kind::Channels => &mut store.channels,
+            Kind::Users => &mut store.users,
         }
-        users[i].1.value.as_str().map(str::to_string)
     }
 
-    /// cacheSet("users", …), then the whole store written back.
-    pub fn set_user(&mut self, scope: &Value, key: &str, value: Value) {
+    /// cacheGet(kind, scope, key).
+    pub fn get(&mut self, kind: Kind, scope: &Value, key: &str) -> Option<String> {
+        let k = scoped(scope, key)?;
+        let entries = self.section(kind);
+        let i = entries.iter().position(|(ek, _)| *ek == k)?;
+        if entries[i].1.expires <= now_ms() {
+            entries.remove(i);
+            return None;
+        }
+        entries[i].1.value.as_str().map(str::to_string)
+    }
+
+    /// cacheSet(kind, scope, key, value), then the whole store written back.
+    pub fn set(&mut self, kind: Kind, scope: &Value, key: &str, value: Value) {
         let Some(k) = scoped(scope, key) else { return };
         let expires = now_ms() + TTL_MS;
-        let users = &mut self.load().users;
-        match users.iter_mut().find(|(ek, _)| *ek == k) {
+        let entries = self.section(kind);
+        match entries.iter_mut().find(|(ek, _)| *ek == k) {
             Some((_, e)) => *e = Entry { value, expires },
-            None => users.push((k, Entry { value, expires })),
+            None => entries.push((k, Entry { value, expires })),
         }
         self.persist();
+    }
+
+    /// cacheGet("users", …).
+    pub fn get_user(&mut self, scope: &Value, key: &str) -> Option<String> {
+        self.get(Kind::Users, scope, key)
+    }
+
+    /// cacheSet("users", …).
+    pub fn set_user(&mut self, scope: &Value, key: &str, value: Value) {
+        self.set(Kind::Users, scope, key, value)
     }
 
     fn persist(&self) {
@@ -98,5 +128,49 @@ impl Cache {
             }
         }
         let _ = std::fs::write(&self.path, js::stringify_pretty(&doc) + "\n");
+    }
+}
+
+/// What ts/todo.ts's identity() learns from auth.test: `user_id ?? ""` and
+/// `team_id ?? ""`.
+#[derive(Clone)]
+#[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
+pub struct Identity {
+    pub user_id: Value,
+    pub team_id: Value,
+}
+
+/// ts/todo.ts's lookups: the cache, and auth.test per token, kept for the
+/// process once it worked (identityMemo).
+pub struct Lookups {
+    pub cache: Cache,
+    identity: HashMap<String, Identity>,
+}
+
+impl Lookups {
+    pub fn new(cache: Cache) -> Lookups {
+        Lookups { cache, identity: HashMap::new() }
+    }
+
+    /// ts/todo.ts identity(): auth.test through withRateLimitRetry, memoised.
+    pub fn identity(&mut self, api: &Api, token: &str, cookie: Option<&str>) -> Result<Identity, Fail> {
+        if let Some(id) = self.identity.get(token) {
+            return Ok(id.clone());
+        }
+        let resp = api.retry("auth.test", || api.get(token, "auth.test", &[], cookie))?;
+        let field = |k: &str| js::coalesce(js::get(Some(&resp), k), None).cloned().unwrap_or_else(|| Value::String(String::new()));
+        let id = Identity { user_id: field("user_id"), team_id: field("team_id") };
+        self.identity.insert(token.to_string(), id.clone());
+        Ok(id)
+    }
+
+    /// ts/todo.ts cacheScope: the token's team id, or "" when auth.test
+    /// fails (then nothing is cached). A failure the JavaScript would only
+    /// see in its runtime's words is the same "" there: it is caught.
+    pub fn cache_scope(&mut self, api: &Api, token: &str, cookie: Option<&str>) -> Value {
+        match self.identity(api, token, cookie) {
+            Ok(id) => id.team_id,
+            Err(_) => Value::String(String::new()),
+        }
     }
 }

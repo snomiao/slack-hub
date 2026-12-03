@@ -40,32 +40,60 @@
 //! taking its options from `argv` instead of `cli::parse`, and `ready`
 //! instead of `middleware::ready(…)`.
 
+mod alias;
 mod api;
+mod attribution;
 mod auth;
 mod auth_import;
 mod browser;
 mod bot_intent;
 mod cache;
+mod channel;
 mod cli;
 mod cli_table;
 mod config;
+mod conversations;
 mod dotenv;
+mod dump;
+mod escapes;
+mod gate;
+mod guards;
 mod identity;
+mod inbox;
 mod js;
 mod js_fallback;
+mod jsre;
 mod legacy;
+mod locales;
+mod mentions;
 mod middleware;
 mod msgfmt;
 mod newlines;
 mod news;
 mod out;
 mod profiles_write;
+mod quiet;
+mod quiet_zones;
+mod read;
 mod readline;
 mod relay_init;
+mod resolve;
+mod scope;
 mod search;
+mod send;
+mod sentlog;
 mod settings;
-mod thread;
 mod slack;
+mod target;
+mod thread;
+mod tz;
+mod tznames;
+mod unicode;
+mod urlguard;
+mod user;
+mod writers;
+#[cfg(test)]
+mod write_text;
 mod yaml;
 mod yargs;
 
@@ -102,7 +130,14 @@ pub enum Native {
 const NATIVE: &[(&str, Native)] = &[
     ("search", Native::Handler(search::run)),
     ("news", Native::Handler(news::run)),
+    ("read", Native::Handler(read::run)),
+    ("send", Native::Handler(send::run)),
     ("thread", Native::Handler(thread::run)),
+    ("dump", Native::Handler(dump::run)),
+    ("channel ls", Native::Handler(channel::ls)),
+    ("channel get", Native::Handler(channel::get)),
+    ("user ls", Native::Handler(user::ls)),
+    ("user get", Native::Handler(user::get)),
     ("auth $0", Native::Handler(auth::help)),
     ("auth token", Native::Handler(auth::token)),
     ("auth env", Native::Handler(auth::env)),
@@ -120,6 +155,15 @@ const NATIVE: &[(&str, Native)] = &[
     ("login", Native::Handler(auth::login)),
     ("relay init", Native::Handler(relay_init::init)),
     ("relay health", Native::Handler(relay_init::health)),
+    ("init", Native::Handler(alias::init)),
+    ("alias ls", Native::Handler(alias::ls)),
+    ("alias set", Native::Handler(alias::set)),
+    ("alias unset", Native::Handler(alias::unset)),
+    ("alias who", Native::Handler(alias::who)),
+    ("alias import", Native::Handler(alias::import)),
+    ("inbox ls", Native::Handler(inbox::ls)),
+    ("inbox nudge", Native::Handler(inbox::nudge)),
+    ("done", Native::Handler(inbox::done)),
 ];
 
 /// `SLACK_HUB_NO_NATIVE=1` hands every command back to the JavaScript: the

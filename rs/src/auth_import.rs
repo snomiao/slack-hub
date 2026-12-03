@@ -14,8 +14,9 @@
 //! An invocation can be handed back until the first prompt or file write:
 //! until then what it prints is held (`out::out_held`), and a state the
 //! readers do not read as the TypeScript does goes to the JavaScript. After
-//! it, such a state is reported here (`stop`), since the JavaScript would
-//! prompt or write again.
+//! a prompt, stdout has output, so `out::hand_back` ends the command instead
+//! (as after any line printed), and rs/src/api.rs reports what bun says in
+//! its own words (fetchOrSay, jsonOrSay, `null`'s TypeError).
 
 use crate::api::{Api, Fail};
 use crate::auth::{self, field, flag, listed, slugify, string, LoginOpts};
@@ -110,17 +111,20 @@ fn no_way_back() {
     js_fallback::commit();
 }
 
-/// A reader's stop, before or after the point of no return.
+/// A reader's stop, before or after the point of no return. After it,
+/// `out::hand_back` ends the command (a prompt has printed); a file written
+/// with nothing printed yet is said here.
 fn stop<T>(f: Fault) -> Result<T, HandBack> {
     match f {
         Fault::Throw(m) => fail(&m),
         Fault::HandBack if !NO_WAY_BACK.with(Cell::get) => Err(HandBack),
+        Fault::HandBack if out::past_hand_back() => out::hand_back(),
         Fault::HandBack => fail(UNREAD),
     }
 }
 
 /// What is said when the files read hold something the TypeScript reads in
-/// its runtime's own way, after a prompt or a write.
+/// its runtime's own way, after a file was written.
 const UNREAD: &str = "slack: the browser or Slack app files hold something this binary does not read as the JavaScript does; rerun with SLACK_HUB_NO_NATIVE=1";
 
 /// An Error thrown in the handler: its message, exit 1.
@@ -488,16 +492,11 @@ fn cmd_login_chrome(cfg: &Config, profile: Option<&str>) -> Result<i32, HandBack
 
 // ─────────────────────────────── saving a token ───────────────────────────────
 
-/// Whether bun's fetch sends the token in `Authorization` as api.rs does:
-/// `Err` when fetch refuses it (a character past U+00FF: fetchOrSay's "no
-/// answer"), `Ok(false)` for a control character or DEL, whose fate this
-/// port does not know (C1 controls included). Tab, printable ASCII and
-/// U+00A0 to U+00FF go, one byte each.
-fn header_ok(token: &str) -> Result<bool, ()> {
-    if token.chars().any(|c| u32::from(c) > 0xFF) {
-        return Err(());
-    }
-    Ok(token.chars().all(|c| c == '\t' || (' '..='~').contains(&c) || ('\u{A0}'..='\u{FF}').contains(&c)))
+/// A control character in the token (C0 but tab, DEL, C1): what bun's fetch
+/// makes of it in a header is not known here. A character past U+00FF is
+/// api.rs' (fetch throws: "no answer").
+fn control_in(token: &str) -> bool {
+    token.chars().any(|c| c != '\t' && (u32::from(c) < 0x20 || (0x7F..0xA0).contains(&u32::from(c))))
 }
 
 /// ts/auth.ts saveToken with a readline (after a prompt): verify with
@@ -505,15 +504,14 @@ fn header_ok(token: &str) -> Result<bool, ()> {
 /// then save.
 fn save_token(cfg: &Config, rl: &mut Rl, token: &str, name_override: Option<&str>, cookie: Option<&str>) -> Result<i32, HandBack> {
     warn("Verifying token...");
-    let api = Api::new(cfg).map_err(|_| HandBack)?;
-    match header_ok(token) {
-        Ok(true) => {}
-        Ok(false) => fail(UNREAD_TOKEN),
-        Err(()) => fail(&format!("Slack request failed on auth.test?: no answer from {}", api.origin("auth.test?"))),
+    // A prompt has printed: from here a hand-back ends the command instead.
+    let api = Api::new(cfg).unwrap_or_else(|_| out::hand_back());
+    if control_in(token) {
+        fail(UNREAD_TOKEN);
     }
-    let resp = match api.get_said(token, "auth.test", &[], cookie) {
+    let resp = match api.get(token, "auth.test", &[], cookie) {
         Ok(r) => r,
-        Err(Fail::HandBack) => fail(UNREAD_ANSWER),
+        Err(Fail::HandBack) => out::hand_back(),
         Err(e) => fail(&e.message()),
     };
     // What arrived on stdin while auth.test was awaited.
@@ -582,7 +580,6 @@ fn save_token(cfg: &Config, rl: &mut Rl, token: &str, name_override: Option<&str
 }
 
 const UNREAD_TOKEN: &str = "slack: this token holds a control character, which this binary does not send as the JavaScript does; rerun with SLACK_HUB_NO_NATIVE=1";
-const UNREAD_ANSWER: &str = "slack: Slack's answer to auth.test is JSON this binary does not read as the JavaScript does; rerun with SLACK_HUB_NO_NATIVE=1";
 
 /// `token.slice(0, 10)`: ten UTF-16 units.
 fn first_ten(token: &str) -> String {

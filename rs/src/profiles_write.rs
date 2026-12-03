@@ -70,7 +70,7 @@ fn errno_code(e: &std::io::Error) -> String {
 
 /// The error bun's fs functions throw: `CODE: text, syscall 'path'`
 /// (`write` and `read` name no path).
-fn fs_message(e: &std::io::Error, syscall: &str, path: Option<&Path>) -> String {
+pub fn fs_message(e: &std::io::Error, syscall: &str, path: Option<&Path>) -> String {
     let (code, text) = describe(e);
     match path {
         Some(p) => format!("{code}: {text}, {syscall} '{}'", p.display()),
