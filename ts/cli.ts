@@ -6199,6 +6199,83 @@ async function main(): Promise<void> {
     whoKind = r.kind;
   }
 
+  const rawArgv = process.argv.slice(2);
+  if (rawArgv.includes("--async") && !rawArgv.includes("--help") && !rawArgv.includes("-h")) {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const os = await import("node:os");
+    const { spawn } = await import("node:child_process");
+    let callback: string | null = null;
+    const forwardArgs: string[] = [];
+    // From cliArgs, not the raw argv: the identity is kept apart (job.who) so
+    // the worker acts as the same `@who` however the args are rearranged.
+    for (let i = 0; i < cliArgs.length; i++) {
+      const a = cliArgs[i]!;
+      if (a === "--async") continue;
+      if (a === "--async-callback" && i + 1 < cliArgs.length) {
+        callback = cliArgs[++i]!;
+        continue;
+      }
+      if (a.startsWith("--async-callback=")) {
+        callback = a.slice("--async-callback=".length);
+        continue;
+      }
+      forwardArgs.push(a);
+    }
+    // `-` reads stdin, but the detached worker has none: read it here and
+    // hand it over in the job.
+    const stdin = forwardArgs.includes("-") && !process.stdin.isTTY ? fs.readFileSync(0, "utf8") : undefined;
+    const jobId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const jobsDir = path.join(os.homedir(), ".local", "state", "slack-post", "jobs");
+    fs.mkdirSync(jobsDir, { recursive: true });
+    const lastFailedFile = path.join(os.homedir(), ".local", "state", "slack-post", "last-failed.json");
+    let lastFailed: Record<string, unknown> | undefined;
+    if (fs.existsSync(lastFailedFile)) {
+      try { lastFailed = JSON.parse(fs.readFileSync(lastFailedFile, "utf8")); } catch {}
+    }
+    const inFlight: { jobId: string; status: string; target?: string }[] = [];
+    try {
+      for (const f of fs.readdirSync(jobsDir)) {
+        if (!f.endsWith(".json")) continue;
+        try {
+          const j = JSON.parse(fs.readFileSync(path.join(jobsDir, f), "utf8"));
+          if (j.status === "queued" || j.status === "running") {
+            inFlight.push({ jobId: j.jobId, status: j.status, target: j.target });
+          }
+        } catch {}
+      }
+    } catch {}
+    const jobFile = path.join(jobsDir, `${jobId}.json`);
+    const job = {
+      jobId,
+      status: "queued",
+      target: forwardArgs.join(" "),
+      createdAt: new Date().toISOString(),
+      callback,
+      forwardArgs,
+      ...(who ? { who } : {}),
+      ...(stdin !== undefined ? { stdin } : {}),
+    };
+    fs.writeFileSync(jobFile, JSON.stringify(job, null, 2), { mode: 0o600 });
+    const worker = spawn(process.execPath, [process.argv[1]!, "_post-worker", jobFile], {
+      detached: true,
+      stdio: "ignore",
+    });
+    worker.unref();
+    if (forwardArgs.includes("--json")) {
+      console.log(JSON.stringify({ ok: true, queued: true, jobId, statusFile: jobFile, ...(lastFailed ? { lastFailed } : {}), ...(inFlight.length ? { inFlight } : {}) }));
+    } else {
+      if (lastFailed) {
+        console.error(`⚠ Last post failed (job: ${lastFailed.jobId}, target: ${lastFailed.target}): ${lastFailed.error}`);
+      }
+      if (inFlight.length) {
+        console.error(`⏳ In-flight posts (${inFlight.length}): ${inFlight.map((j) => `${j.jobId}[${j.status}]`).join(", ")}`);
+      }
+      console.log(`✓ Queued (job: ${jobId}) · check: slack jobs ${jobId}`);
+    }
+    return;
+  }
+
   await yargs(cliArgs)
     .scriptName("slack")
     // yargs' own lookup finds no package.json next to the bundled dist/cli.js
@@ -6763,6 +6840,107 @@ async function main(): Promise<void> {
           }
         }
         await runSend(argv);
+      },
+    )
+    .command(
+      "jobs [jobId]",
+      "Background `--async` sends: list recent jobs, or show one (status, permalink, error output)",
+      (y) => y
+        .positional("jobId", { type: "string", describe: "A job id from `--async`; omit to list recent jobs" })
+        .option("limit", { type: "number", default: 20, describe: "Jobs to list" })
+        .option("json", { type: "boolean", default: false }),
+      async (argv) => {
+        const fs = await import("node:fs");
+        const path = await import("node:path");
+        const os = await import("node:os");
+        const jobsDir = path.join(os.homedir(), ".local", "state", "slack-post", "jobs");
+        type Job = { jobId: string; status: string; target?: string; createdAt?: string; startedAt?: string; finishedAt?: string; permalink?: string; error?: string; who?: string };
+        if (argv.jobId) {
+          const jobFile = path.join(jobsDir, `${argv.jobId}.json`);
+          if (!/^[0-9a-z-]+$/.test(argv.jobId) || !fs.existsSync(jobFile)) {
+            console.error(`Error: job not found: ${argv.jobId} (list them: slack jobs)`);
+            process.exit(1);
+          }
+          const j = JSON.parse(fs.readFileSync(jobFile, "utf8")) as Job & { stdin?: string };
+          delete j.stdin;
+          if (argv.json) { console.log(JSON.stringify(j)); return; }
+          console.log(`job ${j.jobId}: ${j.status}${j.who ? ` as @${j.who}` : ""}`);
+          console.log(`  command: slack ${stripTerminalControls(j.target ?? "")}`);
+          for (const k of ["createdAt", "startedAt", "finishedAt", "permalink"] as const) if (j[k]) console.log(`  ${k}: ${j[k]}`);
+          if (j.error) console.log(`  output:\n${stripTerminalControls(j.error).split("\n").map((l) => `    ${l}`).join("\n")}`);
+          return;
+        }
+        let jobs: Job[] = [];
+        try {
+          for (const f of fs.readdirSync(jobsDir)) {
+            if (!f.endsWith(".json")) continue;
+            try { jobs.push(JSON.parse(fs.readFileSync(path.join(jobsDir, f), "utf8")) as Job); } catch { /* half-written */ }
+          }
+        } catch { /* no jobs yet */ }
+        jobs = jobs.sort((x, y) => (y.createdAt ?? "").localeCompare(x.createdAt ?? "")).slice(0, Math.max(1, argv.limit));
+        if (argv.json) { for (const j of jobs) console.log(JSON.stringify({ jobId: j.jobId, status: j.status, createdAt: j.createdAt, finishedAt: j.finishedAt, permalink: j.permalink, error: j.error })); return; }
+        if (!jobs.length) { console.log("No --async jobs yet."); return; }
+        for (const j of jobs) {
+          const when = (j.createdAt ?? "").replace("T", " ").slice(0, 19);
+          const what = j.status === "done" ? j.permalink ?? "" : j.status === "failed" ? (j.error ?? "").split("\n").pop() ?? "" : "";
+          console.log(`${when}  ${j.jobId}  ${j.status.padEnd(7)}  ${stripTerminalControls(what).slice(0, 120)}`);
+        }
+      },
+    )
+    .command(
+      "_post-worker <jobFile>",
+      false,
+      (y) => y.positional("jobFile", { type: "string", demandOption: true }),
+      async (argv) => {
+        const fs = await import("node:fs");
+        const path = await import("node:path");
+        const { spawnSync } = await import("node:child_process");
+        const jobFile = argv.jobFile!;
+        const lastFailedFile = path.join(path.dirname(path.dirname(jobFile)), "last-failed.json");
+        const job = JSON.parse(fs.readFileSync(jobFile, "utf8"));
+        job.status = "running";
+        job.startedAt = new Date().toISOString();
+        fs.writeFileSync(jobFile, JSON.stringify(job, null, 2));
+        // The same identity the job was queued as, and the stdin it was given.
+        const res = spawnSync(process.execPath, [process.argv[1]!, ...(job.who ? [`@${job.who}`] : []), ...job.forwardArgs], {
+          encoding: "utf8",
+          ...(typeof job.stdin === "string" ? { input: job.stdin } : {}),
+        });
+        delete job.stdin; // the message is not kept once it is sent
+        job.finishedAt = new Date().toISOString();
+        if (res.status === 0) {
+          try {
+            const out = JSON.parse(res.stdout.trim().split("\n").pop() || "{}");
+            job.status = "done";
+            job.ts = out.ts;
+            job.permalink = out.permalink;
+          } catch {
+            job.status = "done";
+          }
+          try { fs.unlinkSync(lastFailedFile); } catch {}
+        } else {
+          job.status = "failed";
+          job.error = (res.stderr || res.stdout || `exit ${res.status}`).trim().slice(-500);
+          fs.writeFileSync(lastFailedFile, JSON.stringify({
+            jobId: job.jobId,
+            target: job.target,
+            error: job.error,
+            finishedAt: job.finishedAt,
+          }, null, 2));
+        }
+        fs.writeFileSync(jobFile, JSON.stringify(job, null, 2));
+        if (job.callback) {
+          spawnSync("bash", ["-lc", job.callback], {
+            env: {
+              ...process.env,
+              SLACK_POST_JOB_ID: job.jobId,
+              SLACK_POST_STATUS: job.status,
+              SLACK_POST_TS: job.ts || "",
+              SLACK_POST_PERMALINK: job.permalink || "",
+              SLACK_POST_ERROR: job.error || "",
+            },
+          });
+        }
       },
     )
     .command(

@@ -365,6 +365,34 @@ describe("slack @<who>, and the agent trap (CLI)", { timeout: 90_000 }, () => {
     expect(auths.some((a) => a === `Bearer ${fakeBot}`)).toBe(true);
     expect(r.stdout + r.stderr).not.toContain(fakeBot);
   });
+  test("--async keeps @who and stdin: the worker posts as the bot, with the piped text", async () => {
+    const text = "piped async text";
+    const dry = await run(["@sybot", "send", `C00000001:${ROOT_TS}`, "-"], idDir(), { AY_AGENT_ID: "x" }, text);
+    const code = /--code=([0-9a-f]{4})/.exec(dry.stderr)?.[1];
+    expect(code).toBeDefined();
+    const before = mock.requests.length;
+    const q = await run(["@sybot", "send", `C00000001:${ROOT_TS}`, "-", `--code=${code}`, "--async"], idDir(), { AY_AGENT_ID: "x" }, text);
+    expect(q.exitCode).toBe(0);
+    const jobId = /job: ([0-9a-z-]+)/.exec(q.stdout)?.[1];
+    expect(jobId).toBeDefined();
+    const jobFile = join(tmpHome, ".local", "state", "slack-post", "jobs", `${jobId}.json`);
+    let job: { status?: string; stdin?: string; who?: string } = {};
+    for (let i = 0; i < 200 && !/done|failed/.test(job.status ?? ""); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      try { job = JSON.parse(readFileSync(jobFile, "utf8")) as typeof job; } catch { /* not written yet */ }
+    }
+    expect(job.status).toBe("done");
+    expect(job.who).toBe("sybot");
+    expect(job.stdin).toBeUndefined();
+    const post = mock.requests.slice(before).find((r) => r.method === "chat.postMessage");
+    expect(String(post?.headers.authorization ?? "")).toBe(`Bearer ${fakeBot}`);
+    expect(String(post?.body ?? "")).toContain(text);
+    const one = await run(["jobs", jobId!], idDir());
+    expect(one.stdout).toContain(`job ${jobId}: done as @sybot`);
+    const list = await run(["jobs"], idDir());
+    expect(list.stdout).toMatch(new RegExp(`${jobId}\\s+done`));
+    expect((await run(["jobs", "nope"], idDir())).stderr).toContain("job not found: nope");
+  });
   test("an unknown @who lists the known ones", async () => {
     const r = await run(["@nobody", "send", "x", "y"], idDir());
     expect(r.exitCode).toBe(2);
