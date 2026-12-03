@@ -64,7 +64,8 @@ const DISAGREE: [&str; 2] = ["Africa/Casablanca", "Africa/El_Aaiun"];
 /// `formatToParts`. `Ok(None)` where the TypeScript throws.
 pub fn en_gb(name: &str, now_ms: i64) -> Result<Option<(String, u8)>, HandBack> {
     let Some(tz) = zone(name) else { return Ok(None) };
-    if tz.iana_name().is_some_and(|n| DISAGREE.contains(&n)) {
+    // Once a write has gone out nothing can be handed back: jiff's answer then.
+    if tz.iana_name().is_some_and(|n| DISAGREE.contains(&n)) && !crate::out::wrote() {
         return Err(HandBack);
     }
     Ok(en_gb_in(tz, now_ms))

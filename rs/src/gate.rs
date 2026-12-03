@@ -6,7 +6,7 @@
 //! Slack error into one line of guidance.
 
 use crate::api::{Api, Fail};
-use crate::cache::Cache;
+use crate::cache::Lookups;
 use crate::config::{Config, HandBack};
 use crate::{js, jsre, msgfmt, out, quiet};
 use serde_json::Value;
@@ -184,10 +184,6 @@ pub fn require_code(provided: Option<&str>, expected: &str, context: &[String], 
     out::exit(1)
 }
 
-/// `asRecord(v)`.
-pub fn record(v: Option<&Value>) -> Option<&serde_json::Map<String, Value>> {
-    v.and_then(Value::as_object)
-}
 
 /// `typeof v === "string" ? v : undefined`.
 pub fn string<'a>(v: Option<&'a Value>, key: &str) -> Option<&'a str> {
@@ -319,56 +315,32 @@ pub fn is_self_dm_channel(api: &Api, token: &str, channel_id: &str, self_user_id
     js::get(ch, "is_im") == Some(&Value::Bool(true)) && string(ch, "user") == Some(me)
 }
 
-/// ts/todo.ts's per-process auth.test memo, for cacheScope.
-pub struct Lookups {
-    team: Vec<(String, String)>,
-    pub cache: Cache,
+/// ts/todo.ts userTzCached: the person's IANA zone, `None` when Slack has
+/// none (bots and USLACKBOT count as none); cached in cache.json for an hour
+/// as the zone or `?`, except when the lookup failed. The cache is scoped by
+/// the token's team (cacheScope, auth.test memoised per token).
+pub fn user_tz(api: &Api, lookups: &mut Lookups, token: &str, user_id: &str, cookie: Option<&str>) -> Option<String> {
+    let scope = lookups.cache_scope(api, token, cookie);
+    let key = format!("tz:{user_id}");
+    if let Some(hit) = lookups.cache.get_user(&scope, &key) {
+        return (hit != "?").then_some(hit);
+    }
+    let resp = api.retry("users.info", || api.get(token, "users.info", &[("user", user_id)], cookie)).ok()?;
+    let user = js::get(Some(&resp), "user");
+    let tz = if js::get(user, "is_bot") == Some(&Value::Bool(true)) || user_id == "USLACKBOT" {
+        None
+    } else {
+        string(user, "tz").filter(|t| !t.is_empty()).map(str::to_string)
+    };
+    lookups.cache.set_user(&scope, &key, Value::String(tz.clone().unwrap_or_else(|| "?".into())));
+    tz
 }
 
-impl Lookups {
-    pub fn new(cfg: &Config) -> Lookups {
-        Lookups { team: Vec::new(), cache: Cache::new(cfg.home().join(".config").join("slack-cli").join("cache.json")) }
-    }
-
-    /// ts/todo.ts cacheScope: the token's team id (auth.test, retried on a
-    /// 429), or "" when it cannot be read.
-    pub fn cache_scope(&mut self, api: &Api, token: &str, cookie: Option<&str>) -> String {
-        if let Some((_, t)) = self.team.iter().find(|(k, _)| k == token) {
-            return t.clone();
-        }
-        let Ok(resp) = api.retry("auth.test", || api.get(token, "auth.test", &[], cookie)) else { return String::new() };
-        // authTest: `team_id ?? ""`.
-        let team = js::coalesce(js::get(Some(&resp), "team_id"), None).map_or(String::new(), |v| js::to_string(Some(v)));
-        self.team.push((token.to_string(), team.clone()));
-        team
-    }
-
-    /// ts/todo.ts userTzCached: the person's IANA zone, `None` when Slack has
-    /// none (bots and USLACKBOT count as none); cached for an hour as the zone
-    /// or `?`, except when the lookup failed.
-    pub fn user_tz(&mut self, api: &Api, token: &str, user_id: &str, cookie: Option<&str>) -> Option<String> {
-        let scope = Value::String(self.cache_scope(api, token, cookie));
-        let key = format!("tz:{user_id}");
-        if let Some(hit) = self.cache.get_user(&scope, &key) {
-            return (hit != "?").then_some(hit);
-        }
-        let resp = api.retry("users.info", || api.get(token, "users.info", &[("user", user_id)], cookie)).ok()?;
-        let user = js::get(Some(&resp), "user");
-        let tz = if js::get(user, "is_bot") == Some(&Value::Bool(true)) || user_id == "USLACKBOT" {
-            None
-        } else {
-            string(user, "tz").filter(|t| !t.is_empty()).map(str::to_string)
-        };
-        self.cache.set_user(&scope, &key, Value::String(tz.clone().unwrap_or_else(|| "?".into())));
-        tz
-    }
-
-    /// recipientTzFor: the DM recipient's zone, for the quiet-hours line;
-    /// `None` for a channel, a failed lookup, or someone with no zone.
-    pub fn recipient_tz(&mut self, api: &Api, token: &str, channel_id: &str, cookie: Option<&str>) -> Option<String> {
-        let other = im_counterpart(api, token, channel_id, cookie)?;
-        self.user_tz(api, token, &other, cookie)
-    }
+/// recipientTzFor: the DM recipient's zone, for the quiet-hours line;
+/// `None` for a channel, a failed lookup, or someone with no zone.
+pub fn recipient_tz(api: &Api, lookups: &mut Lookups, token: &str, channel_id: &str, cookie: Option<&str>) -> Option<String> {
+    let other = im_counterpart(api, token, channel_id, cookie)?;
+    user_tz(api, lookups, token, &other, cookie)
 }
 
 #[cfg(test)]

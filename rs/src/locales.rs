@@ -5,12 +5,12 @@
 //! so nothing of them is compiled into the binary.
 //!
 //! A pack whose shape the TypeScript would trip over in its runtime's words
-//! (a `choice_patterns` that is not a list of strings, an `ask` entry that is
-//! not a string) is `HandBack`.
+//! (a `choice_patterns` that cannot be iterated, an `ask` entry that is not a
+//! string) is `HandBack`.
 
 use crate::config::{Config, HandBack};
 use crate::jsre::Re;
-use crate::settings;
+use crate::{js, settings};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -101,15 +101,17 @@ impl Packs {
         let mut out = Vec::new();
         for l in self.langs() {
             let Some(p) = self.pack(&l) else { continue };
-            let srcs = match p.choice_patterns() {
+            // `for (const src of …)`: an array's elements, a string's
+            // characters; anything else is not iterable (a TypeError).
+            let srcs: Vec<String> = match p.choice_patterns() {
                 None => continue,
-                Some(Value::Array(a)) => a,
-                // A string is iterated by character, anything else throws.
+                Some(Value::Array(a)) => a.iter().map(|v| js::to_string(Some(v))).collect(),
+                Some(Value::String(s)) => s.chars().map(String::from).collect(),
                 Some(_) => return Err(HandBack),
             };
+            // `new RegExp(src, "iu")` takes String(src).
             for src in srcs {
-                let Value::String(src) = src else { return Err(HandBack) };
-                if let Ok(re) = Re::new(src, "iu") {
+                if let Ok(re) = Re::new(&src, "iu") {
                     out.push((l.clone(), re));
                 }
             }
@@ -210,7 +212,9 @@ mod tests {
         assert_eq!(p.ask_string("en", "zz", &[]), Err(None));
         assert_eq!(p.lang_of_locale(Some("ja_JP.UTF-8")), Ok(Some("ja".into())));
         assert_eq!(p.lang_of_locale(Some("jaa")), Ok(None));
-        std::fs::write(over.join("ja.json"), r#"{"lang":"ja","choice_patterns":"x"}"#).unwrap();
+        std::fs::write(over.join("ja.json"), r#"{"lang":"ja","choice_patterns":"xy"}"#).unwrap();
+        assert_eq!(p.choice_patterns().unwrap().len(), 3);
+        std::fs::write(over.join("ja.json"), r#"{"lang":"ja","choice_patterns":{"a":1}}"#).unwrap();
         assert_eq!(p.choice_patterns().err(), Some(HandBack));
         let _ = std::fs::remove_dir_all(&base);
     }

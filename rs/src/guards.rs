@@ -80,21 +80,16 @@ pub fn thread_participants(msgs: &[Value]) -> HashSet<String> {
     out
 }
 
-/// `s.toLowerCase()`; `HandBack` where this binary cannot be sure the
-/// TypeScript's runtime gives the same.
+/// `s.toLowerCase()` from the table recorded under bun (js::to_lower);
+/// `HandBack` where this binary cannot be sure the TypeScript's runtime gives
+/// the same — unless a write has been sent, when nothing can be handed back
+/// any more and Rust's own lower case is the best answer left.
 pub fn to_lower(s: &str) -> Result<String, HandBack> {
-    // Characters whose lower case moved between Unicode versions, or depends
-    // on context, are left to the JavaScript.
-    if s.chars().any(|c| !c.is_ascii() && unsure_case(c)) {
-        return Err(HandBack);
+    match crate::js::to_lower(s) {
+        Some(l) => Ok(l),
+        None if crate::out::wrote() => Ok(s.to_lowercase()),
+        None => Err(HandBack),
     }
-    Ok(s.to_lowercase())
-}
-
-/// A character whose `toLowerCase` this binary does not vouch for: final
-/// sigma's context, and the blocks whose case pairs are recent.
-fn unsure_case(c: char) -> bool {
-    matches!(c, '\u{3A3}' | '\u{1C89}'..='\u{1C8F}' | '\u{A7C0}'..='\u{A7FF}' | '\u{10570}'..='\u{105BF}' | '\u{10D50}'..='\u{10D8F}' | '\u{16EA0}'..='\u{16EDF}' | '\u{1E900}'..='\u{1E95F}')
 }
 
 /// normalizeForDup: lower case, Slack's `<@…>`/`<#…>`/`<!…>` markup and
