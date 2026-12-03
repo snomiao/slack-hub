@@ -77,6 +77,17 @@ export type Setup = {
    *  files, N numbering the run's distinct matches in order of appearance,
    *  so the outcome still shows where one value recurs. */
   mask?: RegExp[];
+  /** Ends a long-running command (`stream`, `tail`, `agent run`): `signal`
+   *  is sent `after` ms (default 0) from when `when` first appears in its
+   *  stdout or stderr (without `when`: from its start). The command's own
+   *  handling of the signal is what is compared (its exit code, what it
+   *  prints and leaves behind). */
+  stop?: { signal: "SIGINT" | "SIGTERM" | "SIGHUP"; when?: string; after?: number };
+  /** Offsets in seconds: a Slack ts (`\d{10}.\d{6}`) that is the clock
+   *  during the run less one of these becomes `<now>` / `<now-N>` (H6):
+   *  `stream` and `tail` derive cursors and `oldest` from `Date.now()`, in
+   *  their requests, output and state files. The first offset that fits wins. */
+  nowTs?: number[];
 };
 export type Case = Setup & {
   name: string;
@@ -93,9 +104,14 @@ export type Case = Setup & {
   check?: (o: Outcome) => void;
 };
 export type Req = { http: string; method: string; params: Record<string, string>; body: string; auth: string | null; cookie: string | null; contentType: string | null };
+/** A WebSocket or SSE connection the mock took (tests/mock.ts sockets): its
+ *  path, query, the headers that carry meaning, and the text frames sent. */
+export type Sock = { kind: string; method: string; params: Record<string, string>; protocol: string | null; auth: string | null; accept: string | null; cookie: string | null; received: string[] };
 /** `modes`: the permission bits of every file and directory under HOME, in
- *  octal (profiles.json and the .env files the CLI writes are 0600). */
-export type Outcome = { exit: number | null; signal: string | null; stdout: string; stderr: string; requests: Req[]; files: Record<string, string>; modes: Record<string, string> };
+ *  octal (profiles.json and the .env files the CLI writes are 0600).
+ *  `sockets`: the long-lived connections, apart from `requests` (their place
+ *  among the Web API calls is a matter of timing). */
+export type Outcome = { exit: number | null; signal: string | null; stdout: string; stderr: string; requests: Req[]; sockets: Sock[]; files: Record<string, string>; modes: Record<string, string> };
 
 export const HOUR = 60 * 60 * 1000;
 
@@ -264,6 +280,19 @@ export function isoNow(text: string, t0: number, t1: number): string {
   });
 }
 
+/** A Slack ts made from the clock during the run (H6): `t0`..`t1` less one
+ *  of `offsets` seconds (`Case.nowTs`), give or take a millisecond. */
+export function nowTs(text: string, t0: number, t1: number, offsets: number[] = []): string {
+  if (!offsets.length) return text;
+  return text.replace(/(?<![\d.])\d{10}\.\d{6}(?![\d.])/g, (m) => {
+    const v = Number(m) * 1000;
+    for (const d of offsets) {
+      if (v >= t0 - d * 1000 - 1 && v <= t1 - d * 1000 + 1) return d ? `<now-${d}>` : "<now>";
+    }
+    return m;
+  });
+}
+
 /** The `mask` of a case, as one function for a whole run: a value keeps its
  *  number from stdout through stderr to the files. */
 export function masker(patterns: RegExp[] = []): (s: string) => string {
@@ -314,15 +343,26 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
       const err: Buffer[] = [];
       // Piped (above), so never null; a stdin that may be "ignore" or
       // "pipe" leaves TypeScript only spawn's general overload.
-      child.stdout!.on("data", (d: Buffer) => out.push(d));
-      child.stderr!.on("data", (d: Buffer) => err.push(d));
+      // `stop`: the signal, once `when` has been printed (or from the start).
+      let armed = false;
+      const arm = (): void => {
+        if (!c.stop || armed) return;
+        if (c.stop.when !== undefined && !Buffer.concat([...out, ...err]).toString("utf8").includes(c.stop.when)) return;
+        armed = true;
+        const stop = c.stop;
+        setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill(stop.signal); }, stop.after ?? 0);
+      };
+      child.stdout!.on("data", (d: Buffer) => { out.push(d); arm(); });
+      child.stderr!.on("data", (d: Buffer) => { err.push(d); arm(); });
+      arm();
       child.on("error", reject);
       child.on("close", (exit, signal) => resolve({ exit, signal, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }));
     });
     const t1 = Date.now();
     // The run's own temp path, mock port and ISO times (isoNow) are what differ between two runs.
     const mask = masker(c.mask);
-    const clean = (s: string): string => mask(isoNow(outboxName(s.replaceAll(base, "<tmp>").replaceAll(mock.baseUrl, "<mock>"), t0, t1, pid), t0, t1));
+    const clean = (s: string): string => mask(nowTs(isoNow(outboxName(s.replaceAll(base, "<tmp>").replaceAll(mock.baseUrl, "<mock>"), t0, t1, pid), t0, t1), t0, t1, c.nowTs));
+    const header = (h: string | string[] | undefined): string | null => (h === undefined ? null : clean(Array.isArray(h) ? h.join(", ") : h));
     return {
       exit: res.exit,
       signal: res.signal,
@@ -337,6 +377,16 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
         cookie: (r.headers.cookie as string | undefined) ?? null,
         // How a POST body is sent (JSON, a form, raw bytes) is part of the request.
         contentType: (r.headers["content-type"] as string | undefined) ?? null,
+      })),
+      sockets: mock.sockets.map((k) => ({
+        kind: k.kind,
+        method: k.method,
+        params: Object.fromEntries(Object.entries(k.params).map(([p, v]) => [p, clean(v)])),
+        protocol: header(k.headers["sec-websocket-protocol"]),
+        auth: header(k.headers.authorization),
+        accept: header(k.headers.accept),
+        cookie: header(k.headers.cookie),
+        received: k.received.map(clean),
       })),
       files: snapshot(home, t0, t1, clean, pid),
       modes: modesOf(home, pid, t0, t1),
