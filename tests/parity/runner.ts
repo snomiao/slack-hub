@@ -64,6 +64,8 @@ export type Setup = {
 };
 export type Case = Setup & {
   name: string;
+  /** `{home}`, `{base}` and `{mock}` stand for the run's own paths and mock
+   *  URL here too, as in `files` and `env` (`relay health --url {mock}`). */
   args: string[];
   /** Checked on the TypeScript's outcome, so a case cannot silently stop
    *  exercising what its name says. */
@@ -160,7 +162,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
     }
     const t0 = Date.now();
     const res = await new Promise<{ exit: number | null; signal: string | null; stdout: Buffer; stderr: Buffer }>((resolve, reject) => {
-      const child = spawn(impl.cmd, [...impl.args, ...c.args], { cwd, env, stdio: [c.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+      const child = spawn(impl.cmd, [...impl.args, ...c.args.map(subst)], { cwd, env, stdio: [c.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
       if (c.stdin !== undefined) {
         // A command may end without reading it all.
         child.stdin!.on("error", () => {});
