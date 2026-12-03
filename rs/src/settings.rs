@@ -51,7 +51,6 @@ pub struct Settings {
     pub subscriptions: Option<Vec<(String, Subscription)>>,
 }
 
-#[allow(dead_code)] // for the handlers of read, reply, alias, … once ported
 #[derive(Clone, Debug, PartialEq)]
 pub struct Alias {
     pub name: String,
@@ -123,7 +122,16 @@ pub fn global_scope_dir(cfg: &Config) -> Result<String, Fail> {
 /// ts/scope.ts findScope: the nearest `.slack-hub/` (or `.slack-term/`) at or
 /// above the working directory, else the global one.
 pub fn find_scope(cfg: &Config) -> Result<Scope, Fail> {
-    let mut d = normalize(&path_str(&cfg.cwd)?);
+    find_scope_from(cfg, &normalize(&path_str(&cfg.cwd)?))
+}
+
+/// ts/scope.ts findScope(cwd): the same walk from `path.resolve(start)`.
+pub fn find_scope_at(cfg: &Config, start: &str) -> Result<Scope, Fail> {
+    find_scope_from(cfg, &crate::profiles_write::resolve(&cfg.cwd, start))
+}
+
+fn find_scope_from(cfg: &Config, start: &str) -> Result<Scope, Fail> {
+    let mut d = start.to_string();
     loop {
         for name in [SCOPE_DIR, LEGACY_SCOPE_DIR] {
             let c = join(&d, name);
@@ -163,7 +171,7 @@ fn string(v: Option<&Js>) -> Option<&str> {
 }
 
 /// `/^\d{10}\.\d{6}$/`.
-fn is_ts(s: &str) -> bool {
+pub fn is_ts(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 17 && b[10] == b'.' && b.iter().enumerate().all(|(i, c)| i == 10 || c.is_ascii_digit())
 }
@@ -189,7 +197,6 @@ fn as_subscription(v: &Js) -> Option<Subscription> {
 }
 
 /// The keys an object made from `{}` answers to without owning them.
-#[allow(dead_code)] // for the handlers of read, reply, alias, … once ported
 const PROTO_KEYS: &[&str] = &[
     "__proto__", "constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString",
     "toString", "valueOf", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__",
@@ -261,7 +268,6 @@ pub fn read_settings_file(path: &str) -> Result<Settings, Fail> {
 }
 
 /// ts/scope.ts readSettings: settings.yml with settings.local.yml over it.
-#[allow(dead_code)] // for the handlers of read, reply, alias, … once ported
 pub fn read_settings(scope: &Scope) -> Result<Settings, Fail> {
     let base = read_settings_file(&join(&scope.dir, "settings.yml"))?;
     let mut local = read_settings_file(&join(&scope.dir, "settings.local.yml"))?;
@@ -291,14 +297,12 @@ pub fn read_settings(scope: &Scope) -> Result<Settings, Fail> {
 }
 
 /// ts/scope.ts isRestricted.
-#[allow(dead_code)] // for the handlers of read, reply, alias, … once ported
 pub fn is_restricted(scope: &Scope) -> Result<bool, Fail> {
     Ok(read_settings_file(&join(&scope.dir, "settings.yml"))?.restrict_to_subscriptions)
 }
 
 /// `a.localeCompare(b)` for alias names (`[a-z0-9._-]`): punctuation, then
 /// digits, then letters, as ICU's root collation orders them.
-#[allow(dead_code)] // for the handlers of read, reply, alias, … once ported
 fn alias_order(a: &str, b: &str) -> std::cmp::Ordering {
     let rank = |c: u8| match c {
         b'_' => 0,
@@ -312,7 +316,6 @@ fn alias_order(a: &str, b: &str) -> std::cmp::Ordering {
 
 /// ts/scope.ts listAliases: settings.yml's subscriptions not overridden in
 /// settings.local.yml, then settings.local.yml's (none when restricted).
-#[allow(dead_code)] // for the handlers of read, reply, alias, … once ported
 pub fn list_aliases(scope: &Scope) -> Result<Vec<Alias>, Fail> {
     let base_file = read_settings_file(&join(&scope.dir, "settings.yml"))?;
     let base = base_file.subscriptions.unwrap_or_default();
