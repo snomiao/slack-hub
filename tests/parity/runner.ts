@@ -301,7 +301,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
   const home = join(base, "home");
   const cwd = join(home, "work");
   mkdirSync(cwd, { recursive: true });
-  const mock = await startMock({ ...(c.fixtures === "recorded" ? {} : { inline: c.fixtures ?? DEPLOY }), rememberEdits: c.rememberEdits === true });
+  const mock = await startMock({ ...(c.fixtures === "recorded" ? {} : { inline: c.fixtures ?? DEPLOY }), rememberEdits: c.rememberEdits === true, writeDefaults: true });
   const subst = (s: string): string => s.replaceAll("{home}", home).replaceAll("{base}", base).replaceAll("{mock}", mock.baseUrl);
   try {
     writeFiles(home, c.files, subst, c.modes, c.ages, c.sqlite);

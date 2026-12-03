@@ -82,9 +82,14 @@ export async function startMock(
      *  return the new text — for read-back checks (pinlog set). Off by
      *  default: tests that re-read a fixture expect it unchanged. */
     rememberEdits?: boolean;
+    /** reactions.add/remove, pins.add and conversations.rename answer as
+     *  Slack does when no fixture names them. The parity suite turns this
+     *  on; the unit tests leave it off, since some of them count on those
+     *  methods failing for want of a fixture. */
+    writeDefaults?: boolean;
   } = {},
 ): Promise<MockHandle> {
-  const { port = 0, inline, rememberEdits = false } = opts;
+  const { port = 0, inline, rememberEdits = false, writeDefaults = false } = opts;
   const fixtures: Fixtures = inline
     ? new Map(Object.entries(inline))
     : await loadFixtures();
@@ -225,12 +230,12 @@ export async function startMock(
           return;
         }
         // ask/poll seed their pills, and collect/void/close swap them.
-        if (method === "reactions.add" || method === "reactions.remove") {
+        if (writeDefaults && (method === "reactions.add" || method === "reactions.remove")) {
           respond({ ok: true });
           return;
         }
         // pinlog new pins the board it posts (and `pinlog pin` re-pins one).
-        if (method === "pins.add") {
+        if (writeDefaults && method === "pins.add") {
           respond({ ok: true });
           return;
         }
@@ -247,7 +252,7 @@ export async function startMock(
           return;
         }
         // The channel under its new name, as Slack answers.
-        if (method === "conversations.rename") {
+        if (writeDefaults && method === "conversations.rename") {
           const f = bodyFields(body);
           respond({ ok: true, channel: { id: f.channel, name: f.name } });
           return;
