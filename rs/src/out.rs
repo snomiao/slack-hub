@@ -164,6 +164,11 @@ pub fn commit_write(method: &str) {
     STATE.with(|s| s.borrow_mut().wrote = Some(method.to_string()));
 }
 
+/// Has a write been sent (`commit_write`)? From then on nothing is handed back.
+pub fn wrote() -> bool {
+    STATE.with(|s| s.borrow().wrote.is_some())
+}
+
 /// What a native command says, after a write, where the JavaScript's report
 /// would come from its runtime.
 pub fn write_failed(method: &str) -> String {

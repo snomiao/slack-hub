@@ -1,0 +1,3707 @@
+{
+ "records": [
+  {
+   "fn": "unescapeArg",
+   "input": "",
+   "output": ""
+  },
+  {
+   "fn": "escapeArg",
+   "input": "",
+   "output": ""
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "",
+   "output": ""
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "",
+   "output": ""
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "",
+   "output": ""
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "plain",
+   "output": "plain"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "plain",
+   "output": "plain"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "plain",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "plain",
+   "output": "plain"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "plain",
+   "output": [
+    {
+     "type": "text",
+     "text": "plain"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "plain",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "plain",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "plain",
+   "output": "plain"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "plain",
+   "output": "plain"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "a\\nb\\tc\\\\n ¥n ¥¥ ¥1000 C:\\path \\",
+   "output": "a\nb\tc\\n \n ¥ ¥1000 C:\\path \\"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "a\\nb\\tc\\\\n ¥n ¥¥ ¥1000 C:\\path \\",
+   "output": "a\\\\nb\\\\tc\\\\\\\\n \\¥n \\¥\\¥ \\¥1000 C:\\\\path \\\\"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "a\\nb\\tc\\\\n ¥n ¥¥ ¥1000 C:\\path \\",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "a\\nb\\tc\\\\n ¥n ¥¥ ¥1000 C:\\path \\",
+   "output": "a\\nb\\tc\\\\n ¥n ¥¥ ¥1000 C:\\path \\"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "a\\nb\\tc\\\\n ¥n ¥¥ ¥1000 C:\\path \\",
+   "output": [
+    {
+     "type": "text",
+     "text": "a\\nb\\tc\\\\n ¥n ¥¥ ¥1000 C:\\path \\"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "a\\nb\\tc\\\\n ¥n ¥¥ ¥1000 C:\\path \\",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "a\\nb\\tc\\\\n ¥n ¥¥ ¥1000 C:\\path \\",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "a\\nb\\tc\\\\n ¥n ¥¥ ¥1000 C:\\path \\",
+   "output": "a\\nb\\tc\\\\n ¥n ¥¥ ¥1000 C:\\path \\"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "a\\nb\\tc\\\\n ¥n ¥¥ ¥1000 C:\\path \\",
+   "output": "a\\nb\\tc\\\\n ¥n ¥¥ ¥1000 C:\\path \\"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "\\😀\\n",
+   "output": "\\😀\n"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "\\😀\\n",
+   "output": "\\\\😀\\\\n"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "\\😀\\n",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "\\😀\\n",
+   "output": "\\😀\\n"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "\\😀\\n",
+   "output": [
+    {
+     "type": "text",
+     "text": "\\😀\\n"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "\\😀\\n",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "\\😀\\n",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "\\😀\\n",
+   "output": "\\😀\\n"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "\\😀\\n",
+   "output": "\\😀\\n"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "￥n",
+   "output": "￥n"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "￥n",
+   "output": "￥n"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "￥n",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "￥n",
+   "output": "￥n"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "￥n",
+   "output": [
+    {
+     "type": "text",
+     "text": "￥n"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "￥n",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "￥n",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "￥n",
+   "output": "￥n"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "￥n",
+   "output": "￥n"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "x\\",
+   "output": "x\\"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "x\\",
+   "output": "x\\\\"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "x\\",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "x\\",
+   "output": "x\\"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "x\\",
+   "output": [
+    {
+     "type": "text",
+     "text": "x\\"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "x\\",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "x\\",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "x\\",
+   "output": "x\\"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "x\\",
+   "output": "x\\"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "tab\there\nnewline",
+   "output": "tab\there\nnewline"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "tab\there\nnewline",
+   "output": "tab\\there\\nnewline"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "tab\there\nnewline",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "tab\there\nnewline",
+   "output": "tab\there\nnewline"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "tab\there\nnewline",
+   "output": [
+    {
+     "type": "text",
+     "text": "tab\there\nnewline"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "tab\there\nnewline",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "tab\there\nnewline",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "tab\there\nnewline",
+   "output": "tab\there\nnewline"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "tab\there\nnewline",
+   "output": "tabherenewline"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "see https://x.example/a then",
+   "output": "see https://x.example/a then"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "see https://x.example/a then",
+   "output": "see https://x.example/a then"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "see https://x.example/a then",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "see https://x.example/a then",
+   "output": "see https://x.example/a then"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "see https://x.example/a then",
+   "output": [
+    {
+     "type": "text",
+     "text": "see "
+    },
+    {
+     "type": "link",
+     "url": "https://x.example/a"
+    },
+    {
+     "type": "text",
+     "text": " then"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "see https://x.example/a then",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "see https://x.example/a then",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "see https://x.example/a then",
+   "output": "see https://x.example/a then"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "see https://x.example/a then",
+   "output": "see https://x.example/a then"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "说明：https://x.example/内容",
+   "output": "说明：https://x.example/内容"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "说明：https://x.example/内容",
+   "output": "说明：https://x.example/内容"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "说明：https://x.example/内容",
+   "output": [
+    [
+     "https://x.example/内容",
+     "before",
+     "："
+    ],
+    [
+     "https://x.example/内容",
+     "after",
+     "内"
+    ]
+   ]
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "说明：https://x.example/内容",
+   "output": "说明：<https://x.example/>内容"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "说明：https://x.example/内容",
+   "output": [
+    {
+     "type": "text",
+     "text": "说明："
+    },
+    {
+     "type": "link",
+     "url": "https://x.example/"
+    },
+    {
+     "type": "text",
+     "text": "内容"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "说明：https://x.example/内容",
+   "output": {
+    "thrown": "Ambiguous URL boundary: \"https://x.example/内容\" (glued to \"：\" before it — Slack will NOT make it a link), \"https://x.example/内容\" (runs into \"内\" after it; non-ASCII in a URL is OK only if intended, otherwise send \"<https://x.example/>内容\" or put an ASCII space after the URL). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   }
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "说明：https://x.example/内容",
+   "output": [
+    "⚠ Warning: Ambiguous URL boundary: \"https://x.example/内容\" (glued to \"：\" before it — Slack will NOT make it a link), \"https://x.example/内容\" (runs into \"内\" after it; non-ASCII in a URL is OK only if intended, otherwise send \"<https://x.example/>内容\" or put an ASCII space after the URL). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   ]
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "说明：https://x.example/内容",
+   "output": "说明：https://x.example/内容"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "说明：https://x.example/内容",
+   "output": "说明：https://x.example/内容"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "(see https://x.example/a.)",
+   "output": "(see https://x.example/a.)"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "(see https://x.example/a.)",
+   "output": "(see https://x.example/a.)"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "(see https://x.example/a.)",
+   "output": [
+    [
+     "https://x.example/a.)",
+     "trailing",
+     ")"
+    ]
+   ]
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "(see https://x.example/a.)",
+   "output": "(see <https://x.example/a>.)"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "(see https://x.example/a.)",
+   "output": [
+    {
+     "type": "text",
+     "text": "(see "
+    },
+    {
+     "type": "link",
+     "url": "https://x.example/a"
+    },
+    {
+     "type": "text",
+     "text": ".)"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "(see https://x.example/a.)",
+   "output": [
+    "⚠ URL ends in punctuation Slack may take into the link: \"https://x.example/a.)\" → \"<https://x.example/a>.)\". If the \")\" is not part of the URL, send the suggested form (or --fix-urls)."
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "(see https://x.example/a.)",
+   "output": [
+    "⚠ URL ends in punctuation Slack may take into the link: \"https://x.example/a.)\" → \"<https://x.example/a>.)\". If the \")\" is not part of the URL, send the suggested form (or --fix-urls)."
+   ]
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "(see https://x.example/a.)",
+   "output": "(see https://x.example/a.)"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "(see https://x.example/a.)",
+   "output": "(see https://x.example/a.)"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "(https://x.example/a)",
+   "output": "(https://x.example/a)"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "(https://x.example/a)",
+   "output": "(https://x.example/a)"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "(https://x.example/a)",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "(https://x.example/a)",
+   "output": "(<https://x.example/a>)"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "(https://x.example/a)",
+   "output": [
+    {
+     "type": "text",
+     "text": "("
+    },
+    {
+     "type": "link",
+     "url": "https://x.example/a"
+    },
+    {
+     "type": "text",
+     "text": ")"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "(https://x.example/a)",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "(https://x.example/a)",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "(https://x.example/a)",
+   "output": "(https://x.example/a)"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "(https://x.example/a)",
+   "output": "(https://x.example/a)"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "x:https://a.example",
+   "output": "x:https://a.example"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "x:https://a.example",
+   "output": "x:https://a.example"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "x:https://a.example",
+   "output": [
+    [
+     "https://a.example",
+     "before",
+     ":"
+    ]
+   ]
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "x:https://a.example",
+   "output": "x:<https://a.example>"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "x:https://a.example",
+   "output": [
+    {
+     "type": "text",
+     "text": "x:"
+    },
+    {
+     "type": "link",
+     "url": "https://a.example"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "x:https://a.example",
+   "output": {
+    "thrown": "Ambiguous URL boundary: \"https://a.example\" (glued to \":\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   }
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "x:https://a.example",
+   "output": [
+    "⚠ Warning: Ambiguous URL boundary: \"https://a.example\" (glued to \":\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   ]
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "x:https://a.example",
+   "output": "x:https://a.example"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "x:https://a.example",
+   "output": "x:https://a.example"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "`a:https://x.example/内` and <https://y.example/内|y> [l](https://z.example)",
+   "output": "`a:https://x.example/内` and <https://y.example/内|y> [l](https://z.example)"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "`a:https://x.example/内` and <https://y.example/内|y> [l](https://z.example)",
+   "output": "`a:https://x.example/内` and <https://y.example/内|y> [l](https://z.example)"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "`a:https://x.example/内` and <https://y.example/内|y> [l](https://z.example)",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "`a:https://x.example/内` and <https://y.example/内|y> [l](https://z.example)",
+   "output": "`a:https://x.example/内` and <https://y.example/内|y> [l](https://z.example)"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "`a:https://x.example/内` and <https://y.example/内|y> [l](https://z.example)",
+   "output": [
+    {
+     "type": "text",
+     "text": "`a:"
+    },
+    {
+     "type": "link",
+     "url": "https://x.example/"
+    },
+    {
+     "type": "text",
+     "text": "内` and "
+    },
+    {
+     "type": "link",
+     "url": "https://y.example/内",
+     "text": "y"
+    },
+    {
+     "type": "text",
+     "text": " [l]("
+    },
+    {
+     "type": "link",
+     "url": "https://z.example"
+    },
+    {
+     "type": "text",
+     "text": ")"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "`a:https://x.example/内` and <https://y.example/内|y> [l](https://z.example)",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "`a:https://x.example/内` and <https://y.example/内|y> [l](https://z.example)",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "`a:https://x.example/内` and <https://y.example/内|y> [l](https://z.example)",
+   "output": "`a:https://x.example/内` and <https://y.example/内|y> [l](https://z.example)"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "`a:https://x.example/内` and <https://y.example/内|y> [l](https://z.example)",
+   "output": "`a:https://x.example/内` and <https://y.example/内|y> [l](https://z.example)"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "```\na:https://x.example\n```\n",
+   "output": "```\na:https://x.example\n```\n"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "```\na:https://x.example\n```\n",
+   "output": "```\\na:https://x.example\\n```\\n"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "```\na:https://x.example\n```\n",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "```\na:https://x.example\n```\n",
+   "output": "```\na:https://x.example\n```\n"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "```\na:https://x.example\n```\n",
+   "output": [
+    {
+     "type": "text",
+     "text": "```\na:"
+    },
+    {
+     "type": "link",
+     "url": "https://x.example"
+    },
+    {
+     "type": "text",
+     "text": "\n```\n"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "```\na:https://x.example\n```\n",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "```\na:https://x.example\n```\n",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "```\na:https://x.example\n```\n",
+   "output": "```\na:https://x.example\n```\n"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "```\na:https://x.example\n```\n",
+   "output": "```a:https://x.example```"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "  ~~~ js\nq:https://x.example\n  ~~~  \nafter:https://y.example",
+   "output": "  ~~~ js\nq:https://x.example\n  ~~~  \nafter:https://y.example"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "  ~~~ js\nq:https://x.example\n  ~~~  \nafter:https://y.example",
+   "output": "  ~~~ js\\nq:https://x.example\\n  ~~~  \\nafter:https://y.example"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "  ~~~ js\nq:https://x.example\n  ~~~  \nafter:https://y.example",
+   "output": [
+    [
+     "https://y.example",
+     "before",
+     ":"
+    ]
+   ]
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "  ~~~ js\nq:https://x.example\n  ~~~  \nafter:https://y.example",
+   "output": "  ~~~ js\nq:https://x.example\n  ~~~  \nafter:<https://y.example>"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "  ~~~ js\nq:https://x.example\n  ~~~  \nafter:https://y.example",
+   "output": [
+    {
+     "type": "text",
+     "text": "  ~~~ js\nq:"
+    },
+    {
+     "type": "link",
+     "url": "https://x.example"
+    },
+    {
+     "type": "text",
+     "text": "\n  ~~~  \nafter:"
+    },
+    {
+     "type": "link",
+     "url": "https://y.example"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "  ~~~ js\nq:https://x.example\n  ~~~  \nafter:https://y.example",
+   "output": {
+    "thrown": "Ambiguous URL boundary: \"https://y.example\" (glued to \":\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   }
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "  ~~~ js\nq:https://x.example\n  ~~~  \nafter:https://y.example",
+   "output": [
+    "⚠ Warning: Ambiguous URL boundary: \"https://y.example\" (glued to \":\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   ]
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "  ~~~ js\nq:https://x.example\n  ~~~  \nafter:https://y.example",
+   "output": "  ~~~ js\nq:https://x.example\n  ~~~  \nafter:https://y.example"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "  ~~~ js\nq:https://x.example\n  ~~~  \nafter:https://y.example",
+   "output": "  ~~~ jsq:https://x.example  ~~~  after:https://y.example"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "https://x.example/😀 tail",
+   "output": "https://x.example/😀 tail"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "https://x.example/😀 tail",
+   "output": "https://x.example/😀 tail"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "https://x.example/😀 tail",
+   "output": [
+    [
+     "https://x.example/😀",
+     "after",
+     "<lone:d83d>"
+    ]
+   ]
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "https://x.example/😀 tail",
+   "output": "<https://x.example/>😀 tail"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "https://x.example/😀 tail",
+   "output": [
+    {
+     "type": "link",
+     "url": "https://x.example/"
+    },
+    {
+     "type": "text",
+     "text": "😀 tail"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "https://x.example/😀 tail",
+   "output": {
+    "thrown": "Ambiguous URL boundary: \"https://x.example/😀\" (runs into \"\\ud83d\" after it; non-ASCII in a URL is OK only if intended, otherwise send \"<https://x.example/>😀\" or put an ASCII space after the URL). Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   }
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "https://x.example/😀 tail",
+   "output": [
+    "⚠ Warning: Ambiguous URL boundary: \"https://x.example/😀\" (runs into \"\\ud83d\" after it; non-ASCII in a URL is OK only if intended, otherwise send \"<https://x.example/>😀\" or put an ASCII space after the URL). Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   ]
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "https://x.example/😀 tail",
+   "output": "https://x.example/😀 tail"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "https://x.example/😀 tail",
+   "output": "https://x.example/😀 tail"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "<https://x.example/a b>",
+   "output": "<https://x.example/a b>"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "<https://x.example/a b>",
+   "output": "<https://x.example/a b>"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "<https://x.example/a b>",
+   "output": [
+    [
+     "https://x.example/a",
+     "before",
+     "<"
+    ]
+   ]
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "<https://x.example/a b>",
+   "output": "<<https://x.example/a> b>"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "<https://x.example/a b>",
+   "output": [
+    {
+     "type": "text",
+     "text": "<"
+    },
+    {
+     "type": "link",
+     "url": "https://x.example/a"
+    },
+    {
+     "type": "text",
+     "text": " b>"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "<https://x.example/a b>",
+   "output": {
+    "thrown": "Ambiguous URL boundary: \"https://x.example/a\" (glued to \"<\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   }
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "<https://x.example/a b>",
+   "output": [
+    "⚠ Warning: Ambiguous URL boundary: \"https://x.example/a\" (glued to \"<\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   ]
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "<https://x.example/a b>",
+   "output": "<https://x.example/a b>"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "<https://x.example/a b>",
+   "output": "<https://x.example/a b>"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "<https://x.example|label>x",
+   "output": "<https://x.example|label>x"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "<https://x.example|label>x",
+   "output": "<https://x.example|label>x"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "<https://x.example|label>x",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "<https://x.example|label>x",
+   "output": "<https://x.example|label>x"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "<https://x.example|label>x",
+   "output": [
+    {
+     "type": "link",
+     "url": "https://x.example",
+     "text": "label"
+    },
+    {
+     "type": "text",
+     "text": "x"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "<https://x.example|label>x",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "<https://x.example|label>x",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "<https://x.example|label>x",
+   "output": "<https://x.example|label>x"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "<https://x.example|label>x",
+   "output": "<https://x.example|label>x"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "x<https://x.example>y",
+   "output": "x<https://x.example>y"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "x<https://x.example>y",
+   "output": "x<https://x.example>y"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "x<https://x.example>y",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "x<https://x.example>y",
+   "output": "x<https://x.example>y"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "x<https://x.example>y",
+   "output": [
+    {
+     "type": "text",
+     "text": "x"
+    },
+    {
+     "type": "link",
+     "url": "https://x.example"
+    },
+    {
+     "type": "text",
+     "text": "y"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "x<https://x.example>y",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "x<https://x.example>y",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "x<https://x.example>y",
+   "output": "x<https://x.example>y"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "x<https://x.example>y",
+   "output": "x<https://x.example>y"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "HTTPS://X.EXAMPLE/A, then http://y.example?q=1!",
+   "output": "HTTPS://X.EXAMPLE/A, then http://y.example?q=1!"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "HTTPS://X.EXAMPLE/A, then http://y.example?q=1!",
+   "output": "HTTPS://X.EXAMPLE/A, then http://y.example?q=1!"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "HTTPS://X.EXAMPLE/A, then http://y.example?q=1!",
+   "output": [
+    [
+     "HTTPS://X.EXAMPLE/A,",
+     "trailing",
+     ","
+    ],
+    [
+     "http://y.example?q=1!",
+     "trailing",
+     "!"
+    ]
+   ]
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "HTTPS://X.EXAMPLE/A, then http://y.example?q=1!",
+   "output": "<HTTPS://X.EXAMPLE/A>, then <http://y.example?q=1>!"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "HTTPS://X.EXAMPLE/A, then http://y.example?q=1!",
+   "output": [
+    {
+     "type": "link",
+     "url": "HTTPS://X.EXAMPLE/A"
+    },
+    {
+     "type": "text",
+     "text": ", then "
+    },
+    {
+     "type": "link",
+     "url": "http://y.example?q=1"
+    },
+    {
+     "type": "text",
+     "text": "!"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "HTTPS://X.EXAMPLE/A, then http://y.example?q=1!",
+   "output": [
+    "⚠ URL ends in punctuation Slack may take into the link: \"HTTPS://X.EXAMPLE/A,\" → \"<HTTPS://X.EXAMPLE/A>,\", \"http://y.example?q=1!\" → \"<http://y.example?q=1>!\". If the \",\" is not part of the URL, send the suggested form (or --fix-urls)."
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "HTTPS://X.EXAMPLE/A, then http://y.example?q=1!",
+   "output": [
+    "⚠ URL ends in punctuation Slack may take into the link: \"HTTPS://X.EXAMPLE/A,\" → \"<HTTPS://X.EXAMPLE/A>,\", \"http://y.example?q=1!\" → \"<http://y.example?q=1>!\". If the \",\" is not part of the URL, send the suggested form (or --fix-urls)."
+   ]
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "HTTPS://X.EXAMPLE/A, then http://y.example?q=1!",
+   "output": "HTTPS://X.EXAMPLE/A, then http://y.example?q=1!"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "HTTPS://X.EXAMPLE/A, then http://y.example?q=1!",
+   "output": "HTTPS://X.EXAMPLE/A, then http://y.example?q=1!"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "a https://x.example/b. <https://y.example|Y> <https://z.example|> end https://w.example/(x)) ok",
+   "output": "a https://x.example/b. <https://y.example|Y> <https://z.example|> end https://w.example/(x)) ok"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "a https://x.example/b. <https://y.example|Y> <https://z.example|> end https://w.example/(x)) ok",
+   "output": "a https://x.example/b. <https://y.example|Y> <https://z.example|> end https://w.example/(x)) ok"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "a https://x.example/b. <https://y.example|Y> <https://z.example|> end https://w.example/(x)) ok",
+   "output": [
+    [
+     "https://x.example/b.",
+     "trailing",
+     "."
+    ],
+    [
+     "https://w.example/(x))",
+     "trailing",
+     ")"
+    ]
+   ]
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "a https://x.example/b. <https://y.example|Y> <https://z.example|> end https://w.example/(x)) ok",
+   "output": "a <https://x.example/b>. <https://y.example|Y> <https://z.example|> end <https://w.example/(x)>) ok"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "a https://x.example/b. <https://y.example|Y> <https://z.example|> end https://w.example/(x)) ok",
+   "output": [
+    {
+     "type": "text",
+     "text": "a "
+    },
+    {
+     "type": "link",
+     "url": "https://x.example/b"
+    },
+    {
+     "type": "text",
+     "text": ". "
+    },
+    {
+     "type": "link",
+     "url": "https://y.example",
+     "text": "Y"
+    },
+    {
+     "type": "text",
+     "text": " "
+    },
+    {
+     "type": "link",
+     "url": "https://z.example"
+    },
+    {
+     "type": "text",
+     "text": " end "
+    },
+    {
+     "type": "link",
+     "url": "https://w.example/(x)"
+    },
+    {
+     "type": "text",
+     "text": ") ok"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "a https://x.example/b. <https://y.example|Y> <https://z.example|> end https://w.example/(x)) ok",
+   "output": [
+    "⚠ URL ends in punctuation Slack may take into the link: \"https://x.example/b.\" → \"<https://x.example/b>.\", \"https://w.example/(x))\" → \"<https://w.example/(x)>)\". If the \".\" is not part of the URL, send the suggested form (or --fix-urls)."
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "a https://x.example/b. <https://y.example|Y> <https://z.example|> end https://w.example/(x)) ok",
+   "output": [
+    "⚠ URL ends in punctuation Slack may take into the link: \"https://x.example/b.\" → \"<https://x.example/b>.\", \"https://w.example/(x))\" → \"<https://w.example/(x)>)\". If the \".\" is not part of the URL, send the suggested form (or --fix-urls)."
+   ]
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "a https://x.example/b. <https://y.example|Y> <https://z.example|> end https://w.example/(x)) ok",
+   "output": "a https://x.example/b. <https://y.example|Y> <https://z.example|> end https://w.example/(x)) ok"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "a https://x.example/b. <https://y.example|Y> <https://z.example|> end https://w.example/(x)) ok",
+   "output": "a https://x.example/b. <https://y.example|Y> <https://z.example|> end https://w.example/(x)) ok"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "[a\\]b](https://x.example)c:https://y.example",
+   "output": "[a\\]b](https://x.example)c:https://y.example"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "[a\\]b](https://x.example)c:https://y.example",
+   "output": "[a\\\\]b](https://x.example)c:https://y.example"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "[a\\]b](https://x.example)c:https://y.example",
+   "output": [
+    [
+     "https://y.example",
+     "before",
+     ":"
+    ]
+   ]
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "[a\\]b](https://x.example)c:https://y.example",
+   "output": "[a\\]b](https://x.example)c:<https://y.example>"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "[a\\]b](https://x.example)c:https://y.example",
+   "output": [
+    {
+     "type": "text",
+     "text": "[a\\]b]("
+    },
+    {
+     "type": "link",
+     "url": "https://x.example)c:https://y.example"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "[a\\]b](https://x.example)c:https://y.example",
+   "output": {
+    "thrown": "Ambiguous URL boundary: \"https://y.example\" (glued to \":\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   }
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "[a\\]b](https://x.example)c:https://y.example",
+   "output": [
+    "⚠ Warning: Ambiguous URL boundary: \"https://y.example\" (glued to \":\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   ]
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "[a\\]b](https://x.example)c:https://y.example",
+   "output": "[a\\]b](https://x.example)c:https://y.example"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "[a\\]b](https://x.example)c:https://y.example",
+   "output": "[a\\]b](https://x.example)c:https://y.example"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "``a:https://x.example`` ` b:https://y.example",
+   "output": "``a:https://x.example`` ` b:https://y.example"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "``a:https://x.example`` ` b:https://y.example",
+   "output": "``a:https://x.example`` ` b:https://y.example"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "``a:https://x.example`` ` b:https://y.example",
+   "output": [
+    [
+     "https://y.example",
+     "before",
+     ":"
+    ]
+   ]
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "``a:https://x.example`` ` b:https://y.example",
+   "output": "``a:https://x.example`` ` b:<https://y.example>"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "``a:https://x.example`` ` b:https://y.example",
+   "output": [
+    {
+     "type": "text",
+     "text": "``a:"
+    },
+    {
+     "type": "link",
+     "url": "https://x.example``"
+    },
+    {
+     "type": "text",
+     "text": " ` b:"
+    },
+    {
+     "type": "link",
+     "url": "https://y.example"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "``a:https://x.example`` ` b:https://y.example",
+   "output": {
+    "thrown": "Ambiguous URL boundary: \"https://y.example\" (glued to \":\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   }
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "``a:https://x.example`` ` b:https://y.example",
+   "output": [
+    "⚠ Warning: Ambiguous URL boundary: \"https://y.example\" (glued to \":\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   ]
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "``a:https://x.example`` ` b:https://y.example",
+   "output": "``a:https://x.example`` ` b:https://y.example"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "``a:https://x.example`` ` b:https://y.example",
+   "output": "``a:https://x.example`` ` b:https://y.example"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "`unclosed:https://x.example",
+   "output": "`unclosed:https://x.example"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "`unclosed:https://x.example",
+   "output": "`unclosed:https://x.example"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "`unclosed:https://x.example",
+   "output": [
+    [
+     "https://x.example",
+     "before",
+     ":"
+    ]
+   ]
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "`unclosed:https://x.example",
+   "output": "`unclosed:<https://x.example>"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "`unclosed:https://x.example",
+   "output": [
+    {
+     "type": "text",
+     "text": "`unclosed:"
+    },
+    {
+     "type": "link",
+     "url": "https://x.example"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "`unclosed:https://x.example",
+   "output": {
+    "thrown": "Ambiguous URL boundary: \"https://x.example\" (glued to \":\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   }
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "`unclosed:https://x.example",
+   "output": [
+    "⚠ Warning: Ambiguous URL boundary: \"https://x.example\" (glued to \":\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   ]
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "`unclosed:https://x.example",
+   "output": "`unclosed:https://x.example"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "`unclosed:https://x.example",
+   "output": "`unclosed:https://x.example"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "`span\n\nbroken:https://x.example`",
+   "output": "`span\n\nbroken:https://x.example`"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "`span\n\nbroken:https://x.example`",
+   "output": "`span\\n\\nbroken:https://x.example`"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "`span\n\nbroken:https://x.example`",
+   "output": [
+    [
+     "https://x.example`",
+     "before",
+     ":"
+    ]
+   ]
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "`span\n\nbroken:https://x.example`",
+   "output": "`span\n\nbroken:<https://x.example`>"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "`span\n\nbroken:https://x.example`",
+   "output": [
+    {
+     "type": "text",
+     "text": "`span\n\nbroken:"
+    },
+    {
+     "type": "link",
+     "url": "https://x.example`"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "`span\n\nbroken:https://x.example`",
+   "output": {
+    "thrown": "Ambiguous URL boundary: \"https://x.example`\" (glued to \":\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   }
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "`span\n\nbroken:https://x.example`",
+   "output": [
+    "⚠ Warning: Ambiguous URL boundary: \"https://x.example`\" (glued to \":\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   ]
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "`span\n\nbroken:https://x.example`",
+   "output": "`span\n\nbroken:https://x.example`"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "`span\n\nbroken:https://x.example`",
+   "output": "`spanbroken:https://x.example`"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "```js```c:https://x.example",
+   "output": "```js```c:https://x.example"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "```js```c:https://x.example",
+   "output": "```js```c:https://x.example"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "```js```c:https://x.example",
+   "output": [
+    [
+     "https://x.example",
+     "before",
+     ":"
+    ]
+   ]
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "```js```c:https://x.example",
+   "output": "```js```c:<https://x.example>"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "```js```c:https://x.example",
+   "output": [
+    {
+     "type": "text",
+     "text": "```js```c:"
+    },
+    {
+     "type": "link",
+     "url": "https://x.example"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "```js```c:https://x.example",
+   "output": {
+    "thrown": "Ambiguous URL boundary: \"https://x.example\" (glued to \":\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   }
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "```js```c:https://x.example",
+   "output": [
+    "⚠ Warning: Ambiguous URL boundary: \"https://x.example\" (glued to \":\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   ]
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "```js```c:https://x.example",
+   "output": "```js```c:https://x.example"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "```js```c:https://x.example",
+   "output": "```js```c:https://x.example"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "\\`x:https://y.example`",
+   "output": "\\`x:https://y.example`"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "\\`x:https://y.example`",
+   "output": "\\\\`x:https://y.example`"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "\\`x:https://y.example`",
+   "output": [
+    [
+     "https://y.example`",
+     "before",
+     ":"
+    ]
+   ]
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "\\`x:https://y.example`",
+   "output": "\\`x:<https://y.example`>"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "\\`x:https://y.example`",
+   "output": [
+    {
+     "type": "text",
+     "text": "\\`x:"
+    },
+    {
+     "type": "link",
+     "url": "https://y.example`"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "\\`x:https://y.example`",
+   "output": {
+    "thrown": "Ambiguous URL boundary: \"https://y.example`\" (glued to \":\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   }
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "\\`x:https://y.example`",
+   "output": [
+    "⚠ Warning: Ambiguous URL boundary: \"https://y.example`\" (glued to \":\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   ]
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "\\`x:https://y.example`",
+   "output": "\\`x:https://y.example`"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "\\`x:https://y.example`",
+   "output": "\\`x:https://y.example`"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "url>https://x.example>y",
+   "output": "url>https://x.example>y"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "url>https://x.example>y",
+   "output": "url>https://x.example>y"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "url>https://x.example>y",
+   "output": [
+    [
+     "https://x.example>y",
+     "before",
+     ">"
+    ],
+    [
+     "https://x.example>y",
+     "after",
+     ">"
+    ]
+   ]
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "url>https://x.example>y",
+   "output": "url><https://x.example>>y"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "url>https://x.example>y",
+   "output": [
+    {
+     "type": "text",
+     "text": "url>"
+    },
+    {
+     "type": "link",
+     "url": "https://x.example"
+    },
+    {
+     "type": "text",
+     "text": ">y"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "url>https://x.example>y",
+   "output": {
+    "thrown": "Ambiguous URL boundary: \"https://x.example>y\" (glued to \">\" before it — Slack will NOT make it a link), \"https://x.example>y\" (runs into \">\" after it; non-ASCII in a URL is OK only if intended, otherwise send \"<https://x.example>>y\" or put an ASCII space after the URL). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   }
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "url>https://x.example>y",
+   "output": [
+    "⚠ Warning: Ambiguous URL boundary: \"https://x.example>y\" (glued to \">\" before it — Slack will NOT make it a link), \"https://x.example>y\" (runs into \">\" after it; non-ASCII in a URL is OK only if intended, otherwise send \"<https://x.example>>y\" or put an ASCII space after the URL). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   ]
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "url>https://x.example>y",
+   "output": "url>https://x.example>y"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "url>https://x.example>y",
+   "output": "url>https://x.example>y"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "https://x.example/a.b.c...",
+   "output": "https://x.example/a.b.c..."
+  },
+  {
+   "fn": "escapeArg",
+   "input": "https://x.example/a.b.c...",
+   "output": "https://x.example/a.b.c..."
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "https://x.example/a.b.c...",
+   "output": [
+    [
+     "https://x.example/a.b.c...",
+     "trailing",
+     "."
+    ]
+   ]
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "https://x.example/a.b.c...",
+   "output": "<https://x.example/a.b.c>..."
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "https://x.example/a.b.c...",
+   "output": [
+    {
+     "type": "link",
+     "url": "https://x.example/a.b.c"
+    },
+    {
+     "type": "text",
+     "text": "..."
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "https://x.example/a.b.c...",
+   "output": [
+    "⚠ URL ends in punctuation Slack may take into the link: \"https://x.example/a.b.c...\" → \"<https://x.example/a.b.c>...\". If the \".\" is not part of the URL, send the suggested form (or --fix-urls)."
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "https://x.example/a.b.c...",
+   "output": [
+    "⚠ URL ends in punctuation Slack may take into the link: \"https://x.example/a.b.c...\" → \"<https://x.example/a.b.c>...\". If the \".\" is not part of the URL, send the suggested form (or --fix-urls)."
+   ]
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "https://x.example/a.b.c...",
+   "output": "https://x.example/a.b.c..."
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "https://x.example/a.b.c...",
+   "output": "https://x.example/a.b.c..."
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "日本語https://x.example",
+   "output": "日本語https://x.example"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "日本語https://x.example",
+   "output": "日本語https://x.example"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "日本語https://x.example",
+   "output": [
+    [
+     "https://x.example",
+     "before",
+     "語"
+    ]
+   ]
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "日本語https://x.example",
+   "output": "日本語<https://x.example>"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "日本語https://x.example",
+   "output": [
+    {
+     "type": "text",
+     "text": "日本語"
+    },
+    {
+     "type": "link",
+     "url": "https://x.example"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "日本語https://x.example",
+   "output": {
+    "thrown": "Ambiguous URL boundary: \"https://x.example\" (glued to \"語\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   }
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "日本語https://x.example",
+   "output": [
+    "⚠ Warning: Ambiguous URL boundary: \"https://x.example\" (glued to \"語\" before it — Slack will NOT make it a link). Put an ASCII space (or a newline) before the URL, Put the URL on its own line, or wrap it as <url> / <url|label>. Use --fix-urls to wrap them, or --allow-url-adjacent to warn only."
+   ]
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "日本語https://x.example",
+   "output": "日本語https://x.example"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "日本語https://x.example",
+   "output": "日本語https://x.example"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "*https://x.example* _https://y.example_ ~https://z.example~",
+   "output": "*https://x.example* _https://y.example_ ~https://z.example~"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "*https://x.example* _https://y.example_ ~https://z.example~",
+   "output": "*https://x.example* _https://y.example_ ~https://z.example~"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "*https://x.example* _https://y.example_ ~https://z.example~",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "*https://x.example* _https://y.example_ ~https://z.example~",
+   "output": "*https://x.example* _https://y.example_ ~https://z.example~"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "*https://x.example* _https://y.example_ ~https://z.example~",
+   "output": [
+    {
+     "type": "text",
+     "text": "*"
+    },
+    {
+     "type": "link",
+     "url": "https://x.example"
+    },
+    {
+     "type": "text",
+     "text": "* _"
+    },
+    {
+     "type": "link",
+     "url": "https://y.example"
+    },
+    {
+     "type": "text",
+     "text": "_ ~"
+    },
+    {
+     "type": "link",
+     "url": "https://z.example"
+    },
+    {
+     "type": "text",
+     "text": "~"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "*https://x.example* _https://y.example_ ~https://z.example~",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "*https://x.example* _https://y.example_ ~https://z.example~",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "*https://x.example* _https://y.example_ ~https://z.example~",
+   "output": "*https://x.example* _https://y.example_ ~https://z.example~"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "*https://x.example* _https://y.example_ ~https://z.example~",
+   "output": "*https://x.example* _https://y.example_ ~https://z.example~"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "\u001b[31mred\u001b[0m c1 ‮dir⁦ \u001b[1",
+   "output": "\u001b[31mred\u001b[0m c1 ‮dir⁦ \u001b[1"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "\u001b[31mred\u001b[0m c1 ‮dir⁦ \u001b[1",
+   "output": "\u001b[31mred\u001b[0m c1 ‮dir⁦ \u001b[1"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "\u001b[31mred\u001b[0m c1 ‮dir⁦ \u001b[1",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "\u001b[31mred\u001b[0m c1 ‮dir⁦ \u001b[1",
+   "output": "\u001b[31mred\u001b[0m c1 ‮dir⁦ \u001b[1"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "\u001b[31mred\u001b[0m c1 ‮dir⁦ \u001b[1",
+   "output": [
+    {
+     "type": "text",
+     "text": "\u001b[31mred\u001b[0m c1 ‮dir⁦ \u001b[1"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "\u001b[31mred\u001b[0m c1 ‮dir⁦ \u001b[1",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "\u001b[31mred\u001b[0m c1 ‮dir⁦ \u001b[1",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "\u001b[31mred\u001b[0m c1 ‮dir⁦ \u001b[1",
+   "output": "\u001b[31mred\u001b[0m c1 ‮dir⁦ \u001b[1"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "\u001b[31mred\u001b[0m c1 ‮dir⁦ \u001b[1",
+   "output": "red c1 dir [1"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "key sk-abcdefghijklmnopqrstuvwxyz0123456789 ok",
+   "output": "key sk-abcdefghijklmnopqrstuvwxyz0123456789 ok"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "key sk-abcdefghijklmnopqrstuvwxyz0123456789 ok",
+   "output": "key sk-abcdefghijklmnopqrstuvwxyz0123456789 ok"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "key sk-abcdefghijklmnopqrstuvwxyz0123456789 ok",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "key sk-abcdefghijklmnopqrstuvwxyz0123456789 ok",
+   "output": "key sk-abcdefghijklmnopqrstuvwxyz0123456789 ok"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "key sk-abcdefghijklmnopqrstuvwxyz0123456789 ok",
+   "output": [
+    {
+     "type": "text",
+     "text": "key sk-abcdefghijklmnopqrstuvwxyz0123456789 ok"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "key sk-abcdefghijklmnopqrstuvwxyz0123456789 ok",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "key sk-abcdefghijklmnopqrstuvwxyz0123456789 ok",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "key sk-abcdefghijklmnopqrstuvwxyz0123456789 ok",
+   "output": "key sk-a…(35 masked) ok"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "key sk-abcdefghijklmnopqrstuvwxyz0123456789 ok",
+   "output": "key sk-abcdefghijklmnopqrstuvwxyz0123456789 ok"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_",
+   "output": "a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_",
+   "output": "a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_",
+   "output": "a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_",
+   "output": [
+    {
+     "type": "text",
+     "text": "a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_",
+   "output": "a_b-…(44 masked)"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_",
+   "output": "a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "Deploy done.",
+   "output": "Deploy done."
+  },
+  {
+   "fn": "escapeArg",
+   "input": "Deploy done.",
+   "output": "Deploy done."
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "Deploy done.",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "Deploy done.",
+   "output": "Deploy done."
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "Deploy done.",
+   "output": [
+    {
+     "type": "text",
+     "text": "Deploy done."
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "Deploy done.",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "Deploy done.",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "Deploy done.",
+   "output": "Deploy done."
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "Deploy done.",
+   "output": "Deploy done."
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "deploy   DONE",
+   "output": "deploy   DONE"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "deploy   DONE",
+   "output": "deploy   DONE"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "deploy   DONE",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "deploy   DONE",
+   "output": "deploy   DONE"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "deploy   DONE",
+   "output": [
+    {
+     "type": "text",
+     "text": "deploy   DONE"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "deploy   DONE",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "deploy   DONE",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "deploy   DONE",
+   "output": "deploy   DONE"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "deploy   DONE",
+   "output": "deploy   DONE"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "<@U1> ok",
+   "output": "<@U1> ok"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "<@U1> ok",
+   "output": "<@U1> ok"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "<@U1> ok",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "<@U1> ok",
+   "output": "<@U1> ok"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "<@U1> ok",
+   "output": [
+    {
+     "type": "text",
+     "text": "<@U1> ok"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "<@U1> ok",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "<@U1> ok",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "<@U1> ok",
+   "output": "<@U1> ok"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "<@U1> ok",
+   "output": "<@U1> ok"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "night",
+   "output": "night"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "night",
+   "output": "night"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "night",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "night",
+   "output": "night"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "night",
+   "output": [
+    {
+     "type": "text",
+     "text": "night"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "night",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "night",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "night",
+   "output": "night"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "night",
+   "output": "night"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "nacht",
+   "output": "nacht"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "nacht",
+   "output": "nacht"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "nacht",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "nacht",
+   "output": "nacht"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "nacht",
+   "output": [
+    {
+     "type": "text",
+     "text": "nacht"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "nacht",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "nacht",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "nacht",
+   "output": "nacht"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "nacht",
+   "output": "nacht"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "完了しました！",
+   "output": "完了しました！"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "完了しました！",
+   "output": "完了しました！"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "完了しました！",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "完了しました！",
+   "output": "完了しました！"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "完了しました！",
+   "output": [
+    {
+     "type": "text",
+     "text": "完了しました！"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "完了しました！",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "完了しました！",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "完了しました！",
+   "output": "完了しました！"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "完了しました！",
+   "output": "完了しました！"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "完了 しました",
+   "output": "完了 しました"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "完了 しました",
+   "output": "完了 しました"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "完了 しました",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "完了 しました",
+   "output": "完了 しました"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "完了 しました",
+   "output": [
+    {
+     "type": "text",
+     "text": "完了 しました"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "完了 しました",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "完了 しました",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "完了 しました",
+   "output": "完了 しました"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "完了 しました",
+   "output": "完了 しました"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "Ünïcödé ŞTRÁSSE",
+   "output": "Ünïcödé ŞTRÁSSE"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "Ünïcödé ŞTRÁSSE",
+   "output": "Ünïcödé ŞTRÁSSE"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "Ünïcödé ŞTRÁSSE",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "Ünïcödé ŞTRÁSSE",
+   "output": "Ünïcödé ŞTRÁSSE"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "Ünïcödé ŞTRÁSSE",
+   "output": [
+    {
+     "type": "text",
+     "text": "Ünïcödé ŞTRÁSSE"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "Ünïcödé ŞTRÁSSE",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "Ünïcödé ŞTRÁSSE",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "Ünïcödé ŞTRÁSSE",
+   "output": "Ünïcödé ŞTRÁSSE"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "Ünïcödé ŞTRÁSSE",
+   "output": "Ünïcödé ŞTRÁSSE"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "ΣΑΣ",
+   "output": "ΣΑΣ"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "ΣΑΣ",
+   "output": "ΣΑΣ"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "ΣΑΣ",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "ΣΑΣ",
+   "output": "ΣΑΣ"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "ΣΑΣ",
+   "output": [
+    {
+     "type": "text",
+     "text": "ΣΑΣ"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "ΣΑΣ",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "ΣΑΣ",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "ΣΑΣ",
+   "output": "ΣΑΣ"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "ΣΑΣ",
+   "output": "ΣΑΣ"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "Shall we ship it (yes/no)?",
+   "output": "Shall we ship it (yes/no)?"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "Shall we ship it (yes/no)?",
+   "output": "Shall we ship it (yes/no)?"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "Shall we ship it (yes/no)?",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "Shall we ship it (yes/no)?",
+   "output": "Shall we ship it (yes/no)?"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "Shall we ship it (yes/no)?",
+   "output": [
+    {
+     "type": "text",
+     "text": "Shall we ship it (yes/no)?"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "Shall we ship it (yes/no)?",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "Shall we ship it (yes/no)?",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "Shall we ship it (yes/no)?",
+   "output": "Shall we ship it (yes/no)?"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "Shall we ship it (yes/no)?",
+   "output": "Shall we ship it (yes/no)?"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "(a) red or (b) blue?",
+   "output": "(a) red or (b) blue?"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "(a) red or (b) blue?",
+   "output": "(a) red or (b) blue?"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "(a) red or (b) blue?",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "(a) red or (b) blue?",
+   "output": "(a) red or (b) blue?"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "(a) red or (b) blue?",
+   "output": [
+    {
+     "type": "text",
+     "text": "(a) red or (b) blue?"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "(a) red or (b) blue?",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "(a) red or (b) blue?",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "(a) red or (b) blue?",
+   "output": "(a) red or (b) blue?"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "(a) red or (b) blue?",
+   "output": "(a) red or (b) blue?"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "どちらにしますか？",
+   "output": "どちらにしますか？"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "どちらにしますか？",
+   "output": "どちらにしますか？"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "どちらにしますか？",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "どちらにしますか？",
+   "output": "どちらにしますか？"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "どちらにしますか？",
+   "output": [
+    {
+     "type": "text",
+     "text": "どちらにしますか？"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "どちらにしますか？",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "どちらにしますか？",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "どちらにしますか？",
+   "output": "どちらにしますか？"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "どちらにしますか？",
+   "output": "どちらにしますか？"
+  },
+  {
+   "fn": "unescapeArg",
+   "input": "`(yes/no)?` <https://a?b> https://c?d=1",
+   "output": "`(yes/no)?` <https://a?b> https://c?d=1"
+  },
+  {
+   "fn": "escapeArg",
+   "input": "`(yes/no)?` <https://a?b> https://c?d=1",
+   "output": "`(yes/no)?` <https://a?b> https://c?d=1"
+  },
+  {
+   "fn": "urlBoundaryIssues",
+   "input": "`(yes/no)?` <https://a?b> https://c?d=1",
+   "output": []
+  },
+  {
+   "fn": "fixUrlBoundaries",
+   "input": "`(yes/no)?` <https://a?b> https://c?d=1",
+   "output": "`(yes/no)?` <https://a?b> https://c?d=1"
+  },
+  {
+   "fn": "linkifyRichText",
+   "input": "`(yes/no)?` <https://a?b> https://c?d=1",
+   "output": [
+    {
+     "type": "text",
+     "text": "`(yes/no)?` "
+    },
+    {
+     "type": "link",
+     "url": "https://a?b"
+    },
+    {
+     "type": "text",
+     "text": " "
+    },
+    {
+     "type": "link",
+     "url": "https://c?d=1"
+    }
+   ]
+  },
+  {
+   "fn": "guardUrlBoundaries/false",
+   "input": "`(yes/no)?` <https://a?b> https://c?d=1",
+   "output": []
+  },
+  {
+   "fn": "guardUrlBoundaries/true",
+   "input": "`(yes/no)?` <https://a?b> https://c?d=1",
+   "output": []
+  },
+  {
+   "fn": "maskSecrets",
+   "input": "`(yes/no)?` <https://a?b> https://c?d=1",
+   "output": "`(yes/no)?` <https://a?b> https://c?d=1"
+  },
+  {
+   "fn": "stripTerminalControls",
+   "input": "`(yes/no)?` <https://a?b> https://c?d=1",
+   "output": "`(yes/no)?` <https://a?b> https://c?d=1"
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "",
+    ""
+   ],
+   "output": 0
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "",
+    "plain"
+   ],
+   "output": 0
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "plain",
+    "plain"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "plain",
+    "a\\nb\\tc\\\\n ¥n ¥¥ ¥1000 C:\\path \\"
+   ],
+   "output": 0
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "a\\nb\\tc\\\\n ¥n ¥¥ ¥1000 C:\\path \\",
+    "a\\nb\\tc\\\\n ¥n ¥¥ ¥1000 C:\\path \\"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "a\\nb\\tc\\\\n ¥n ¥¥ ¥1000 C:\\path \\",
+    "\\😀\\n"
+   ],
+   "output": 0
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "\\😀\\n",
+    "\\😀\\n"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "\\😀\\n",
+    "￥n"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "￥n",
+    "￥n"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "￥n",
+    "x\\"
+   ],
+   "output": 0
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "x\\",
+    "x\\"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "x\\",
+    "tab\there\nnewline"
+   ],
+   "output": 0
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "tab\there\nnewline",
+    "tab\there\nnewline"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "tab\there\nnewline",
+    "see https://x.example/a then"
+   ],
+   "output": 0.15
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "see https://x.example/a then",
+    "see https://x.example/a then"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "see https://x.example/a then",
+    "说明：https://x.example/内容"
+   ],
+   "output": 0.7111111111111111
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "说明：https://x.example/内容",
+    "说明：https://x.example/内容"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "说明：https://x.example/内容",
+    "(see https://x.example/a.)"
+   ],
+   "output": 0.8
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "(see https://x.example/a.)",
+    "(see https://x.example/a.)"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "(see https://x.example/a.)",
+    "(https://x.example/a)"
+   ],
+   "output": 0.8888888888888888
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "(https://x.example/a)",
+    "(https://x.example/a)"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "(https://x.example/a)",
+    "x:https://a.example"
+   ],
+   "output": 0.875
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "x:https://a.example",
+    "x:https://a.example"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "x:https://a.example",
+    "`a:https://x.example/内` and <https://y.example/内|y> [l](https://z.example)"
+   ],
+   "output": 0.42105263157894735
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "`a:https://x.example/内` and <https://y.example/内|y> [l](https://z.example)",
+    "`a:https://x.example/内` and <https://y.example/内|y> [l](https://z.example)"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "`a:https://x.example/内` and <https://y.example/内|y> [l](https://z.example)",
+    "```\na:https://x.example\n```\n"
+   ],
+   "output": 0.42105263157894735
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "```\na:https://x.example\n```\n",
+    "```\na:https://x.example\n```\n"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "```\na:https://x.example\n```\n",
+    "  ~~~ js\nq:https://x.example\n  ~~~  \nafter:https://y.example"
+   ],
+   "output": 0.5263157894736842
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "  ~~~ js\nq:https://x.example\n  ~~~  \nafter:https://y.example",
+    "  ~~~ js\nq:https://x.example\n  ~~~  \nafter:https://y.example"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "  ~~~ js\nq:https://x.example\n  ~~~  \nafter:https://y.example",
+    "https://x.example/😀 tail"
+   ],
+   "output": 0.5
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "https://x.example/😀 tail",
+    "https://x.example/😀 tail"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "https://x.example/😀 tail",
+    "<https://x.example/a b>"
+   ],
+   "output": 0.8108108108108109
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "<https://x.example/a b>",
+    "<https://x.example/a b>"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "<https://x.example/a b>",
+    "<https://x.example|label>x"
+   ],
+   "output": 0.75
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "<https://x.example|label>x",
+    "<https://x.example|label>x"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "<https://x.example|label>x",
+    "x<https://x.example>y"
+   ],
+   "output": 0.75
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "x<https://x.example>y",
+    "x<https://x.example>y"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "x<https://x.example>y",
+    "HTTPS://X.EXAMPLE/A, then http://y.example?q=1!"
+   ],
+   "output": 0.5862068965517241
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "HTTPS://X.EXAMPLE/A, then http://y.example?q=1!",
+    "HTTPS://X.EXAMPLE/A, then http://y.example?q=1!"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "HTTPS://X.EXAMPLE/A, then http://y.example?q=1!",
+    "a https://x.example/b. <https://y.example|Y> <https://z.example|> end https://w.example/(x)) ok"
+   ],
+   "output": 0.5299145299145299
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "a https://x.example/b. <https://y.example|Y> <https://z.example|> end https://w.example/(x)) ok",
+    "a https://x.example/b. <https://y.example|Y> <https://z.example|> end https://w.example/(x)) ok"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "a https://x.example/b. <https://y.example|Y> <https://z.example|> end https://w.example/(x)) ok",
+    "[a\\]b](https://x.example)c:https://y.example"
+   ],
+   "output": 0.6017699115044248
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "[a\\]b](https://x.example)c:https://y.example",
+    "[a\\]b](https://x.example)c:https://y.example"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "[a\\]b](https://x.example)c:https://y.example",
+    "``a:https://x.example`` ` b:https://y.example"
+   ],
+   "output": 0.9714285714285714
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "``a:https://x.example`` ` b:https://y.example",
+    "``a:https://x.example`` ` b:https://y.example"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "``a:https://x.example`` ` b:https://y.example",
+    "`unclosed:https://x.example"
+   ],
+   "output": 0.5263157894736842
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "`unclosed:https://x.example",
+    "`unclosed:https://x.example"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "`unclosed:https://x.example",
+    "`span\n\nbroken:https://x.example`"
+   ],
+   "output": 0.6122448979591837
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "`span\n\nbroken:https://x.example`",
+    "`span\n\nbroken:https://x.example`"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "`span\n\nbroken:https://x.example`",
+    "```js```c:https://x.example"
+   ],
+   "output": 0.6666666666666666
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "```js```c:https://x.example",
+    "```js```c:https://x.example"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "```js```c:https://x.example",
+    "\\`x:https://y.example`"
+   ],
+   "output": 0.8
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "\\`x:https://y.example`",
+    "\\`x:https://y.example`"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "\\`x:https://y.example`",
+    "url>https://x.example>y"
+   ],
+   "output": 0.8333333333333334
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "url>https://x.example>y",
+    "url>https://x.example>y"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "url>https://x.example>y",
+    "https://x.example/a.b.c..."
+   ],
+   "output": 0.75
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "https://x.example/a.b.c...",
+    "https://x.example/a.b.c..."
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "https://x.example/a.b.c...",
+    "日本語https://x.example"
+   ],
+   "output": 0.7567567567567568
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "日本語https://x.example",
+    "日本語https://x.example"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "日本語https://x.example",
+    "*https://x.example* _https://y.example_ ~https://z.example~"
+   ],
+   "output": 0.4444444444444444
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "*https://x.example* _https://y.example_ ~https://z.example~",
+    "*https://x.example* _https://y.example_ ~https://z.example~"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "*https://x.example* _https://y.example_ ~https://z.example~",
+    "\u001b[31mred\u001b[0m c1 ‮dir⁦ \u001b[1"
+   ],
+   "output": 0
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "\u001b[31mred\u001b[0m c1 ‮dir⁦ \u001b[1",
+    "\u001b[31mred\u001b[0m c1 ‮dir⁦ \u001b[1"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "\u001b[31mred\u001b[0m c1 ‮dir⁦ \u001b[1",
+    "key sk-abcdefghijklmnopqrstuvwxyz0123456789 ok"
+   ],
+   "output": 0
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "key sk-abcdefghijklmnopqrstuvwxyz0123456789 ok",
+    "key sk-abcdefghijklmnopqrstuvwxyz0123456789 ok"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "key sk-abcdefghijklmnopqrstuvwxyz0123456789 ok",
+    "a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_"
+   ],
+   "output": 0.02197802197802198
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_",
+    "a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_a_b-c_",
+    "Deploy done."
+   ],
+   "output": 0
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "Deploy done.",
+    "Deploy done."
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "Deploy done.",
+    "deploy   DONE"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "deploy   DONE",
+    "deploy   DONE"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "deploy   DONE",
+    "<@U1> ok"
+   ],
+   "output": 0
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "<@U1> ok",
+    "<@U1> ok"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "<@U1> ok",
+    "night"
+   ],
+   "output": 0
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "night",
+    "night"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "night",
+    "nacht"
+   ],
+   "output": 0.25
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "nacht",
+    "nacht"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "nacht",
+    "完了しました！"
+   ],
+   "output": 0
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "完了しました！",
+    "完了しました！"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "完了しました！",
+    "完了 しました"
+   ],
+   "output": 0.7272727272727273
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "完了 しました",
+    "完了 しました"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "完了 しました",
+    "Ünïcödé ŞTRÁSSE"
+   ],
+   "output": 0
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "Ünïcödé ŞTRÁSSE",
+    "Ünïcödé ŞTRÁSSE"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "Ünïcödé ŞTRÁSSE",
+    "ΣΑΣ"
+   ],
+   "output": 0
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "ΣΑΣ",
+    "ΣΑΣ"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "ΣΑΣ",
+    "Shall we ship it (yes/no)?"
+   ],
+   "output": 0
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "Shall we ship it (yes/no)?",
+    "Shall we ship it (yes/no)?"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "Shall we ship it (yes/no)?",
+    "(a) red or (b) blue?"
+   ],
+   "output": 0
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "(a) red or (b) blue?",
+    "(a) red or (b) blue?"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "(a) red or (b) blue?",
+    "どちらにしますか？"
+   ],
+   "output": 0
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "どちらにしますか？",
+    "どちらにしますか？"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "どちらにしますか？",
+    "`(yes/no)?` <https://a?b> https://c?d=1"
+   ],
+   "output": 0
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "`(yes/no)?` <https://a?b> https://c?d=1",
+    "`(yes/no)?` <https://a?b> https://c?d=1"
+   ],
+   "output": 1
+  },
+  {
+   "fn": "textSimilarity",
+   "input": [
+    "`(yes/no)?` <https://a?b> https://c?d=1",
+    ""
+   ],
+   "output": 0
+  },
+  {
+   "fn": "friendlySlackError",
+   "input": "Slack error on chat.postMessage: channel_not_found",
+   "output": "Error: channel not found — check the target."
+  },
+  {
+   "fn": "friendlySlackError",
+   "input": "Slack error on chat.postMessage: missing_scope",
+   "output": "Error: token lacks the chat:write scope (needed for chat.postMessage). Add it to your Slack App's User Token Scopes (or Bot Token Scopes if you use a bot token / --as-bot) — it must be on the token type the CLI actually uses — then reinstall to the workspace."
+  },
+  {
+   "fn": "friendlySlackError",
+   "input": "Slack error on conversations.history?channel=C1&limit=1: missing_scope",
+   "output": "Error: token lacks the the required scope (needed for conversations.history?channel=C1&limit=1). Add it to your Slack App's User Token Scopes (or Bot Token Scopes if you use a bot token / --as-bot) — it must be on the token type the CLI actually uses — then reinstall to the workspace."
+  },
+  {
+   "fn": "friendlySlackError",
+   "input": "Slack error on a:b: c: d",
+   "output": "Slack error on a:b: c: d"
+  },
+  {
+   "fn": "friendlySlackError",
+   "input": "x Slack error on m: invalid_name — more",
+   "output": "Error: not a valid emoji shortcode — use the name without colons (e.g. white_check_mark), and make sure it exists in the workspace."
+  },
+  {
+   "fn": "friendlySlackError",
+   "input": "Slack error on : x",
+   "output": "Slack error on : x"
+  },
+  {
+   "fn": "friendlySlackError",
+   "input": "Slack error on m: -x",
+   "output": "Slack error on m: -x"
+  },
+  {
+   "fn": "friendlySlackError",
+   "input": "boom",
+   "output": "boom"
+  },
+  {
+   "fn": "friendlySlackError",
+   "input": "Slack error on reactions.add: already_reacted",
+   "output": "Error: you've already added that reaction to the message."
+  },
+  {
+   "fn": "friendlySlackError",
+   "input": "Slack error on reactions.remove: no_reaction",
+   "output": "Error: that reaction isn't on the message — nothing to remove."
+  },
+  {
+   "fn": "friendlySlackError",
+   "input": "Slack error on chat.update: message_not_found",
+   "output": "Error: no message found at that timestamp in the channel — check the target ts/permalink."
+  },
+  {
+   "fn": "friendlySlackError",
+   "input": "Slack error on chat.postMessage: not_in_channel",
+   "output": "Slack error on chat.postMessage: not_in_channel"
+  },
+  {
+   "fn": "friendlySlackError",
+   "input": "Slack request failed on chat.postMessage: no answer from http://127.0.0.1:9",
+   "output": "Slack request failed on chat.postMessage: no answer from http://127.0.0.1:9"
+  },
+  {
+   "fn": "quietHoursNotice",
+   "input": {
+    "now": 1796262480000,
+    "tz": null,
+    "env": {}
+   },
+   "output": "🕐 Thu, 03/12/2026, 10:48 (Asia/Tokyo, sender — recipient's timezone unknown)"
+  },
+  {
+   "fn": "quietHoursNotice",
+   "input": {
+    "now": 1796223900000,
+    "tz": null,
+    "env": {}
+   },
+   "output": "🕐 Thu, 03/12/2026, 00:05 (Asia/Tokyo, sender — recipient's timezone unknown)\n⚠ QUIET HOURS (23:00-8:00) — this will buzz a phone. Their local time may differ. Send only for a production incident; otherwise hold it until morning."
+  },
+  {
+   "fn": "quietHoursNotice",
+   "input": {
+    "now": 1796223900000,
+    "tz": "America/New_York",
+    "env": {}
+   },
+   "output": "🕐 Wed, 02/12/2026, 10:05 (America/New_York, recipient)"
+  },
+  {
+   "fn": "quietHoursNotice",
+   "input": {
+    "now": 1796223900000,
+    "tz": "Not/AZone",
+    "env": {}
+   },
+   "output": "🕐 Thu, 03/12/2026, 00:05 (Asia/Tokyo, sender — recipient's timezone unknown)\n⚠ QUIET HOURS (23:00-8:00) — this will buzz a phone. Their local time may differ. Send only for a production incident; otherwise hold it until morning."
+  },
+  {
+   "fn": "quietHoursNotice",
+   "input": {
+    "now": 1796223900000,
+    "tz": "",
+    "env": {}
+   },
+   "output": "🕐 Thu, 03/12/2026, 00:05 (Asia/Tokyo, sender — recipient's timezone unknown)\n⚠ QUIET HOURS (23:00-8:00) — this will buzz a phone. Their local time may differ. Send only for a production incident; otherwise hold it until morning."
+  },
+  {
+   "fn": "quietHoursNotice",
+   "input": {
+    "now": 1796223900000,
+    "tz": null,
+    "env": {
+     "SLACK_QUIET_TZ": "Invalid/Zone"
+    }
+   },
+   "output": null
+  },
+  {
+   "fn": "quietHoursNotice",
+   "input": {
+    "now": 1796223900000,
+    "tz": null,
+    "env": {
+     "SLACK_QUIET_TZ": "+05:30",
+     "SLACK_QUIET_START": "20",
+     "SLACK_QUIET_END": "21"
+    }
+   },
+   "output": "🕐 Wed, 02/12/2026, 20:35 (+05:30, sender — recipient's timezone unknown)\n⚠ QUIET HOURS (20:00-21:00) — this will buzz a phone. Their local time may differ. Send only for a production incident; otherwise hold it until morning."
+  },
+  {
+   "fn": "quietHoursNotice",
+   "input": {
+    "now": 1796213100000,
+    "tz": "europe/london",
+    "env": {
+     "SLACK_QUIET_START": "0",
+     "SLACK_QUIET_END": "24"
+    }
+   },
+   "output": "🕐 Wed, 02/12/2026, 12:05 (europe/london, recipient)\n⚠ QUIET HOURS (0:00-24:00) — this will buzz a phone. Send only for a production incident; otherwise hold it until morning."
+  },
+  {
+   "fn": "quietHoursNotice",
+   "input": {
+    "now": 1796213100000,
+    "tz": null,
+    "env": {
+     "SLACK_QUIET_START": "x",
+     "SLACK_QUIET_END": ""
+    }
+   },
+   "output": "🕐 Wed, 02/12/2026, 21:05 (Asia/Tokyo, sender — recipient's timezone unknown)"
+  },
+  {
+   "fn": "quietHoursNotice",
+   "input": {
+    "now": 1796213100000,
+    "tz": null,
+    "env": {
+     "SLACK_QUIET_START": "12.5",
+     "SLACK_QUIET_END": "0x10"
+    }
+   },
+   "output": "🕐 Wed, 02/12/2026, 21:05 (Asia/Tokyo, sender — recipient's timezone unknown)"
+  },
+  {
+   "fn": "quietHoursNotice",
+   "input": {
+    "now": 1796213100000,
+    "tz": null,
+    "env": {
+     "SLACK_QUIET_TZ": ""
+    }
+   },
+   "output": null
+  }
+ ]
+}
