@@ -42,6 +42,11 @@ jobs:
       # they print, send and leave behind. They run against the binary just
       # built ($RUSTIFY_BIN_DIR/slack) and have to pass.
       parity: bun install --frozen-lockfile && bun test tests/parity.test.ts tests/parity/ --timeout 90000
+      # The binary answers natively on macOS too (auth's Keychain readers
+      # among them: tests/parity/auth-import.test.ts has cases only a Mac
+      # runs, with a `security` stub), so the suite runs there as well.
+      # Windows still hands those commands back.
+      parity-platforms: '["linux-x64", "darwin-arm64"]'
       # `--version`, every `--help`, usage errors, the middleware, `search`,
       # `news`, `thread`, `auth`, `login` and `relay` are answered by the
       # binary itself; the parity job covers those that need a token and

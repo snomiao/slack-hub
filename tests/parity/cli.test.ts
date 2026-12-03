@@ -264,7 +264,7 @@ onATerminal("cli: on a terminal", [
 // columns; the generated text is for 80, so a narrower terminal is handed back.
 // PTY, with the terminal's size (its first argument) set before the command starts.
 const NARROW = PTY
-  .replace("pid, fd = pty.fork()", "import fcntl, struct, termios\ncols = int(sys.argv.pop(1))\npid, fd = pty.fork()")
+  .replace("typed = json.loads(sys.argv[1])", "import fcntl, struct, termios\ncols = int(sys.argv.pop(1))\ntyped = json.loads(sys.argv[1])")
   .replace("if pid == 0:\n", "if pid == 0:\n    fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack('HHHH', 24, cols, 0, 0))\n");
 describe.skipIf(!ENABLED || SELF || !HAVE_PTY)("cli: terminal width", () => {
   for (const [cols, native] of [[60, false], [79, false], [80, true], [120, true]] as const) {
@@ -272,7 +272,7 @@ describe.skipIf(!ENABLED || SELF || !HAVE_PTY)("cli: terminal width", () => {
       const root = pkg();
       try {
         writeFileSync(join(root, "package.json"), JSON.stringify({ name: "slack-hub", version: "9.8.7" }));
-        const impl = { cmd: "python3", args: ["-I", "-B", "-c", NARROW, String(cols), RS_IMPL.cmd, ...RS_IMPL.args] };
+        const impl = { cmd: "python3", args: ["-I", "-B", "-c", NARROW, String(cols), "[]", RS_IMPL.cmd, ...RS_IMPL.args] };
         const out = await run(impl, { args: ["--help"] }, { SLACK_HUB_PACKAGE_ROOT: root });
         if (native) expect(out.stdout).toContain("slack <command>");
         else expect(out.stdout).toContain('"handedBack":["--help"]');

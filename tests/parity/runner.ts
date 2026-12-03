@@ -64,6 +64,10 @@ export type Setup = {
   /** The mock remembers what chat.update stored and answers later reads
    *  of that message with it (H10), as a read-back check needs. */
   rememberEdits?: boolean;
+  /** Files a case makes itself, after `files`: binary ones (a browser's
+   *  SQLite cookie database, LevelDB tables), built the same for each run.
+   *  Called with the run's HOME. */
+  build?: (home: string) => void;
   /** Values that differ from run to run by design (`relay init`'s random
    *  RELAY_TOKEN): each match becomes `<masked N>` in stdout, stderr and the
    *  files, N numbering the run's distinct matches in order of appearance,
@@ -75,6 +79,11 @@ export type Case = Setup & {
   /** `{home}`, `{base}` and `{mock}` stand for the run's own paths and mock
    *  URL here too, as in `files` and `env` (`relay health --url {mock}`). */
   args: string[];
+  /** On a terminal (onATerminal): what is typed, in order. Each `[after,
+   *  keys]` sends `keys` once `after` has appeared in the output since the
+   *  previous one was sent (a prompt, say), so an answer never arrives before
+   *  its question. */
+  typed?: [after: string, keys: string][];
   /** Checked on the TypeScript's outcome, so a case cannot silently stop
    *  exercising what its name says. */
   check?: (o: Outcome) => void;
@@ -251,6 +260,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
   const subst = (s: string): string => s.replaceAll("{home}", home).replaceAll("{base}", base).replaceAll("{mock}", mock.baseUrl);
   try {
     writeFiles(home, c.files, subst, c.modes, c.ages);
+    c.build?.(home);
     const env: Record<string, string> = {
       PATH: process.env.PATH ?? "",
       HOME: home,
@@ -497,15 +507,28 @@ export function nativeWithRoot(title: string, cases: Case[]): void {
 // ─────────────────────────────── terminals ───────────────────────────────
 // The runs above have no terminal. On one, bun prints console.error in red
 // (unless NO_COLOR is set), so the binary has to as well; python3's pty module
-// gives both implementations the same terminal on Linux and macOS.
+// gives both implementations the same terminal on Linux and macOS. A case's
+// `typed` keys are written to it as a user would type them, each once its
+// prompt has appeared: the prompts, the echo and the cursor movement
+// readline writes are part of the output compared.
 
+// argv: the keys to type (JSON, as `typed`), then the command.
 export const PTY = [
-  "import os, pty, sys",
+  "import json, os, pty, sys",
+  "typed = json.loads(sys.argv[1])",
   "pid, fd = pty.fork()",
   "if pid == 0:",
-  "    os.execvp(sys.argv[1], sys.argv[1:])",
+  "    os.execvp(sys.argv[2], sys.argv[2:])",
   "out = bytearray()",
+  "mark = 0",
   "while True:",
+  "    while typed:",
+  "        after = typed[0][0].encode()",
+  "        i = out.find(after, mark)",
+  "        if i == -1:",
+  "            break",
+  "        mark = i + len(after)",
+  "        os.write(fd, typed.pop(0)[1].encode())",
   "    try:",
   "        b = os.read(fd, 65536)",
   "    except OSError:",
@@ -520,16 +543,16 @@ export const PTY = [
 export const HAVE_PTY = process.platform !== "win32" && spawnSync("python3", ["-I", "-B", "-c", "import pty"]).status === 0;
 if (BIN_DIR && !HAVE_PTY) throw new Error("RUSTIFY_BIN_DIR is set, but python3's pty module is missing: the terminal cases would be skipped");
 // -I -B: python itself must leave nothing in HOME (bytecode caches).
-export const onTerminal = (impl: Impl): Impl => ({ cmd: "python3", args: ["-I", "-B", "-c", PTY, impl.cmd, ...impl.args] });
+export const onTerminal = (impl: Impl, typed: Case["typed"] = []): Impl => ({ cmd: "python3", args: ["-I", "-B", "-c", PTY, JSON.stringify(typed), impl.cmd, ...impl.args] });
 
 /** Cases on a terminal: both implementations under the same pty. */
 export function onATerminal(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED || !HAVE_PTY)(title, () => {
     for (const c of cases) {
       test(c.name, { timeout: 60_000 }, async () => {
-        const tsOut = await run(onTerminal(TS_IMPL), c);
+        const tsOut = await run(onTerminal(TS_IMPL, c.typed), c);
         c.check?.(tsOut);
-        const rsOut = await run(onTerminal(RS_IMPL), c);
+        const rsOut = await run(onTerminal(RS_IMPL, c.typed), c);
         dump(c.name, { ts: tsOut, rs: rsOut });
         expect(rsOut).toEqual(tsOut);
       });

@@ -45,6 +45,8 @@ mod api;
 mod ask;
 mod attribution;
 mod auth;
+mod auth_import;
+mod browser;
 mod bot_intent;
 mod cache;
 mod channel;
@@ -81,6 +83,7 @@ mod quiet;
 mod quiet_zones;
 mod react;
 mod read;
+mod readline;
 mod relay_init;
 mod reply;
 mod resolve;
@@ -167,6 +170,11 @@ const NATIVE: &[(&str, Native)] = &[
     ("auth use", Native::Handler(auth::use_)),
     ("auth logout", Native::Handler(auth::logout)),
     ("auth login $0", Native::Handler(auth::login)),
+    ("auth login chrome", Native::Handler(auth_import::login_chrome)),
+    ("auth login firefox", Native::Handler(auth_import::login_firefox)),
+    ("auth app", Native::Handler(auth_import::app)),
+    ("auth cookie", Native::Handler(auth_import::cookie)),
+    ("auth firefox", Native::Handler(auth_import::firefox)),
     ("login", Native::Handler(auth::login)),
     ("relay init", Native::Handler(relay_init::init)),
     ("relay health", Native::Handler(relay_init::health)),

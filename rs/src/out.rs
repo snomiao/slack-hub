@@ -162,9 +162,18 @@ pub fn out(line: &str) {
     write_line(1, line);
 }
 
+/// `process.stdout.write(text)`: what readline writes (prompts, echo,
+/// cursor movement), no newline added.
+pub fn raw(text: &str) {
+    commit();
+    STATE.with(|s| s.borrow_mut().printed = true);
+    write_all(1, text.as_bytes());
+}
+
 /// `process.exit(code)`.
 pub fn exit(code: i32) -> ! {
     commit();
+    crate::readline::restore_terminal();
     std::process::exit(code)
 }
 
@@ -183,6 +192,16 @@ pub fn commit_write(method: &str) {
 /// Has a write been sent (`commit_write`)? From then on nothing is handed back.
 pub fn wrote() -> bool {
     STATE.with(|s| s.borrow().wrote.is_some())
+}
+
+/// Is the hand-back gone: a write sent, or something on stdout (a line, a
+/// prompt)? `hand_back` then ends the command instead, so a failure the
+/// TypeScript reports in words of its own is better reported here.
+pub fn past_hand_back() -> bool {
+    STATE.with(|s| {
+        let s = s.borrow();
+        s.wrote.is_some() || s.printed
+    })
 }
 
 /// What a native command says, after a write, where the JavaScript's report
@@ -208,5 +227,6 @@ pub fn hand_back() -> ! {
         exit(1);
     }
     STATE.with(|s| s.borrow_mut().held = None);
+    crate::readline::restore_terminal();
     crate::js_fallback::run(crate::JS_ENTRY)
 }

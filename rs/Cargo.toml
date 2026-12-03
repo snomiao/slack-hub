@@ -22,6 +22,9 @@ regress = { version = "0.12", features = ["utf16"] }
 jiff = { version = "1", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always"] }
 # NFKC for ask's reply matching (already in the tree through reqwest's url).
 icu_normalizer = { version = "2.1.1", default-features = false, features = ["compiled_data"] }
+aes = "0.8"
+cbc = "0.1"
+unicode-width = "0.2.3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

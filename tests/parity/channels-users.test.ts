@@ -8,10 +8,9 @@
 // recorded from bun. See tests/parity/runner.ts for what a case compares.
 import { describe, test, expect } from "../harness.ts";
 import { spawnSync } from "node:child_process";
-import { rmSync } from "node:fs";
 import { join } from "node:path";
 import {
-  ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, all, exits, handedBack, has, nativeWithRoot, onATerminal, parity, pkg, run,
+  PROFILES_FILE, ROOT, all, exits, handedBack, has, nativeWithRoot, onATerminal, parity,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 
@@ -434,23 +433,15 @@ nativeWithRoot("parity: channel/user/thread installed from npm", INSTALLED);
 
 // conversations.open is a write: once it is sent, the binary cannot hand the
 // invocation back (the JavaScript would send it again). Its failures are the
-// TypeScript's own texts (FAILURES above); what is still only bun's to say —
-// here a `null` answer, whose `.ok` is a TypeError — ends the command
-// natively, saying how to see that report. A known difference, which only an
-// answer made on purpose produces.
-describe.skipIf(!ENABLED || SELF)("parity: after a write, nothing is handed back", () => {
-  test("conversations.open answers `null`", { timeout: 60_000 }, async () => {
-    const root = pkg();
-    try {
-      const out = await run(RS_IMPL, { args: ["channel", "get", "@me"], fixtures: { ...NO_SELF_DM, "conversations.open": { __raw: "null" } } }, { SLACK_HUB_PACKAGE_ROOT: root });
-      expect(out.requests.filter((r) => r.method === "conversations.open").length).toBe(1);
-      expect({ stdout: out.stdout, exit: out.exit }).toEqual({ stdout: "", exit: 1 });
-      expect(out.stderr).toBe("slack: conversations.open was sent, but what followed can only be reported by the JavaScript; to see that report, run the command again with SLACK_HUB_NO_NATIVE=1\n");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-});
+// TypeScript's own texts (FAILURES above), and so is a `null` answer's: the
+// TypeError bun throws at `body.ok`, which rs/src/api.rs gives once the
+// hand-back is gone.
+parity("parity: after a write, nothing is handed back", [
+  {
+    name: "conversations.open answers `null`", args: ["channel", "get", "@me"], fixtures: { ...NO_SELF_DM, "conversations.open": { __raw: "null" } },
+    check: all(exits(1), has("stderr", "null is not an object (evaluating 'body.ok')"), requested("conversations.open", 1)),
+  },
+]);
 
 // The tables the binary answers `toLowerCase` and the local zone from were
 // recorded under bun; this bun must still say the same.

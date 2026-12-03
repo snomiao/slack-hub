@@ -6,8 +6,9 @@
 // `relay init`'s random token is masked.
 //
 // Help and usage errors are rs/src/yargs.rs's, as for every command. What
-// would prompt (stdin is a terminal), imports from the Slack app or a
-// browser, and `auth app` are handed back: the last sections list them.
+// prompts (stdin is a terminal), imports from the Slack app or a browser,
+// and `auth app` have their cases in tests/parity/auth-import.test.ts; the
+// last sections here list what is still handed back.
 import { describe, test, expect } from "../harness.ts";
 import { createServer, type Socket } from "node:net";
 import {
@@ -264,11 +265,6 @@ const HANDED_BACK: Route[] = [
   { name: "auth token --token a --token b", args: ["auth", "token", "--token", "a", "--token", "b"] },
   { name: "auth: help in German", args: ["auth"], env: { LANG: "de_DE.UTF-8" } },
   { name: "auth: help in Japanese, from LANGUAGE", args: ["auth"], env: { LANGUAGE: "ja_JP:en" } },
-  // What prompts, or reads the Slack app's or a browser's files.
-  ...[["app"], ["app", "--bot"], ["cookie"], ["chrome", "--yes"], ["firefox", "--yes"], ["login", "chrome"], ["login", "firefox"], ["login", "--from-desktop"], ["login", "--from-chrome", "--yes"], ["login", "--from-all", "--yes"]]
-    .map((args) => ({ name: `auth ${args.join(" ")}`, args: ["auth", ...args] })),
-  { name: "login --from-desktop", args: ["login", "--from-desktop"] },
-  { name: "login --from-firefox --yes", args: ["login", "--from-firefox", "--yes"] },
   // Names a JavaScript object answers to without having them.
   { name: "auth use toString", args: ["auth", "use", "toString"], files: PROFILES_FILE },
   { name: "auth logout __proto__", args: ["auth", "logout", "__proto__"], files: PROFILES_FILE },

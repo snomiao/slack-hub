@@ -5,8 +5,15 @@
 //! the TypeScript's own words (ts/slack.ts fetchOrSay, jsonOrSay), so it is
 //! reported natively, after a write too. What is still the runtime's alone —
 //! an answer that is JSON to bun but not to serde (a lone surrogate escape, a
-//! number past f64), a `null` answer, a base URL bun answers itself (`file:`,
-//! `data:`) — is `Fail::HandBack`: the JavaScript does the read again.
+//! number past f64), a base URL bun answers itself (`file:`, `data:`) — is
+//! `Fail::HandBack`: the JavaScript does the read again. So is a `null`
+//! answer, until the hand-back is gone (`out::past_hand_back`: a write sent,
+//! a prompt or a line printed); then it is the TypeError bun throws at
+//! `body.ok`, in bun's words.
+//!
+//! Header values go out as bun's fetch sends them: a character up to U+00FF
+//! as one byte (latin1), and one past it makes fetch throw before sending
+//! (fetchOrSay's "no answer").
 
 use crate::config::Config;
 use crate::{js, out};
@@ -109,9 +116,21 @@ fn json_body(what: &str, res: Response) -> Res {
     };
     if body.is_null() {
         // `null.ok` is a TypeError in the JavaScript.
-        return Err(Fail::HandBack);
+        return Err(if out::past_hand_back() { Fail::Error(NULL_OK.into()) } else { Fail::HandBack });
     }
     Ok(body)
+}
+
+/// What bun throws at `body.ok` of a `null` answer (callOnce,
+/// callSessionOnce and authScopes all name it `body`).
+const NULL_OK: &str = "null is not an object (evaluating 'body.ok')";
+
+/// A header value as bun's fetch puts it on the wire: each character up to
+/// U+00FF as one byte; `None` where fetch throws (a character past U+00FF)
+/// or the value is not one HTTP takes.
+fn header(value: &str) -> Option<reqwest::header::HeaderValue> {
+    let bytes = value.chars().map(|c| u8::try_from(u32::from(c)).ok()).collect::<Option<Vec<u8>>>()?;
+    reqwest::header::HeaderValue::from_bytes(&bytes).ok()
 }
 
 /// Whether `JSON.parse(text)` succeeds: ECMA-404's grammar, any depth, any
@@ -340,9 +359,9 @@ impl<'a> Api<'a> {
             How::Get => self.client.get(&url),
             How::Post { content_type, body } => self.client.post(&url).header("Content-Type", *content_type).body(body.clone()),
         };
-        req = req.header("Authorization", format!("Bearer {token}"));
+        req = req.header("Authorization", header(&format!("Bearer {token}")).ok_or_else(|| no_answer(what, &url))?);
         if let Some(c) = cookie.filter(|c| !c.is_empty()) {
-            req = req.header("Cookie", format!("d={c}"));
+            req = req.header("Cookie", header(&format!("d={c}")).ok_or_else(|| no_answer(what, &url))?);
         }
         req.send().map_err(|_| no_answer(what, &url))
     }
@@ -680,6 +699,27 @@ mod tests {
         for bad in ["", "<html>", "[1,]", "{\"a\"}", "{a:1}", "01", "1.", ".5", "+1", "\"\\x\"", "\"\\u12\"", "\"\t\"", "[1] 2", "nul", "\u{feff}[]", "{\"a\":1,}", "[", "\"", "-", "1e"] {
             assert!(!js_json_parses(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn headers_as_bun_sends_them() {
+        assert_eq!(header("Bearer xoxp-ü·ÿ").unwrap().as_bytes(), b"Bearer xoxp-\xfc\xb7\xff");
+        assert_eq!(header("Bearer a\tb").unwrap().as_bytes(), b"Bearer a\tb");
+        assert!(header("Bearer 日本").is_none());
+        assert!(header("Bearer 😀").is_none());
+    }
+
+    #[test]
+    fn null_once_the_hand_back_is_gone() {
+        let (base, _) = server(|_| (200, vec![], "null"));
+        let cfg = config(&base);
+        let api = Api::new(&cfg).ok().unwrap();
+        assert!(matches!(api.get("xoxp-t", "auth.test", &[], None), Err(Fail::HandBack)));
+        // This thread's output state: as after a write (or a prompt).
+        out::commit_write("chat.postMessage");
+        assert_eq!(message(api.get("xoxp-t", "auth.test", &[], None)), "null is not an object (evaluating 'body.ok')");
+        // fetch refuses a header past latin1 before sending: no request.
+        assert_eq!(message(api.get("xoxp-日", "auth.test", &[], None)), format!("Slack request failed on auth.test?: no answer from {base}"));
     }
 
     #[test]

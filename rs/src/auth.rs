@@ -4,10 +4,10 @@
 //! writing through profiles_write.rs.
 //!
 //! main.rs dispatches each subcommand here with the argv yargs.rs reads
-//! (help and usage errors are yargs.rs'). What would prompt stays with the
-//! JavaScript: a wizard (stdin is a terminal), `auth app`, the desktop and
-//! browser imports, `auth cookie` and `auth firefox`; so does an option given
-//! twice.
+//! (help and usage errors are yargs.rs'). What prompts or reads the Slack
+//! app's or a browser's files is rs/src/auth_import.rs': the wizards (stdin
+//! is a terminal), `auth app`, the desktop and browser imports, `auth cookie`
+//! and `auth firefox`. An option given twice goes to the JavaScript.
 //!
 //! A piped token is read before it is known whether the answer can be given
 //! here: auth.test may get no answer, or one that is not JSON, which the
@@ -20,7 +20,7 @@ use crate::config::{Config, HandBack};
 use crate::profiles_write::{self as pw, Listed, Store};
 use crate::middleware::Ready;
 use crate::yargs::{self, Argv};
-use crate::{js, js_fallback, out};
+use crate::{auth_import, js, js_fallback, out};
 use serde_json::{Map, Value};
 use std::cell::RefCell;
 use std::io::{IsTerminal, Read};
@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 /// A string option as the commands here take it: absent, or one string
 /// (`--token` with no value is `""`, the token read from stdin). Given twice
 /// (an array), it goes to the JavaScript.
-fn string(argv: &Argv, key: &str) -> Result<Option<String>, HandBack> {
+pub(crate) fn string(argv: &Argv, key: &str) -> Result<Option<String>, HandBack> {
     match argv.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.clone())),
@@ -40,7 +40,7 @@ fn string(argv: &Argv, key: &str) -> Result<Option<String>, HandBack> {
 }
 
 /// A boolean option (they all have a default here).
-fn flag(argv: &Argv, key: &str) -> Result<bool, HandBack> {
+pub(crate) fn flag(argv: &Argv, key: &str) -> Result<bool, HandBack> {
     argv.get(key).and_then(Value::as_bool).ok_or(HandBack)
 }
 
@@ -66,14 +66,14 @@ fn token_opts(argv: &Argv) -> Result<TokenOpts, HandBack> {
 }
 
 /// `login` and `auth login` (its `$0`): the token and the import sources.
-struct LoginOpts {
+pub(crate) struct LoginOpts {
     token: Option<String>,
     name: Option<String>,
-    yes: bool,
-    from_desktop: bool,
-    from_chrome: bool,
-    from_firefox: bool,
-    from_all: bool,
+    pub(crate) yes: bool,
+    pub(crate) from_desktop: bool,
+    pub(crate) from_chrome: bool,
+    pub(crate) from_firefox: bool,
+    pub(crate) from_all: bool,
     workspace: Option<String>,
 }
 
@@ -162,7 +162,7 @@ pub fn login(ready: &Ready, argv: &Argv) -> ! {
 
 /// Runs a command that prints as it goes and returns its exit code, or hands
 /// the invocation back: when it says so, or panics before its first write.
-fn serve(command: impl FnOnce() -> Result<i32, HandBack>) -> ! {
+pub(crate) fn serve(command: impl FnOnce() -> Result<i32, HandBack>) -> ! {
     match js_fallback::attempt(|| command().map_err(|HandBack| js_fallback::HandBack)) {
         Some(code) => out::exit(code),
         None => {
@@ -195,12 +195,12 @@ fn global_lockfile(cfg: &Config) -> PathBuf {
     cfg.home().join(".slack-cli").join("workspace")
 }
 
-fn listed(cfg: &Config) -> Result<Vec<Listed>, HandBack> {
+pub(crate) fn listed(cfg: &Config) -> Result<Vec<Listed>, HandBack> {
     Ok(Store::load(&cfg.home())?.list(current(cfg).as_deref()))
 }
 
 /// `${value}` of a profile's field.
-fn field(profile: &Map<String, Value>, key: &str) -> String {
+pub(crate) fn field(profile: &Map<String, Value>, key: &str) -> String {
     js::to_string(profile.get(key))
 }
 
@@ -229,24 +229,24 @@ fn cmd_token(cfg: &Config, o: TokenOpts) -> Result<i32, HandBack> {
         }
         // ts/auth.ts cmdAuthToken.
         Some(t) if !t.is_empty() => save_token(cfg, t, o.name.as_deref()),
-        Some(_) => {
-            let t = piped_token()?;
-            save_token(cfg, &t, o.name.as_deref())
-        }
+        Some(_) => match piped_token()? {
+            Some(t) => save_token(cfg, &t, o.name.as_deref()),
+            None => auth_import::token_wizard(cfg),
+        },
     }
 }
 
-/// The token piped to stdin, trimmed; a terminal is the wizard's.
-fn piped_token() -> Result<String, HandBack> {
+/// The token piped to stdin, trimmed; `None` on a terminal (the wizard's).
+fn piped_token() -> Result<Option<String>, HandBack> {
     if std::io::stdin().is_terminal() {
-        return Err(HandBack);
+        return Ok(None);
     }
     let text = read_stdin()?;
     let t = js::trim(&text);
     if t.is_empty() {
         fail("No token provided on stdin.");
     }
-    Ok(t.to_string())
+    Ok(Some(t.to_string()))
 }
 
 /// ts/auth.ts saveToken without a readline: verify with auth.test, then
@@ -301,7 +301,7 @@ fn save_token(cfg: &Config, token: &str, name_override: Option<&str>) -> Result<
 
 /// ts/auth.ts slugify: `s.toLowerCase().replace(/[^a-z0-9]+/g, "-")
 /// .replace(/^-|-$/g, "")`.
-fn slugify(s: &str) -> String {
+pub(crate) fn slugify(s: &str) -> String {
     let mut out = String::new();
     for c in s.to_lowercase().chars() {
         if c.is_ascii_lowercase() || c.is_ascii_digit() {
@@ -465,20 +465,15 @@ fn cmd_login(cfg: &Config, o: LoginOpts) -> Result<i32, HandBack> {
         fail("Choose only one browser source: --from-chrome, --from-firefox, or --from-all.");
     }
     if o.from_desktop || o.from_chrome || o.from_firefox || o.from_all {
-        // Each import reads the Slack app's or a browser's files: the
-        // JavaScript's, unless it refuses first.
-        let browser = o.from_chrome || o.from_firefox || o.from_all;
-        if browser && !o.yes && !std::io::stdin().is_terminal() {
-            fail("Reading browser profiles requires confirmation. Re-run interactively or pass --yes.");
-        }
-        return Err(HandBack);
+        // Each import reads the Slack app's or a browser's files.
+        return auth_import::login_from(cfg, &o);
     }
     match o.token.as_deref() {
         Some(t) if !t.is_empty() => save_token(cfg, t, o.name.as_deref()),
-        _ => {
-            let t = piped_token()?;
-            save_token(cfg, &t, o.name.as_deref())
-        }
+        _ => match piped_token()? {
+            Some(t) => save_token(cfg, &t, o.name.as_deref()),
+            None => auth_import::wizard(cfg, &o),
+        },
     }
 }
 
