@@ -159,6 +159,43 @@ fn prefer_existing(path: PathBuf, legacy: PathBuf) -> PathBuf {
     if !exists(&path) && exists(&legacy) { legacy } else { path }
 }
 
+/// `process.env` when ts/cli.ts main() reaches yargs: the process's
+/// environment, then the dotenv files loadDotenvFiles reads, for keys it did
+/// not have. `HandBack` where bun would read more first (its own files in the
+/// working directory, BUN_OPTIONS) or main() would fail before yargs (HOME
+/// unset, a dotenv file it cannot read).
+pub fn startup_env() -> Result<Env, HandBack> {
+    let start = Env::from_process();
+    if start.get("BUN_OPTIONS").is_some() {
+        return Err(HandBack);
+    }
+    let homedir = if cfg!(windows) { start.truthy("USERPROFILE") } else { start.truthy("HOME") }.map(PathBuf::from).ok_or(HandBack)?;
+    let cwd = std::env::current_dir().map_err(|_| HandBack)?;
+    if BUN_ENV_FILES.iter().any(|f| exists(&cwd.join(f))) {
+        return Err(HandBack);
+    }
+    let mut env = start;
+    for path in [
+        homedir.join(".slack-cli").join(".env.local"),
+        homedir.join(".config/slack-cli").join(".env"),
+        cwd.join(".slack-cli").join(".env.local"),
+        cwd.join(".env.local"),
+        cwd.join(".env"),
+    ] {
+        if !exists(&path) {
+            continue;
+        }
+        for raw in read_text(&path)?.split('\n') {
+            if let Some((k, v)) = env_line(raw) {
+                if !env.has(k) {
+                    env.vars.push((k.to_string(), v.to_string()));
+                }
+            }
+        }
+    }
+    Ok(env)
+}
+
 impl Config {
     pub fn load(workspace: Option<&str>) -> Result<Config, HandBack> {
         let start_env = Env::from_process();

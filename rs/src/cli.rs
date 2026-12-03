@@ -1,92 +1,35 @@
-//! What every native command shares: the argument shapes it takes (a narrow
-//! subset of what yargs accepts), the error exit of a yargs command handler,
-//! and the steps of reading messages from search.messages.
+//! What every native command shares: the option values it answers (from the
+//! argv yargs.rs reads), the error exit of a yargs command handler, and the
+//! steps of reading messages from search.messages.
 
 use crate::api::{Api, Fail};
 use crate::config::HandBack;
 use crate::msgfmt::{self, Fmt};
+use crate::yargs::Argv;
 use crate::{js, newlines, out};
 use serde_json::Value;
 
-pub enum Kind {
-    /// A boolean option: `--json`.
-    Flag,
-    /// A number option, given as a plain decimal: `--count 10`, `--count=10`.
-    Number,
-    /// A string option: `-w acme`, `--workspace=acme`.
-    Name,
+/// A count option as the native commands answer it: a whole number up to
+/// 999,999,999 (`--count 10`, `-n10`, `--count=1e3`). Anything else yargs
+/// lets through (NaN, a fraction, a negative number, an array when the option
+/// is repeated) goes to the JavaScript.
+pub fn count(argv: &Argv, key: &str) -> Option<usize> {
+    argv.get(key)?.as_u64().filter(|n| *n <= 999_999_999).map(|n| n as usize)
 }
 
-pub struct Opt {
-    pub names: &'static [&'static str],
-    pub kind: Kind,
-}
-
-/// The global options every command takes (ts/cli.ts main()).
-pub const GLOBAL: [Opt; 2] = [Opt { names: &["-w", "--workspace"], kind: Kind::Name }, Opt { names: &["--as-user"], kind: Kind::Flag }];
-
-pub struct Parsed {
-    /// One per option, in the order given: its value, `"true"` for a flag.
-    pub values: Vec<Option<String>>,
-    pub positionals: Vec<String>,
-}
-
-/// Parse the arguments after the command name, or `None` for a shape this
-/// port does not answer (it is handed back then). Every option at most once;
-/// a value never starts with `-`; numbers are plain decimals of up to 9 digits.
-pub fn parse(args: &[String], opts: &[&Opt], max_positionals: usize) -> Option<Parsed> {
-    let mut values: Vec<Option<String>> = vec![None; opts.len()];
-    let mut positionals = Vec::new();
-    let valid = |kind: &Kind, v: &str| -> bool {
-        match kind {
-            Kind::Number => v == "0" || (!v.starts_with('0') && (1..=9).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_digit())),
-            Kind::Name => !v.is_empty() && !v.starts_with('-'),
-            Kind::Flag => false,
-        }
-    };
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        let next = args.get(i + 1).map(String::as_str);
-        if !a.starts_with('-') {
-            if positionals.len() == max_positionals {
-                return None;
-            }
-            positionals.push(a.to_string());
-            i += 1;
-            continue;
-        }
-        let (name, inline) = match a.split_once('=') {
-            Some((n, v)) if n.starts_with("--") => (n, Some(v)),
-            _ => (a, None),
-        };
-        let k = opts.iter().position(|o| o.names.contains(&name))?;
-        if values[k].is_some() {
-            return None;
-        }
-        match (&opts[k].kind, inline) {
-            // yargs reads a following `true`/`false` as a boolean flag's value.
-            (Kind::Flag, None) if matches!(next, Some("true" | "false")) => return None,
-            (Kind::Flag, None) => values[k] = Some("true".into()),
-            (Kind::Flag, Some(_)) => return None,
-            (kind, Some(v)) => {
-                if !valid(kind, v) {
-                    return None;
-                }
-                values[k] = Some(v.to_string());
-            }
-            (kind, None) => {
-                let v = next?;
-                if !valid(kind, v) {
-                    return None;
-                }
-                values[k] = Some(v.to_string());
-                i += 1;
-            }
-        }
-        i += 1;
+/// `--workspace`/`-w`: `Some(None)` when not given; `None` (hand back) for an
+/// empty name, one that starts with `-`, or the option given twice.
+pub fn workspace(argv: &Argv) -> Option<Option<String>> {
+    match argv.get("workspace") {
+        None => Some(None),
+        Some(Value::String(w)) if !w.is_empty() && !w.starts_with('-') => Some(Some(w.clone())),
+        Some(_) => None,
     }
-    Some(Parsed { values, positionals })
+}
+
+/// A boolean option (always set: they all have a default here).
+pub fn boolean(argv: &Argv, key: &str) -> Option<bool> {
+    argv.get(key)?.as_bool()
 }
 
 pub fn hand_back_on<T>(r: Result<T, HandBack>) -> T {

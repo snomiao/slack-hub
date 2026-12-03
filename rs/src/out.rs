@@ -73,13 +73,23 @@ fn bun_on_path() -> bool {
     std::env::split_paths(&path).any(|dir| names.iter().any(|n| dir.join(n).is_file()))
 }
 
+fn coloured() -> bool {
+    std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()) && bun_on_path()
+}
+
 fn stderr_text(line: &str) -> String {
-    let red = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()) && bun_on_path();
-    if red {
+    if coloured() {
         format!("\x1b[0m\x1b[31m{line}\x1b[0m\n")
     } else {
         format!("{line}\n")
     }
+}
+
+/// `console.error(null)`: where bun colours text red, it writes `null` yellow.
+pub fn err_null() {
+    commit();
+    let text = if coloured() { "\x1b[0m\x1b[33mnull\x1b[0m\n" } else { "null\n" };
+    write_all(2, text.as_bytes());
 }
 
 /// `console.error(line)`.

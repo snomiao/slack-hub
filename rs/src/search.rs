@@ -2,16 +2,17 @@
 //! command `search <query>` (with --count/-n, --json, and the global
 //! -w/--workspace and --as-user).
 //!
-//! Only invocations of a shape implemented here run natively; every other
-//! one — a usage error, --help, an option spelled another way, a
-//! configuration this port does not read — goes to the JavaScript unchanged.
+//! Only the option values implemented here run natively; any other (a count
+//! that is not a whole number, a workspace given twice) and a configuration
+//! this port does not read go to the JavaScript unchanged.
 //! tests/parity.test.ts holds the proof, case by case.
 
 use crate::api::{Api, Fail};
 use crate::cache::Cache;
-use crate::cli::{self, Kind, Opt, GLOBAL};
+use crate::cli;
 use crate::config::Config;
 use crate::msgfmt::Fmt;
+use crate::yargs::Argv;
 use crate::{js, out};
 use serde_json::{Map, Value};
 
@@ -22,17 +23,14 @@ struct Opts {
     workspace: Option<String>,
 }
 
-const COUNT: Opt = Opt { names: &["--count", "-n"], kind: Kind::Number };
-const JSON: Opt = Opt { names: &["--json"], kind: Kind::Flag };
-
-/// The argument shapes answered natively. `None` hands the invocation back.
-fn parse(args: &[String]) -> Option<Opts> {
-    let p = cli::parse(args, &[&COUNT, &JSON, &GLOBAL[0], &GLOBAL[1]], 1)?;
+/// The handler's arguments (`argv.query`, `argv.count`, `argv.json`, the
+/// workspace); `None` hands the invocation back.
+fn opts(argv: &Argv) -> Option<Opts> {
     Some(Opts {
-        query: p.positionals.into_iter().next()?,
-        count: p.values[0].as_deref().map_or(Some(100), |v| v.parse().ok())?,
-        json: p.values[1].is_some(),
-        workspace: p.values[2].clone(),
+        query: argv.str("query")?.to_string(),
+        count: cli::count(argv, "count")?,
+        json: cli::boolean(argv, "json")?,
+        workspace: cli::workspace(argv)?,
     })
 }
 
@@ -72,8 +70,8 @@ fn search_all(api: &Api, token: &str, query: &str, max: usize, cookie: Option<&s
     Ok(last)
 }
 
-pub fn run(args: &[String]) -> ! {
-    let Some(opts) = parse(&args[1..]) else { out::hand_back() };
+pub fn run(argv: &Argv) -> ! {
+    let Some(opts) = opts(argv) else { out::hand_back() };
     let cfg = cli::hand_back_on(Config::load(opts.workspace.as_deref()));
     let ws = opts.workspace.as_deref();
     let token = match cli::hand_back_on(cfg.resolve_token(ws)) {
@@ -128,23 +126,26 @@ pub fn run(args: &[String]) -> ! {
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::opts;
+    use crate::yargs::handler_argv;
 
     fn p(args: &[&str]) -> Option<(String, usize, bool, Option<String>)> {
-        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-        parse(&args).map(|o| (o.query, o.count, o.json, o.workspace))
+        let argv = handler_argv(&[&["search"], args].concat())?;
+        opts(&argv).map(|o| (o.query, o.count, o.json, o.workspace))
     }
 
     #[test]
-    fn shapes() {
+    fn values() {
         assert_eq!(p(&["q"]), Some(("q".into(), 100, false, None)));
         assert_eq!(p(&["q", "-n", "5", "--json", "-w", "acme"]), Some(("q".into(), 5, true, Some("acme".into()))));
         assert_eq!(p(&["--count=0", "--workspace=x", "q", "--as-user"]), Some(("q".into(), 0, false, Some("x".into()))));
         assert_eq!(p(&[""]), Some(("".into(), 100, false, None)));
+        assert_eq!(p(&["q", "-n10", "--json", "--json"]), Some(("q".into(), 10, true, None)));
+        assert_eq!(p(&["q", "--count", "010", "--no-json"]), Some(("q".into(), 10, false, None)));
+        assert_eq!(p(&["-5"]), Some(("-5".into(), 100, false, None)));
         for bad in [
-            &[][..], &["a", "b"], &["-5"], &["q", "-n10"], &["q", "-n=10"], &["q", "--count", "010"], &["q", "--count", "1.5"],
-            &["q", "--count"], &["q", "--count", "5", "-n", "6"], &["q", "--json", "--json"], &["--json", "true"], &["q", "--as-user", "false"],
-            &["q", "--no-json"], &["q", "-w", ""], &["q", "-w", "-x"], &["--", "q"], &["q", "--help"], &["q", "-h"],
+            &["q", "--count", "1.5"][..], &["q", "--count", "-1"], &["q", "--count", "abc"], &["q", "--count", "5", "-n", "6"],
+            &["q", "-w", ""], &["q", "-w"], &["q", "-w", "a", "-w", "b"], &["q", "--workspace=-x"],
         ] {
             assert_eq!(p(bad), None, "{bad:?}");
         }

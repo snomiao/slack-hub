@@ -12,8 +12,9 @@
 //     thing normalised: it is "now + 1 hour", so it is checked to be that).
 //
 // Then the routing cases check the binary's hand-back: an invocation the Rust
-// does not implement (usage errors, --help, other commands, configuration it
-// does not read) must reach the JavaScript unchanged.
+// does not implement (other commands, option values and configuration it does
+// not read) must reach the JavaScript unchanged. --help, --version and usage
+// errors are tests/parity/cli.test.ts's.
 //
 // The binary is $RUSTIFY_BIN_DIR/slack in CI (rustify's parity job) and
 // rs/target/release/slack locally (`cargo build --release --manifest-path
@@ -298,16 +299,11 @@ const NEWS_CASES: Case[] = [
 // ts/cli.ts only prints its arguments and runtime; its dist/cli.js, a decoy,
 // fails.
 const HANDED_BACK: Route[] = [
-  { name: "no arguments", args: [] },
-  { name: "--help", args: ["--help"] },
   { name: "another command", args: ["read", "#general"] },
   { name: "news with an argument", args: ["news", "x"] },
-  { name: "news --limit with no value", args: ["news", "--limit"] },
-  { name: "news -l5", args: ["news", "-l5"] },
   { name: "news --limit abc", args: ["news", "--limit", "abc"] },
   { name: "news --limit twice", args: ["news", "-l", "1", "--limit", "2"] },
   { name: "news --json", args: ["news", "--json"] },
-  { name: "news --help", args: ["news", "--help"] },
   { name: "news: TZ in POSIX form", args: ["news"], env: { TZ: "EST5EDT" } },
   { name: "news: TZ naming no zone", args: ["news"], env: { TZ: "Foo/Bar" } },
   { name: "news: an empty TZ", args: ["news"], env: { TZ: "" } },
@@ -318,30 +314,15 @@ const HANDED_BACK: Route[] = [
   { name: "news: a message from before 1970", args: ["news"], fixtures: { "search.messages": page([{ ts: "-86400.000000", text: "old" }]) }, requests: "some" },
   { name: "news: a body that is not JSON", args: ["news"], fixtures: { "search.messages": { __raw: "<html>" } }, requests: "some" },
   { name: "a write command", args: ["send", "#general", "hi"] },
-  { name: "search without a query", args: ["search"] },
-  { name: "search --help", args: ["search", "--help"] },
-  { name: "search -h", args: ["search", "q", "-h"] },
   { name: "search with two queries", args: ["search", "a", "b"] },
   { name: "search with an unknown flag", args: ["search", "q", "--bogus"] },
-  { name: "search --version", args: ["search", "q", "--version"] },
-  { name: "search -n10 (attached value)", args: ["search", "q", "-n10"] },
-  { name: "search -n=10", args: ["search", "q", "-n=10"] },
   { name: "search --count abc", args: ["search", "q", "--count", "abc"] },
   { name: "search --count -1", args: ["search", "q", "--count", "-1"] },
   { name: "search --count 1.5", args: ["search", "q", "--count", "1.5"] },
-  { name: "search --count 010", args: ["search", "q", "--count", "010"] },
-  { name: "search --count with no value", args: ["search", "q", "--count"] },
   { name: "search --count twice", args: ["search", "q", "--count", "5", "--count", "7"] },
-  { name: "search --json twice", args: ["search", "q", "--json", "--json"] },
-  { name: "search --no-json", args: ["search", "q", "--no-json"] },
-  { name: "search --json=false", args: ["search", "q", "--json=false"] },
-  { name: "search --asUser", args: ["search", "q", "--asUser"] },
-  { name: "search with a dash-led query", args: ["search", "-5"] },
-  { name: "search --", args: ["search", "--", "q"] },
   { name: "search -w with no value", args: ["search", "q", "-w"] },
   { name: "search -w with an empty value", args: ["search", "q", "-w", ""] },
   { name: "search -w that names an Object.prototype key", args: ["search", "q", "-w", "constructor"] },
-  { name: "a global flag before the command", args: ["-w", "acme", "search", "q"] },
   { name: "an identity", args: ["@alice", "search", "q"] },
   { name: "SLACK_HUB_NO_NATIVE=1", args: ["search", "q"], env: { SLACK_HUB_NO_NATIVE: "1" } },
 
@@ -413,7 +394,7 @@ const THREAD_CASES: Case[] = [
 HANDED_BACK.push(
   ...[["#general", "1700000000.000100"], ["@alice", "1700000000.000100"], ["C00000001", "2026-01-01T00:00:00.000100"],
     ["C00000001", "1700000000.000100", "--json"], ["C00000001", "1700000000.000100", "--format", "tsv"],
-    ["C00000001", "1700000000.000100", "--since", "0"], ["C00000001", "1700000000.000100", "-n5"], ["--help"], []
+    ["C00000001", "1700000000.000100", "--since", "0"]
   ].map(args => ({ name: `thread hand-back: ${args.join(" ")}`, args: ["thread", ...args] })),
   { name: "thread: no-native override", args: ["thread", "C00000001", "1700000000.000100"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   { name: "thread: unsupported settings", args: ["thread", "C00000001", "1700000000.000100"], files: { ".config/slack-hub/settings.yml": "x: 1\n" } },
@@ -441,7 +422,7 @@ describe.skipIf(!ENABLED || SELF)("parity: without bun", () => {
     const path = realpathSync(mkdtempSync(join(tmpdir(), "slack-parity-path-")));
     try {
       writeFileSync(join(path, "node"), '#!/bin/sh\necho "node was given $1" >&2\nexit 9\n', { mode: 0o755 });
-      const out = await run(RS_IMPL, { args: ["--help"] }, { SLACK_HUB_PACKAGE_ROOT: root, PATH: path });
+      const out = await run(RS_IMPL, { args: ["read", "#general"] }, { SLACK_HUB_PACKAGE_ROOT: root, PATH: path });
       const script = join(root, "ts", "cli.ts");
       expect({ stdout: out.stdout, stderr: out.stderr, exit: out.exit }).toEqual({
         stdout: "",

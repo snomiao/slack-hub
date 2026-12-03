@@ -2,12 +2,11 @@
 //! forms stay with TypeScript until their own parity cases are implemented.
 use crate::api::{Api, Fail};
 use crate::cache::Cache;
-use crate::cli::{self, Kind, Opt, GLOBAL};
+use crate::cli;
 use crate::config::Config;
 use crate::msgfmt::Fmt;
+use crate::yargs::Argv;
 use crate::{js, newlines, out};
-
-const LIMIT: Opt = Opt { names: &["--limit", "-n"], kind: Kind::Number };
 
 struct Opts {
     channel: String,
@@ -16,29 +15,33 @@ struct Opts {
     workspace: Option<String>,
 }
 
-fn parse(args: &[String]) -> Option<Opts> {
-    let p = cli::parse(args, &[&LIMIT, &GLOBAL[0], &GLOBAL[1]], 2)?;
-    if p.positionals.len() != 2 { return None; }
-    let target = &p.positionals[0];
+/// `cmdThread(tok(argv), argv.target, argv.ts, argv.limit, format, ck(argv), argv.since)`
+/// for a channel ID and a Slack ts, in text format; `None` hands it back.
+fn opts(argv: &Argv) -> Option<Opts> {
+    if cli::boolean(argv, "json")? || argv.str("format")? != "text" || argv.has("since") {
+        return None;
+    }
+    let target = argv.str("target")?;
     let channel = target.strip_prefix('#').unwrap_or(target);
     if channel.len() < 9 || !matches!(channel.as_bytes()[0], b'C' | b'D' | b'G')
         || !channel.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) {
         return None;
     }
-    let ts = &p.positionals[1];
+    let ts = argv.str("ts")?;
     let (secs, micros) = ts.split_once('.')?;
     if secs.len() != 10 || micros.len() != 6 || !secs.bytes().chain(micros.bytes()).all(|b| b.is_ascii_digit()) {
         return None;
     }
     Some(Opts {
-        channel: channel.to_string(), ts: ts.clone(),
-        limit: p.values[0].clone().unwrap_or_else(|| "100".into()),
-        workspace: p.values[1].clone(),
+        channel: channel.to_string(), ts: ts.to_string(),
+        // `limit` goes into the query string as String(limit) does.
+        limit: cli::count(argv, "limit")?.to_string(),
+        workspace: cli::workspace(argv)?,
     })
 }
 
-pub fn run(args: &[String]) -> ! {
-    let Some(opts) = parse(&args[1..]) else { out::hand_back() };
+pub fn run(argv: &Argv) -> ! {
+    let Some(opts) = opts(argv) else { out::hand_back() };
     let cfg = cli::hand_back_on(Config::load(opts.workspace.as_deref()));
     let token = match cli::hand_back_on(cfg.resolve_token(opts.workspace.as_deref())) {
         Ok(t) => t,
@@ -68,15 +71,19 @@ pub fn run(args: &[String]) -> ! {
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::opts;
+    use crate::yargs::handler_argv;
+
     #[test]
-    fn supported_shapes() {
-        let p = |a: &[&str]| parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    fn supported_values() {
+        let p = |a: &[&str]| handler_argv(&[&["thread"], a].concat()).and_then(|argv| opts(&argv));
         let o = p(&["#C00000001", "1700000000.000100", "-n", "5", "-w", "acme"]).unwrap();
         assert_eq!((o.channel.as_str(), o.ts.as_str(), o.limit.as_str(), o.workspace.as_deref()),
             ("C00000001", "1700000000.000100", "5", Some("acme")));
-        for bad in [&[][..], &["#general", "1700000000.000100"], &["C00000001", "bad"],
-            &["C00000001", "1700000000.000100", "--json"], &["C00000001", "1700000000.000100", "--since", "0"]] {
+        assert_eq!(p(&["C00000001", "1700000000.000100", "--limit=050"]).unwrap().limit, "50");
+        for bad in [&["#general", "1700000000.000100"][..], &["C00000001", "bad"],
+            &["C00000001", "1700000000.000100", "--json"], &["C00000001", "1700000000.000100", "--since", "0"],
+            &["C00000001", "1700000000.000100", "--format", "tsv"], &["C00000001", "1700000000.000100", "-n", "1.5"]] {
             assert!(p(bad).is_none(), "{bad:?}");
         }
     }
