@@ -355,7 +355,6 @@ impl Store {
 
     /// ts/profiles.ts setCookie, without the save. `Err(Ok(message))` is the
     /// error it throws.
-    #[allow(dead_code)] // for the browser imports (P14)
     pub fn set_cookie(&mut self, name: &str, cookie: &str) -> Result<(), Result<String, HandBack>> {
         if proto_key(name) {
             return Err(Err(HandBack));
@@ -380,7 +379,6 @@ impl Store {
     }
 
     /// ts/profiles.ts setUserCookie, without the save.
-    #[allow(dead_code)] // for the browser imports (P14)
     pub fn set_user_cookie(&mut self, identity: &str, cookie: &str, source: Option<&str>) -> Result<(), HandBack> {
         let mut entry = self.user_entry(identity)?;
         entry.insert("cookie".into(), Value::String(cookie.to_string()));

@@ -69,7 +69,11 @@ impl<'a> Api<'a> {
     }
 
     /// ts/slack.ts callOnce for a GET; `method` already carries `?query`.
-    fn call_once(&self, token: &str, method: &str, cookie: Option<&str>) -> Res {
+    /// With `said`, getting no answer, a cut-off answer, one that is not JSON
+    /// and `null` are reported in ts/slack.ts's words (fetchOrSay,
+    /// jsonOrSay, the TypeError of `null.ok`) rather than handed back: for a
+    /// command that can no longer hand back (it has prompted).
+    fn call_once(&self, token: &str, method: &str, cookie: Option<&str>, said: bool) -> Res {
         let cookie: Option<String> = if token.starts_with("xoxc-") {
             cookie.map(str::to_string).or_else(|| self.cfg.default_cookie())
         } else {
@@ -79,21 +83,27 @@ impl<'a> Api<'a> {
         if let Some(c) = cookie.as_deref().filter(|c| !c.is_empty()) {
             req = req.header("Cookie", format!("d={c}"));
         }
-        let res = req.send().map_err(|_| Fail::HandBack)?;
-        if res.status().as_u16() == 429 {
+        let url = format!("{}/{method}", self.base());
+        let res = req.send().map_err(|_| if said { Fail::Error(format!("Slack request failed on {method}: no answer from {}", origin_of(&url))) } else { Fail::HandBack })?;
+        let status = res.status().as_u16();
+        if status == 429 {
             let header = res.headers().get_all("retry-after").iter().map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned()).collect::<Vec<_>>();
             let raw = if header.is_empty() { "60".to_string() } else { header.join(", ") };
             let n = js::parse_int(&raw);
             return Err(Fail::RateLimit { retry_after: if n.is_nan() { 60.0 } else { n }, method: method.to_string() });
         }
-        let bytes = res.bytes().map_err(|_| Fail::HandBack)?;
+        let bytes = res.bytes().map_err(|_| if said { Fail::Error(format!("Slack request failed on {method}: the answer (HTTP {status}) was cut off")) } else { Fail::HandBack })?;
         let text = String::from_utf8_lossy(&bytes);
-        // Response.json() decodes UTF-8 the WHATWG way, which drops a BOM.
+        // Response.text() decodes UTF-8 the WHATWG way, which drops a BOM.
         let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
-        let body: Value = serde_json::from_str(text).map_err(|_| Fail::HandBack)?;
+        let body: Value = match js::json_parse(text) {
+            Ok(Some(v)) => v,
+            Ok(None) if said => return Err(Fail::Error(format!("Slack error on {method}: the answer (HTTP {status}) is not JSON"))),
+            _ => return Err(Fail::HandBack),
+        };
         if body.is_null() {
             // `null.ok` is a TypeError in the JavaScript.
-            return Err(Fail::HandBack);
+            return Err(if said { Fail::Error("null is not an object (evaluating 'body.ok')".into()) } else { Fail::HandBack });
         }
         if js::get(Some(&body), "ok") != Some(&Value::Bool(true)) {
             let err = js::coalesce(js::get(Some(&body), "error"), None);
@@ -127,10 +137,25 @@ impl<'a> Api<'a> {
 
     /// ts/slack.ts withRateLimitWait around callOnce.
     pub fn get(&self, token: &str, method: &str, params: &[(&str, &str)], cookie: Option<&str>) -> Res {
+        self.get_(token, method, params, cookie, false)
+    }
+
+    /// ts/slack.ts originOf for a method's URL.
+    pub fn origin(&self, method: &str) -> String {
+        origin_of(&format!("{}/{method}", self.base()))
+    }
+
+    /// `get`, for a command past its last chance to hand back: see
+    /// `call_once`.
+    pub fn get_said(&self, token: &str, method: &str, params: &[(&str, &str)], cookie: Option<&str>) -> Res {
+        self.get_(token, method, params, cookie, true)
+    }
+
+    fn get_(&self, token: &str, method: &str, params: &[(&str, &str)], cookie: Option<&str>, said: bool) -> Res {
         let method = format!("{method}?{}", query_string(params));
         let mut waited = 0.0;
         loop {
-            match self.call_once(token, &method, cookie) {
+            match self.call_once(token, &method, cookie, said) {
                 Err(Fail::RateLimit { retry_after, method: m }) if !(waited + retry_after > self.wait_budget) => {
                     waited += retry_after;
                     let e = Fail::RateLimit { retry_after, method: m };
@@ -161,6 +186,14 @@ impl<'a> Api<'a> {
             }
             attempt += 1;
         }
+    }
+}
+
+/// ts/slack.ts originOf: the URL's origin, or the text when it is not a URL.
+fn origin_of(url: &str) -> String {
+    match reqwest::Url::parse(url) {
+        Ok(u) => u.origin().ascii_serialization(),
+        Err(_) => url.to_string(),
     }
 }
 
