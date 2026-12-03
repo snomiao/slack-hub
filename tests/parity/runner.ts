@@ -66,12 +66,12 @@ export type Outcome = { exit: number | null; signal: string | null; stdout: stri
 
 export const HOUR = 60 * 60 * 1000;
 
-export function snapshot(dir: string, t0: number, t1: number, clean: (s: string) => string): Record<string, string> {
+export function snapshot(dir: string, t0: number, t1: number, clean: (s: string) => string, pid?: number): Record<string, string> {
   const out: Record<string, string> = {};
   const walk = (d: string): void => {
     for (const name of readdirSync(d).sort()) {
       const p = join(d, name);
-      const rel = relative(dir, p).split(sep).join("/");
+      const rel = perRunName(relative(dir, p).split(sep).join("/"), pid);
       if (statSync(p).isDirectory()) { out[`${rel}/`] = ""; walk(p); continue; }
       let text = clean(readFileSync(p, "utf8"));
       if (name === "cache.json") {
@@ -85,6 +85,29 @@ export function snapshot(dir: string, t0: number, t1: number, clean: (s: string)
   };
   walk(dir);
   return out;
+}
+
+/** A file name with the run's pid in it (atomicWrite's `.tmp-<pid>-<ms>`,
+ *  `outbox add`'s `…-<pid>.yml`), the same for every run. */
+export function perRunName(name: string, pid: number | undefined): string {
+  if (pid === undefined) return name;
+  return name.replace(new RegExp(`\\.tmp-${pid}-\\d+`, "g"), ".tmp-<pid>-<ms>").replace(new RegExp(`(?<!\\d)${pid}(?!\\d)`, "g"), "<pid>");
+}
+
+/** What else differs between two runs of one case, in a request body (H1):
+ *  the process id in a message's attribution metadata (`"pid":N`), random
+ *  UUIDs (drafts' `client_msg_id`), and "now" as a Slack ts (drafts'
+ *  `client_last_updated_ts`), each replaced only where it is this run's own.
+ *  The pid is the child's: under a terminal (onTerminal) that is python's,
+ *  so write cases do not run there. */
+export function perRunBody(body: string, pid: number | undefined, t0: number, t1: number): string {
+  let s = body;
+  if (pid !== undefined) s = s.replace(new RegExp(`"pid":${pid}(?=[,}])`, "g"), `"pid":"<pid>"`);
+  s = s.replace(/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/g, "<uuid>");
+  return s.replace(/(client_last_updated_ts=)(\d{10}\.\d{6})/g, (m, k: string, v: string) => {
+    const ms = Number(v) * 1000;
+    return ms >= t0 - 1000 && ms <= t1 + 1000 ? `${k}<now>` : m;
+  });
 }
 
 export function writeFiles(home: string, files: Record<string, string> | undefined, subst: (s: string) => string): void {
@@ -122,6 +145,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
       else env[k] = subst(v);
     }
     const t0 = Date.now();
+    let pid: number | undefined;
     const res = await new Promise<{ exit: number | null; signal: string | null; stdout: Buffer; stderr: Buffer }>((resolve, reject) => {
       const child = spawn(impl.cmd, [...impl.args, ...c.args], { cwd, env, stdio: [c.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
       if (c.stdin !== undefined) {
@@ -129,6 +153,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
         child.stdin!.on("error", () => {});
         child.stdin!.end(c.stdin);
       }
+      pid = child.pid;
       const out: Buffer[] = [];
       const err: Buffer[] = [];
       child.stdout.on("data", (d: Buffer) => out.push(d));
@@ -147,12 +172,12 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
       requests: mock.requests.map((r) => ({
         http: r.httpMethod,
         method: r.method,
-        params: r.params,
-        body: r.body,
+        params: Object.fromEntries(Object.entries(r.params).map(([k, v]) => [k, clean(v)])),
+        body: perRunBody(clean(r.body), pid, t0, t1),
         auth: (r.headers.authorization as string | undefined) ?? null,
         cookie: (r.headers.cookie as string | undefined) ?? null,
       })),
-      files: snapshot(home, t0, t1, clean),
+      files: snapshot(home, t0, t1, clean, pid),
     };
   } finally {
     await mock.stop();
