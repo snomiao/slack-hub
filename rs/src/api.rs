@@ -386,6 +386,12 @@ impl<'a> Api<'a> {
         Ok(Api { cfg, client, raw_client: std::cell::OnceCell::new(), wait_budget })
     }
 
+    /// ts/slack.ts setRateLimitWait: how long a call may wait out 429s from
+    /// now on (`ask --pending` sets 0: a throttled pass says so instead).
+    pub fn set_rate_limit_wait(&mut self, sec: f64) {
+        self.wait_budget = sec;
+    }
+
     /// The configuration the client was made with.
     pub fn cfg(&self) -> &Config {
         self.cfg

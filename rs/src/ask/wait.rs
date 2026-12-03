@@ -278,11 +278,14 @@ struct PollState {
     explain_posted: bool,
 }
 
-/// askPoller: one `poll` is one look at the question.
+/// askPoller: one `poll` is one look at the question. `read_only` (`ask
+/// --pending`) drops the one write a look can make (the invalid-ballot
+/// notice) and the progress lines on stderr.
 struct Poller<'a> {
     c: &'a Ctx<'a>,
     token: &'a str,
     ctx: &'a WaitCtx,
+    read_only: bool,
     state: PollState,
     other_reported: Vec<String>,
     explain_reported: Vec<String>,
@@ -292,7 +295,7 @@ struct Poller<'a> {
 
 impl<'a> Poller<'a> {
     fn new(c: &'a Ctx<'a>, token: &'a str, ctx: &'a WaitCtx) -> Poller<'a> {
-        Poller { c, token, ctx, state: PollState::default(), other_reported: Vec::new(), explain_reported: Vec::new(), bot_cache: Vec::new(), explain_noted: false }
+        Poller { c, token, ctx, read_only: false, state: PollState::default(), other_reported: Vec::new(), explain_reported: Vec::new(), bot_cache: Vec::new(), explain_noted: false }
     }
 
     fn cookie(&self) -> Option<&'a str> {
@@ -349,6 +352,9 @@ impl<'a> Poller<'a> {
 
     /// noteInvalid: the question's invalid-ballot line brought in line.
     fn note_invalid(&mut self, msg: &Value, offenders: &[String]) {
+        if self.read_only {
+            return;
+        }
         let text = gate::string(Some(msg), "text").unwrap_or("");
         if text.is_empty() {
             return;
@@ -375,7 +381,9 @@ impl<'a> Poller<'a> {
                     continue;
                 }
                 self.other_reported.push(u.clone());
-                out::err(&format!("  (<@{u}> pressed {glyph} other; waiting for their reply)"));
+                if !self.read_only {
+                    out::err(&format!("  (<@{u}> pressed {glyph} other; waiting for their reply)"));
+                }
             }
         }
     }
@@ -455,11 +463,13 @@ impl<'a> Poller<'a> {
                 continue;
             }
             self.explain_reported.push(u.clone());
-            out::err(&format!("  (<@{u}> pressed \u{2139}\u{FE0F} explain — not an answer. Explain in the thread; still waiting for an answer)"));
+            if !self.read_only {
+                out::err(&format!("  (<@{u}> pressed \u{2139}\u{FE0F} explain — not an answer. Explain in the thread; still waiting for an answer)"));
+            }
         }
         let any = !now.is_empty();
         self.state.explain_now = now;
-        if any && !self.explain_noted {
+        if any && !self.explain_noted && !self.read_only {
             let r = self.post_explain_note()?;
             if r != "unread" {
                 self.explain_noted = true;
@@ -500,10 +510,12 @@ impl<'a> Poller<'a> {
             }
         }
         let mut multi: Vec<String> = per_user.into_iter().filter(|(_, n)| *n > 1).map(|(u, _)| u).collect();
-        if multi.is_empty() {
-            out::err(&format!("  (answers are split: {glyphs}; waiting until they agree on one)"));
-        } else {
-            out::err(&format!("  ({glyphs} are pressed at once; waiting until it is narrowed to one)"));
+        if !self.read_only {
+            out::err(&if multi.is_empty() {
+                format!("  (answers are split: {glyphs}; waiting until they agree on one)")
+            } else {
+                format!("  ({glyphs} are pressed at once; waiting until it is narrowed to one)")
+            });
         }
         multi.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
         self.note_invalid(msg, &multi);
@@ -613,6 +625,31 @@ impl<'a> Poller<'a> {
 
 fn now() -> f64 {
     quiet::now_ms() as f64
+}
+
+/// What one read-only look at a question found (`askPoller(token, ctx,
+/// true).poll()` and its state), for `ask --pending`.
+pub struct Look {
+    pub found: Option<AskFound>,
+    /// The earliest audience reply that picked none of the choices: its
+    /// text, ts, and whether it matched several.
+    pub unchosen: Option<(String, String, bool)>,
+    pub voided: bool,
+    /// Who is on ℹ️ now (people only).
+    pub explain_now: Vec<String>,
+}
+
+/// One read-only look: no write, nothing on stderr.
+pub fn look(c: &Ctx, token: &str, ctx: &WaitCtx) -> Result<Look, Fail> {
+    let mut p = Poller::new(c, token, ctx);
+    p.read_only = true;
+    let found = p.poll()?;
+    Ok(Look {
+        found,
+        unchosen: p.state.unchosen.take().map(|u| (u.text, u.ts, u.ambiguous)),
+        voided: p.state.voided.is_some(),
+        explain_now: std::mem::take(&mut p.state.explain_now),
+    })
 }
 
 /// The choices as the stderr lines list them.

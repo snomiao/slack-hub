@@ -75,6 +75,11 @@ export type Setup = {
    *  database the SQL given makes, run by bun:sqlite (H9: a seeded
    *  sent.sqlite). `{home}` and `{base}` stand for the run's paths here too. */
   sqlite?: Record<string, string>;
+  /** A command that never exits (`ask --pending --push --watch`) is ended
+   *  with SIGTERM this many ms after it starts: what it printed and did by
+   *  then is the outcome (its `signal` is "SIGTERM"). Long enough for its
+   *  first pass, which then cannot depend on the clock. */
+  killAfter?: number;
   /** Values that differ from run to run by design (`relay init`'s random
    *  RELAY_TOKEN): each match becomes `<masked N>` in stdout, stderr and the
    *  files, N numbering the run's distinct matches in order of appearance,
@@ -328,6 +333,7 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
         child.stdin!.end(c.stdin);
       }
       pid = child.pid;
+      const kill = c.killAfter === undefined ? undefined : setTimeout(() => child.kill("SIGTERM"), c.killAfter);
       const out: Buffer[] = [];
       const err: Buffer[] = [];
       // Piped (above), so never null; a stdin that may be "ignore" or
@@ -335,7 +341,10 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
       child.stdout!.on("data", (d: Buffer) => out.push(d));
       child.stderr!.on("data", (d: Buffer) => err.push(d));
       child.on("error", reject);
-      child.on("close", (exit, signal) => resolve({ exit, signal, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }));
+      child.on("close", (exit, signal) => {
+        clearTimeout(kill);
+        resolve({ exit, signal, stdout: Buffer.concat(out), stderr: Buffer.concat(err) });
+      });
     });
     const t1 = Date.now();
     // The run's own temp path, mock port, ISO times (isoNow) and pinlog stamps (jstNow) are what differ between two runs.

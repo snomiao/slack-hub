@@ -11,7 +11,9 @@
 use crate::attribution::hub_env;
 use crate::config::{Config, HandBack};
 use crate::middleware::Ready;
-use crate::sentlog;
+use crate::sentlog::{self, parse_since};
+#[cfg(test)]
+use crate::sentlog::date_parse;
 use crate::settings;
 use crate::yargs::Argv;
 use crate::{gate, js, out, tz, writers};
@@ -143,149 +145,6 @@ fn like_escape(s: &str) -> String {
         out.push(c);
     }
     out
-}
-
-/// Days from 1970-01-01 to the first of `m` in `y` (proleptic Gregorian).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-/// `Date.parse(s)` for the ISO shapes JavaScriptCore's ES5 parser takes
-/// (measured under bun 1.4.0): `YYYY`, `YYYY-MM`, `YYYY-MM-DD` (UTC), or a
-/// date with `THH:mm`, `:ss` and 1-3 digits of `.sss`, then `Z` or
-/// `±HH:mm`/`±HHmm`, or nothing for local time. Its checks are kept: a day
-/// up to 31 in any month (the 31st of February is the 3rd of March), hour
-/// 24 only on the hour. `Ok(None)` is NaN; any other string is handed back
-/// (bun's fallback parser reads many more).
-fn date_parse(cfg: &Config, s: &str) -> Result<Option<f64>, HandBack> {
-    let b = s.as_bytes();
-    let digits = |from: usize, n: usize| -> Option<i64> {
-        let part = b.get(from..from + n)?;
-        part.iter().all(u8::is_ascii_digit).then(|| part.iter().fold(0, |acc, d| acc * 10 + i64::from(d - b'0')))
-    };
-    let year = digits(0, 4).ok_or(HandBack)?;
-    let mut at = 4;
-    let mut month = 1;
-    let mut day = 1;
-    if b.get(at) == Some(&b'-') {
-        month = digits(at + 1, 2).ok_or(HandBack)?;
-        at += 3;
-        if b.get(at) == Some(&b'-') {
-            day = digits(at + 1, 2).ok_or(HandBack)?;
-            at += 3;
-        }
-    }
-    let (mut hour, mut minute, mut second, mut ms) = (0, 0, 0, 0);
-    let mut fraction_zero = true;
-    let mut offset_min: Option<i64> = Some(0);
-    if matches!(b.get(at), Some(b'T' | b't')) {
-        hour = digits(at + 1, 2).ok_or(HandBack)?;
-        if b.get(at + 3) != Some(&b':') {
-            return Err(HandBack);
-        }
-        minute = digits(at + 4, 2).ok_or(HandBack)?;
-        at += 6;
-        if b.get(at) == Some(&b':') {
-            second = digits(at + 1, 2).ok_or(HandBack)?;
-            at += 3;
-            if b.get(at) == Some(&b'.') {
-                let n = b[at + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
-                if !(1..=3).contains(&n) {
-                    return Err(HandBack);
-                }
-                let frac = &s[at + 1..at + 1 + n];
-                fraction_zero = frac.bytes().all(|c| c == b'0');
-                ms = format!("{frac:0<3}").parse::<i64>().map_err(|_| HandBack)?;
-                at += 1 + n;
-            }
-        }
-        offset_min = match b.get(at) {
-            None => None,
-            Some(b'Z' | b'z') => {
-                at += 1;
-                Some(0)
-            }
-            Some(&sign @ (b'+' | b'-')) => {
-                let hh = digits(at + 1, 2).ok_or(HandBack)?;
-                let (mm, len) = if b.get(at + 3) == Some(&b':') { (digits(at + 4, 2).ok_or(HandBack)?, 6) } else { (digits(at + 3, 2).ok_or(HandBack)?, 5) };
-                at += len;
-                if hh > 23 || mm > 59 {
-                    return Ok(None);
-                }
-                Some(if sign == b'-' { -(hh * 60 + mm) } else { hh * 60 + mm })
-            }
-            Some(_) => return Err(HandBack),
-        };
-    }
-    if at != b.len() {
-        return Err(HandBack);
-    }
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 24 || minute > 59 || second > 59 {
-        return Ok(None);
-    }
-    if hour == 24 && (minute != 0 || second != 0 || !fraction_zero) {
-        return Ok(None);
-    }
-    let days = days_from_civil(year, month, 1) + day - 1;
-    let wall = (((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + ms;
-    let utc = match offset_min {
-        Some(off) => wall - off * 60_000,
-        None => {
-            // Local time: the zone bun uses, where chrono answers for it.
-            tz::check_local_clock(cfg)?;
-            if !(1970..=2099).contains(&year) {
-                return Err(HandBack);
-            }
-            use chrono::TimeZone;
-            let naive = chrono::DateTime::from_timestamp_millis(wall).ok_or(HandBack)?.naive_utc();
-            chrono::Local.from_local_datetime(&naive).single().ok_or(HandBack)?.timestamp_millis()
-        }
-    };
-    Ok(Some(utc as f64))
-}
-
-/// ts/sentlog.ts parseSince: `30m`, `2h`, `7d`, `1w` (or seconds), or an ISO
-/// date, in epoch ms; `None` when unreadable.
-fn parse_since(cfg: &Config, s: &str, now: f64) -> Result<Option<f64>, HandBack> {
-    // `/^(\d+(?:\.\d+)?)\s*(s|m|h|d|w)$/i` on the trimmed text.
-    let t = js::trim(s);
-    let num_len = {
-        let int = t.bytes().take_while(u8::is_ascii_digit).count();
-        if int == 0 {
-            0
-        } else if t.as_bytes().get(int) == Some(&b'.') {
-            let frac = t[int + 1..].bytes().take_while(u8::is_ascii_digit).count();
-            if frac > 0 {
-                int + 1 + frac
-            } else {
-                int
-            }
-        } else {
-            int
-        }
-    };
-    if num_len > 0 {
-        let rest = t[num_len..].trim_start_matches(js::is_space);
-        let unit = match rest {
-            "s" | "S" => Some(1e3),
-            "m" | "M" => Some(60e3),
-            "h" | "H" => Some(3600e3),
-            "d" | "D" => Some(86400e3),
-            "w" | "W" => Some(7.0 * 86400e3),
-            _ => None,
-        };
-        if let Some(unit) = unit {
-            let n: f64 = t[..num_len].parse().map_err(|_| HandBack)?;
-            return Ok(Some(now - n * unit));
-        }
-    }
-    date_parse(cfg, s)
 }
 
 /// ts/sentlog.ts sentDbPath as the TypeScript prints it: SLACK_HUB_SENT_DB

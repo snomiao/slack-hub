@@ -13,7 +13,7 @@
 import { describe, test, expect } from "../harness.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ENABLED, HERE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, run, user, type Case, type InlineFixtures, type Outcome } from "./runner.ts";
+import { ENABLED, HERE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, has, run, user, type Case, type InlineFixtures, type Outcome } from "./runner.ts";
 import { bunGives } from "./ask-model.ts";
 import { applyInvalidNotice, askBuildResolvedText, askBuildText, askBuildVoidText, type AskLang } from "../../ts/ask.ts";
 import { pollBuildClosedText, pollBuildText } from "../../ts/poll.ts";
@@ -375,13 +375,6 @@ const RESULTS: Case[] = [
   { name: "close: the rewrite refused", args: ["poll", "--close", LINK], fixtures: { ...BASE, ...AT(msg(pollBuildText("Lunch?", "", ["a", "b"]))), "reactions.get": { ok: true, message: { reactions: [] } }, "chat.update": { ok: false, error: "cant_update_message" } }, check: all(exits(3), has("stderr", "Slack error on chat.update: cant_update_message")) },
 ];
 askParity("poll --results / --close", RESULTS);
-
-// ─────────────────────────── what still hands back ───────────────────────────
-
-handedBack("ask: hands back --ls and --pending", [
-  { name: "ask --ls", args: ["ask", "--ls"] },
-  { name: "ask --pending", args: ["ask", "--pending", "--json"] },
-]);
 
 // ─────────────────────────── the model ───────────────────────────
 
