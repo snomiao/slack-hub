@@ -413,7 +413,7 @@ fn state_from_file(file: &str) -> String {
                 let why = match (e.raw_os_error(), file.is_empty()) {
                     (Some(2), true) => "ENOENT: no such file or directory, open".to_string(),
                     (Some(2), false) => format!("ENOENT: no such file or directory, open '{file}'"),
-                    (Some(21), _) if cfg!(target_os = "linux") => "EISDIR: illegal operation on a directory, read".to_string(),
+                    (Some(21), _) if cfg!(unix) => "EISDIR: illegal operation on a directory, read".to_string(),
                     _ => send::hand_back(),
                 };
                 out::err(&format!("Error: cannot read --file {file}: {why}"));
