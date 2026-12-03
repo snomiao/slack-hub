@@ -4,10 +4,10 @@
 //! message model they post and read back (model.rs for ts/ask.ts,
 //! poll_model.rs for ts/poll.ts) and ts/tick.ts, which `edit`/`tick` share.
 //!
-//! `ask --ls` and `ask --pending` read the sent log (another package): they
-//! are handed back. Before the first write anything this port cannot vouch
-//! for is handed back; from the first write on, every failure is reported
-//! here as the TypeScript reports it.
+//! `ask --ls` and `ask --pending` (with `--push`) read the sent log: ls.rs,
+//! pending.rs and push.rs. Before the first write anything this port cannot
+//! vouch for is handed back; from the first write on, every failure is
+//! reported here as the TypeScript reports it.
 
 pub mod model;
 pub mod poll_model;
@@ -16,8 +16,11 @@ pub mod tick;
 #[cfg(test)]
 mod corpus;
 mod edit;
+mod ls;
+mod pending;
 pub mod poll;
 mod post;
+mod push;
 mod slack;
 mod void;
 mod wait;
@@ -41,6 +44,15 @@ pub const EXIT_UNCHOSEN: i32 = 4;
 pub const EXIT_FREETEXT: i32 = 5;
 pub const EXIT_VOID: i32 = 6;
 pub const EXIT_EXPLAIN: i32 = 7;
+
+/// The tokens `--ls`/`--pending` read with: the user's (and its cookie) and
+/// the bot's, each when there is one.
+#[derive(Clone, Default)]
+pub struct Tokens {
+    pub user: Option<String>,
+    pub bot: Option<String>,
+    pub cookie: Option<String>,
+}
 
 /// What every part of a command shares.
 pub struct Ctx<'a> {
@@ -250,7 +262,7 @@ fn reason_of(argv: &Argv) -> String {
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
     let flag = |k: &str| js::truthy(argv.get(k));
     if flag("ls") || flag("pending") {
-        out::hand_back()
+        lists(ready, argv)
     }
     let cfg = &ready.cfg;
     let Ok(api) = Api::new(cfg) else { out::hand_back() };
@@ -472,6 +484,82 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     };
     match post::cmd_ask(&c, &ask_token, &args) {
         Ok(()) => out::exit(0),
+        Err(e) => fail(e, EXIT_ERROR),
+    }
+}
+
+/// `ask --ls` and `ask --pending`: the handler's first branch.
+fn lists(ready: &Ready, argv: &Argv) -> ! {
+    let flag = |k: &str| js::truthy(argv.get(k));
+    if flag("ls") && flag("pending") {
+        die("Error: --ls and --pending are separate lists — pick one.", EXIT_ERROR);
+    }
+    let cfg = &ready.cfg;
+    let some = |v: &Option<String>| v.clone().filter(|t| !t.is_empty());
+    let tokens = Tokens { user: some(&ready.token), bot: some(&ready.bot_token), cookie: some(&ready.cookie) };
+    let Ok(mut api) = Api::new(cfg) else { out::hand_back() };
+    let packs = hand_back_on(Packs::new(cfg));
+    let copies = hand_back_on(Copies::load(&packs));
+    if !flag("pending") {
+        let c = Ctx { api: &api, cfg, copies: &copies };
+        let n = js::to_number(argv.get("limit"));
+        let a = ls::LsArgs {
+            stale: flag("stale").then(|| js::to_string(argv.get("stale"))),
+            state: match argv.get("state") {
+                None | Some(Value::Null) => "open".into(),
+                v => js::to_string(v),
+            },
+            channel: flag("channel").then(|| js::to_string(argv.get("channel"))),
+            json: flag("json"),
+            limit: if n.is_nan() || n == 0.0 { 50.0 } else { n },
+        };
+        ls::cmd_ask_ls(&c, &tokens, &a)
+    }
+    if ["target", "question", "waitFor", "wait", "void", "edit"].iter().any(|k| flag(k)) {
+        die("Error: --pending reads the local log — do not also pass a target/question or another ask action.", EXIT_ERROR);
+    }
+    let since = js::to_string(argv.get("since"));
+    let Some(since_ms) = hand_back_on(crate::sentlog::parse_since(cfg, &since, crate::tz::now_ms())) else {
+        die(&format!("Error: --since needs 30m / 2h / 7d / 1w or an ISO date (got {})", gate::strip_terminal_controls(&since)), EXIT_ERROR)
+    };
+    if flag("watch") && !flag("push") {
+        die("Error: --watch keeps pushing answers — use it with --push.", EXIT_ERROR);
+    }
+    let opts = pending::PendingOpts {
+        since_ms,
+        json: flag("json"),
+        channel: flag("channel").then(|| js::to_string(argv.get("channel"))),
+        push: flag("push"),
+        self_args: ready.workspace.clone().filter(|w| !w.is_empty()).map(|w| vec!["-w".to_string(), w]).unwrap_or_default(),
+        watch: false,
+        only: None,
+        skip: None,
+        undelivered: flag("undelivered"),
+    };
+    let Some(ids) = ready.identities.as_deref() else { out::hand_back() };
+    let watch_minutes = if flag("watch") {
+        let min = js::to_number(argv.get("interval"));
+        // `!(min > 0)`: NaN is refused too.
+        if min.is_nan() || min <= 0.0 {
+            die("Error: --interval needs a number of minutes above 0.", EXIT_ERROR);
+        }
+        // The relay (WebSocket/SSE) is not this port's; a wait past
+        // setTimeout's range (2^31-1 ms) is one millisecond to bun.
+        if (cfg.env.truthy("SLACK_RELAY_URL").is_some() && cfg.env.truthy("SLACK_RELAY_TOKEN").is_some()) || min * 60_000.0 > 2_147_483_647.0 {
+            out::hand_back()
+        }
+        Some(min)
+    } else {
+        None
+    };
+    // Never blocks: one look per question, no waiting out 429s.
+    api.set_rate_limit_wait(0.0);
+    let c = Ctx { api: &api, cfg, copies: &copies };
+    if let Some(min) = watch_minutes {
+        pending::watch(&c, &tokens, ids, &opts, &since, min)
+    }
+    match pending::cmd_ask_pending(&c, &tokens, ids, &opts) {
+        Ok(_) => out::exit(0),
         Err(e) => fail(e, EXIT_ERROR),
     }
 }
