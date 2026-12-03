@@ -192,6 +192,7 @@ const NATIVE: &[(&str, Native)] = &[
     ("alias import", Native::Handler(alias::import)),
     ("inbox ls", Native::Handler(inbox::ls)),
     ("inbox nudge", Native::Handler(inbox::nudge)),
+    ("inbox listen", Native::Handler(inbox::listen)),
     ("done", Native::Handler(inbox::done)),
     ("todos ls", Native::Handler(todos::ls)),
     ("todos add", Native::Handler(todos::add)),

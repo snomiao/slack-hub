@@ -98,5 +98,39 @@ const AGENT_RUN: Case[] = [
   },
 ];
 
+// ─────────────────────────────── inbox listen ───────────────────────────────
+
+const INBOX = "work/.slack-hub/inbox";
+const entry = (ts: string, extra: Record<string, unknown> = {}): string => Bun.YAML.stringify({
+  ts, channel: "C00000001", channel_name: "general", user: "U00000001", user_name: "alice", text: `message ${ts}`,
+  permalink: `https://acme.slack.com/archives/C00000001/p${ts.replace(".", "")}`, alias: "board", received_at: "2026-01-02T03:04:05.678Z", ...extra,
+}, null, 2) + "\n";
+const ENTRIES = {
+  "work/.slack-hub/archived/": "",
+  [`${INBOX}/C00000001-1700000000.000300.yml`]: entry("1700000000.000300", { text: "multi\nline", files: 2, thread_ts: "1700000000.000100", user: "U00000002", alias: "lane" }),
+  [`${INBOX}/C00000001-1700000000.000100.yml`]: entry("1700000000.000100"),
+  [`${INBOX}/C00000001-1700000000.000200.yml`]: entry("1700000000.000200", { thread_ts: null, user: "U00000003" }),
+  [`${INBOX}/C00000001-1700000000.000400.yml`]: entry("1700000000.000400", { thread_ts: 1700000000.0001 }),
+  [`${INBOX}/no-text.yml`]: "ts: \"1700000000.000500\"\nchannel: C00000001\n",
+  [`${INBOX}/notes.txt`]: "not yaml: [",
+};
+const LISTEN = ["inbox", "listen", "--timeout", "0"];
+
+const INBOX_LISTEN: Case[] = [
+  { name: "inbox listen: nothing there", args: LISTEN, check: all(exits(0), (o) => expect(o.stdout).toBe("")) },
+  { name: "inbox listen: what is pending, by ts", args: LISTEN, files: ENTRIES, check: all(exits(0), has("stdout", '"file":"<tmp>/home/work/.slack-hub/inbox/C00000001-1700000000.000100.yml"'), noRequests) },
+  { name: "inbox listen: --new-only", args: [...LISTEN, "--new-only"], files: ENTRIES, check: (o) => expect(o.stdout).toBe("") },
+  { name: "inbox listen: --thread (a root ts)", args: [...LISTEN, "--thread", "1700000000.000100"], files: ENTRIES, check: has("stdout", "000300") },
+  { name: "inbox listen: --thread that is a message's own ts", args: [...LISTEN, "--thread", "1700000000.000200"], files: ENTRIES },
+  { name: "inbox listen: an empty --thread is no filter", args: [...LISTEN, "--thread="], files: ENTRIES },
+  { name: "inbox listen: --alias", args: [...LISTEN, "--alias", "lane"], files: ENTRIES },
+  { name: "inbox listen: --from, repeated", args: [...LISTEN, "--from", "U00000002", "--from", "U00000003"], files: ENTRIES },
+  { name: "inbox listen: --from and --alias together", args: [...LISTEN, "--from", "U00000002", "--alias", "board"], files: ENTRIES, check: (o) => expect(o.stdout).toBe("") },
+  { name: "inbox listen: for a second, each entry once", args: ["inbox", "listen", "--timeout", "1"], files: ENTRIES, check: exits(0) },
+  { name: "inbox listen: a negative --timeout looks once", args: ["inbox", "listen", "--timeout", "-5"], files: ENTRIES },
+  { name: "inbox listen: no token", args: LISTEN, env: { SLACK_TOKEN: null }, check: all(exits(1), has("stderr", "No Slack token found")) },
+];
+
 parity("parity: agent status", AGENT_STATUS);
 parity("parity: agent run", AGENT_RUN);
+parity("parity: inbox listen", INBOX_LISTEN);
