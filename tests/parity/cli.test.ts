@@ -27,7 +27,8 @@ import {
 describe("cli table", () => {
   test("rs/src/cli_table.rs and rs/src/cli_corpus.json are generated from the current ts/cli.ts", { timeout: 180_000 }, () => {
     const r = spawnSync(process.execPath, [join(ROOT, "scripts", "cli-table.ts"), "--check"], { encoding: "utf8" });
-    expect({ status: r.status, stderr: r.stderr }).toEqual({ status: 0, stderr: "" });
+    // Its stderr says what is stale, or why the generator failed.
+    expect(r.status === 0 ? "" : `exit ${r.status}: ${r.stderr}`).toBe("");
   });
 });
 
