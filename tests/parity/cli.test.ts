@@ -262,10 +262,11 @@ onATerminal("cli: on a terminal", [
 
 // yargs wraps its help at the terminal's width when that is under 80
 // columns; the generated text is for 80, so a narrower terminal is handed back.
-// PTY, with the terminal's size (its first argument) set before the command starts.
+// PTY, with the terminal's size (its first argument) set in the child, once
+// the terminal is its stdout, before the command starts.
 const NARROW = PTY
   .replace("typed = json.loads(sys.argv[1])", "import fcntl, struct, termios\ncols = int(sys.argv.pop(1))\ntyped = json.loads(sys.argv[1])")
-  .replace("if pid == 0:\n", "if pid == 0:\n    fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack('HHHH', 24, cols, 0, 0))\n");
+  .replace("    os.execvp(", "    fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack('HHHH', 24, cols, 0, 0))\n    os.execvp(");
 describe.skipIf(!ENABLED || SELF || !HAVE_PTY)("cli: terminal width", () => {
   for (const [cols, native] of [[60, false], [79, false], [80, true], [120, true]] as const) {
     test(`${cols} columns: ${native ? "native" : "handed back"}`, { timeout: 60_000 }, async () => {
