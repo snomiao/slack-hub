@@ -3,7 +3,7 @@
 //! and the steps of reading messages from search.messages.
 
 use crate::api::{Api, Fail};
-use crate::config::HandBack;
+use crate::config::{Config, HandBack};
 use crate::msgfmt::{self, Fmt};
 use crate::{js, newlines, out};
 use serde_json::Value;
@@ -97,6 +97,31 @@ pub fn hand_back_on<T>(r: Result<T, HandBack>) -> T {
 pub fn fail(message: &str) -> ! {
     out::err(message);
     out::exit(1)
+}
+
+/// What a native read does once its arguments are parsed: the
+/// configuration, the token (`tok`: its error is the command's, exit 1), the
+/// cookie (`ck`) and the client; then `answer` works out every line, which is
+/// printed only once it is all there. An error is the handler's (message,
+/// exit 1); `Fail::HandBack` gives the invocation to the JavaScript.
+pub fn serve(workspace: Option<&str>, answer: impl FnOnce(&Api, &str, Option<&str>) -> Result<Vec<String>, Fail>) -> ! {
+    let cfg = hand_back_on(Config::load(workspace));
+    let token = match hand_back_on(cfg.resolve_token(workspace)) {
+        Ok(t) => t,
+        Err(message) => fail(&message),
+    };
+    let cookie = cfg.resolve_cookie(workspace);
+    let Ok(api) = Api::new(&cfg) else { out::hand_back() };
+    match answer(&api, &token, cookie.as_deref()) {
+        Ok(lines) => {
+            for line in &lines {
+                out::out(line);
+            }
+            out::exit(0)
+        }
+        Err(Fail::HandBack) => out::hand_back(),
+        Err(e) => fail(&e.message()),
+    }
 }
 
 /// ts/slack.ts searchPage, with the newline repair at the fetch.

@@ -8,6 +8,7 @@
 
 mod api;
 mod cache;
+mod channel;
 mod cli;
 mod config;
 mod js;
@@ -25,6 +26,7 @@ mod thread;
 mod tz;
 mod tznames;
 mod unicode;
+mod user;
 
 /// The package's JavaScript entry, relative to the package root: what the
 /// published `slack` runs today. That is `bin` (ts/cli.ts, under bun), not
@@ -47,6 +49,8 @@ fn main() {
         Some("search") if native() => search::run(&args),
         Some("news") if native() => news::run(&args),
         Some("thread") if native() => thread::run(&args),
+        Some("channel" | "channels" | "ch") if native() => channel::run(&args),
+        Some("user" | "usr") if native() => user::run(&args),
         _ => js_fallback::run(JS_ENTRY),
     }
 }
