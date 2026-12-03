@@ -26,7 +26,7 @@ import { dirname, join } from "node:path";
 import {
   AUTH, PROFILES_FILE,
   all, exits, handedBack, has, onATerminal, parity,
-  type Case, type Outcome, type Route,
+  type Case, type Outcome, type Route, type Setup,
 } from "./runner.ts";
 
 const LINUX = process.platform === "linux";
@@ -717,12 +717,27 @@ const HANDED_BACK: Route[] = [
 
 // ─────────────────────────────── tests ───────────────────────────────
 
-parity("parity: auth login chrome", LOGIN_CHROME);
-parity("parity: auth cookie", COOKIE_CASES);
-parity("parity: auth firefox and auth login firefox", FIREFOX_CASES);
-parity("parity: auth login --from-*", FROM);
-parity("parity: auth app (prompts off a terminal)", APP);
+/** On macOS, Chrome's cookies and the desktop app's are read with the
+ *  Keychain's password: every case gets a `security` that refuses (exit
+ *  44) unless it brings its own, so that nothing here asks the runner's real
+ *  Keychain. Elsewhere, the cases as they are. */
+const KEYCHAIN_REFUSES = security({});
+function noRealKeychain<T extends Setup>(cases: T[]): T[] {
+  if (!MAC) return cases;
+  return cases.map((c) => (c.files?.["bin/security"] ? c : {
+    ...c,
+    files: { ...KEYCHAIN_REFUSES.files, ...c.files },
+    modes: { ...KEYCHAIN_REFUSES.modes, ...c.modes },
+    env: { ...STUB_PATH, ...c.env },
+  }));
+}
+
+parity("parity: auth login chrome", noRealKeychain(LOGIN_CHROME));
+parity("parity: auth cookie", noRealKeychain(COOKIE_CASES));
+parity("parity: auth firefox and auth login firefox", noRealKeychain(FIREFOX_CASES));
+parity("parity: auth login --from-*", noRealKeychain(FROM));
+parity("parity: auth app (prompts off a terminal)", noRealKeychain(APP));
 parity("parity: macOS' Keychain", MAC_CASES);
-onATerminal("parity: auth's prompts on a terminal", TERMINAL);
-handedBack("parity: auth imports handed back", HANDED_BACK);
+onATerminal("parity: auth's prompts on a terminal", noRealKeychain(TERMINAL));
+handedBack("parity: auth imports handed back", noRealKeychain(HANDED_BACK));
 
