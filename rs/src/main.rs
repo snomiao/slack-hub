@@ -17,6 +17,7 @@ mod msgfmt;
 mod newlines;
 mod news;
 mod out;
+mod profiles_write;
 mod search;
 mod thread;
 mod slack;
