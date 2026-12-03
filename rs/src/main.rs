@@ -19,6 +19,7 @@ mod newlines;
 mod news;
 mod out;
 mod profiles_write;
+mod relay_init;
 mod search;
 mod thread;
 mod slack;
@@ -46,6 +47,7 @@ fn main() {
         Some("thread") if native() => thread::run(&args),
         Some("auth") if native() => auth::run(&args),
         Some("login") if native() => auth::run_login(&args),
+        Some("relay") if native() => relay_init::run(&args),
         _ => js_fallback::run(JS_ENTRY),
     }
 }

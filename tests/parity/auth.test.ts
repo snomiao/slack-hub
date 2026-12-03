@@ -1,8 +1,9 @@
-// Parity for `slack auth …` and `slack login`: the invocations that need no
-// prompt, served by the Rust binary (rs/src/auth.rs, rs/src/profiles_write.rs).
-// See tests/parity.test.ts for what a case compares; here the files' modes
-// matter too (profiles.json and the env files are 0600), and some cases pipe
-// a token to stdin.
+// Parity for `slack auth …`, `slack login` and `slack relay init|health`: the
+// invocations that need no prompt, served by the Rust binary (rs/src/auth.rs,
+// rs/src/profiles_write.rs, rs/src/relay_init.rs). See tests/parity.test.ts
+// for what a case compares; here the files' modes matter too (profiles.json
+// and the env files are 0600), some cases pipe a token to stdin, and
+// `relay init`'s random token is masked.
 //
 // What would prompt (stdin is a terminal), imports from the Slack app or a
 // browser, `auth app`, help and usage errors are handed back: the last
@@ -182,11 +183,62 @@ const WRITES: Case[] = [
   { name: "auth logout: no profiles.json", args: ["auth", "logout", "x"], check: exits(1) },
 ];
 
+// ─────────────────────────────── relay ───────────────────────────────
+
+// The token `relay init` prints is random: masked, but it must be one token.
+const TOKEN = [/\b[0-9a-f]{64}\b/];
+// The default dependency is "^" + the package's version, read from the
+// package the binary belongs to: this checkout.
+const ROOTED = { SLACK_HUB_PACKAGE_ROOT: ROOT };
+const tokenTwice = (o: Outcome) => expect(o.stdout.split("<masked 1>").length).toBe(4);
+
+const RELAY: Case[] = [
+  { name: "relay init: the default folder", args: ["relay", "init"], env: ROOTED, mask: TOKEN, check: all(exits(0), tokenTwice, has("stdout", "0. cd slack-hub-relay\n")) },
+  { name: "relay init DIR --slack-hub", args: ["relay", "init", "my-relay", "--slack-hub", "latest"], mask: TOKEN, check: tokenTwice },
+  { name: "relay init: a name made from the folder", args: ["relay", "init", "My Relay_v2!", "--slack-hub=file:../slack-hub"], mask: TOKEN, check: has("stdout", 'worker "my-relay-v2"') },
+  { name: "relay init --name", args: ["relay", "init", "x", "--name", "relay-1", "--slack-hub", 'a "quoted" spec'], mask: TOKEN },
+  { name: "relay init: nested folders", args: ["relay", "init", "a/./b/../c", "--slack-hub", "latest"], mask: TOKEN },
+  { name: "relay init .: the working directory", args: ["relay", "init", ".", "--slack-hub", "latest"], mask: TOKEN, check: has("stdout", "0. cd <tmp>/home/work\n") },
+  { name: "relay init ..: outside it", args: ["relay", "init", "..", "--slack-hub", "latest"], mask: TOKEN },
+  { name: "relay init: a folder name with nothing usable", args: ["relay", "init", "日本", "--slack-hub", "latest"], mask: TOKEN, check: has("stdout", 'worker "slack-hub-relay"') },
+  { name: "relay init --name: not a Worker name", args: ["relay", "init", "--name", "Bad_Name"], check: all(exits(2), has("stderr", 'invalid worker name "Bad_Name"')) },
+  { name: "relay init: a folder name too long is cut", args: ["relay", "init", `${"a".repeat(62)}-b`, "--slack-hub", "latest"], mask: TOKEN },
+  {
+    name: "relay init: existing files refused", args: ["relay", "init", "r", "--slack-hub", "latest"],
+    files: { "work/r/package.json": "{}\n", "work/r/README.md": "mine\n" }, check: all(exits(2), has("stderr", "  exists: package.json\n  exists: README.md")),
+  },
+  {
+    name: "relay init --force: replaced, modes kept", args: ["relay", "init", "r", "--force", "--slack-hub", "latest"], mask: TOKEN,
+    files: { "work/r/package.json": "{}\n", "work/r/src/index.ts": "old\n" }, modes: { "work/r/package.json": 0o640 }, check: wrote("work/r/package.json", "640"),
+  },
+
+  { name: "relay health: not configured", args: ["relay", "health"], check: all(exits(2), has("stderr", "set SLACK_RELAY_URL")) },
+  { name: "relay health: only a URL", args: ["relay", "health"], env: { SLACK_RELAY_URL: "{mock}" } },
+  { name: "relay health: ok", args: ["relay", "health"], env: { SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "tok" }, fixtures: { health: { ok: true, clients: 2, epoch: "e1" } }, check: all(exits(0), (o) => expect(o.requests[0]?.auth).toBe("Bearer tok")) },
+  { name: "relay health --url --token, trailing slashes", args: ["relay", "health", "--url", "{mock}//", "--token", "t2"], env: { SLACK_RELAY_URL: "http://127.0.0.1:1", SLACK_RELAY_TOKEN: "x" }, fixtures: { health: { ok: true } } },
+  { name: "relay health: from a dotenv file", args: ["relay", "health"], files: { ".config/slack-cli/.env": "SLACK_RELAY_URL={mock}\nSLACK_RELAY_TOKEN=tok\n" }, fixtures: { health: { ok: true } } },
+  { name: "relay health: not ok", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { ok: "yes", error: "no events yet" } }, check: exits(1) },
+  { name: "relay health: 401", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { __status: 401, error: "unauthorized" } }, check: has("stderr", "401 unauthorized") },
+  { name: "relay health: HTTP 500 with a body", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { __status: 500, error: "boom" } }, check: has("stderr", "HTTP 500 from <mock>/health: {") },
+  { name: "relay health: HTTP 503, empty", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { __status: 503, __raw: "" } } },
+  { name: "relay health: a long body cut at 200 UTF-16 units", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { __status: 502, __raw: `${"x".repeat(199)}😀${"y".repeat(50)}` } } },
+  { name: "relay health: not JSON", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { __raw: "<html>bad gateway</html>" } }, check: has("stderr", "non-JSON reply") },
+  { name: "relay health: an empty body", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { __raw: "" } } },
+  { name: "relay health: JSON.parse's grammar", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { __raw: '{"ok":true,}' } } },
+  { name: "relay health: an array", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { __raw: " [1, 2.50, \"ok\"] " } }, check: exits(1) },
+  { name: "relay health: a string", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { __raw: '"ok"' } } },
+  {
+    name: "relay health: numbers and key order as JSON.stringify writes them", args: ["relay", "health", "--url", "{mock}", "--token", "t"],
+    fixtures: { health: { __raw: String.raw`{"ok":true,"n":1.0,"big":12345678901234567890,"2":"b","1":"a","s":"é\/","e":1E-7,"o":{"ok":false}}` } }, check: exits(0),
+  },
+];
+
 // ─────────────────────────────── tests ───────────────────────────────
 
 parity("parity: auth (reading)", READS);
 parity("parity: auth token and login (saving a token)", SAVES);
 parity("parity: auth save, use and logout", WRITES);
+parity("parity: relay init and health", RELAY);
 
 // ─────────────────────────────── handed back ───────────────────────────────
 
@@ -216,9 +268,23 @@ const HANDED_BACK: Route[] = [
   { name: "auth save --envfile \"\"", args: ["auth", "save", "--envfile", ""], files: SELECTED_ALICE },
   { name: "auth: settings.yml (not read yet)", args: ["auth", "ls"], files: { ".config/slack-hub/settings.yml": "x: 1\n" } },
   { name: "auth: no-native override", args: ["auth", "token"], env: { SLACK_HUB_NO_NATIVE: "1" } },
+  // relay
+  ...[[], ["--help"], ["init", "--help"], ["init", "a", "b"], ["health", "x"], ["health", "--url", ""], ["status"]].map((args) => ({ name: `relay ${args.join(" ")}`, args: ["relay", ...args] })),
+  { name: "relay init: the package's version is not known", args: ["relay", "init"] },
+  { name: "relay init --force: a directory where a file goes", args: ["relay", "init", "r", "--force", "--slack-hub", "x"], files: { "work/r/README.md/": "" } },
+  { name: "relay init: src is a file", args: ["relay", "init", "r", "--slack-hub", "x"], files: { "work/r/src": "file" } },
+  { name: "relay init: the folder is a file", args: ["relay", "init", "r", "--slack-hub", "x"], files: { "work/r": "file" } },
+  { name: "relay health: nothing listening", args: ["relay", "health", "--url", "http://127.0.0.1:1", "--token", "t"] },
+  { name: "relay health: not http", args: ["relay", "health", "--url", "file:///etc", "--token", "t"] },
+  { name: "relay health: credentials in the URL", args: ["relay", "health", "--url", "http://u:p@127.0.0.1:1", "--token", "t"] },
+  { name: "relay health: a redirect", args: ["relay", "health"], env: { SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "t" }, fixtures: { health: { __status: 302, __headers: { location: "http://127.0.0.1:1/" } } }, requests: "some" },
+  { name: "relay health: null", args: ["relay", "health"], env: { SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "t" }, fixtures: { health: { __raw: "null" } }, requests: "some" },
+  { name: "relay health: a number JSON.parse takes and serde_json does not", args: ["relay", "health"], env: { SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "t" }, fixtures: { health: { __raw: '{"ok":true,"x":1e400}' } }, requests: "some" },
+  { name: "relay health: a lone surrogate", args: ["relay", "health"], env: { SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "t" }, fixtures: { health: { __raw: String.raw`{"ok":true,"s":"\ud800"}` } }, requests: "some" },
+  { name: "relay health: a body sent compressed", args: ["relay", "health"], env: { SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "t" }, fixtures: { health: { ok: true, __headers: { "content-encoding": "gzip" } } }, requests: "some" },
 ];
 
-handedBack("parity: auth invocations handed back", HANDED_BACK);
+handedBack("parity: auth and relay invocations handed back", HANDED_BACK);
 
 // ─────────────────── a hand-back after reading stdin ───────────────────
 // A piped token is read before the answer is known; when the Rust then hands
