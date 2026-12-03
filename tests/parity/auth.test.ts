@@ -5,9 +5,9 @@
 // and the env files are 0600), some cases pipe a token to stdin, and
 // `relay init`'s random token is masked.
 //
-// What would prompt (stdin is a terminal), imports from the Slack app or a
-// browser, `auth app`, help and usage errors are handed back: the last
-// sections list them.
+// Help and usage errors are rs/src/yargs.rs's, as for every command. What
+// would prompt (stdin is a terminal), imports from the Slack app or a
+// browser, and `auth app` are handed back: the last sections list them.
 import { describe, test, expect } from "../harness.ts";
 import { createServer, type Socket } from "node:net";
 import {
@@ -250,10 +250,18 @@ parity("parity: relay init and health", RELAY);
 
 // ─────────────────────────────── handed back ───────────────────────────────
 
-const HANDED_BACK: Route[] = [
-  // Help, usage errors and what yargs answers itself.
-  ...[["--help"], ["token", "--help"], ["-h"], ["use"], ["use", "a", "b"], ["logout"], ["save"], ["ls", "x"], ["env", "--json"], ["tokens", "-w"], ["token", "--token", "a", "--token", "b"]]
+// Help, usage errors and what yargs answers itself, read by rs/src/yargs.rs
+// (tests/parity/cli.test.ts has the rest).
+const YARGS: Case[] = [
+  ...[["--help"], ["token", "--help"], ["-h"], ["use"], ["use", "a", "b"], ["logout"], ["save"], ["ls", "x"], ["env", "--json"], ["tokens", "-w"]]
     .map((args) => ({ name: `auth ${args.join(" ")}`, args: ["auth", ...args] })),
+  ...[[], ["--help"], ["init", "--help"], ["init", "a", "b"], ["health", "x"], ["health", "--url", ""], ["status"]].map((args) => ({ name: `relay ${args.join(" ")}`, args: ["relay", ...args] })),
+];
+parity("parity: auth and relay help and usage errors", YARGS);
+
+const HANDED_BACK: Route[] = [
+  // A string option given twice: an array.
+  { name: "auth token --token a --token b", args: ["auth", "token", "--token", "a", "--token", "b"] },
   { name: "auth: help in German", args: ["auth"], env: { LANG: "de_DE.UTF-8" } },
   { name: "auth: help in Japanese, from LANGUAGE", args: ["auth"], env: { LANGUAGE: "ja_JP:en" } },
   // What prompts, or reads the Slack app's or a browser's files.
@@ -275,7 +283,6 @@ const HANDED_BACK: Route[] = [
   { name: "auth save --envfile \"\"", args: ["auth", "save", "--envfile", ""], files: SELECTED_ALICE },
   { name: "auth: no-native override", args: ["auth", "token"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   // relay
-  ...[[], ["--help"], ["init", "--help"], ["init", "a", "b"], ["health", "x"], ["health", "--url", ""], ["status"]].map((args) => ({ name: `relay ${args.join(" ")}`, args: ["relay", ...args] })),
   { name: "relay init: the package's version is not known", args: ["relay", "init"] },
   { name: "relay init --force: a directory where a file goes", args: ["relay", "init", "r", "--force", "--slack-hub", "x"], files: { "work/r/README.md/": "" } },
   { name: "relay init: src is a file", args: ["relay", "init", "r", "--slack-hub", "x"], files: { "work/r/src": "file" } },

@@ -42,12 +42,15 @@ jobs:
       # they print, send and leave behind. They run against the binary just
       # built ($RUSTIFY_BIN_DIR/slack) and have to pass.
       parity: bun install --frozen-lockfile && bun test tests/parity.test.ts tests/parity/ --timeout 90000
-      # `--version`, `search` and `news` are answered by the binary itself;
-      # the last two need a token and Slack, so the parity job covers them.
-      # Every other command is still handed back to the JavaScript, checked
-      # here too.
+      # `--version`, every `--help`, usage errors, the middleware, `search`,
+      # `news`, `thread`, `auth`, `login` and `relay` are answered by the
+      # binary itself; the parity job covers those that need a token and
+      # Slack. Every other command is still handed back to the JavaScript:
+      # `sent` checks that here.
       smoke: slack --version
       smoke-extra: |
         slack --help => slack <command>
         slack search --help => slack search <query>
         slack news --help => slack news
+        slack auth ls => No workspaces configured
+        slack sent => No sent messages match

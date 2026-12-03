@@ -3,9 +3,11 @@
 //! cmdAuthToken, cmdAuthTokens, cmdAuthSave and cmdAuthLogin's token paths,
 //! writing through profiles_write.rs.
 //!
-//! What would prompt stays with the JavaScript: a wizard (stdin is a
-//! terminal), `auth app`, the desktop and browser imports, `auth cookie` and
-//! `auth firefox`; so does every argument shape not parsed here, and `--help`.
+//! main.rs dispatches each subcommand here with the argv yargs.rs reads
+//! (help and usage errors are yargs.rs'). What would prompt stays with the
+//! JavaScript: a wizard (stdin is a terminal), `auth app`, the desktop and
+//! browser imports, `auth cookie` and `auth firefox`; so does an option given
+//! twice.
 //!
 //! A piped token is read before it is known whether the answer can be given
 //! here: auth.test may get no answer, or one that is not JSON, which the
@@ -13,61 +15,34 @@
 //! stdin gives the JavaScript the same stdin again (`give_back_stdin`).
 
 use crate::api::{Api, Fail};
-use crate::cli::{self, Kind, Opt, GLOBAL};
+use crate::cli;
 use crate::config::{Config, HandBack};
 use crate::profiles_write::{self as pw, Listed, Store};
+use crate::middleware::Ready;
+use crate::yargs::{self, Argv};
 use crate::{js, js_fallback, out};
 use serde_json::{Map, Value};
 use std::cell::RefCell;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 
-/// What yargs prints for a bare `slack auth` (its `$0` command calls
-/// `showHelp()`): on stderr, 80 columns wide, in English.
-const AUTH_HELP: &str = "\
-slack auth\n\
-\n\
-Authentication and workspace management\n\
-\n\
-Commands:\n\
-\x20 slack auth token          Print the active token (or save one with --token)\n\
-\x20 slack auth env            Print active workspace credentials in dotenv format\n\
-\x20 slack auth app            Create a new Slack app and obtain a token (guided\n\
-\x20                           wizard)\n\
-\x20 slack auth login          Log in: interactive wizard, or a source (chrome,\n\
-\x20                           firefox)\n\
-\x20 slack auth tokens         Print the selected credentials as dotenv assignments\n\
-\x20 slack auth save           Save the active profile token and cookie to an env\n\
-\x20                           file\n\
-\x20 slack auth ls             Show auth status                   [aliases: status]\n\
-\x20 slack auth use <name>     Switch active workspace\n\
-\x20 slack auth logout <name>  Remove a workspace             [aliases: rm, remove]\n\
-\x20 slack auth cookie         Attach a Chrome xoxd cookie to a workspace\n\
-\x20                           (macOS/Linux/Windows). To import workspaces, use:\n\
-\x20                           slack auth login chrome            [aliases: chrome]\n\
-\x20 slack auth firefox        Attach Firefox browser xoxd cookie to a workspace\n\
-\x20                           (all platforms)\n\
-\n\
-Options:\n\
-\x20     --version    Show version number                                 [boolean]\n\
-\x20 -w, --workspace  Workspace name                                       [string]\n\
-\x20     --as-user    Act as the user session on purpose (not accepted for writes\n\
-\x20                  from inside an agent: name the person with slack @<who>)\n\
-\x20                                                                      [boolean]\n\
-\x20 -h, --help       Show help                                           [boolean]";
-
-const TOKEN: Opt = Opt { names: &["--token"], kind: Kind::Name };
-const NAME: Opt = Opt { names: &["--name"], kind: Kind::Name };
-const ENVFILE: Opt = Opt { names: &["--envfile"], kind: Kind::Name };
-/// `auth use -g`: the global lockfile.
-const GLOBAL_LOCK: Opt = Opt { names: &["-g"], kind: Kind::Flag };
-const YES: Opt = Opt { names: &["--yes"], kind: Kind::Flag };
-const FROM_DESKTOP: Opt = Opt { names: &["--from-desktop"], kind: Kind::Flag };
-const FROM_CHROME: Opt = Opt { names: &["--from-chrome"], kind: Kind::Flag };
-const FROM_FIREFOX: Opt = Opt { names: &["--from-firefox"], kind: Kind::Flag };
-const FROM_ALL: Opt = Opt { names: &["--from-all"], kind: Kind::Flag };
-
 // ─────────────────────────────── arguments ───────────────────────────────
+
+/// A string option as the commands here take it: absent, or one string
+/// (`--token` with no value is `""`, the token read from stdin). Given twice
+/// (an array), it goes to the JavaScript.
+fn string(argv: &Argv, key: &str) -> Result<Option<String>, HandBack> {
+    match argv.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(_) => Err(HandBack),
+    }
+}
+
+/// A boolean option (they all have a default here).
+fn flag(argv: &Argv, key: &str) -> Result<bool, HandBack> {
+    argv.get(key).and_then(Value::as_bool).ok_or(HandBack)
+}
 
 /// `-w`/`--workspace`, the only option of `auth env`, `ls`, `tokens`
 /// (which declares its own, the same) and of bare `auth`.
@@ -75,35 +50,8 @@ struct WorkspaceOpts {
     workspace: Option<String>,
 }
 
-fn parse_workspace(args: &[String]) -> Option<WorkspaceOpts> {
-    let p = cli::parse(args, &[&GLOBAL[0], &GLOBAL[1]], 0)?;
-    Some(WorkspaceOpts { workspace: p.values[0].clone() })
-}
-
-/// `--token ""`, `--token=` and a `--token` at the end: the empty token,
-/// which reads stdin. cli::parse takes no empty value, so they are taken out
-/// first; `Some((rest, true))` when one was there.
-fn take_empty_token(args: &[String]) -> Option<(Vec<String>, bool)> {
-    let (mut rest, mut empty, mut i) = (Vec::new(), false, 0);
-    while i < args.len() {
-        let a = args[i].as_str();
-        let n = match a {
-            "--token=" => 1,
-            "--token" if args.get(i + 1).is_none_or(|v| v.is_empty()) => 2,
-            _ => 0,
-        };
-        if n == 0 {
-            rest.push(args[i].clone());
-            i += 1;
-            continue;
-        }
-        if empty {
-            return None;
-        }
-        empty = true;
-        i += n;
-    }
-    Some((rest, empty))
+fn workspace_opts(argv: &Argv) -> Result<WorkspaceOpts, HandBack> {
+    Ok(WorkspaceOpts { workspace: string(argv, "workspace")? })
 }
 
 /// `auth token [--token t] [--name n]`. `token` is `Some("")` for the empty one.
@@ -113,17 +61,8 @@ struct TokenOpts {
     workspace: Option<String>,
 }
 
-fn parse_token(args: &[String]) -> Option<TokenOpts> {
-    let (rest, empty) = take_empty_token(args)?;
-    let p = cli::parse(&rest, &[&TOKEN, &NAME, &GLOBAL[0], &GLOBAL[1]], 0)?;
-    if empty && p.values[0].is_some() {
-        return None;
-    }
-    Some(TokenOpts {
-        token: if empty { Some(String::new()) } else { p.values[0].clone() },
-        name: p.values[1].clone(),
-        workspace: p.values[2].clone(),
-    })
+fn token_opts(argv: &Argv) -> Result<TokenOpts, HandBack> {
+    Ok(TokenOpts { token: string(argv, "token")?, name: string(argv, "name")?, workspace: string(argv, "workspace")? })
 }
 
 /// `login` and `auth login` (its `$0`): the token and the import sources.
@@ -138,35 +77,27 @@ struct LoginOpts {
     workspace: Option<String>,
 }
 
-fn parse_login(args: &[String]) -> Option<LoginOpts> {
-    let (rest, empty) = take_empty_token(args)?;
-    let opts = [&TOKEN, &NAME, &YES, &FROM_DESKTOP, &FROM_CHROME, &FROM_FIREFOX, &FROM_ALL, &GLOBAL[0], &GLOBAL[1]];
-    let p = cli::parse(&rest, &opts, 0)?;
-    if empty && p.values[0].is_some() {
-        return None;
-    }
-    let on = |i: usize| p.values[i].is_some();
-    Some(LoginOpts {
-        token: if empty { Some(String::new()) } else { p.values[0].clone() },
-        name: p.values[1].clone(),
-        yes: on(2),
-        from_desktop: on(3),
-        from_chrome: on(4),
-        from_firefox: on(5),
-        from_all: on(6),
-        workspace: p.values[7].clone(),
+fn login_opts(argv: &Argv) -> Result<LoginOpts, HandBack> {
+    Ok(LoginOpts {
+        token: string(argv, "token")?,
+        name: string(argv, "name")?,
+        yes: flag(argv, "yes")?,
+        from_desktop: flag(argv, "from-desktop")?,
+        from_chrome: flag(argv, "from-chrome")?,
+        from_firefox: flag(argv, "from-firefox")?,
+        from_all: flag(argv, "from-all")?,
+        workspace: string(argv, "workspace")?,
     })
 }
 
-/// `auth save --envfile f [-w name]`.
+/// `auth save --envfile f [-w name]` (yargs demands --envfile).
 struct SaveOpts {
     envfile: String,
     workspace: Option<String>,
 }
 
-fn parse_save(args: &[String]) -> Option<SaveOpts> {
-    let p = cli::parse(args, &[&ENVFILE, &GLOBAL[0], &GLOBAL[1]], 0)?;
-    Some(SaveOpts { envfile: p.values[0].clone()?, workspace: p.values[1].clone() })
+fn save_opts(argv: &Argv) -> Result<SaveOpts, HandBack> {
+    Ok(SaveOpts { envfile: string(argv, "envfile")?.ok_or(HandBack)?, workspace: string(argv, "workspace")? })
 }
 
 /// `auth use <name> [-g]` and `auth logout <name>` (`-g` is `use`'s only).
@@ -176,40 +107,57 @@ struct NameOpts {
     workspace: Option<String>,
 }
 
-fn parse_name(args: &[String], with_g: bool) -> Option<NameOpts> {
-    let p = if with_g {
-        cli::parse(args, &[&GLOBAL[0], &GLOBAL[1], &GLOBAL_LOCK], 1)?
-    } else {
-        cli::parse(args, &[&GLOBAL[0], &GLOBAL[1]], 1)?
-    };
-    Some(NameOpts {
-        name: p.positionals.into_iter().next()?,
-        global: with_g && p.values[2].is_some(),
-        workspace: p.values[0].clone(),
+fn name_opts(argv: &Argv) -> Result<NameOpts, HandBack> {
+    Ok(NameOpts {
+        name: string(argv, "name")?.ok_or(HandBack)?,
+        global: argv.has("g") && flag(argv, "g")?,
+        workspace: string(argv, "workspace")?,
     })
 }
 
-// ─────────────────────────────── dispatch ───────────────────────────────
+// ─────────────────────────────── handlers ───────────────────────────────
+//
+// main.rs' NATIVE table lists these under their yargs level keys. None needs
+// a token from the middleware: `auth` and `login` are commands it lets through.
 
-/// `slack auth …`; `args[0]` is `auth`.
-pub fn run(args: &[String]) -> ! {
-    let rest = &args[1..];
-    serve(|| match rest.first().map(String::as_str) {
-        Some("token") => token(parse_token(&rest[1..]).ok_or(HandBack)?),
-        Some("env") => env(parse_workspace(&rest[1..]).ok_or(HandBack)?),
-        Some("tokens") => tokens(parse_workspace(&rest[1..]).ok_or(HandBack)?),
-        Some("save") => save(parse_save(&rest[1..]).ok_or(HandBack)?),
-        Some("ls" | "status") => ls(parse_workspace(&rest[1..]).ok_or(HandBack)?),
-        Some("use") => use_(parse_name(&rest[1..], true).ok_or(HandBack)?),
-        Some("logout" | "rm" | "remove") => logout(parse_name(&rest[1..], false).ok_or(HandBack)?),
-        Some("login") => login(parse_login(&rest[1..]).ok_or(HandBack)?),
-        _ => help(parse_workspace(rest).ok_or(HandBack)?),
-    })
+/// Bare `slack auth` (its hidden `$0`).
+pub fn help(ready: &Ready, argv: &Argv) -> ! {
+    serve(|| cmd_help(&ready.cfg, workspace_opts(argv)?))
 }
 
-/// The hidden `slack login`; `args[0]` is `login`.
-pub fn run_login(args: &[String]) -> ! {
-    serve(|| login(parse_login(&args[1..]).ok_or(HandBack)?))
+pub fn token(ready: &Ready, argv: &Argv) -> ! {
+    serve(|| cmd_token(&ready.cfg, token_opts(argv)?))
+}
+
+pub fn env(ready: &Ready, argv: &Argv) -> ! {
+    serve(|| cmd_env(&ready.cfg, workspace_opts(argv)?))
+}
+
+pub fn tokens(ready: &Ready, argv: &Argv) -> ! {
+    serve(|| cmd_tokens(&ready.cfg, workspace_opts(argv)?))
+}
+
+pub fn save(ready: &Ready, argv: &Argv) -> ! {
+    serve(|| cmd_save(&ready.cfg, save_opts(argv)?))
+}
+
+/// `auth ls` (`status`).
+pub fn ls(ready: &Ready, argv: &Argv) -> ! {
+    serve(|| cmd_ls(&ready.cfg, workspace_opts(argv)?))
+}
+
+pub fn use_(ready: &Ready, argv: &Argv) -> ! {
+    serve(|| cmd_use(&ready.cfg, name_opts(argv)?))
+}
+
+/// `auth logout` (`rm`, `remove`).
+pub fn logout(ready: &Ready, argv: &Argv) -> ! {
+    serve(|| cmd_logout(&ready.cfg, name_opts(argv)?))
+}
+
+/// `auth login` with no source named (its `$0`), and the hidden `login`.
+pub fn login(ready: &Ready, argv: &Argv) -> ! {
+    serve(|| cmd_login(&ready.cfg, login_opts(argv)?))
 }
 
 /// Runs a command that prints as it goes and returns its exit code, or hands
@@ -258,41 +206,32 @@ fn field(profile: &Map<String, Value>, key: &str) -> String {
 
 // ─────────────────────────────── commands ───────────────────────────────
 
-/// Bare `slack auth`: the group's help on stderr, exit 0. Only as yargs lays
-/// it out off a terminal (80 columns; on one, the terminal's width) and in
-/// English (y18n picks the strings from LC_ALL, LC_MESSAGES, LANG, LANGUAGE).
-fn help(o: WorkspaceOpts) -> Result<i32, HandBack> {
-    let cfg = Config::load_for(o.workspace.as_deref())?;
-    if std::io::stdout().is_terminal() {
+/// Bare `slack auth`: its `$0` command's `y.showHelp(); process.exit(0)`,
+/// the group's help on stderr, as yargs.rs answers `slack auth --help`: when
+/// yargs would print it in English at 80 columns.
+fn cmd_help(cfg: &Config, o: WorkspaceOpts) -> Result<i32, HandBack> {
+    cfg.check_workspace(o.workspace.as_deref())?;
+    if !yargs::text_as_generated(|k| cfg.env.get(k).map(str::to_string)) {
         return Err(HandBack);
     }
-    let locale = ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"].iter().find_map(|k| cfg.env.truthy(k)).unwrap_or("en_US");
-    // `locale.replace(/[.:].*/, "")`, whose `.` stops at a line break.
-    if locale.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
-        return Err(HandBack);
-    }
-    let locale = locale.split(['.', ':']).next().unwrap_or("");
-    if !(locale == "C" || locale == "POSIX" || locale == "en" || locale.starts_with("en_")) {
-        return Err(HandBack);
-    }
-    out::err(AUTH_HELP);
+    out::err(yargs::help_text(&["auth".to_string()]).ok_or(HandBack)?);
     Ok(0)
 }
 
 /// `auth token`: the active token, or with `--token` the token saved.
-fn token(o: TokenOpts) -> Result<i32, HandBack> {
-    let cfg = Config::load_for(o.workspace.as_deref())?;
+fn cmd_token(cfg: &Config, o: TokenOpts) -> Result<i32, HandBack> {
+    cfg.check_workspace(o.workspace.as_deref())?;
     match o.token.as_deref() {
         None => {
-            let t = resolve_token(&cfg, o.workspace.as_deref())?;
+            let t = resolve_token(cfg, o.workspace.as_deref())?;
             out::out(&t);
             Ok(0)
         }
         // ts/auth.ts cmdAuthToken.
-        Some(t) if !t.is_empty() => save_token(&cfg, t, o.name.as_deref()),
+        Some(t) if !t.is_empty() => save_token(cfg, t, o.name.as_deref()),
         Some(_) => {
             let t = piped_token()?;
-            save_token(&cfg, &t, o.name.as_deref())
+            save_token(cfg, &t, o.name.as_deref())
         }
     }
 }
@@ -376,10 +315,10 @@ fn slugify(s: &str) -> String {
 }
 
 /// `auth env`: the active credentials as single-quoted dotenv lines.
-fn env(o: WorkspaceOpts) -> Result<i32, HandBack> {
+fn cmd_env(cfg: &Config, o: WorkspaceOpts) -> Result<i32, HandBack> {
     let ws = o.workspace.as_deref();
-    let cfg = Config::load_for(ws)?;
-    let token = resolve_token(&cfg, ws)?;
+    cfg.check_workspace(ws)?;
+    let token = resolve_token(cfg, ws)?;
     let cookie = if token.starts_with("xoxc-") { cfg.resolve_cookie(ws) } else { None };
     let mut entries = vec![("SLACK_TOKEN", token)];
     if let Some(c) = cookie.filter(|c| !c.is_empty()) {
@@ -397,9 +336,9 @@ fn env(o: WorkspaceOpts) -> Result<i32, HandBack> {
 }
 
 /// `auth tokens`: ts/auth.ts cmdAuthTokens.
-fn tokens(o: WorkspaceOpts) -> Result<i32, HandBack> {
+fn cmd_tokens(cfg: &Config, o: WorkspaceOpts) -> Result<i32, HandBack> {
     let ws = o.workspace.as_deref();
-    let cfg = Config::load_for(ws)?;
+    cfg.check_workspace(ws)?;
     let format = |name: &str, value: &str| -> String {
         if value.contains(['\r', '\n']) {
             fail(&format!("Invalid newline in {name}."));
@@ -407,7 +346,7 @@ fn tokens(o: WorkspaceOpts) -> Result<i32, HandBack> {
         let plain = !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'=' | b'-'));
         if plain { format!("{name}={value}") } else { format!("{name}={}", js::stringify_pretty(&Value::String(value.to_string()))) }
     };
-    let mut lines = vec![format("SLACK_TOKEN", &resolve_token(&cfg, ws)?)];
+    let mut lines = vec![format("SLACK_TOKEN", &resolve_token(cfg, ws)?)];
     if let Some(c) = cfg.resolve_cookie(ws).filter(|c| !c.is_empty()) {
         lines.push(format("SLACK_COOKIE", &c));
     }
@@ -421,9 +360,9 @@ fn tokens(o: WorkspaceOpts) -> Result<i32, HandBack> {
 }
 
 /// `auth ls` (`status`).
-fn ls(o: WorkspaceOpts) -> Result<i32, HandBack> {
-    let cfg = Config::load_for(o.workspace.as_deref())?;
-    let profiles = listed(&cfg)?;
+fn cmd_ls(cfg: &Config, o: WorkspaceOpts) -> Result<i32, HandBack> {
+    cfg.check_workspace(o.workspace.as_deref())?;
+    let profiles = listed(cfg)?;
     if profiles.is_empty() {
         out::out("No workspaces configured. Run: slack auth login");
         return Ok(0);
@@ -436,14 +375,14 @@ fn ls(o: WorkspaceOpts) -> Result<i32, HandBack> {
 }
 
 /// `auth save --envfile f`: ts/auth.ts cmdAuthSave.
-fn save(o: SaveOpts) -> Result<i32, HandBack> {
+fn cmd_save(cfg: &Config, o: SaveOpts) -> Result<i32, HandBack> {
     // path.resolve and the chmods are those of Linux and macOS.
     if !cfg!(unix) {
         return Err(HandBack);
     }
     let ws = o.workspace.as_deref();
-    let cfg = Config::load_for(ws)?;
-    let profiles = listed(&cfg)?;
+    cfg.check_workspace(ws)?;
+    let profiles = listed(cfg)?;
     let selected = match ws {
         Some(w) => profiles.iter().find(|p| p.name == w),
         None => profiles.iter().find(|p| p.current).or(if profiles.len() == 1 { profiles.first() } else { None }),
@@ -468,11 +407,11 @@ fn save(o: SaveOpts) -> Result<i32, HandBack> {
 
 /// `auth use <name> [-g]`: the `.slack-cli/` of the working directory is
 /// made first, also when the name turns out not to be a profile.
-fn use_(o: NameOpts) -> Result<i32, HandBack> {
+fn cmd_use(cfg: &Config, o: NameOpts) -> Result<i32, HandBack> {
     if !cfg!(unix) {
         return Err(HandBack);
     }
-    let cfg = Config::load_for(o.workspace.as_deref())?;
+    cfg.check_workspace(o.workspace.as_deref())?;
     let store = Store::load(&cfg.home())?;
     let known = store.has(&o.name)?;
     if !o.global {
@@ -481,18 +420,18 @@ fn use_(o: NameOpts) -> Result<i32, HandBack> {
     if !known {
         fail(&format!("Profile not found: {}", o.name));
     }
-    let lockfile = if o.global { global_lockfile(&cfg) } else { local_lockfile(&cfg) };
+    let lockfile = if o.global { global_lockfile(cfg) } else { local_lockfile(cfg) };
     pw::write_lockfile(&lockfile, &o.name)?;
     out::out(&format!("Switched to workspace \"{}\" {}", o.name, if o.global { "globally" } else { "locally" }));
     Ok(0)
 }
 
 /// `auth logout <name>` (`rm`, `remove`).
-fn logout(o: NameOpts) -> Result<i32, HandBack> {
+fn cmd_logout(cfg: &Config, o: NameOpts) -> Result<i32, HandBack> {
     if !cfg!(unix) {
         return Err(HandBack);
     }
-    let cfg = Config::load_for(o.workspace.as_deref())?;
+    cfg.check_workspace(o.workspace.as_deref())?;
     let mut store = Store::load(&cfg.home())?;
     if !store.has(&o.name)? {
         fail(&format!("Profile not found: {}", o.name));
@@ -506,12 +445,12 @@ fn logout(o: NameOpts) -> Result<i32, HandBack> {
 /// `login` and `auth login`: ts/auth.ts cmdAuthLogin up to its token paths.
 /// The profiles it lists first are held with stderr until the answer is
 /// certain to be given here.
-fn login(o: LoginOpts) -> Result<i32, HandBack> {
+fn cmd_login(cfg: &Config, o: LoginOpts) -> Result<i32, HandBack> {
     if !cfg!(unix) {
         return Err(HandBack);
     }
-    let cfg = Config::load_for(o.workspace.as_deref())?;
-    let existing = listed(&cfg)?;
+    cfg.check_workspace(o.workspace.as_deref())?;
+    let existing = listed(cfg)?;
     if !existing.is_empty() {
         out::out_held("Currently logged in:");
         for Listed { name, profile, current } in &existing {
@@ -535,10 +474,10 @@ fn login(o: LoginOpts) -> Result<i32, HandBack> {
         return Err(HandBack);
     }
     match o.token.as_deref() {
-        Some(t) if !t.is_empty() => save_token(&cfg, t, o.name.as_deref()),
+        Some(t) if !t.is_empty() => save_token(cfg, t, o.name.as_deref()),
         _ => {
             let t = piped_token()?;
-            save_token(&cfg, &t, o.name.as_deref())
+            save_token(cfg, &t, o.name.as_deref())
         }
     }
 }
@@ -607,8 +546,11 @@ fn give_back_stdin() {
 mod tests {
     use super::*;
 
-    fn v(args: &[&str]) -> Vec<String> {
-        args.iter().map(|s| s.to_string()).collect()
+    use crate::yargs::handler_argv;
+
+    /// The handler's argv for `slack <args>`, when yargs finds nothing wrong.
+    fn argv(args: &[&str]) -> Option<Argv> {
+        handler_argv(args)
     }
 
     #[test]
@@ -623,28 +565,39 @@ mod tests {
     }
 
     #[test]
-    fn token_shapes() {
-        let p = |a: &[&str]| parse_token(&v(a)).map(|o| (o.token, o.name, o.workspace));
+    fn token_values() {
+        let p = |a: &[&str]| argv(&[&["auth", "token"], a].concat()).and_then(|v| token_opts(&v).ok()).map(|o| (o.token, o.name, o.workspace));
         assert_eq!(p(&[]), Some((None, None, None)));
         assert_eq!(p(&["--token", "xoxp-1", "--name", "n"]), Some((Some("xoxp-1".into()), Some("n".into()), None)));
         assert_eq!(p(&["--token", ""]), Some((Some(String::new()), None, None)));
         assert_eq!(p(&["--token="]), Some((Some(String::new()), None, None)));
         assert_eq!(p(&["-w", "a", "--token"]), Some((Some(String::new()), None, Some("a".into()))));
-        for bad in [&["--token", "", "--token", "x"][..], &["--token", "--name", "x"], &["--name", "", "--token", "x"], &["x"], &["--token", "a", "--token", "b"], &["--help"]] {
+        // As yargs reads it: `--token` takes no option as its value.
+        assert_eq!(p(&["--token", "--name", "x"]), Some((Some(String::new()), Some("x".into()), None)));
+        for bad in [&["--token", "a", "--token", "b"][..], &["x"], &["--help"]] {
             assert!(p(bad).is_none(), "{bad:?}");
         }
     }
 
     #[test]
-    fn other_shapes() {
-        assert!(parse_login(&v(&["--token", "t", "--yes", "--from-chrome"])).is_some_and(|o| o.yes && o.from_chrome && !o.from_all));
-        assert!(parse_login(&v(&["chrome"])).is_none());
-        assert!(parse_save(&v(&["-w", "a"])).is_none());
-        assert_eq!(parse_save(&v(&["--envfile", ".env.local"])).map(|o| o.envfile), Some(".env.local".into()));
-        assert!(parse_name(&v(&["a", "-g"]), true).is_some_and(|o| o.global && o.name == "a"));
-        assert!(parse_name(&v(&["-g", "a"]), false).is_none());
-        assert!(parse_name(&v(&[]), true).is_none());
-        assert!(parse_name(&v(&["a", "b"]), true).is_none());
-        assert!(parse_workspace(&v(&["x"])).is_none());
+    fn other_values() {
+        let login = argv(&["login", "--token", "t", "--yes", "--from-chrome"]).and_then(|v| login_opts(&v).ok());
+        assert!(login.is_some_and(|o| o.yes && o.from_chrome && !o.from_all));
+        assert!(argv(&["auth", "login", "--token", "t"]).and_then(|v| login_opts(&v).ok()).is_some_and(|o| o.token.as_deref() == Some("t")));
+        assert!(argv(&["auth", "save", "-w", "a"]).is_none());
+        assert_eq!(argv(&["auth", "save", "--envfile", ".env.local"]).and_then(|v| save_opts(&v).ok()).map(|o| o.envfile), Some(".env.local".into()));
+        assert!(argv(&["auth", "use", "a", "-g"]).and_then(|v| name_opts(&v).ok()).is_some_and(|o| o.global && o.name == "a"));
+        assert!(argv(&["auth", "logout", "a"]).and_then(|v| name_opts(&v).ok()).is_some_and(|o| !o.global && o.name == "a"));
+        assert!(argv(&["auth", "logout", "-g", "a"]).is_none());
+        assert!(argv(&["auth", "use"]).is_none());
+        assert!(argv(&["auth", "use", "a", "b"]).is_none());
+        assert!(argv(&["auth", "ls", "x"]).is_none());
+    }
+
+    #[test]
+    fn bare_auth_prints_the_generated_help() {
+        let help = yargs::help_text(&["auth".to_string()]).expect("in the table");
+        assert!(help.starts_with("slack auth\n\nAuthentication and workspace management\n\nCommands:\n"));
+        assert!(help.ends_with("  -h, --help       Show help                                           [boolean]"));
     }
 }

@@ -163,15 +163,22 @@ fn path_text(p: &Path) -> String {
 }
 
 impl Config {
-    /// `load`, then the check for commands that name a workspace without the
-    /// middleware (auth, relay): a `-w` the profile lookup cannot answer as the
-    /// JavaScript does is handed back.
+    /// `load`, then `check_workspace`.
+    #[allow(dead_code)] // For handlers on their way to main.rs' NATIVE table.
     pub fn load_for(workspace: Option<&str>) -> Result<Config, HandBack> {
         let cfg = Config::load()?;
-        if let Some(w) = workspace {
-            cfg.lookup(w)?;
-        }
+        cfg.check_workspace(workspace)?;
         Ok(cfg)
+    }
+
+    /// For commands that name a workspace without the middleware resolving it
+    /// (auth, relay): a `-w` the profile lookup cannot answer as the
+    /// JavaScript does is handed back.
+    pub fn check_workspace(&self, workspace: Option<&str>) -> Result<(), HandBack> {
+        if let Some(w) = workspace {
+            self.lookup(w)?;
+        }
+        Ok(())
     }
 
     /// ts/cli.ts main() before yargs: the environment bun gives the script,

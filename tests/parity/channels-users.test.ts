@@ -349,15 +349,39 @@ const SETTINGS: Case[] = [
 
 // ─────────────────────────────── hand-back ───────────────────────────────
 
-const HANDED_BACK: Route[] = [
+// What yargs answers (rs/src/yargs.rs): help, and the usage errors before or
+// after the middleware; and what it parses that the old per-command parser
+// could not (`-n5`, `--all false`, a filter with no value, a flag given twice).
+const COMMAND_LINE: Case[] = [
   ...[
     ["channel"], ["channels"], ["channel", "--help"], ["channel", "ls", "--help"], ["channel", "ls", "extra"], ["channel", "ls", "--format", "xml"],
-    ["channel", "ls", "-n5"], ["channel", "ls", "--limit", "abc"], ["channel", "ls", "-n", "-1"], ["channel", "ls", "--all", "false"], ["channel", "ls", "--no-all"],
-    ["channel", "ls", "-f"], ["channel", "ls", "-f", ""], ["channel", "ls", "--json", "--json"], ["channel", "-w", "x", "ls"],
-    ["channel", "get"], ["channel", "get", "a", "b"], ["channel", "get", "--", "-x"],
+    ["channel", "get"], ["channel", "get", "a", "b"], ["user"], ["usr"], ["user", "ls", "--format", "csv"], ["user", "ls", "--json", "--format", "csv"],
+    ["user", "ls", "x"], ["user", "get"], ["user", "get", "a", "b"], ["user", "info", "a"], ["usr", "get", "--help"],
+  ].map((args) => ({ name: `yargs: ${args.join(" ")}`, args, check: (o: Outcome) => expect(o.requests).toEqual([]) })),
+  ...[
+    ["channel", "ls", "-n5"], ["channel", "ls", "-n=2"], ["channel", "ls", "--limit", "1e1"], ["channel", "ls", "--all", "false"], ["channel", "ls", "--all", "true"],
+    ["channel", "ls", "--no-all"], ["channel", "ls", "-f"], ["channel", "ls", "-f", ""], ["channel", "ls", "-f", "123"], ["channel", "ls", "--json", "--json"],
+    ["ch", "ls", "--json=false"], ["channel", "--all", "ls"],
+  ].map((args) => ({ name: `parsed: ${args.join(" ")}`, args, fixtures: CH })),
+  { name: "parsed: channel -w x ls (a global option before the subcommand)", args: ["channel", "-w", "x", "ls"], files: PROFILES_FILE, check: has("stderr", 'Workspace "x" not found') },
+  { name: "parsed: channel get -- -x", args: ["channel", "get", "--", "-x"], fixtures: WORLD },
+  { name: "parsed: user ls --external true", args: ["user", "ls", "--external", "true"], fixtures: EXT },
+  { name: "parsed: user ls --external false -n1", args: ["user", "ls", "--external", "false", "-n1"], fixtures: EXT },
+  { name: "parsed: user ls -f", args: ["user", "ls", "-f"], fixtures: ROSTER_FX },
+  { name: "parsed: thread @alice <ts> -n5", args: ["thread", "@alice", "1700000000.000100", "-n5"], fixtures: THREADS },
+];
+
+const HANDED_BACK: Route[] = [
+  // Values the handlers do not answer: a limit that is not a whole number,
+  // an option given twice where the TypeScript would get an array.
+  ...[
+    ["channel", "ls", "--limit", "abc"], ["channel", "ls", "-n", "-1"], ["channel", "ls", "-n", "1.5"], ["channel", "ls", "-n", "1", "-n", "2"],
+    ["channel", "ls", "-f", "a", "-f", "b"], ["user", "ls", "--filter", "a", "--filter", "b"], ["user", "ls", "--limit", "1e10"],
+    ["thread", "#general", "1700000000.000100", "-n", "0.5"],
+  ].map((args) => ({ name: `hand-back: ${args.join(" ")}`, args })),
+  // The group's writes, and thread's formats, are not ported.
+  ...[
     ["channel", "invite", "#general", "@alice"], ["channel", "create", "x"], ["channel", "new", "x"], ["channel", "rename", "a", "b"], ["channel", "mv", "a", "b"],
-    ["user"], ["usr"], ["user", "ls", "--format", "csv"], ["user", "ls", "--json", "--format", "csv"], ["user", "ls", "--external", "true"], ["user", "ls", "x"],
-    ["user", "get"], ["user", "get", "a", "b"], ["user", "info", "a"],
     ["thread", "#general", "1700000000.000100", "--json"], ["thread", "#general", "1700000000.000100", "--format", "tsv"], ["thread", "@alice", "1700000000.000100", "--since", "0"],
   ].map((args) => ({ name: `hand-back: ${args.join(" ")}`, args })),
   // A lower case this binary is not sure of, before any request.
@@ -404,6 +428,7 @@ parity("parity: user get, and resolveUserId", USER_GET);
 parity("parity: thread by every target form", THREAD);
 parity("parity: channel/user/thread with settings.yml and @who", SETTINGS);
 parity("parity: channel/user/thread, no answer or no JSON", FAILURES);
+parity("parity: channel/user/thread command lines as yargs reads them", COMMAND_LINE);
 handedBack("parity: channel/user/thread shapes handed back", HANDED_BACK);
 onATerminal("parity: channel/user on a terminal", TERMINAL);
 nativeWithRoot("parity: channel/user/thread installed from npm", INSTALLED);
