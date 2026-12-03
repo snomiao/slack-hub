@@ -56,6 +56,11 @@ export type Setup = {
   /** Written to the command's stdin, which is then closed. Without it stdin
    *  is /dev/null (not a terminal, and at its end at once). */
   stdin?: string;
+  /** Values that differ from run to run by design (`relay init`'s random
+   *  RELAY_TOKEN): each match becomes `<masked N>` in stdout, stderr and the
+   *  files, N numbering the run's distinct matches in order of appearance,
+   *  so the outcome still shows where one value recurs. */
+  mask?: RegExp[];
 };
 export type Case = Setup & {
   name: string;
@@ -118,6 +123,16 @@ export function writeFiles(home: string, files: Record<string, string> | undefin
   for (const [rel, mode] of Object.entries(modes)) chmodSync(join(home, rel), mode);
 }
 
+/** The `mask` of a case, as one function for a whole run: a value keeps its
+ *  number from stdout through stderr to the files. */
+export function masker(patterns: RegExp[] = []): (s: string) => string {
+  const seen = new Map<string, number>();
+  return (s) => patterns.reduce((text, re) => text.replace(new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`), (m) => {
+    if (!seen.has(m)) seen.set(m, seen.size + 1);
+    return `<masked ${seen.get(m)}>`;
+  }), s);
+}
+
 export type Impl = { cmd: string; args: string[] };
 export const TS_IMPL: Impl = { cmd: "bun", args: [process.env.PARITY_TS === "dist" ? join(ROOT, "dist", "cli.js") : TS_ENTRY] };
 export const RS_IMPL: Impl = SELF ? TS_IMPL : { cmd: RUST_BIN, args: [] };
@@ -160,7 +175,8 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
     });
     const t1 = Date.now();
     // The run's own temp path and mock port are what differ between two runs.
-    const clean = (s: string): string => s.replaceAll(base, "<tmp>").replaceAll(mock.baseUrl, "<mock>");
+    const mask = masker(c.mask);
+    const clean = (s: string): string => mask(s.replaceAll(base, "<tmp>").replaceAll(mock.baseUrl, "<mock>"));
     return {
       exit: res.exit,
       signal: res.signal,
