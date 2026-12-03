@@ -17,6 +17,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startMock, type InlineFixtures } from "../mock.ts";
 import { markdownToRichText } from "../slack-markdown.ts";
+import { formatJst } from "../../ts/pinlog.ts";
 
 export type { InlineFixtures };
 
@@ -269,6 +270,18 @@ export function isoNow(text: string, t0: number, t1: number): string {
   });
 }
 
+/** The pinlog footer's stamp (ts/pinlog.ts formatJst) of a minute this run
+ *  was alive in is `<now> JST` (H3): `最終更新 2026-12-03 15:10 JST` sits in
+ *  the HEAD a `pinlog new`/`set` posts — its preview, the request body, the
+ *  sent log — with minute resolution, so two runs can straddle a minute. Any
+ *  other stamp (a fixture's footer, `pinlog get`'s times) stays as it is. */
+export function jstNow(text: string, t0: number, t1: number): string {
+  if (!text.includes(" JST")) return text;
+  const stamps = new Set<string>();
+  for (let t = Math.floor(t0 / 60_000) * 60_000; t <= t1; t += 60_000) stamps.add(formatJst(new Date(t)));
+  return text.replace(/\b\d{4}-\d{2}-\d{2} \d{2}:\d{2} JST/g, (m) => stamps.has(m) ? "<now> JST" : m);
+}
+
 /** The `mask` of a case, as one function for a whole run: a value keeps its
  *  number from stdout through stderr to the files. */
 export function masker(patterns: RegExp[] = []): (s: string) => string {
@@ -325,9 +338,9 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
       child.on("close", (exit, signal) => resolve({ exit, signal, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }));
     });
     const t1 = Date.now();
-    // The run's own temp path, mock port and ISO times (isoNow) are what differ between two runs.
+    // The run's own temp path, mock port, ISO times (isoNow) and pinlog stamps (jstNow) are what differ between two runs.
     const mask = masker(c.mask);
-    const clean = (s: string): string => mask(isoNow(outboxName(s.replaceAll(base, "<tmp>").replaceAll(mock.baseUrl, "<mock>"), t0, t1, pid), t0, t1));
+    const clean = (s: string): string => mask(jstNow(isoNow(outboxName(s.replaceAll(base, "<tmp>").replaceAll(mock.baseUrl, "<mock>"), t0, t1, pid), t0, t1), t0, t1));
     return {
       exit: res.exit,
       signal: res.signal,
