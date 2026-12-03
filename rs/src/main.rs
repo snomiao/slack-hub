@@ -44,6 +44,7 @@ mod api;
 mod auth;
 mod bot_intent;
 mod cache;
+mod channel;
 mod cli;
 mod cli_table;
 mod config;
@@ -59,10 +60,16 @@ mod news;
 mod out;
 mod profiles_write;
 mod relay_init;
+mod resolve;
 mod search;
 mod settings;
-mod thread;
 mod slack;
+mod target;
+mod thread;
+mod tz;
+mod tznames;
+mod unicode;
+mod user;
 mod yaml;
 mod yargs;
 
@@ -100,6 +107,10 @@ const NATIVE: &[(&str, Native)] = &[
     ("search", Native::Handler(search::run)),
     ("news", Native::Handler(news::run)),
     ("thread", Native::Handler(thread::run)),
+    ("channel ls", Native::Handler(channel::ls)),
+    ("channel get", Native::Handler(channel::get)),
+    ("user ls", Native::Handler(user::ls)),
+    ("user get", Native::Handler(user::get)),
     ("auth $0", Native::Handler(auth::help)),
     ("auth token", Native::Handler(auth::token)),
     ("auth env", Native::Handler(auth::env)),

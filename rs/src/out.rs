@@ -22,10 +22,13 @@ struct State {
     /// Lines not written yet, with their file descriptor (1 or 2); `None`
     /// once committed.
     held: Option<Vec<(i32, String)>>,
+    /// The Slack method of the write that was sent, if one was: from then on
+    /// nothing may be handed back, or the JavaScript would send it again.
+    wrote: Option<String>,
 }
 
 thread_local! {
-    static STATE: RefCell<State> = const { RefCell::new(State { held: Some(Vec::new()) }) };
+    static STATE: RefCell<State> = const { RefCell::new(State { held: Some(Vec::new()), wrote: None }) };
 }
 
 /// The error's code as Node names it (`err.code`): the errno's symbol.
@@ -149,10 +152,33 @@ pub fn exit(code: i32) -> ! {
     std::process::exit(code)
 }
 
+/// About to send a write (`method`): commits, and from here on a hand-back
+/// is impossible. The failures after it are the TypeScript's own texts (no
+/// answer, an answer that is not JSON: rs/src/api.rs); `write_failed` is only
+/// for what the JavaScript would still report in its runtime's words (an
+/// answer that is JSON to bun but not to serde, a `null` answer), so that
+/// such a case never becomes a second write.
+pub fn commit_write(method: &str) {
+    commit();
+    crate::js_fallback::commit();
+    STATE.with(|s| s.borrow_mut().wrote = Some(method.to_string()));
+}
+
+/// What a native command says, after a write, where the JavaScript's report
+/// would come from its runtime.
+pub fn write_failed(method: &str) -> String {
+    format!("slack: {method} was sent, but what followed can only be reported by the JavaScript; to see that report, run the command again with SLACK_HUB_NO_NATIVE=1")
+}
+
 /// Hand this invocation to the JavaScript, unchanged. Only before anything
 /// reached stdout. What was held is dropped, since the JavaScript prints it
-/// again; lines already written (a rate-limit wait) will appear twice.
+/// again; lines already written (a rate-limit wait) will appear twice. After
+/// a write (`commit_write`) it ends the command with exit code 1 instead.
 pub fn hand_back() -> ! {
+    if let Some(method) = STATE.with(|s| s.borrow().wrote.clone()) {
+        err(&write_failed(&method));
+        exit(1);
+    }
     STATE.with(|s| s.borrow_mut().held = None);
     crate::js_fallback::run(crate::JS_ENTRY)
 }

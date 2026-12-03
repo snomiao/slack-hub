@@ -122,6 +122,9 @@ const SAVES: Case[] = [
   { name: "auth token --token (last): stdin", args: ["auth", "token", "--token"], stdin: "﻿xoxp-bom\r\n", fixtures: AUTH, check: (o) => expect(o.requests[0]?.auth).toBe("Bearer xoxp-bom") },
   { name: "auth token --token \"\": stdin at its end", args: ["auth", "token", "--token", ""], check: all(exits(1), has("stderr", "No token provided on stdin.")) },
   { name: "auth token --token \"\": only spaces on stdin", args: ["auth", "token", "--token", ""], stdin: " \n\t\n", check: exits(1) },
+  { name: "auth token --token: auth.test not JSON", args: ["auth", "token", "--token", "xoxp-x"], fixtures: { "auth.test": { __raw: "<html>" } }, check: all(exits(1), has("stderr", "Slack error on auth.test?: the answer (HTTP 200) is not JSON")) },
+  { name: "auth token --token: nothing listening", args: ["auth", "token", "--token", "xoxp-x"], env: { SLACK_API_BASE: "http://127.0.0.1:1/api" }, check: has("stderr", "no answer from http://127.0.0.1:1") },
+  { name: "auth token --token \"\": stdin's token, auth.test not JSON", args: ["auth", "token", "--token", ""], stdin: "xoxp-piped\n", fixtures: { "auth.test": { __raw: "<html>" } }, check: exits(1) },
   { name: "auth token --token \"\": stdin's token rejected", args: ["auth", "token", "--token", ""], stdin: "xoxp-piped\n", fixtures: { "auth.test": { ok: false, error: "token_revoked" } }, check: exits(1) },
 
   // login and auth login.
@@ -273,9 +276,8 @@ const HANDED_BACK: Route[] = [
   // A token bun's fetch would send otherwise, or not at all.
   { name: "auth token --token with a space", args: ["auth", "token", "--token", "xoxp-a b"] },
   { name: "login --token with non-ASCII", args: ["login", "--token", "xoxp-ü"] },
-  // Answers the TypeScript reports in its runtime's words.
-  { name: "auth token --token: auth.test not JSON", args: ["auth", "token", "--token", "xoxp-x"], fixtures: { "auth.test": { __raw: "<html>" } }, requests: "some" },
-  { name: "auth token --token: nothing listening", args: ["auth", "token", "--token", "xoxp-x"], env: { SLACK_API_BASE: "http://127.0.0.1:1/api" } },
+  // Answers the TypeScript reports in its runtime's words. (No answer, or one
+  // that is not JSON, is in its own words now: see SAVES.)
   { name: "auth token --token: a team that is not a string", args: ["auth", "token", "--token", "xoxp-x"], fixtures: { "auth.test": { ok: true, team: 5 } }, requests: "some" },
   { name: "auth save --envfile: a directory", args: ["auth", "save", "--envfile", "dir"], files: { ...SELECTED_ALICE, "work/dir/": "" } },
   { name: "auth save --envfile \"\"", args: ["auth", "save", "--envfile", ""], files: SELECTED_ALICE },
@@ -305,7 +307,6 @@ handedBack("parity: auth and relay invocations handed back", HANDED_BACK);
 // auth.test after the Rust's.
 
 const AFTER_STDIN: Case[] = [
-  { name: "auth token --token \"\": auth.test not JSON", args: ["auth", "token", "--token", ""], stdin: "xoxp-piped\n", fixtures: { "auth.test": { __raw: "<html>" } } },
   { name: "login: a team that is not a string, profiles listed", args: ["login"], stdin: "  xoxp-piped\n", files: PROFILES_FILE, fixtures: { "auth.test": { ok: true, team: 5 } } },
   { name: "login: a token with a space", args: ["login"], stdin: "xoxp-a b\n", fixtures: AUTH },
 ];

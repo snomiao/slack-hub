@@ -6,8 +6,8 @@
 // compares everything a user or a script can observe:
 //
 //   - stdout and stderr, byte for byte, and the exit code;
-//   - every request the mock received (method, query, body, Authorization and
-//     Cookie headers);
+//   - every request the mock received (method, query, body, and the
+//     Authorization, Cookie and Content-Type headers);
 //   - every file left behind under HOME (cache.json's `expires` is the only
 //     thing normalised: it is "now + 1 hour", so it is checked to be that),
 //     and the mode of every file and directory there.
@@ -79,6 +79,11 @@ const SEARCH: Case[] = [
     },
   },
 
+  // No answer, or an answer that is not JSON: ts/slack.ts fetchOrSay and jsonOrSay's words.
+  { name: "search: a body that is not JSON", args: ["search", "q"], fixtures: { "search.messages": { __raw: "<html>bad gateway</html>" } }, check: all(exits(1), has("stderr", "the answer (HTTP 200) is not JSON")) },
+  { name: "search: a 502 that is not JSON", args: ["search", "q"], fixtures: { "search.messages": { __raw: "<html>bad gateway</html>", __status: 502 } }, check: has("stderr", "(HTTP 502)") },
+  { name: "search: nothing listening", args: ["search", "q"], env: { SLACK_API_BASE: "http://127.0.0.1:1/api" }, check: has("stderr", "no answer from http://127.0.0.1:1") },
+  { name: "search: an empty SLACK_API_BASE", args: ["search", "q"], env: { SLACK_API_BASE: "" }, check: has("stderr", "no answer from /search.messages?") },
   // --count / -n, and paging.
   { name: "search -n 5: reads pages until it has enough", args: ["search", "deploy", "-n", "5"], fixtures: PAGED },
   { name: "search --count=5", args: ["search", "deploy", "--count=5"], fixtures: PAGED },
@@ -292,6 +297,8 @@ const NEWS_CASES: Case[] = [
   { name: "news: a bot token gets no fallback", args: ["news"], env: { SLACK_TOKEN: null }, files: { ...PROFILES_FILE, "work/.slack-cli/workspace": "acme-bot" }, fixtures: { "search.messages": { ok: false, error: "not_allowed_token_type" } }, check: exits(1) },
   { name: "news: Slack's error", args: ["news"], fixtures: { "search.messages": { ok: false, error: "invalid_auth" } }, check: has("stderr", "query=to%3Ame") },
   { name: "news: rate limited, then answered", args: ["news", "-l", "3"], fixtures: { ...NEWS, "search.messages": { __sequence: [{ __status: 429, __retryAfter: 0, ok: false }, page(NEWS_MATCHES)] } }, check: has("stderr", "— waiting") },
+  { name: "news: a body that is not JSON", args: ["news"], fixtures: { "search.messages": { __raw: "<html>" } }, check: has("stderr", "Slack error on search.messages?query=to%3Ame&sort=timestamp&sort_dir=desc&count=100&page=1: the answer (HTTP 200) is not JSON") },
+  { name: "news: a user lookup that is not JSON is the id", args: ["news", "-l", "3"], fixtures: { ...NEWS, "users.info__user=U00000001": { __raw: "<html>" } } },
   { name: "news: the lookup cache", args: ["news", "-l", "4"], fixtures: NEWS, files: { ".config/slack-cli/cache.json": JSON.stringify({ channels: {}, users: { "T00000001\tU00000001": { value: "alice-cached", expires: 99999999999999 } } }) } },
 ];
 
@@ -310,7 +317,6 @@ const HANDED_BACK: Route[] = [
   { name: "news: TZ from a dotenv file", args: ["news"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=America/New_York\n" } },
   { name: "news: SLACK_HUB_NO_NATIVE=1", args: ["news"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   { name: "news: a message from before 1970", args: ["news"], fixtures: { "search.messages": page([{ ts: "-86400.000000", text: "old" }]) }, requests: "some" },
-  { name: "news: a body that is not JSON", args: ["news"], fixtures: { "search.messages": { __raw: "<html>" } }, requests: "some" },
   { name: "a write command", args: ["send", "#general", "hi"] },
   { name: "search --count abc", args: ["search", "q", "--count", "abc"] },
   { name: "search --count -1", args: ["search", "q", "--count", "-1"] },
@@ -342,10 +348,9 @@ const HANDED_BACK: Route[] = [
   { name: "NODE_TLS_REJECT_UNAUTHORIZED in a dotenv file", args: ["search", "q"], files: { ".config/slack-cli/.env": "NODE_TLS_REJECT_UNAUTHORIZED=0\n" } },
   // Responses the JavaScript would fail on with the runtime's own message.
   // Nothing is printed before it, so the JavaScript simply runs the search again.
-  { name: "a body that is not JSON", args: ["search", "q"], fixtures: { "search.messages": { __raw: "<html>bad gateway</html>" } }, requests: "some" },
+  // (An answer that is not JSON, or no answer at all, is reported in the
+  // TypeScript's own words now, natively: see SEARCH.)
   { name: "a lone surrogate", args: ["search", "q"], fixtures: { "search.messages": { __raw: String.raw`{"ok":true,"messages":{"matches":[{"text":"\ud800"}]}}` } }, requests: "some" },
-  { name: "nothing listening", args: ["search", "q"], env: { SLACK_API_BASE: "http://127.0.0.1:1/api" } },
-  { name: "an empty SLACK_API_BASE", args: ["search", "q"], env: { SLACK_API_BASE: "" } },
   { name: "`messages` that is a string", args: ["search", "q"], fixtures: { "search.messages": { ok: true, messages: "x" } }, requests: "some" },
   {
     name: "a null block next to rich_text", args: ["search", "q"], requests: "some",
@@ -376,8 +381,8 @@ const THREAD_CASES: Case[] = [
   { name: "thread: rate limit, no wait budget", args: ["thread", "C00000001", "1700000000.000100"], env: { SLACK_RATELIMIT_WAIT_SEC: "0" }, fixtures: { "conversations.replies": { __status: 429, __headers: { "retry-after": "1" }, ok: false } } },
 ];
 HANDED_BACK.push(
-  ...[["#general", "1700000000.000100"], ["@alice", "1700000000.000100"], ["C00000001", "2026-01-01T00:00:00.000100"],
-    ["C00000001", "1700000000.000100", "--json"], ["C00000001", "1700000000.000100", "--format", "tsv"],
+  // Targets other than an id, and ISO stamps, are native now: tests/parity/channels-users.test.ts.
+  ...[["C00000001", "1700000000.000100", "--json"], ["C00000001", "1700000000.000100", "--format", "tsv"],
     ["C00000001", "1700000000.000100", "--since", "0"]
   ].map(args => ({ name: `thread hand-back: ${args.join(" ")}`, args: ["thread", ...args] })),
   { name: "thread: no-native override", args: ["thread", "C00000001", "1700000000.000100"], env: { SLACK_HUB_NO_NATIVE: "1" } },

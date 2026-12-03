@@ -5,6 +5,7 @@
 use crate::api::{Api, Fail};
 use crate::config::HandBack;
 use crate::msgfmt::{self, Fmt};
+use crate::middleware::Ready;
 use crate::yargs::Argv;
 use crate::{js, newlines, out};
 use serde_json::Value;
@@ -134,6 +135,26 @@ pub fn hand_back_on<T>(r: Result<T, HandBack>) -> T {
 pub fn fail(message: &str) -> ! {
     out::err(message);
     out::exit(1)
+}
+
+/// What a native read does with main()'s context (`ready`: the token, the
+/// cookie, the config with any `@who` applied): `answer` works out every
+/// line, which is printed only once it is all there. An error is the
+/// handler's (message, exit 1); `Fail::HandBack` gives the invocation to the
+/// JavaScript.
+pub fn serve(ready: &Ready, answer: impl FnOnce(&Api, &str, Option<&str>) -> Result<Vec<String>, Fail>) -> ! {
+    let Some(token) = ready.token.as_deref() else { out::hand_back() };
+    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    match answer(&api, token, ready.cookie.as_deref()) {
+        Ok(lines) => {
+            for line in &lines {
+                out::out(line);
+            }
+            out::exit(0)
+        }
+        Err(Fail::HandBack) => out::hand_back(),
+        Err(e) => fail(&e.message()),
+    }
 }
 
 /// ts/slack.ts searchPage, with the newline repair at the fetch.
