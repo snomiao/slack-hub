@@ -21,6 +21,7 @@ mod js_fallback;
 mod jsre;
 mod legacy;
 mod locales;
+mod mentions;
 mod middleware;
 mod msgfmt;
 mod newlines;
