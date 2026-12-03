@@ -49,6 +49,7 @@ mod channel;
 mod cli;
 mod cli_table;
 mod config;
+mod doctor;
 mod dotenv;
 mod escapes;
 mod gate;
@@ -121,6 +122,7 @@ const NATIVE: &[(&str, Native)] = &[
     ("search", Native::Handler(search::run)),
     ("news", Native::Handler(news::run)),
     ("send", Native::Handler(send::run)),
+    ("doctor", Native::Handler(doctor::run)),
     ("thread", Native::Handler(thread::run)),
     ("channel ls", Native::Handler(channel::ls)),
     ("channel get", Native::Handler(channel::get)),
