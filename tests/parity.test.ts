@@ -6,8 +6,8 @@
 // compares everything a user or a script can observe:
 //
 //   - stdout and stderr, byte for byte, and the exit code;
-//   - every request the mock received (method, query, body, Authorization and
-//     Cookie headers);
+//   - every request the mock received (method, query, body, and the
+//     Authorization, Cookie and Content-Type headers);
 //   - every file left behind under HOME (cache.json's `expires` is the only
 //     thing normalised: it is "now + 1 hour", so it is checked to be that).
 //

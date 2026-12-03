@@ -58,7 +58,7 @@ export type Case = Setup & {
    *  exercising what its name says. */
   check?: (o: Outcome) => void;
 };
-export type Req = { http: string; method: string; params: Record<string, string>; body: string; auth: string | null; cookie: string | null };
+export type Req = { http: string; method: string; params: Record<string, string>; body: string; auth: string | null; cookie: string | null; contentType: string | null };
 export type Outcome = { exit: number | null; signal: string | null; stdout: string; stderr: string; requests: Req[]; files: Record<string, string> };
 
 export const HOUR = 60 * 60 * 1000;
@@ -143,6 +143,8 @@ export async function run(impl: Impl, c: Setup & { args: string[] }, extraEnv: E
         body: r.body,
         auth: (r.headers.authorization as string | undefined) ?? null,
         cookie: (r.headers.cookie as string | undefined) ?? null,
+        // How a POST body is sent (JSON, a form, raw bytes) is part of the request.
+        contentType: (r.headers["content-type"] as string | undefined) ?? null,
       })),
       files: snapshot(home, t0, t1, clean),
     };
