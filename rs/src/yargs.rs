@@ -1084,9 +1084,10 @@ impl Parser {
     fn has_key(&self, keys: &[String]) -> bool {
         let mut o: &Obj = &self.argv;
         for k in &keys[..keys.len() - 1] {
+            // `o = o[key] || {}`, then `typeof o !== 'object'`: only an object
+            // can hold the key (an array never holds an option name).
             match o.get(k) {
                 Some(V::Obj(inner)) => o = inner,
-                Some(v) if v.truthy() => return false,
                 _ => return false,
             }
         }
