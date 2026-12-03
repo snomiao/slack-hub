@@ -226,6 +226,24 @@ impl Config {
         Ok(cfg)
     }
 
+    /// A configuration with exactly these environment variables and nothing
+    /// on disk, for unit tests.
+    #[cfg(test)]
+    pub fn for_tests(vars: &[(&str, &str)]) -> Config {
+        let vars: Vec<(String, String)> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let nowhere = PathBuf::from("/nonexistent-slack-hub-test");
+        Config {
+            start_env: Env { vars: vars.clone() },
+            env: Env { vars },
+            cwd: nowhere.clone(),
+            homedir: nowhere,
+            profiles: Vec::new(),
+            users: Map::new(),
+            warned: Cell::new(false),
+            cookie_memo: RefCell::new(None),
+        }
+    }
+
     /// `process.env.HOME || homedir()`.
     pub fn home(&self) -> PathBuf {
         self.env.truthy("HOME").map(PathBuf::from).unwrap_or_else(|| self.homedir.clone())
@@ -236,6 +254,19 @@ impl Config {
     /// command when it cannot. No Rust crate is that parser: hand back whenever
     /// one is there.
     fn check_scope(&self) -> Result<(), HandBack> {
+        for dir in self.scope_dirs() {
+            match std::fs::metadata(dir.join("settings.yml")) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                _ => return Err(HandBack),
+            }
+        }
+        Ok(())
+    }
+
+    /// The scope directories whose settings files the TypeScript reads: the
+    /// global one (ts/scope.ts globalScopeDir), then the nearest `.slack-hub/`
+    /// (or `.slack-term/`) at or above the working directory, if any.
+    pub fn scope_dirs(&self) -> Vec<PathBuf> {
         let global = match self.env.get("SLACK_HUB_HOME").or_else(|| self.env.get("SLACK_TERM_HOME")) {
             Some(h) => PathBuf::from(h),
             None => prefer_existing(self.homedir.join(".config").join("slack-hub"), self.homedir.join(".config").join("slack-term")),
@@ -252,13 +283,7 @@ impl Config {
                 None => break,
             }
         }
-        for dir in dirs {
-            match std::fs::metadata(dir.join("settings.yml")) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                _ => return Err(HandBack),
-            }
-        }
-        Ok(())
+        dirs
     }
 
     fn profiles_path(&self) -> PathBuf {
