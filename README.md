@@ -3,8 +3,9 @@
 A lightweight Slack CLI for quick workspace interaction from the terminal.
 Two implementations of one command surface: the npm package installs a native
 **Rust** binary for your platform, and ships the **TypeScript** (run by bun)
-beside it. The binary answers every command itself, and hands an invocation to
-the TypeScript only for the rare inputs it cannot prove it answers the same way.
+beside it. On Linux and macOS, every command has a native path. Invocations whose
+inputs, configuration or platform are not proven equivalent are handed to
+the TypeScript; Windows still hands entire command families back.
 The parity suites ([`tests/parity.test.ts`](tests/parity.test.ts) and
 [`tests/parity/`](tests/parity)) compare the two, byte for byte, on every change.
 
@@ -54,8 +55,10 @@ may be a better fit.
 ### npm (recommended)
 
 One package. Installing it gives you the native `slack` binary for your platform
-(Linux, macOS and Windows, x64 and arm64) and the TypeScript it hands the rare
-unproven input to, which needs [bun](https://bun.sh). `SLACK_HUB_NO_NATIVE=1`
+(Linux, macOS and Windows, x64 and arm64) and the TypeScript fallback, which needs [bun](https://bun.sh).
+Ordinary configurations such as a cwd bunfig.toml or proxy variables can
+select the fallback; on Windows this also includes file-writing and
+long-running command families. `SLACK_HUB_NO_NATIVE=1`
 runs every command on the TypeScript.
 
 ```sh
@@ -705,8 +708,8 @@ bun test tests/parity.test.ts tests/parity/ --timeout 90000
 
 ## Dependencies
 
-**TypeScript impl** — zero runtime deps; uses built-in `fetch`, `node:crypto`,
-`node:util` argument parsing.
+**TypeScript impl** — [yargs](https://www.npmjs.com/package/yargs) for
+argument parsing; built-in `fetch` and `node:crypto` for HTTP and hashing.
 
 **Rust impl** — arguments are parsed as yargs parses them, from a table
 generated from the TypeScript (`scripts/cli-table.ts`), and tables of bun's
