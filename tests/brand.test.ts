@@ -1,6 +1,6 @@
 // slack-term → slack-hub rename: new names win, old ones still read.
 import { describe, expect, test } from "./harness.ts";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hubEnv, namedDir, renameNotice, scopeDirIn } from "../ts/brand.ts";
@@ -29,5 +29,41 @@ describe("brand", () => {
     expect(renameNotice("slack-term", { SLACK_HUB_NO_RENAME_NOTICE: "1" })).toBeUndefined();
     expect(renameNotice("slack-term", { SLACK_TERM_NO_RENAME_NOTICE: "1" })).toBeUndefined();
     expect(renameNotice("slack-hub", {})).toBeUndefined();
+  });
+});
+
+describe("globalScopeDir: a slack-hub dir without settings.yml does not hide slack-term's", () => {
+  test("legacy settings win until slack-hub has its own", async () => {
+    const { globalScopeDir } = await import("../ts/scope.ts");
+    const { writeFileSync } = await import("node:fs");
+    const prev = { HOME: process.env.HOME, H: process.env.SLACK_HUB_HOME, T: process.env.SLACK_TERM_HOME };
+    const home = mkdtempSync(join(tmpdir(), "scope-home-"));
+    try {
+      process.env.HOME = home;
+      delete process.env.SLACK_HUB_HOME;
+      delete process.env.SLACK_TERM_HOME;
+      mkdirSync(join(home, ".config", "slack-term"), { recursive: true });
+      writeFileSync(join(home, ".config", "slack-term", "settings.yml"), "identities: {}\n");
+      mkdirSync(join(home, ".config", "slack-hub"), { recursive: true });
+      expect(globalScopeDir(home)).toBe(join(home, ".config", "slack-term"));
+      writeFileSync(join(home, ".config", "slack-hub", "unrelated.env"), "X=1\n");
+      expect(globalScopeDir(home)).toBe(join(home, ".config", "slack-term"));
+      writeFileSync(join(home, ".config", "slack-hub", "settings.yml"), "identities: {}\n");
+      expect(globalScopeDir(home)).toBe(join(home, ".config", "slack-hub"));
+      process.env.SLACK_HUB_HOME = "";
+      process.env.SLACK_TERM_HOME = join(home, "ignored");
+      expect(globalScopeDir(home)).toBe("");
+      delete process.env.SLACK_HUB_HOME;
+      process.env.SLACK_TERM_HOME = "";
+      expect(globalScopeDir(home)).toBe("");
+      process.env.SLACK_HUB_HOME = join(home, "explicit");
+      expect(globalScopeDir(home)).toBe(join(home, "explicit"));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      for (const [k, v] of [["HOME", prev.HOME], ["SLACK_HUB_HOME", prev.H], ["SLACK_TERM_HOME", prev.T]] as const) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   });
 });

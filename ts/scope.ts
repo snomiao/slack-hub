@@ -17,7 +17,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { hubEnv, LEGACY_SCOPE_DIR, namedDir, SCOPE_DIR, scopeDirIn } from "./brand.ts";
+import { hubEnv, LEGACY_NAME, LEGACY_SCOPE_DIR, NAME, namedDir, SCOPE_DIR, scopeDirIn } from "./brand.ts";
 
 export { SCOPE_DIR };
 export const SCOPE_SUBDIRS = ["inbox", "archived", "outbox", "sent"] as const;
@@ -25,8 +25,16 @@ export const SCOPE_SUBDIRS = ["inbox", "archived", "outbox", "sent"] as const;
 export type Scope = { dir: string; global: boolean };
 
 /** The global fallback: ~/.config/slack-hub (SLACK_HUB_HOME overrides, for tests). */
-export function globalScopeDir(): string {
-  return hubEnv("HOME") ?? namedDir(join(homedir(), ".config"));
+export function globalScopeDir(home = homedir()): string {
+  const env = hubEnv("HOME");
+  if (env !== undefined) return env;
+  // A slack-hub dir without settings.yml must not hide a slack-term one that has it: on 12-03 an unrelated file
+  // put in ~/.config/slack-hub made every `slack @<who>` on the machine fail with "unknown identity".
+  const config = join(home, ".config");
+  const hub = join(config, NAME);
+  const legacy = join(config, LEGACY_NAME);
+  if (!existsSync(join(hub, "settings.yml")) && existsSync(join(legacy, "settings.yml"))) return legacy;
+  return namedDir(config);
 }
 
 /** The nearest `.slack-hub/` at or above `cwd`, else the global one. */
