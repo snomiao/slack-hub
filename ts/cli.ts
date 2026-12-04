@@ -7,6 +7,7 @@ import { existsSync, readFileSync, mkdirSync, realpathSync, writeFileSync } from
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import yargs, { type Options } from "yargs";
 import { hideBin } from "yargs/helpers";
@@ -5947,7 +5948,7 @@ async function main(): Promise<void> {
   // Before any output: Bun drops console writes that meet a full pipe (see stdout.ts).
   installSyncConsole();
   loadDotenvFiles();
-  const notice = renameNotice(pkgJson.name);
+  const notice = renameNotice(pkgJson.name, process.env, { modulePath: fileURLToPath(import.meta.url), entryPath: process.argv[1] ?? "" });
   if (notice) console.error(notice);
 
   type W = { workspace?: string };

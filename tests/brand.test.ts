@@ -3,7 +3,7 @@ import { describe, expect, test } from "./harness.ts";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hubEnv, namedDir, renameNotice, scopeDirIn } from "../ts/brand.ts";
+import { detectPackageManager, hubEnv, namedDir, renameNotice, scopeDirIn } from "../ts/brand.ts";
 
 describe("brand", () => {
   test("hubEnv: SLACK_HUB_* wins, SLACK_TERM_* is the fallback", () => {
@@ -25,10 +25,66 @@ describe("brand", () => {
   });
 
   test("renameNotice: only under the old package name, silenced by env", () => {
-    expect(renameNotice("slack-term", {})).toContain("npm install -g slack-hub");
+    expect(renameNotice("slack-term", {})).toContain("using the package manager that installed it");
     expect(renameNotice("slack-term", { SLACK_HUB_NO_RENAME_NOTICE: "1" })).toBeUndefined();
     expect(renameNotice("slack-term", { SLACK_TERM_NO_RENAME_NOTICE: "1" })).toBeUndefined();
     expect(renameNotice("slack-hub", {})).toBeUndefined();
+  });
+});
+
+describe("package manager migration guidance", () => {
+  test("Bun global installs do not recommend npm, even from an npm project script", () => {
+    const context = { modulePath: "/home/alice/.bun/install/global/node_modules/slack-term/ts/cli.ts" };
+    const env = { npm_config_user_agent: "npm/11.0.0 node/v22.0.0" };
+    expect(detectPackageManager(env, context)).toEqual({ manager: "bun", scope: "global" });
+    expect(renameNotice("slack-term", env, context)).toContain("bun remove -g slack-term && bun add -g slack-hub");
+  });
+
+  test("custom Bun directories and Windows paths", () => {
+    expect(detectPackageManager({ BUN_INSTALL: "/opt/tools" }, { modulePath: "/opt/tools/install/global/node_modules/slack-term/dist/cli.js" })).toEqual({ manager: "bun", scope: "global" });
+    expect(detectPackageManager({ BUN_INSTALL_GLOBAL_DIR: "/opt/global" }, { modulePath: "/opt/global/node_modules/slack-term/ts/cli.ts" })).toEqual({ manager: "bun", scope: "global" });
+    expect(renameNotice("slack-term", {}, { modulePath: "C:\\Users\\alice\\.bun\\install\\global\\node_modules\\slack-term\\ts\\cli.ts" })).toContain("bun add -g slack-hub");
+  });
+
+  test("pnpm global installs, including a realpathed store and original entry path", () => {
+    const env = { PNPM_HOME: "/opt/tools" };
+    const context = { modulePath: "/opt/tools/store/v11/links/@/slack-term/1.0.0/hash/node_modules/slack-term/ts/cli.ts",
+      entryPath: "/opt/tools/bin/../global/v11/hash/node_modules/slack-term/ts/cli.ts" };
+    expect(detectPackageManager(env, context)).toEqual({ manager: "pnpm", scope: "global" });
+    expect(renameNotice("slack-term", env, context)).toContain("pnpm remove -g slack-term && pnpm add -g slack-hub");
+    expect(detectPackageManager({}, { modulePath: "/home/alice/.local/share/pnpm/global/5/node_modules/.pnpm/slack-term@1.0.0/node_modules/slack-term/ts/cli.ts" })).toEqual({ manager: "pnpm", scope: "global" });
+  });
+
+  test("npm global installs beat the fact that Bun happens to be installed", () => {
+    const context = { modulePath: "/usr/local/lib/node_modules/slack-term/ts/cli.ts" };
+    const env = { BUN_INSTALL: "/home/alice/.bun", npm_config_user_agent: "bun/1.4.4" };
+    expect(renameNotice("slack-term", env, context)).toContain("npm uninstall -g slack-term && npm install -g slack-hub");
+    expect(detectPackageManager({}, { modulePath: "C:\\Users\\alice\\AppData\\Roaming\\npm\\node_modules\\slack-term\\ts\\cli.ts" })).toEqual({ manager: "npm", scope: "global" });
+  });
+
+  test("yarn classic global and proven project-local dependencies", () => {
+    expect(renameNotice("slack-term", {}, { modulePath: "/home/alice/.config/yarn/global/node_modules/slack-term/ts/cli.ts" })).toContain("yarn global remove slack-term && yarn global add slack-hub");
+    for (const manager of ["bun", "pnpm", "npm", "yarn"]) {
+      const env = { npm_config_user_agent: `${manager}/1.0.0`, npm_package_json: "/app/package.json" };
+      const notice = renameNotice("slack-term", env, { modulePath: "/app/node_modules/slack-term/ts/cli.ts" });
+      expect(notice).toContain(manager === "npm" ? "npm uninstall slack-term && npm install slack-hub" : `${manager} remove slack-term && ${manager} add slack-hub`);
+      expect(notice).not.toContain(" -g ");
+    }
+  });
+
+  test("caller metadata is a fallback, not evidence that a package is global", () => {
+    expect(detectPackageManager({ npm_config_user_agent: "pnpm/12.0.0 npm/?", npm_config_global: "true" })).toEqual({ manager: "pnpm", scope: "global" });
+    expect(renameNotice("slack-term", { npm_execpath: "/tools/pnpm.cjs" })).toContain("use pnpm to replace");
+    expect(renameNotice("slack-term", { npm_config_user_agent: "yarn/4.0.0", npm_config_global: "true" })).not.toContain("yarn global");
+    expect(detectPackageManager({ BUN_INSTALL: "/home/alice/.bun", PNPM_HOME: "/tools/pnpm" })).toBeUndefined();
+  });
+
+  test("unknown layouts stay neutral, and normal/link installs stay quiet", () => {
+    const notice = renameNotice("slack-term", {}, { modulePath: "/app/node_modules/slack-term/ts/cli.ts" });
+    expect(notice).toContain("using the package manager that installed it");
+    expect(notice).not.toContain("npm uninstall");
+    expect(renameNotice("slack-hub", { npm_config_user_agent: "bun/1.4.4" })).toBeUndefined();
+    expect(renameNotice("slack-term", { SLACK_HUB_NO_RENAME_NOTICE: "yes" }, { modulePath: "/home/alice/.bun/install/global/node_modules/slack-term/ts/cli.ts" })).toBeUndefined();
   });
 });
 
