@@ -116,7 +116,12 @@ pub fn global_scope_dir(cfg: &Config) -> Result<String, Fail> {
         return Ok(h.to_string());
     }
     let base = join(&path_str(cfg.homedir())?, ".config");
-    Ok(prefer_existing(join(&base, "slack-hub"), join(&base, "slack-term")))
+    let hub = join(&base, "slack-hub");
+    let legacy = join(&base, "slack-term");
+    if !Path::new(&join(&hub, "settings.yml")).exists() && Path::new(&join(&legacy, "settings.yml")).exists() {
+        return Ok(legacy);
+    }
+    Ok(prefer_existing(hub, legacy))
 }
 
 /// ts/scope.ts findScope: the nearest `.slack-hub/` (or `.slack-term/`) at or

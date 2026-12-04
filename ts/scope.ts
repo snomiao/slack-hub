@@ -27,7 +27,7 @@ export type Scope = { dir: string; global: boolean };
 /** The global fallback: ~/.config/slack-hub (SLACK_HUB_HOME overrides, for tests). */
 export function globalScopeDir(home = homedir()): string {
   const env = hubEnv("HOME");
-  if (env) return env;
+  if (env !== undefined) return env;
   // A slack-hub dir without settings.yml must not hide a slack-term one that has it: on 12-03 an unrelated file
   // put in ~/.config/slack-hub made every `slack @<who>` on the machine fail with "unknown identity".
   const config = join(home, ".config");
