@@ -1,9 +1,8 @@
-// `slack relay init` / `slack relay health` (ts/relayInit.ts), and the
-// `slack-hub/worker` package export the scaffold depends on.
+// `slack relay init` / `slack relay health` (ts/relayInit.ts), and
+// the Cloudflare adapter export used by the scaffold. Packed imports are tested separately.
 
 import { describe, test, expect, beforeEach, afterEach, vi } from "./harness.ts";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,8 +13,7 @@ import {
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const rootPkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
-  version: string; exports: Record<string, string>; files: string[];
-  peerDependencies: Record<string, string>; peerDependenciesMeta: Record<string, { optional?: boolean }>;
+  version: string;
 };
 /** JSONC → JSON for the simple configs here (whole-line // comments only). */
 const jsonc = (s: string): unknown => JSON.parse(s.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n"));
@@ -56,7 +54,7 @@ describe("scaffold contents", () => {
   });
 
   test("src/index.ts re-exports the handler and the Durable Object class", () => {
-    expect(relayFiles("r")["src/index.ts"]).toContain('export { default, Relay } from "slack-hub/worker";');
+    expect(relayFiles("r")["src/index.ts"]).toContain('export { default, Relay } from "slack-hub/worker/cloudflare";');
   });
 
   test(".gitignore keeps secrets and build output out", () => {
@@ -198,34 +196,5 @@ describe("relayHealth", () => {
     expect(down.out).toContain("cannot reach https://r/health: ECONNREFUSED");
     const odd = await relayHealth("https://r", "t", vi.fn(async () => { throw "weird"; }) as unknown as typeof fetch);
     expect(odd.out).toContain("weird");
-  });
-});
-
-describe("package export slack-hub/worker", () => {
-  test("package.json: exports, files and an optional workers-types peer", () => {
-    expect(rootPkg.exports["./worker"]).toBe("./worker/src/index.ts");
-    expect(rootPkg.files).toContain("worker/src/");
-    expect(rootPkg.peerDependencies["@cloudflare/workers-types"]).toBeDefined();
-    expect(rootPkg.peerDependenciesMeta["@cloudflare/workers-types"]?.optional).toBe(true);
-  });
-
-  test("resolves from a project that depends on slack-hub", () => {
-    const proj = join(dir, "proj");
-    mkdirSync(join(proj, "node_modules"), { recursive: true });
-    writeFileSync(join(proj, "package.json"), JSON.stringify({ name: "proj", private: true, dependencies: { "slack-hub": `file:${ROOT}` } }));
-    symlinkSync(ROOT, join(proj, "node_modules", "slack-hub"), "dir");
-    const req = createRequire(join(proj, "package.json"));
-    const resolved = req.resolve("slack-hub/worker");
-    expect(resolved.endsWith(join("worker", "src", "index.ts"))).toBe(true);
-    expect(req.resolve("slack-hub/package.json").endsWith("package.json")).toBe(true);
-    // The deep path is NOT exposed: only the exports map is.
-    expect(() => req.resolve("slack-hub/worker/src/hub.ts")).toThrow();
-  });
-
-  test("the exported module has the default handler, Relay and Env", () => {
-    const src = readFileSync(join(ROOT, rootPkg.exports["./worker"]!), "utf8");
-    expect(src).toMatch(/^export default \{/m);
-    expect(src).toMatch(/^export class Relay extends DurableObject<Env>/m);
-    expect(src).toMatch(/^export interface Env \{/m);
   });
 });

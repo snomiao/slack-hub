@@ -146,7 +146,7 @@ fn relay_files(name: &str, slack_hub: &str) -> Vec<(&'static str, String)> {
             "src/index.ts",
             "// The relay lives in the slack-hub package. Relay (the Durable Object class)
 // must be exported from this main module for the RELAY binding to find it.
-export { default, Relay } from \"slack-hub/worker\";
+export { default, Relay } from \"slack-hub/worker/cloudflare\";
 "
             .to_string(),
         ),
@@ -190,7 +190,7 @@ fn readme(name: &str) -> String {
 
 A [slack-hub](https://github.com/snomiao/slack-hub) relay: a Cloudflare Worker
 that turns Slack's Events API into a resumable doorbell stream for
-`slack stream`. The code is the `slack-hub/worker` export; this folder only
+`slack stream`. The code is the `slack-hub/worker/cloudflare` export; this folder only
 configures and deploys it. Created by `slack relay init`.
 
 ## Set up

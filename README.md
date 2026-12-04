@@ -80,6 +80,101 @@ cargo install --path rs
 A binary built this way has no TypeScript beside it, so an input it would hand
 back fails with a message saying so: use the npm package for everyday use.
 
+## JavaScript and TypeScript
+
+The relay server and client can also be imported without starting the CLI:
+
+```ts
+import SlackHubWorker from "slack-hub/worker";
+import SlackHubClient from "slack-hub/client";
+```
+
+Both entries ship JavaScript and TypeScript declarations. They use standard
+Fetch, Streams and Web Crypto APIs; the server needs a runtime with those APIs
+(for example Node 20+, Bun or Cloudflare Workers). Importing them does not read
+CLI settings, environment variables or credential files.
+
+### Serve with Hono or another Fetch server
+
+```ts
+import { Hono } from "hono";
+import SlackHubWorker from "slack-hub/worker";
+
+const relay = new SlackHubWorker({
+  signingSecret: process.env.SLACK_SIGNING_SECRET!,
+  token: process.env.SLACK_RELAY_TOKEN!,
+  // teamId: "T00000001", // optional workspace filter
+});
+
+const app = new Hono();
+app.mount("/relay", relay.fetch);
+export default app; // serve through the Hono adapter for your runtime
+
+// On Bun, serving the handler directly also works:
+// Bun.serve({ fetch: relay.fetch });
+```
+
+Point Slack's Events API at `/relay/slack/events` in the Hono example. The
+handler verifies Slack signatures and serves authenticated `/health`, `/stream`
+and `/ws` routes relative to its mount point. The default backend uses SSE;
+the client tries WebSocket first and falls back to SSE automatically.
+
+The default backend keeps only bell metadata in this instance's memory, for
+one hour, up to 10,000 events and 16 connected clients. `retentionSec`,
+`maxEvents` and `maxClients` configure those bounds. It deduplicates retries,
+reports replay gaps, and drops slow consumers. Restarting the process resets
+its epoch and history. Call `relay.close()` when shutting it down.
+
+For persistent or multiple-instance servers, pass `backend`, an implementation
+of the exported `RelayBackend` interface: `ring(bell)` and `fetch(request)`.
+It receives verified bells and authenticated stream/health requests. Storage,
+expiry, cross-instance fan-out and WebSocket upgrades belong to that backend.
+
+### Connect from JavaScript
+
+```ts
+import SlackHubClient from "slack-hub/client";
+
+const client = new SlackHubClient({
+  url: "https://relay.example/relay",
+  token: process.env.SLACK_RELAY_TOKEN!,
+});
+
+console.log(await client.health());
+const stop = new AbortController();
+await client.subscribe(undefined, stop.signal, {
+  hello: ({ seq, epoch, gap }) => console.log({ seq, epoch, gap }),
+  bell: (seq, bell) => console.log(seq, bell),
+});
+```
+
+Use `{ seq, epoch }` instead of `undefined` to resume after the last handled
+bell. A subscription resolves when disconnected or aborted; the caller controls
+reconnection. A `gap` means some history is unavailable, so reconcile from Slack.
+Bells contain IDs and timestamps, not message text; consumers read the message
+through Slack with their own credentials. Supply `fetch` or `WebSocket` for a
+custom transport, or `transport: "sse"` to choose SSE explicitly. For cross-origin
+browser clients, configure CORS on the hosting server.
+
+The TypeScript CLI uses this same client implementation for streaming and watch
+subscriptions. The native Rust CLI speaks the same relay protocol directly.
+
+### Cloudflare Durable Objects adapter
+
+For the existing persistent SQLite relay, hibernating WebSockets and optional
+Router, use the Cloudflare adapter:
+
+```ts
+export { default, Relay, Router } from "slack-hub/worker/cloudflare";
+```
+
+Use the bindings and migrations in [`worker/wrangler.jsonc`](worker/wrangler.jsonc)
+(or `worker/wrangler.router.jsonc` for the Router). The adapter uses the same
+portable request handler with the Durable Object as its backend. Cloudflare
+deployments previously importing the default handler or `Relay`/`Router` from
+`slack-hub/worker` should switch that import to `slack-hub/worker/cloudflare`;
+`slack-hub/worker` now exports the portable `SlackHubWorker` class.
+
 ## Usage
 
 ```sh
@@ -596,7 +691,7 @@ slack stream --grep '<@U00000001>' --replies-to self --json   # + every reply in
 
 #### Setting up the relay
 
-No clone needed — the relay ships in the npm package as `slack-hub/worker`:
+No clone needed — the relay ships in the npm package as `slack-hub/worker/cloudflare`:
 
 ```sh
 slack relay init my-relay      # writes package.json, wrangler.jsonc, src/index.ts, .gitignore, README.md
@@ -616,7 +711,7 @@ Object binding and a `new_sqlite_classes: ["Relay"]` migration in wrangler confi
 
 ```ts
 // src/index.ts
-export { default, Relay } from "slack-hub/worker";
+export { default, Relay } from "slack-hub/worker/cloudflare";
 ```
 
 Endpoints, privacy and protocol: [worker/README.md](worker/README.md), which also
@@ -694,7 +789,9 @@ Within one command, `auth.test`, `conversations.info` and `users.info` answers a
 bun install
 bun run dev -- news --limit 3      # run straight from source
 bun run typecheck
-bun run build                      # produces dist/cli.js
+bun run build                      # produces the CLI and compiled SDK exports
+bun run typecheck:worker           # installs local workerd test dependencies
+bun run test:sdk:package           # packed Node/Bun imports, declarations, CF adapter
 
 # Rust
 cargo run --manifest-path rs/Cargo.toml --release --bin slack -- news --limit 3

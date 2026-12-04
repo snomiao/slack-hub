@@ -1,7 +1,7 @@
 // `slack relay init` / `slack relay health`: set up and check the doorbell
 // relay without cloning this repo.
 //
-// The relay's code ships in the npm package as `slack-hub/worker`
+// The relay's code ships in the npm package as `slack-hub/worker/cloudflare`
 // (worker/src/), so a deployable Worker is a two-line re-export plus a
 // wrangler.jsonc. `init` writes that folder — local files only, no network,
 // nothing that touches Slack — and prints a fresh RELAY_TOKEN with the next
@@ -71,7 +71,7 @@ export function relayFiles(name: string, opts: { slackHub?: string } = {}): Reco
 `,
     "src/index.ts": `// The relay lives in the slack-hub package. Relay (the Durable Object class)
 // must be exported from this main module for the RELAY binding to find it.
-export { default, Relay } from "slack-hub/worker";
+export { default, Relay } from "slack-hub/worker/cloudflare";
 `,
     ".gitignore": "node_modules/\n.wrangler/\n.dev.vars*\n.env*\n",
     "README.md": readme(name),
@@ -111,7 +111,7 @@ function readme(name: string): string {
 
 A [slack-hub](https://github.com/snomiao/slack-hub) relay: a Cloudflare Worker
 that turns Slack's Events API into a resumable doorbell stream for
-\`slack stream\`. The code is the \`slack-hub/worker\` export; this folder only
+\`slack stream\`. The code is the \`slack-hub/worker/cloudflare\` export; this folder only
 configures and deploys it. Created by \`slack relay init\`.
 
 ## Set up

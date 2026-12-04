@@ -25,7 +25,7 @@ The command is still `slack`, and your existing setup keeps working:
 | `~/.slack-term/.env.local` | `~/.slack-hub/.env.local` | yes, when the new one does not exist |
 | `$XDG_STATE_HOME/slack-term/` | `$XDG_STATE_HOME/slack-hub/` | yes, when the new one does not exist |
 | `SLACK_TERM_*` env vars | `SLACK_HUB_*` | yes. `SLACK_HUB_*` wins when both are set |
-| `slack-term/worker` (relay import) | `slack-hub/worker` | change the import and the dependency |
+| `slack-term/worker` (relay import) | `slack-hub/worker/cloudflare` | change the import and the dependency |
 | relay subprotocol `slack-term-relay.v1` | `slack-hub-relay.v1` | yes, both directions |
 | message metadata `slack_term_sent` | `slack_hub_sent` | (new messages only) |
 
@@ -35,7 +35,7 @@ In your relay folder, replace the dependency and the import:
 
 ```sh
 npm uninstall slack-term && npm install slack-hub
-sed -i 's#"slack-term/worker"#"slack-hub/worker"#' src/index.ts
+sed -i 's#"slack-term/worker"#"slack-hub/worker/cloudflare"#' src/index.ts
 npx wrangler deploy
 ```
 
