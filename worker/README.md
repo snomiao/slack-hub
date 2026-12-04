@@ -83,6 +83,8 @@ a hibernating object runs no timers.
 ## Privacy
 
 - **No message content is stored or served:** no text, no sender, no attachments.
+  (The opt-in [Router](#router-opt-in) is the exception: it keeps the text of the
+  messages it routes until their delivery is final, at most 7 days.)
   A bell holds a channel id and two timestamps — plus, on posts by **this app's own
   bot** only, `self`: that bot's user id. A client streaming as the bot never prints
   its own posts, so it skips the Web API read such a bell would cost (and, for
@@ -193,18 +195,118 @@ Consumers set `SLACK_RELAY_URL=https://<worker>` and `SLACK_RELAY_TOKEN=…`
 automatically and says so on stderr: `relay connected (websocket)` — or
 `(sse)` if it fell back. Optional: `SLACK_RELAY_TRANSPORT=websocket` or `sse`.
 
+## Router (opt-in)
+
+A second Durable Object, `Router`, routes Slack messages to **lanes** (named
+listeners) that run on **machines**. Each machine runs one subrouter, which
+connects out to the Router and delivers locally. The Router exists only where a
+`ROUTER` binding is configured. Without it, `/router/*` and
+`POST /slack/events/<app>` answer 404, and nothing above changes. This change
+deploys nothing; [`wrangler.router.jsonc`](wrangler.router.jsonc) is the opt-in
+config, and the worker suite runs against it.
+
+**What it stores.** This is a deliberate departure from the relay: the Router
+keeps the **text** of the messages it routes, so no machine needs a Slack token
+to read them.
+- Only routed messages are kept. A message no route covers is not stored, apart
+  from its event id, which is kept for dedupe.
+- The text is deleted once every delivery of the message is final.
+- The message and its delivery rows are deleted 7 days after intake, whatever
+  their state.
+- Workers Logs stay off.
+
+**Intake.** `POST /slack/events/<app>`, one path per Slack app:
+- **Signature:** checked with that app's `SLACK_SIGNING_SECRET_<APP>` (`<app>`
+  upper-cased, `-` → `_`). The pre-checks are the same as for `/slack/events`.
+- **Team filter (optional):** `SLACK_TEAM_ID_<APP>`.
+- **Dedupe:** on the event id, and on (team, channel, ts), so a message heard as
+  both `message` and `app_mention` counts once.
+- **Doorbell:** if `ROUTER_BELL_APP` names the app, its events also ring the
+  relay's doorbell, so one Slack Request URL can feed both.
+
+`/slack/events` itself is unchanged and stores no text.
+
+**Routing.** These are labelled rows, not a rule engine.
+- **Rows:** a channel default `(channel)` and thread rows `(channel, thread_ts)`,
+  which are claims. Each row maps labels to lane addresses (`lane:<name>`).
+- **Labels:** a label is `<letter><rank>`. A letter is a broadcast group, and
+  each group gets its own copy. The digit is the failover order inside the group.
+  `cc` lists observers, and `fallback` is a group's last resort.
+- **Ranks:** a rank whose machine is offline, or whose lane its machine does not
+  list (or lists as down or limited), is skipped at once. The next rank gets the
+  message immediately.
+- **Clocks** (route defaults):
+  - read 120 s: no receipt in time → the next rank;
+  - queue cap 3600 s: while a busy agent holds the message, the read clock pauses up to this cap;
+  - ack 600 s: no `done` in time → the next rank, and a late `done` cancels the later ranks.
+- **No rank can take it:** the message waits and is delivered, in order, when a
+  machine comes back.
+- **Lane roots:** a thread root starting with `[lane]` claims its thread for that
+  lane.
+
+**Lanes and machines.**
+- **Machines** are enrolled with an Ed25519 public key (`PUT
+  /router/machines/<m>`). There is no shared token: a machine answers a challenge
+  on the link.
+- **Lanes need no approval.** A lane is placed on the first machine that lists
+  it, and moves when that machine is offline or stops listing it. Every placement
+  and move is recorded in an audit log. When two online machines list the same
+  lane, it stays put, and the conflict is recorded and raised.
+
+**The link** (`GET /router/link`, subprotocol `aip.v1`, one JSON frame per message):
+- **Handshake:** `challenge` → `auth` (Ed25519 over `"aip/1 link\n<machine>\n<nonce>"`) → `welcome`.
+- **Router → machine:** `deliver` (only for lanes placed on that machine), `cancel`, `directory`, `result`, `alert`.
+- **Machine → Router:** `heartbeat` (the lanes it serves now), `receipt`, `ack`, `beat`, `claim`, `placement`.
+- **Keepalive:** `"ping"` is answered `"pong"` by the runtime, as on `/ws`. A machine silent for 90 s counts as offline.
+
+**Alerts** (state only: `GET /router/alerts`, and `alert` frames to the online
+machines). The alarm evaluates them with no inbound traffic, and it is always set
+to the next deadline.
+- `machine.silent`: a machine has been offline for more than 3 min.
+- `job.late`: no ok `beat` within 3 periods.
+- `intake.silent`: an app has had no events for 6 h, counted only during JST daytime (`ROUTER_DAYTIME_JST`, default `8-22`).
+- `delivery.undeliverable`: no rank can receive a message.
+- `lane.conflict`: two online machines list the same lane.
+
+**Admin API** (`Authorization: Bearer <ROUTER_ADMIN_TOKEN>`; if the token is
+unset, every request gets 401):
+
+| Method | Path |
+|---|---|
+| GET | `/router/health` |
+| PUT, DELETE | `/router/machines/<m>` (body `{pubkey}`) |
+| GET | `/router/lanes` (directory + recent audit) |
+| PUT | `/router/lanes/<lane>` (body `{machine, cwd?}`) |
+| GET, PUT, DELETE | `/router/routes` (body `{channel, thread_ts?, to, cc?, from?, read_s?, queue_max_s?, ack_s?, fallback?, offline?}`) |
+| GET | `/router/messages?channel=&ts=` (one message's deliveries and their states) |
+| GET | `/router/alerts` |
+
+**Enable.**
+1. Add the `ROUTER` binding and the `v2` migration from `wrangler.router.jsonc`,
+   and export `Router` next to `Relay` (`export { default, Relay, Router } from "slack-hub/worker"`).
+2. Deploy.
+3. Set the secrets: `ROUTER_ADMIN_TOKEN` and `SLACK_SIGNING_SECRET_<APP>` (plus
+   `SLACK_TEAM_ID_<APP>` if you filter by team).
+4. Set the vars: `ROUTER_MODE` (`shadow`, the default: machines decide but
+   deliver nothing; or `live`) and optionally `ROUTER_BELL_APP`.
+
 ## Develop
 
 ```sh
 cd worker && bun install && bun run typecheck
 # or, from the repo root (what CI runs):
 bun run typecheck:worker
+bun run test:worker   # the Worker suite inside workerd (miniflare), Node >= 22.12
 ```
 
 The signature and event parsing live in `src/slack.ts`, and the WebSocket
 session logic (replay, acks, flow control, auth) in `src/hub.ts`; neither has
 Cloudflare types, and the CLI suite tests both (`tests/relay.test.ts`,
 `tests/relay-hub.test.ts`, `tests/relay-ws.test.ts`).
+The Router's logic (`src/router/`: `wire.ts`, `intake.ts`, `core.ts`, `admin.ts`)
+has no Cloudflare types either and is tested under bun with bun:sqlite
+(`tests/router-*.test.ts`); `do.ts` adapts it to the Durable Object, and
+`worker/test/` runs the whole Worker in workerd (`bun run test:worker`).
 
 To run the Worker locally (Node ≥ 22; on an older Node,
 `npx -y -p node@22 -- …` works):

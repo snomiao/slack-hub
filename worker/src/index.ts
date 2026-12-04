@@ -17,10 +17,19 @@
 // most one extra scan. Bells are deleted RETENTION_SEC after they arrive; that
 // window only exists so a reconnecting client can resume from its last seq.
 // Nothing here logs a request body.
+//
+// Router (opt-in): with a ROUTER Durable Object binding (wrangler.router.jsonc), /router/* and
+// POST /slack/events/<app> serve the Slack thread router (router/: per-app intake, an aip/1 link to one subrouter
+// per machine, routing, a delivery ledger and alerts). It stores message text — routed messages only, until delivery
+// is final, at most 7 days. Without the binding those paths answer 404 and nothing here changes.
 
 import { DurableObject } from "cloudflare:workers";
 import { type Doorbell, doorbellOf, MAX_BODY_BYTES, plausiblySigned, readLimited, safeEqual, verifySlack } from "./slack.ts";
 import * as hub from "./hub.ts";
+import type { Router } from "./router/do.ts";
+import { routerFetch } from "./router/fetch.ts";
+
+export { Router } from "./router/do.ts";
 
 export interface Env {
   RELAY: DurableObjectNamespace<Relay>;
@@ -30,6 +39,20 @@ export interface Env {
   RELAY_TOKEN: string;
   /** Optional: drop events from any other workspace. */
   SLACK_TEAM_ID?: string;
+  /** Opt-in: the Router Durable Object (wrangler.router.jsonc). Absent: /router/* and /slack/events/<app> are 404. */
+  ROUTER?: DurableObjectNamespace<Router>;
+  /** Bearer for the Router's admin API (/router/*); unset: every admin request is 401. */
+  ROUTER_ADMIN_TOKEN?: string;
+  /** "shadow" (default) or "live": reported to the machines in welcome, which act on it. */
+  ROUTER_MODE?: string;
+  /** An app whose /slack/events/<app> events also ring the relay doorbell, as /slack/events does. */
+  ROUTER_BELL_APP?: string;
+  /** JST hours intake.silent is evaluated in, "8-22" by default. */
+  ROUTER_DAYTIME_JST?: string;
+  /** Test only: "1" lets the worker suite move the Router's clock (Router.tickAt). Never set it on a deployment. */
+  ROUTER_TEST_SEAM?: string;
+  // Per app <APP> (upper-cased, "-" → "_"): SLACK_SIGNING_SECRET_<APP> (required for /slack/events/<app>),
+  // SLACK_TEAM_ID_<APP> (optional team filter).
 }
 
 /** How long a bell is kept for resume. Longer gaps are covered by the client's
@@ -89,6 +112,10 @@ export default {
       }
       if (req.method !== "GET") return new Response("method not allowed", { status: 405 });
       return relay.fetch(req);
+    }
+
+    if (env.ROUTER && (url.pathname.startsWith("/router/") || url.pathname.startsWith("/slack/events/"))) {
+      return routerFetch(req, url, env, env.ROUTER.get(env.ROUTER.idFromName("router")), relay);
     }
 
     return new Response("not found", { status: 404 });

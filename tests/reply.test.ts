@@ -2,7 +2,7 @@
 // the mock server, from a directory holding its own .slack-hub/.
 import { describe, test, expect, beforeAll, afterAll } from "./harness.ts";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -365,6 +365,34 @@ describe("slack @<who>, and the agent trap (CLI)", { timeout: 90_000 }, () => {
     expect(auths.some((a) => a === `Bearer ${fakeBot}`)).toBe(true);
     expect(r.stdout + r.stderr).not.toContain(fakeBot);
   });
+  test("--async keeps @who and stdin: the worker posts as the bot, with the piped text", async () => {
+    const text = "piped async text";
+    const dry = await run(["@sybot", "send", `C00000001:${ROOT_TS}`, "-"], idDir(), { AY_AGENT_ID: "x" }, text);
+    const code = /--code=([0-9a-f]{4})/.exec(dry.stderr)?.[1];
+    expect(code).toBeDefined();
+    const before = mock.requests.length;
+    const q = await run(["@sybot", "send", `C00000001:${ROOT_TS}`, "-", `--code=${code}`, "--async"], idDir(), { AY_AGENT_ID: "x" }, text);
+    expect(q.exitCode).toBe(0);
+    const jobId = /job: ([0-9a-z-]+)/.exec(q.stdout)?.[1];
+    expect(jobId).toBeDefined();
+    const jobFile = join(tmpHome, ".local", "state", "slack-post", "jobs", `${jobId}.json`);
+    let job: { status?: string; stdin?: string; who?: string } = {};
+    for (let i = 0; i < 200 && !/done|failed/.test(job.status ?? ""); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      try { job = JSON.parse(readFileSync(jobFile, "utf8")) as typeof job; } catch { /* not written yet */ }
+    }
+    expect(job.status).toBe("done");
+    expect(job.who).toBe("sybot");
+    expect(job.stdin).toBeUndefined();
+    const post = mock.requests.slice(before).find((r) => r.method === "chat.postMessage");
+    expect(String(post?.headers.authorization ?? "")).toBe(`Bearer ${fakeBot}`);
+    expect(String(post?.body ?? "")).toContain(text);
+    const one = await run(["jobs", jobId!], idDir());
+    expect(one.stdout).toContain(`job ${jobId}: done as @sybot`);
+    const list = await run(["jobs"], idDir());
+    expect(list.stdout).toMatch(new RegExp(`${jobId}\\s+done`));
+    expect((await run(["jobs", "nope"], idDir())).stderr).toContain("job not found: nope");
+  });
   test("an unknown @who lists the known ones", async () => {
     const r = await run(["@nobody", "send", "x", "y"], idDir());
     expect(r.exitCode).toBe(2);
@@ -451,5 +479,52 @@ describe("[tool]'s asks: stdin -, send --json, @bot upload, channel invite (CLI)
     expect(r.exitCode).toBe(0);
     const inv = mock.requests.slice(before).find((q) => q.method === "conversations.invite")!;
     expect(inv.body).toContain("U00000002,U00000003");
+  });
+});
+
+describe("async integration regressions", { timeout: 90_000 }, () => {
+  const ident = () => join(tmpHome, "tree", "ident");
+  async function finished(stdout: string): Promise<{ file: string; job: { status: string; forwardArgs: string[]; error?: string } }> {
+    const id = /job: ([0-9a-z-]+)/.exec(stdout)?.[1];
+    expect(id).toBeDefined();
+    const file = join(tmpHome, ".local", "state", "slack-post", "jobs", `${id}.json`);
+    for (let i = 0; i < 200; i++) {
+      try {
+        const job = JSON.parse(readFileSync(file, "utf8"));
+        if (/done|failed/.test(job.status)) return { file, job };
+      } catch {}
+      await new Promise(r => setTimeout(r, 25));
+    }
+    throw new Error("background job did not finish");
+  }
+  test("the failure record and job directories stay private", async () => {
+    const q = await run(["@sybot", "send", `C00000001:${ROOT_TS}`, "private preview", "--async"], ident());
+    expect(q.exitCode).toBe(0);
+    const { file, job } = await finished(q.stdout);
+    expect(job.status).toBe("failed");
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(statSync(dirname(file)).mode & 0o777).toBe(0o700);
+    const state = dirname(dirname(file));
+    expect(statSync(state).mode & 0o777).toBe(0o700);
+    expect(statSync(join(state, "last-failed.json")).mode & 0o777).toBe(0o600);
+  });
+  test("an explicit workspace reaches the worker", async () => {
+    const q = await run(["@sybot", "send", `C00000001:${ROOT_TS}`, "workspace preview", "--workspace", "missing", "--async"], ident());
+    const { job } = await finished(q.stdout);
+    expect(job.forwardArgs).toContain("missing");
+    expect(job.error).toContain('Workspace "missing" not found');
+  });
+  test("--async after -- is not consumed by the queue", async () => {
+    const r = await run(["@sybot", "send", `C00000001:${ROOT_TS}`, "--", "--async"], ident());
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout).not.toContain("Queued");
+    const baseline = await run(["@sybot", "send", `C00000001:${ROOT_TS}`, "--", "--literal-text"], ident());
+    expect(r.exitCode).toBe(baseline.exitCode);
+    expect(r.stderr).toBe(baseline.stderr);
+  });
+  test("jobs can be inspected without Slack credentials", async () => {
+    const r = await run(["jobs", "--json"], ident(), { SLACK_MCP_XOXP_TOKEN: "", SLACK_TOKEN: "", SLACK_BOT_TOKEN: "" });
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toContain('"jobId"');
   });
 });
