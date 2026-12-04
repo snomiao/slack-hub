@@ -1,9 +1,13 @@
 # slack — Slack CLI
 
 A lightweight Slack CLI for quick workspace interaction from the terminal.
-Two implementations — **TypeScript** (bun-first, published to npm) and **Rust**
-(native binary, `cargo install`) — share one command surface and are verified
-byte-for-byte by [`tests/parity.sh`](tests/parity.sh).
+Two implementations of one command surface: the npm package installs a native
+**Rust** binary for your platform, and ships the **TypeScript** (run by bun)
+beside it. On Linux and macOS, every command has a native path. Invocations whose
+inputs, configuration or platform are not proven equivalent are handed to
+the TypeScript; Windows still hands entire command families back.
+The parity suites ([`tests/parity.test.ts`](tests/parity.test.ts) and
+[`tests/parity/`](tests/parity)) compare the two, byte for byte, on every change.
 
 ## Features
 
@@ -48,9 +52,14 @@ may be a better fit.
 
 ## Installation
 
-### TypeScript (npm, recommended)
+### npm (recommended)
 
-One package, no native binaries, any platform with Node 18+.
+One package. Installing it gives you the native `slack` binary for your platform
+(Linux, macOS and Windows, x64 and arm64) and the TypeScript fallback, which needs [bun](https://bun.sh).
+Ordinary configurations such as a cwd bunfig.toml or proxy variables can
+select the fallback; on Windows this also includes file-writing and
+long-running command families. `SLACK_HUB_NO_NATIVE=1`
+runs every command on the TypeScript.
 
 ```sh
 npm install -g slack-hub
@@ -68,7 +77,8 @@ npm install -g slack-hub
 cargo install --path rs
 ```
 
-Both expose the same `slack` command.
+A binary built this way has no TypeScript beside it, so an input it would hand
+back fails with a message saying so: use the npm package for everyday use.
 
 ## Usage
 
@@ -689,22 +699,32 @@ bun run build                      # produces dist/cli.js
 # Rust
 cargo run --manifest-path rs/Cargo.toml --release --bin slack -- news --limit 3
 
-# Parity test (requires a token — compares Rust and TS stdout)
-bun run test:parity
+# Parity: the Rust binary against the TypeScript, both against a mock Slack
+# (no token needed). Compares stdout, stderr, exit codes, every request and
+# every file left behind.
+cargo build --release --manifest-path rs/Cargo.toml
+bun test tests/parity.test.ts tests/parity/ --timeout 90000
 ```
 
 ## Dependencies
 
-**TypeScript impl** — zero runtime deps; uses built-in `fetch`, `node:crypto`,
-`node:util` argument parsing.
+**TypeScript impl** — [yargs](https://www.npmjs.com/package/yargs) for
+argument parsing; built-in `fetch` and `node:crypto` for HTTP and hashing.
 
-**Rust impl**
+**Rust impl** — arguments are parsed as yargs parses them, from a table
+generated from the TypeScript (`scripts/cli-table.ts`), and tables of bun's
+own answers (case mapping, zone names) are recorded from bun (`rs/*.gen.mjs`).
 
-- [clap](https://crates.io/crates/clap) — CLI argument parsing
-- [reqwest](https://crates.io/crates/reqwest) — HTTP client for Slack Web API
-- [tokio](https://crates.io/crates/tokio) — async runtime
-- [chrono](https://crates.io/crates/chrono) — date/time formatting
+- [reqwest](https://crates.io/crates/reqwest), [rustls](https://crates.io/crates/rustls) — HTTP, TLS and WebSocket for the Slack Web API and the relay
+- [serde_json](https://crates.io/crates/serde_json) — JSON, in JavaScript's key order
+- [yaml-rust2](https://crates.io/crates/yaml-rust2) — `settings.yml`, read as `Bun.YAML` reads it
+- [rusqlite](https://crates.io/crates/rusqlite) — the sent log (bundled SQLite)
+- [regress](https://crates.io/crates/regress) — ECMAScript regular expressions (locale patterns, gitleaks rules, `--grep`)
+- [jiff](https://crates.io/crates/jiff) — time zones
+- [icu_normalizer](https://crates.io/crates/icu_normalizer) — NFKC/NFC
 - [ring](https://crates.io/crates/ring) — SHA-256 for confirm hashes
+- [aes](https://crates.io/crates/aes), [cbc](https://crates.io/crates/cbc) — browser cookie decryption for `auth`
+- [unicode-width](https://crates.io/crates/unicode-width) — prompts on a terminal
 
 ## Release notes
 
