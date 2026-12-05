@@ -24,7 +24,8 @@
 // is final, at most 7 days. Without the binding those paths answer 404 and nothing here changes.
 
 import { DurableObject } from "cloudflare:workers";
-import { type Doorbell, doorbellOf, MAX_BODY_BYTES, plausiblySigned, readLimited, safeEqual, verifySlack } from "./slack.ts";
+import { type Doorbell } from "./slack.ts";
+import SlackHubWorker from "../../sdk/worker.ts";
 import * as hub from "./hub.ts";
 import type { Router } from "./router/do.ts";
 import { routerFetch } from "./router/fetch.ts";
@@ -66,59 +67,16 @@ export default {
     const url = new URL(req.url);
     const relay = env.RELAY.get(env.RELAY.idFromName("relay"));
 
-    if (url.pathname === "/slack/events" && req.method === "POST") {
-      const timestamp = req.headers.get("x-slack-request-timestamp");
-      const signature = req.headers.get("x-slack-signature");
-      // Reject before reading anything we would have to buffer.
-      if (!plausiblySigned(timestamp, signature, Date.now() / 1000)) return new Response("bad signature", { status: 401 });
-      if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) return new Response("too large", { status: 413 });
-      const body = await readLimited(req.body);
-      if (body === null) return new Response("too large", { status: 413 });
-      if (!await verifySlack(env.SLACK_SIGNING_SECRET, timestamp, signature, body, Date.now() / 1000)) {
-        return new Response("bad signature", { status: 401 });
-      }
-      let payload: { type?: unknown; challenge?: unknown };
-      try {
-        payload = JSON.parse(body) as typeof payload;
-      } catch {
-        return new Response("bad json", { status: 400 });
-      }
-      if (payload.type === "url_verification" && typeof payload.challenge === "string") {
-        return new Response(payload.challenge, { headers: { "content-type": "text/plain" } });
-      }
-      const bell = doorbellOf(payload, env.SLACK_TEAM_ID || undefined);
-      // A single SQLite insert: well inside Slack's 3 s ack budget. Retries of
-      // the same event (x-slack-retry-num) collapse on (channel, ts).
-      if (bell) await relay.ring(bell);
-      return new Response(null, { status: 200 });
-    }
-
-    if (url.pathname === "/ws") {
-      // Checked here, before the object is touched or the socket accepted.
-      // The bearer rides in a subprotocol (Node's WebSocket cannot set
-      // headers); an Authorization header works too.
-      const bearer = !!env.RELAY_TOKEN && safeEqual(req.headers.get("authorization") ?? "", `Bearer ${env.RELAY_TOKEN}`);
-      if (!bearer && !hub.protocolAuthorized(req.headers.get("sec-websocket-protocol"), env.RELAY_TOKEN)) {
-        return new Response("unauthorized", { status: 401 });
-      }
-      if (req.method !== "GET") return new Response("method not allowed", { status: 405 });
-      if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("upgrade required", { status: 426 });
-      return relay.fetch(req);
-    }
-
-    if (url.pathname === "/stream" || url.pathname === "/health") {
-      if (!env.RELAY_TOKEN || !safeEqual(req.headers.get("authorization") ?? "", `Bearer ${env.RELAY_TOKEN}`)) {
-        return new Response("unauthorized", { status: 401 });
-      }
-      if (req.method !== "GET") return new Response("method not allowed", { status: 405 });
-      return relay.fetch(req);
-    }
-
     if (env.ROUTER && (url.pathname.startsWith("/router/") || url.pathname.startsWith("/slack/events/"))) {
       return routerFetch(req, url, env, env.ROUTER.get(env.ROUTER.idFromName("router")), relay);
     }
 
-    return new Response("not found", { status: 404 });
+    return new SlackHubWorker({
+      signingSecret: env.SLACK_SIGNING_SECRET,
+      token: env.RELAY_TOKEN,
+      ...(env.SLACK_TEAM_ID ? { teamId: env.SLACK_TEAM_ID } : {}),
+      backend: relay,
+    }).fetch(req);
   },
 } satisfies ExportedHandler<Env>;
 

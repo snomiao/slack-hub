@@ -9,6 +9,7 @@
     "url": "https://github.com/snomiao/slack-hub/issues"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^4",
     "@semantic-release/commit-analyzer": "^13",
     "@semantic-release/github": "^12",
     "@semantic-release/npm": "^13",
@@ -17,6 +18,7 @@
     "@types/node": "^22",
     "@types/yargs": "^17.0.35",
     "@vitest/coverage-istanbul": "4.1.11",
+    "hono": "^4.13.23",
     "semantic-release": "^24",
     "tsrs": "0.25.0-ts7.1.0-beta",
     "typescript": "^5.6",
@@ -26,8 +28,22 @@
     "slack": "./ts/cli.ts"
   },
   "exports": {
-    "./worker": "./worker/src/index.ts",
-    "./package.json": "./package.json"
+    "./worker": {
+      "types": "./dist/sdk/worker.d.ts",
+      "import": "./dist/sdk/worker.js",
+      "default": "./dist/sdk/worker.js"
+    },
+    "./package.json": "./package.json",
+    "./client": {
+      "types": "./dist/sdk/client.d.ts",
+      "import": "./dist/sdk/client.js",
+      "default": "./dist/sdk/client.js"
+    },
+    "./worker/cloudflare": {
+      "types": "./dist/worker/src/index.d.ts",
+      "import": "./dist/worker/src/index.js",
+      "default": "./dist/worker/src/index.js"
+    }
   },
   "description": "Slack CLI — read activity/news/mentions, search, send messages with a confirm-hash safety gate.",
   "engines": {
@@ -37,6 +53,7 @@
     "ts/",
     "locales/",
     "dist/",
+    "sdk/",
     "worker/src/",
     "README.md",
     "SKILL.md",
@@ -63,7 +80,7 @@
   },
   "scripts": {
     "dev": "bun run ts/cli.ts",
-    "build": "bun build ts/cli.ts --target=node --outfile dist/cli.js --minify",
+    "build": "bun build ts/cli.ts --target=node --outfile dist/cli.js --minify && bun run build:sdk",
     "typecheck": "tsrs --noEmit",
     "typecheck:tsc": "tsc --noEmit",
     "typecheck:worker": "bun install --cwd worker --frozen-lockfile && tsrs --noEmit -p worker && tsrs --noEmit -p worker/test",
@@ -77,7 +94,10 @@
     "scan-pii:all": "bash .githooks/pre-commit --all",
     "prepare": "git config core.hooksPath .githooks 2>/dev/null || true",
     "prepublishOnly": "bun run scan-pii:all && bun run typecheck && bun run build",
-    "test:coverage": "vitest run --coverage --exclude tests/parity.test.ts --exclude 'tests/parity/**' --no-file-parallelism"
+    "test:coverage": "vitest run --coverage --exclude tests/parity.test.ts --exclude 'tests/parity/**' --no-file-parallelism",
+    "build:sdk": "tsc -p tsconfig.sdk.json && tsc -p worker/tsconfig.build.json",
+    "typecheck:sdk": "tsc -p tsconfig.sdk.json --noEmit",
+    "test:sdk:package": "node scripts/test-sdk-package.mjs"
   },
   "type": "module",
   "dependencies": {

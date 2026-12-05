@@ -111,7 +111,7 @@ a hibernating object runs no timers.
 
 ### Without cloning (recommended)
 
-The relay ships in the npm package as `slack-hub/worker`. Scaffold a Worker
+The relay ships in the npm package as `slack-hub/worker/cloudflare`. Scaffold a Worker
 folder with the CLI:
 
 ```sh
@@ -132,7 +132,7 @@ as described below (run them from the new folder, with `npx wrangler`).
 Already have a Worker project? `src/index.ts` is just
 
 ```ts
-export { default, Relay } from "slack-hub/worker";
+export { default, Relay } from "slack-hub/worker/cloudflare";
 ```
 
 with a `RELAY` Durable Object binding to class `Relay` and a
@@ -283,7 +283,7 @@ unset, every request gets 401):
 
 **Enable.**
 1. Add the `ROUTER` binding and the `v2` migration from `wrangler.router.jsonc`,
-   and export `Router` next to `Relay` (`export { default, Relay, Router } from "slack-hub/worker"`).
+   and export `Router` next to `Relay` (`export { default, Relay, Router } from "slack-hub/worker/cloudflare"`).
 2. Deploy.
 3. Set the secrets: `ROUTER_ADMIN_TOKEN` and `SLACK_SIGNING_SECRET_<APP>` (plus
    `SLACK_TEAM_ID_<APP>` if you filter by team).

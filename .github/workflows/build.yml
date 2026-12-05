@@ -33,6 +33,7 @@ jobs:
       # (@cloudflare/workers-types), so the root typecheck does not see it.
       - run: bun run typecheck:worker
       - run: bun run build
+      - run: bun run test:sdk:package
       # The suite runs under bun's own test runner. Native, so the whole class
       # of vitest-under-bun failures this repo spent a month on (v8 coverage
       # reporting 0% and then hanging for six hours, worker deadlocks on async
