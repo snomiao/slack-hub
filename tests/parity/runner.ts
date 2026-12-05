@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { startMock, type InlineFixtures } from "../mock.ts";
 import { markdownToRichText } from "../slack-markdown.ts";
 import { formatJst } from "../../ts/pinlog.ts";
+import { terminalOutput } from "../terminal-output.ts";
 
 export type { InlineFixtures };
 
@@ -776,7 +777,7 @@ export function onATerminal(title: string, cases: Case[]): void {
         c.check?.(tsOut);
         const rsOut = await run(onTerminal(RS_IMPL, c.typed), c);
         dump(c.name, { ts: tsOut, rs: rsOut });
-        same(rsOut, tsOut);
+        same({ ...rsOut, stdout: terminalOutput(rsOut.stdout) }, { ...tsOut, stdout: terminalOutput(tsOut.stdout) });
       });
     }
   });
