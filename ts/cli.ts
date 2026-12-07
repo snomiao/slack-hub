@@ -3696,6 +3696,13 @@ function askResumeCommand(shown: string, asBot: boolean, after?: string): string
   return `slack ask --waitFor='${shown}'${asBot ? " --as-bot" : ""}${after ? ` --after=${after}` : ""}`;
 }
 
+function askCollectionLink(permalink: string, channel: string, ts: string, threadTs?: string): string {
+  if (!threadTs || threadTs === ts) return permalink || `${channel}:${ts}`;
+  if (parseSlackPermalink(permalink)?.threadTs === threadTs) return permalink;
+  const base = permalink.split(/[?#]/, 1)[0] || `https://app.slack.com/archives/${channel}/p${ts.replace(".", "")}`;
+  return `${base}?thread_ts=${threadTs}&cid=${channel}`;
+}
+
 async function cmdAsk(token: string, args: AskArgs): Promise<void> {
   const { ref, threadTs } = parseTargetThread(args.target, false);
   const cookie = args.cookie;
@@ -3929,7 +3936,7 @@ async function cmdAsk(token: string, args: AskArgs): Promise<void> {
   } catch {
     // fail-soft, same as send: a permalink lookup failure must not mask success
   }
-  const shown = permalink || `${channelId}:${ts}`;
+  const shown = askCollectionLink(permalink, channelId, ts, threadTs);
   console.error(`✓ Asked: ${shown}`);
   attr.record({ team: self?.team, channel: channelId, target: args.target, ts, threadTs, permalink, text: message, asBot: args.asBot });
   // The replacement is up; now retire what it replaces. A failure here leaves
@@ -4399,7 +4406,7 @@ async function cmdAskPending(
       otherTeams.set(row.team, (otherTeams.get(row.team) ?? 0) + 1);
       continue;
     }
-    const link = row.permalink || `${row.channel}:${row.ts}`;
+    const link = askCollectionLink(row.permalink ?? "", row.channel, row.ts, row.thread_ts ?? undefined);
     const asBot = !!row.as_bot;
     checked.push(`${row.channel}:${row.ts}`);
     // Resume from where the last delivery to a caller ended (an exit 5
