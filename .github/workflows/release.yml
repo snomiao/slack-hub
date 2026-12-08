@@ -90,6 +90,14 @@ jobs:
       smoke: slack --version
       smoke-extra: |
         slack --help => slack <command>
+      # On a machine with node and no bun (the launcher starts with
+      # `#!/usr/bin/env node`): the binary answers these itself. What it hands
+      # back to ts/cli.ts, which is TypeScript and runs on bun only, says so.
+      smoke-node-only: |
+        slack --version
+        [native] slack --help => slack <command>
+        [on:linux,darwin] [native] slack sent => No sent messages match
+        [on:win32] [127] [handback] slack sent => slack needs bun for sent: https://bun.sh
 
   release:
     needs: [plan, build]
@@ -176,3 +184,11 @@ jobs:
       smoke: slack --version
       smoke-extra: |
         slack --help => slack <command>
+      # On a machine with node and no bun (the launcher starts with
+      # `#!/usr/bin/env node`): the binary answers these itself. What it hands
+      # back to ts/cli.ts, which is TypeScript and runs on bun only, says so.
+      smoke-node-only: |
+        slack --version
+        [native] slack --help => slack <command>
+        [on:linux,darwin] [native] slack sent => No sent messages match
+        [on:win32] [127] [handback] slack sent => slack needs bun for sent: https://bun.sh
