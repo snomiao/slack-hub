@@ -89,6 +89,7 @@ jobs:
       parity-timeout-minutes: 60
       smoke: slack --version
       smoke-extra: |
+        [native] slack --version => (rust, release)
         slack --help => slack <command>
         slack-hub watch --help => slack watch <target>
 
@@ -177,5 +178,6 @@ jobs:
     with:
       smoke: slack --version
       smoke-extra: |
+        [native] slack --version => (rust, release)
         slack --help => slack <command>
         slack-hub watch --help => slack watch <target>

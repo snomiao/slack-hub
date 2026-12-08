@@ -277,6 +277,12 @@ fn main() {
     }
     // bun drops a `--` that comes right after the script: ts/cli.ts never sees it.
     let args = if args.first().is_some_and(|a| a == "--") { &args[1..] } else { &args[..] };
+    // The bare version command diagnoses this executable independently of
+    // workspace configuration, which can otherwise require a hand-back.
+    if args == ["--version"] {
+        out::out(&version());
+        out::exit(0)
+    }
     // yargs-parser refuses to load on a node older than this says.
     if std::env::var_os("YARGS_MIN_NODE_VERSION").is_some() {
         out::hand_back()
@@ -364,11 +370,34 @@ fn usage_error(fail: Fail, as_generated: bool) -> ! {
 /// binary was installed with (yargs prints its package's), else the binary's.
 fn version() -> String {
     let Some(root) = js_fallback::package_root() else {
-        return serde_json::from_str::<serde_json::Value>(include_str!("../../package.json")).ok().and_then(|p| p.get("version").and_then(|v| v.as_str()).map(str::to_string)).unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+        let manifest = serde_json::from_str::<serde_json::Value>(include_str!("../../package.json")).ok();
+        let version = manifest.as_ref()
+            .and_then(|p| p.get("version"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(env!("CARGO_PKG_VERSION"));
+        return format!("{version} (rust, dev)");
     };
     let text = std::fs::read_to_string(root.join("package.json")).unwrap_or_default();
     match serde_json::from_str::<serde_json::Value>(&text).ok().as_ref().and_then(|p| p.get("version")) {
-        Some(serde_json::Value::String(v)) if !v.is_empty() => v.clone(),
+        Some(serde_json::Value::String(v)) if !v.is_empty() => {
+            let source = if root.join(".git").exists() {
+                git_revision(&root).map_or_else(|| "dev".into(), |sha| format!("git {sha}"))
+            } else {
+                "release".into()
+            };
+            format!("{v} (rust, {source})")
+        },
         _ => out::hand_back(),
     }
+}
+
+fn git_revision(root: &std::path::Path) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .args(["rev-parse", "--short=12", "HEAD"])
+        .current_dir(root)
+        .output()
+        .ok()?;
+    let text = std::str::from_utf8(&output.stdout).ok()?.trim();
+    (output.status.success() && !text.is_empty() && text.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| text.to_owned())
 }

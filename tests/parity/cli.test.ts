@@ -40,6 +40,7 @@ const words = (path: string): string[] => (path ? path.split(" ") : []);
 
 /** The package's own root: --version reads its package.json, as yargs does. */
 const WITH_ROOT = { SLACK_HUB_PACKAGE_ROOT: ROOT };
+const VERSION_RUNTIME = [/\((?:rust|bun|node),/g];
 
 // ─────────────────────────────── help ───────────────────────────────
 
@@ -79,13 +80,13 @@ parity("cli: help, asked for other ways", [
 // ─────────────────────────────── --version ───────────────────────────────
 
 parity("cli: --version", [
-  { name: "--version", args: ["--version"], env: WITH_ROOT, check: all(exits(0), (o) => expect(o.stdout).toMatch(/^\d+\.\d+\.\d+/)) },
-  { name: "--version after a command", args: ["search", "q", "--version"], env: WITH_ROOT, check: exits(0) },
-  { name: "--version without the command's positionals", args: ["thread", "--version"], env: WITH_ROOT, check: exits(0) },
-  { name: "--version with an unknown command", args: ["bogus", "--version"], env: WITH_ROOT, check: exits(0) },
-  { name: "--version with an unknown option", args: ["--version", "--bogus"], env: WITH_ROOT, check: exits(0) },
-  { name: "--version=true", args: ["--version=true"], env: WITH_ROOT, check: exits(0) },
-]);
+  { name: "--version", args: ["--version"], check: all(exits(0), (o) => expect(o.stdout).toMatch(/^\d+\.\d+\.\d+/)) },
+  { name: "--version after a command", args: ["search", "q", "--version"], check: exits(0) },
+  { name: "--version without the command's positionals", args: ["thread", "--version"], check: exits(0) },
+  { name: "--version with an unknown command", args: ["bogus", "--version"], check: exits(0) },
+  { name: "--version with an unknown option", args: ["--version", "--bogus"], check: exits(0) },
+  { name: "--version=true", args: ["--version=true"], check: exits(0) },
+].map((c) => ({ ...c, env: WITH_ROOT, mask: VERSION_RUNTIME })));
 
 // The cases above would pass by handing back too (the package root is the
 // real one); with a stand-in package whose JavaScript only reports that it ran,
@@ -95,8 +96,8 @@ describe.skipIf(!ENABLED || SELF)("cli: --version is answered by the binary", ()
     const root = pkg();
     try {
       writeFileSync(join(root, "package.json"), JSON.stringify({ name: "slack-hub", version: "9.8.7" }));
-      const out = await run(RS_IMPL, { args: ["search", "--version"] }, { SLACK_HUB_PACKAGE_ROOT: root });
-      expect({ stdout: out.stdout, stderr: out.stderr, exit: out.exit }).toEqual({ stdout: "9.8.7\n", stderr: "", exit: 0 });
+      const out = await run(RS_IMPL, { args: ["--version"] }, { HOME: null, SLACK_HUB_PACKAGE_ROOT: root });
+      expect({ stdout: out.stdout, stderr: out.stderr, exit: out.exit }).toEqual({ stdout: "9.8.7 (rust, release)\n", stderr: "", exit: 0 });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -238,7 +239,7 @@ parity("cli: an identity, then the command line", [
   { name: "@bot search --help", args: ["@ops-bot", "search", "--help"], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT, check: exits(0) },
   { name: "@bot with a usage error", args: ["@ops-bot", "search", "q", "--bogus"], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT, check: fails("Unknown argument: bogus") },
   { name: "@bot without its positionals", args: ["@ops-bot", "thread"], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT, check: fails("need at least 2") },
-  { name: "@bot --version", args: ["@ops-bot", "--version"], env: { OPS_TOKEN: "xoxb-ops", ...WITH_ROOT }, files: OPS_BOT, check: exits(0) },
+  { name: "@bot --version", args: ["@ops-bot", "--version"], env: { OPS_TOKEN: "xoxb-ops", ...WITH_ROOT }, mask: VERSION_RUNTIME, files: OPS_BOT, check: exits(0) },
   { name: "@unknown before --help: the identity's error first", args: ["@nobody", "--help"], files: OPS_BOT, check: all(exits(2), has("stderr", "unknown identity @nobody")) },
   { name: "@unknown, no identities at all", args: ["@alice", "--help"], check: exits(2) },
   { name: "@bot, a bad env: the identity's error before the usage error", args: ["@ops-bot", "search"], files: OPS_BOT, check: exits(2) },
