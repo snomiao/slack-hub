@@ -63,6 +63,7 @@ pub static LEVELS: &[Level] = &[
             Command { key: "drafts", aliases: &[], level: 38, demanded: &[], optional: &[] },
             Command { key: "auth", aliases: &[], level: 12, demanded: &[], optional: &[] },
             Command { key: "relay", aliases: &[], level: 78, demanded: &[], optional: &[] },
+            Command { key: "watch", aliases: &[], level: 108, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
             Command { key: "stream", aliases: &[], level: 89, demanded: &[], optional: &[] },
             Command { key: "tail", aliases: &[], level: 90, demanded: &[], optional: &[Positional { names: &["target"], variadic: false }] },
             Command { key: "login", aliases: &[], level: 60, demanded: &[], optional: &[] },
@@ -2189,6 +2190,25 @@ pub static LEVELS: &[Level] = &[
         conflicts: &[],
         populate_double_dash: false,
     },
+    // slack watch
+    Level {
+        key: "watch",
+        keys: &["version", "workspace", "w", "as-user", "help", "target", "filter", "format", "since", "once"],
+        alias: &[("workspace", &["w"]), ("help", &["h"]), ("target", &[])],
+        array: &[],
+        boolean: &["version", "as-user", "help", "once"],
+        string: &["workspace", "w", "target", "filter", "since"],
+        number: &[],
+        defaults: &[("filter", Lit::Str("")), ("format", Lit::Str("jsonl")), ("once", Lit::Bool(false))],
+        choices: &[("format", &["jsonl", "text"])],
+        demanded: &[("target", None)],
+        hidden: &[],
+        commands: &[],
+        default_command: None,
+        demand_command: None,
+        conflicts: &[],
+        populate_double_dash: false,
+    },
 ];
 
 /// Each command path as typed, sorted, and its help text in [`HELP_TEXTS`].
@@ -2351,6 +2371,7 @@ pub const HELP: &[(&str, u16)] = &[
     ("usr list", 122),
     ("usr ls", 122),
     ("vote", 88),
+    ("watch", 123),
 ];
 
 pub const HELP_TEXTS: &[&str] = &[
@@ -2450,6 +2471,8 @@ Commands:
   slack relay                               Set up / check the real-time relay
                                             for `slack stream` (a Cloudflare
                                             Worker)
+  slack watch <target>                      Watch new messages in one Slack
+                                            thread or existing DM
   slack stream                              Print every new message matching
                                             --grep, across all channels the
                                             identity is in (threads included);
@@ -5113,4 +5136,25 @@ Options:
                    shared channels — they are in ANOTHER workspace, so
                    users.list never returns them (costs one API call per shared
                    channel)                           [boolean] [default: false]"#,
+    // 123
+    r#"slack watch <target>
+
+Watch new messages in one Slack thread or existing DM
+
+Positionals:
+  target  Thread permalink, #channel:<ts>, or existing DM (e.g. @alice or D…)
+                                                             [string] [required]
+
+Options:
+      --version    Show version number                                 [boolean]
+  -w, --workspace  Workspace name                                       [string]
+      --as-user    Act as the user session on purpose (not accepted for writes
+                   from inside an agent: name the person with slack @<who>)
+                                                                       [boolean]
+  -h, --help       Show help                                           [boolean]
+      --filter     Regex matched against message text     [string] [default: ""]
+      --format     Output format   [choices: "jsonl", "text"] [default: "jsonl"]
+      --since      Replay from this long ago (e.g. 30m)                 [string]
+      --once       Scan once and exit (2 if there are no matches)
+                                                      [boolean] [default: false]"#,
 ];

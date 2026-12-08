@@ -164,6 +164,8 @@ export type StreamOpts = {
   repliesTo?: Set<string>;
   /** Restrict to these channel ids; otherwise every conversation the identity is in. */
   channels?: string[];
+  /** Follow only replies to this root, even when the root predates the scan window. */
+  threadTs?: string;
   /** Sender ids whose posts are never emitted: the identity itself (user id / bot id). */
   selfUsers: Set<string>;
   selfBots: Set<string>;
@@ -227,7 +229,7 @@ export const _internals = {
     const t = setTimeout(() => { signal?.removeEventListener("abort", onAbort); res(); }, ms);
     signal?.addEventListener("abort", onAbort, { once: true });
   }),
-  out: (line: string): void => { process.stdout.write(line + "\n"); },
+  out: (line: string): void => { console.log(line); },
   err: (line: string): void => { process.stderr.write(line + "\n"); },
   pidAlive: (pid: number): boolean => {
     try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; }
@@ -370,6 +372,7 @@ async function consider(
   // thread count even when reply_users no longer shows it.
   const ids = ctx.opts.repliesTo;
   const tts = str(m.thread_ts);
+  if (ctx.opts.threadTs && (!isReply || tts !== ctx.opts.threadTs)) return false;
   if (isReply && ids && tts && (ids.has(uid) || ids.has(bid))) {
     const joined = (ctx.state.joined ??= {});
     joined[`${ch.id}:${tts}`] = Math.max(joined[`${ch.id}:${tts}`] ?? 0, num(str(m.ts)));
@@ -492,6 +495,21 @@ async function allPages(fetch: (cursor?: string) => Promise<Page>): Promise<Reco
 export async function scanChannel(ctx: Ctx, ch: ChannelRef, nowSec: number, full = true): Promise<void> {
   const st = ctx.state.channels[ch.id]!;
   const horizon = nowSec - (ctx.opts.settleSec ?? 5);
+  const root = ctx.opts.threadTs;
+  if (root) {
+    const cursor = num(st.threads[root] ?? st.since);
+    const replies = await allPages((c) => ctx.client.replies(ch.id, root, fmt(cursor), c));
+    for (const reply of replies.sort((a, b) => num(str(a.ts)) - num(str(b.ts)))) {
+      const ts = str(reply.ts);
+      if (ts === root || num(ts) <= cursor || num(ts) > horizon) continue;
+      const hit = await consider(ctx, ch, reply, true);
+      st.threads[root] = ts;
+      if (hit) saveState(ctx.opts.statePath, ctx.state);
+    }
+    st.threads[root] = fmt(Math.max(cursor, horizon));
+    saveState(ctx.opts.statePath, ctx.state);
+    return;
+  }
   const windowStart = nowSec - ctx.opts.threadWindowSec;
   const cursor = num(st.cursor);
   const oldest = full ? Math.min(cursor, windowStart) : cursor;
@@ -590,7 +608,7 @@ export async function ringBell(ctx: Ctx, ch: ChannelRef, bell: Doorbell): Promis
   // thread's.
   const st = ctx.state.channels[ch.id];
   const isReply = tts !== "" && tts !== bell.ts && str(m.subtype) !== "thread_broadcast";
-  const polled = isReply ? st?.threads[tts] : st?.cursor;
+  const polled = ctx.opts.threadTs ? st?.threads[ctx.opts.threadTs] : isReply ? st?.threads[tts] : st?.cursor;
   if (polled !== undefined && num(bell.ts) <= num(polled)) return true;
   const joined = Object.keys(ctx.state.joined ?? {}).length;
   const hit = await consider(ctx, ch, m, tts !== "" && tts !== bell.ts, parent);
@@ -858,6 +876,7 @@ export async function runStream(client: StreamClient, opts: StreamOpts): Promise
     /** true = resolved (emitted, or nothing to emit); false = not visible yet. */
     const handleBell = async (bell: Doorbell): Promise<boolean> => {
       if (opts.channels && !opts.channels.includes(bell.channel)) return true;
+      if (opts.threadTs && bell.thread_ts !== opts.threadTs) return true;
       // A reaction bell never costs a message read: printed as it is, or dropped.
       if (bell.kind === "reaction") {
         if (!opts.reactions || (bell.self && opts.selfUsers.has(bell.self))) return true;
@@ -1000,7 +1019,7 @@ export async function runStream(client: StreamClient, opts: StreamOpts): Promise
           for (const ch of channels) {
             if (opts.signal?.aborted) break;
             if (skipped.has(ch.id)) continue;
-            const mode = plan.get(ch.id) ?? "full";
+            const mode = opts.threadTs ? "full" : plan.get(ch.id) ?? "full";
             if (mode === "skip") continue;
             for (;;) {
               try {
