@@ -385,7 +385,13 @@ fn version() -> String {
             } else {
                 "release".into()
             };
-            format!("{v} (rust, {source})")
+            let mut banner = format!("{v} (rust, {source})");
+            // The packaged TypeScript entry uses Bun and the same manifest
+            // version. Describe the route without starting the fallback.
+            if root.join(JS_ENTRY).is_file() {
+                banner.push_str(&format!("\n-> {v} (bun, {source})"));
+            }
+            banner
         },
         _ => out::hand_back(),
     }

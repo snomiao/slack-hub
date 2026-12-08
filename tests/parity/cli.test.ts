@@ -40,7 +40,8 @@ const words = (path: string): string[] => (path ? path.split(" ") : []);
 
 /** The package's own root: --version reads its package.json, as yargs does. */
 const WITH_ROOT = { SLACK_HUB_PACKAGE_ROOT: ROOT };
-const VERSION_RUNTIME = [/\((?:rust|bun|node),/g];
+// The package version must match. The engine and its fallback banner differ.
+const VERSION_RUNTIME = [/\((?:rust|bun|node),[^\n]*\)(?:\n-> [^\n]+)?/g];
 
 // ─────────────────────────────── help ───────────────────────────────
 
@@ -97,7 +98,7 @@ describe.skipIf(!ENABLED || SELF)("cli: --version is answered by the binary", ()
     try {
       writeFileSync(join(root, "package.json"), JSON.stringify({ name: "slack-hub", version: "9.8.7" }));
       const out = await run(RS_IMPL, { args: ["--version"] }, { HOME: null, SLACK_HUB_PACKAGE_ROOT: root });
-      expect({ stdout: out.stdout, stderr: out.stderr, exit: out.exit }).toEqual({ stdout: "9.8.7 (rust, release)\n", stderr: "", exit: 0 });
+      expect({ stdout: out.stdout, stderr: out.stderr, exit: out.exit }).toEqual({ stdout: "9.8.7 (rust, release)\n-> 9.8.7 (bun, release)\n", stderr: "", exit: 0 });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

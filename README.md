@@ -62,7 +62,9 @@ long-running command families. `SLACK_HUB_NO_NATIVE=1`
 runs every command on the TypeScript.
 
 `slack --version` prints the package version, the runtime that answered the
-flag, and the build source, for example `2.1.0 (rust, release)`.
+flag, and the build source, for example `2.1.0 (rust, release)`. If the
+package includes the Bun fallback, a second line lists it as
+`-> 2.1.0 (bun, release)`. That line describes an available route.
 A Git checkout includes its short commit ID when Git is available. A
 standalone development binary reports `dev`. For a specific subcommand, set
 `RUSTIFY_HANDBACK_TRACE=1` to see any hand-back to Bun on stderr.
