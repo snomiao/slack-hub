@@ -103,6 +103,19 @@ impl SelfLookup {
     }
 }
 
+/// Keep the thread root even when Slack returns a bare permalink or no link.
+fn collection_link(permalink: &str, channel: &str, ts: &str, thread_ts: Option<&str>) -> String {
+    let Some(root) = thread_ts.filter(|root| !root.is_empty() && *root != ts) else {
+        return if permalink.is_empty() { format!("{channel}:{ts}") } else { permalink.to_string() };
+    };
+    if crate::target::parse_slack_permalink(permalink).and_then(|p| p.thread_ts).as_deref() == Some(root) {
+        return permalink.to_string();
+    }
+    let base = permalink.split(['?', '#']).next().filter(|s| !s.is_empty()).map(str::to_string)
+        .unwrap_or_else(|| format!("https://app.slack.com/archives/{channel}/p{}", ts.replace('.', "")));
+    format!("{base}?thread_ts={root}&cid={channel}")
+}
+
 /// askResumeCommand: the `slack ask --waitFor=…` line.
 pub fn resume_command(shown: &str, as_bot: bool, after: Option<&str>) -> String {
     let bot = if as_bot { " --as-bot" } else { "" };

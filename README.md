@@ -284,6 +284,10 @@ RESUME=$(slack ask "@bob" "本番に出してよい?" "出してよい" "待っ�
 # it with --after=<reply ts>),
 # which is what a periodic monitor should use instead of parking on --wait.
 eval "$RESUME --timeout 0" && echo answered
+# In a multi-workspace session, select the same workspace explicitly with -w.
+# For a question posted in a thread, quote the whole URL so thread_ts and cid survive.
+# A timeout leaves the question open. Run this again after the answer is given.
+slack -w acme ask --as-bot --waitFor='https://acme.slack.com/archives/C00000001/p1700000000000100?thread_ts=1699999999.000100&cid=C00000001' --timeout 0
 # A pressed pill is invisible to `slack tail` (it only sees `type: "message"`
 # events and drops `message_changed`), so this is the only way to hear about an
 # answer to a question you did not block on.
