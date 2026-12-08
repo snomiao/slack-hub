@@ -206,10 +206,7 @@ pub fn cmd_ask_pending(c: &Ctx, tokens: &Tokens, ids: &[(String, Identity)], opt
             }
             continue;
         }
-        let link = match row.permalink.as_deref() {
-            Some(p) if !p.is_empty() => p.to_string(),
-            _ => format!("{}:{}", row.channel, row.ts),
-        };
+        let link = super::collection_link(row.permalink.as_deref().unwrap_or(""), &row.channel, &row.ts, row.thread_ts.as_deref());
         let as_bot = row.as_bot != 0.0 && !row.as_bot.is_nan();
         checked.push(key(row));
         let after = row.delivered_cursor.clone().filter(|a| !a.is_empty());

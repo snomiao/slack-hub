@@ -513,16 +513,20 @@ describe("ask(permalink) posts top-level, never a thread reply", () => {
   });
 
   test("the explicit #chan:<ts> form still threads — saying so is the opt-in", async () => {
+    const root = "1699999999.000100";
     const m = await startMock({ inline: { ...AUTH } });
     try {
-      const base = ["ask", `#chan:${QTS}`, "@alice スレッドで聞く", "はい", "--channel-id", CHAN];
+      const base = ["ask", `#chan:${root}`, "@alice スレッドで聞く", "はい", "--channel-id", CHAN];
       const dry = await run(base, m.baseUrl);
       expect(dry.stdout).toContain("THREAD REPLY");
       const before = m.requests.length;
       const r = await run([...base, `--code=${extractCode(dry.stderr)}`], m.baseUrl);
       expect(r.exitCode).toBe(0);
       const body = JSON.parse(m.requests.slice(before).find((q) => q.method === "chat.postMessage")!.body);
-      expect(body.thread_ts).toBe(QTS);
+      expect(body.thread_ts).toBe(root);
+      expect(r.stdout.trim()).toBe(
+        `slack ask --waitFor='https://app.slack.com/archives/${CHAN}/p${QTS.replace(".", "")}?thread_ts=${root}&cid=${CHAN}'`,
+      );
     } finally {
       await m.stop();
     }
@@ -986,6 +990,37 @@ describe("ask --waitFor (CLI)", { timeout: 90_000 }, () => {
       // No confirm gate and nothing new posted: --waitFor only reads and stamps.
       expect(m.requests.some((q) => q.method === "chat.postMessage")).toBe(false);
       expect(m.requests.some((q) => q.method === "chat.update")).toBe(true);
+    } finally {
+      await m.stop();
+    }
+  });
+
+  test("collects a late reaction on a threaded question using the full permalink", async () => {
+    const root = "1699999999.000100";
+    const bare = `https://acme.slack.com/archives/${CHAN}/p${QTS.replace(".", "")}`;
+    const link = `${bare}?thread_ts=${root}&cid=${CHAN}`;
+    const seed = { name: "one", users: [SELF], count: 1 };
+    const question = { type: "message", user: SELF, ts: QTS, thread_ts: root, text: QUESTION, reactions: [seed] };
+    const m = await startMock({ inline: {
+      ...AUTH,
+      ...waitForFixture(CHAN, []),
+      [`conversations.replies__channel=${CHAN}&limit=100&ts=${root}`]: {
+        ok: true, messages: [{ type: "message", user: ALICE, ts: root, text: "Release discussion" }, question],
+      },
+    } });
+    try {
+      const collect = (url: string) => run(["ask", "--waitFor", url, "--timeout", "0", "--json"], m.baseUrl);
+      const missed = await collect(link);
+      expect(missed.exitCode).toBe(2);
+      expect(JSON.parse(missed.stdout).status).toBe("timeout");
+      expect(m.requests.some((q) => q.method === "chat.update")).toBe(false);
+
+      question.reactions = [{ ...seed, users: [SELF, BOB], count: 2 }];
+      expect((await collect(bare)).stderr).toContain("message not found");
+      const recovered = await collect(link);
+      expect(recovered.exitCode).toBe(0);
+      expect(JSON.parse(recovered.stdout)).toMatchObject({ status: "answered", answer: "A" });
+      expect(m.requests.filter((q) => q.method === "chat.update")).toHaveLength(1);
     } finally {
       await m.stop();
     }

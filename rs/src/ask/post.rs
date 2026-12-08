@@ -298,7 +298,7 @@ pub fn cmd_ask(c: &Ctx, token: &str, a: &AskArgs) -> Result<(), Stop> {
         Err(_) => Value::String(String::new()),
     };
     let permalink_s = js::to_string(Some(&permalink));
-    let shown = if js::truthy(Some(&permalink)) { permalink_s.clone() } else { format!("{channel_id}:{ts}") };
+    let shown = super::collection_link(if js::truthy(Some(&permalink)) { &permalink_s } else { "" }, &channel_id, &ts, thread_ts.as_deref());
     out::err(&format!("✓ Asked: {shown}"));
     if let Some(at) = &attribution {
         record_sent(

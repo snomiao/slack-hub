@@ -81,10 +81,10 @@ function run(args: string[], baseUrl: string, env: Record<string, string> = {}):
 }
 
 /** Post the question for real (against the mock) so it lands in the log. */
-async function askLogged(env: Record<string, string> = {}): Promise<void> {
+async function askLogged(env: Record<string, string> = {}, target = "#chan"): Promise<void> {
   const m = await startMock({ inline: BASE });
   try {
-    const args = ["ask", "#chan", "@bob ok?", "yes", "no", "--channel-id", CHAN];
+    const args = ["ask", target, "@bob ok?", "yes", "no", "--channel-id", CHAN];
     const dry = await run(args, m.baseUrl, env);
     const code = (dry.stdout + dry.stderr).match(/--code=([0-9a-f]{4})/)![1]!;
     const r = await run([...args, `--code=${code}`], m.baseUrl, env);
@@ -115,6 +115,25 @@ describe("ask --pending", { timeout: 90_000 }, () => {
     expect(r.stdout).toContain(`collect: slack ask --waitFor='${LINK}'`);
     expect(r.stderr).toContain("1 answered but not collected");
     // Read-only: it inspects questions, it does not settle them.
+    expect(r.writes).toEqual([]);
+  });
+
+  test("builds a runnable collection link from a bare permalink and the logged thread root", async () => {
+    const root = "1699999999.000100";
+    await askLogged({}, `#chan:${root}`);
+    const link = `${LINK}?thread_ts=${root}&cid=${CHAN}`;
+    const r = await pending({
+      ...BASE,
+      [`conversations.replies__channel=${CHAN}&limit=100&ts=${root}`]: {
+        ok: true,
+        messages: [
+          { type: "message", user: BOB, ts: root, text: "Release discussion" },
+          { type: "message", user: SELF, ts: TS, thread_ts: root, text: QUESTION, ...PRESSED_NO },
+        ],
+      },
+    }, ["--json"]);
+    expect(r.exitCode).toBe(0);
+    expect(JSON.parse(r.stdout)).toMatchObject({ link, answer: "no", collect: `slack ask --waitFor='${link}'` });
     expect(r.writes).toEqual([]);
   });
 
