@@ -8933,6 +8933,58 @@ async function main(): Promise<void> {
         .demandCommand(1, "Specify a relay subcommand (init, health)"),
     )
     .command(
+      "watch <target>",
+      "Watch new messages in one Slack thread or existing DM",
+      (y) => y
+        .positional("target", { type: "string", demandOption: true, describe: "Thread permalink, #channel:<ts>, or existing DM (e.g. @alice or D…)" })
+        .option("filter", { type: "string", default: "", describe: "Regex matched against message text" })
+        .option("format", { choices: ["jsonl", "text"] as const, default: "jsonl", describe: "Output format" })
+        .option("since", { type: "string", describe: "Replay from this long ago (e.g. 30m)" })
+        .option("once", { type: "boolean", default: false, describe: "Scan once and exit (2 if there are no matches)" }),
+      async (argv) => {
+        const grep = new RegExp(argv.filter);
+        const sinceSec = argv.since === undefined ? undefined : parseDuration(argv.since);
+        const token = tok(argv as W);
+        const cookie = ck(argv as W);
+        const { ref, threadTs } = parseTargetThread(argv.target);
+        const channel = await resolveChannel(token, ref, cookie, { existingDmOnly: true });
+        if (!threadTs && !channel.startsWith("D") && !channel.startsWith("G")) {
+          throw new Error("watch requires a thread permalink or an existing DM");
+        }
+        const client = webClient(token, cookie);
+        if (!threadTs && !(await client.listChannels([channel])).some((c) => c.isIm || c.isMpim)) {
+          throw new Error("watch requires a thread permalink or an existing DM");
+        }
+        const me = await authScopes(token, cookie);
+        const key = createHash("sha256")
+          .update(JSON.stringify([me.url, me.userId, channel, threadTs, grep.source]))
+          .digest("hex").slice(0, 16);
+        const stateHome = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state");
+        const url = process.env.SLACK_RELAY_URL;
+        const relayToken = process.env.SLACK_RELAY_TOKEN;
+        const relay = url && relayToken ? {
+          url, subscribe: relaySubscriber(url, relayToken, undefined, {
+            transport: relayTransport(process.env.SLACK_RELAY_TRANSPORT),
+          }), reconcileMs: 300_000,
+        } : undefined;
+        const ac = new AbortController();
+        process.on("SIGINT", () => ac.abort());
+        process.on("SIGTERM", () => ac.abort());
+        setRateLimitWait(0);
+        process.exit(await runStream(client, {
+          grep, channels: [channel],
+          ...(threadTs ? { threadTs } : {}),
+          ...(sinceSec !== undefined ? { sinceSec } : {}),
+          ...(relay ? { relay } : {}),
+          selfUsers: new Set([me.userId].filter(Boolean)),
+          selfBots: new Set([me.botId].filter(Boolean)),
+          json: argv.format === "jsonl", once: argv.once, intervalMs: 45_000,
+          threadWindowSec: 3 * 86400, statePath: join(namedDir(stateHome), "watch", `${key}.json`),
+          teamUrl: me.url, identity: me.userId, signal: ac.signal,
+        }));
+      },
+    )
+    .command(
       "stream",
       "Print every new message matching --grep, across all channels the identity is in (threads included); resumable",
       (y) => y
