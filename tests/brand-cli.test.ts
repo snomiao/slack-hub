@@ -40,7 +40,8 @@ describe("installed migration notice (real CLI)", () => {
     packageAt(root);
     const result = version(join(root, "ts", "cli.ts"), home, { npm_config_user_agent: "npm/11.0.0" });
     expect(result.status).toBe(0);
-    expect(result.stdout.trim()).toBe(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version);
+    const packageVersion = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
+    expect(result.stdout.trim()).toBe(`${packageVersion} (bun, release)`);
     expect(result.stderr).toContain("bun remove -g slack-term && bun add -g slack-hub");
     expect(result.stderr).not.toContain("npm uninstall");
   });
