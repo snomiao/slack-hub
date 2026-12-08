@@ -1113,7 +1113,7 @@ function isUserId(s: string): boolean {
   return /^[UW][A-Z0-9]{6,}$/.test(s);
 }
 
-export async function resolveChannel(token: string, ref: string, cookie?: string): Promise<string> {
+export async function resolveChannel(token: string, ref: string, cookie?: string, options?: { existingDmOnly?: boolean }): Promise<string> {
   // Accept Slack permalinks directly
   const fromUrl = parseSlackUrl(ref);
   if (fromUrl) return fromUrl;
@@ -1147,6 +1147,7 @@ export async function resolveChannel(token: string, ref: string, cookie?: string
     if (isSelf) {
       const userId = selfInfo.user_id;
       if (!userId) throw new Error("auth.test did not return user_id");
+      if (options?.existingDmOnly) return dmWithUser(token, userId, cookie);
       const dm = await findExistingDm(token, userId, cookie);
       return dm || openDm(token, userId, cookie);
     }

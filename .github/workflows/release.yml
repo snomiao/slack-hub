@@ -90,6 +90,7 @@ jobs:
       smoke: slack --version
       smoke-extra: |
         slack --help => slack <command>
+        slack-hub watch --help => slack watch <target>
       # On a machine with node and no bun (the launcher starts with
       # `#!/usr/bin/env node`): the binary answers these itself. What it hands
       # back to ts/cli.ts, which is TypeScript and runs on bun only, says so.
@@ -175,6 +176,7 @@ jobs:
           if npm view "slack-term@$VERSION" version >/dev/null 2>&1; then echo "slack-term@$VERSION already published"; exit 0; fi
           cp npm/slack-term-README.md README.md
           npm pkg set version="$VERSION" name=slack-term description="DEPRECATED: renamed to slack-hub — npm i -g slack-hub. $(node -p "require('./package.json').description")"
+          npm pkg delete bin.slack-hub publishConfig.bin.slack-hub
           npm publish --access public
 
   verify:
@@ -184,6 +186,7 @@ jobs:
       smoke: slack --version
       smoke-extra: |
         slack --help => slack <command>
+        slack-hub watch --help => slack watch <target>
       # On a machine with node and no bun (the launcher starts with
       # `#!/usr/bin/env node`): the binary answers these itself. What it hands
       # back to ts/cli.ts, which is TypeScript and runs on bun only, says so.

@@ -57,6 +57,7 @@ jobs:
       smoke: slack --version
       smoke-extra: |
         [native] slack --help => slack <command>
+        slack-hub watch --help => slack watch <target>
         [native] slack search --help => slack search <query>
         [native] slack news --help => slack news
         slack auth ls => No workspaces configured

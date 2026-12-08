@@ -610,6 +610,31 @@ slack tail "@alice" --exit-on-message --timeout 30m --interval 15000
 **Note:** Cross-channel mention streaming (`--me` without a target) is not yet
 supported — a target channel is required.
 
+### watch — follow one thread or DM
+
+`slack-hub @alice watch` uses the configured `@alice` identity. Pass a Slack
+thread permalink, `#channel:<timestamp>`, or an existing DM such as `@bob`
+or `D00000001`. A thread watch follows replies even when the root is old.
+The first run starts at the current time, a restart resumes its cursor,
+and `--since=30m` replays a recent period. Messages from the selected identity
+are excluded to avoid echoing an agent's own replies.
+
+```sh
+thread='https://acme.slack.com/archives/C00000001/p1700000000000000'
+slack-hub @alice watch "$thread" --filter='ready|blocked' --format=jsonl |
+  ay send target-agent --stdin --lines --remark="From Slack thread $thread"
+```
+
+`--lines` sends batches as they arrive. With only `--stdin`, `ay` waits for
+EOF. JSON Lines is the default, and status messages go to stderr. Each match
+includes its message permalink, text, sender, channel, and timestamps.
+
+With `SLACK_RELAY_URL` and `SLACK_RELAY_TOKEN` configured, watch connects
+to the relay server, using WebSocket by default and SSE as a fallback.
+Set `SLACK_RELAY_TRANSPORT=websocket` or `sse` to select one. The configured
+Slack identity reads the messages, and polling fills gaps where the relay
+has no visibility. Use `--once` for a single polling scan.
+
 ### stream — every matching message, across all channels
 
 `slack stream --grep <regex>` watches **every** conversation the identity is in —

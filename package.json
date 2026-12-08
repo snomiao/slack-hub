@@ -25,7 +25,8 @@
     "vitest": "4.1.11"
   },
   "bin": {
-    "slack": "./ts/cli.ts"
+    "slack": "./ts/cli.ts",
+    "slack-hub": "./ts/cli.ts"
   },
   "exports": {
     "./worker": {
@@ -75,7 +76,8 @@
   "publishConfig": {
     "access": "public",
     "bin": {
-      "slack": "./dist/cli.js"
+      "slack": "./dist/cli.js",
+      "slack-hub": "./dist/cli.js"
     }
   },
   "scripts": {
@@ -114,7 +116,8 @@
   "rustify": {
     "mode": "hybrid",
     "bins": {
-      "slack": "slack"
+      "slack": "slack",
+      "slack-hub": "slack"
     },
     "rootEnv": "SLACK_HUB_PACKAGE_ROOT"
   }

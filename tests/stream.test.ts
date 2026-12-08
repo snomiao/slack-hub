@@ -1,6 +1,9 @@
 import { describe, test, expect, beforeEach, afterEach, beforeAll, afterAll } from "./harness.ts";
 import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import {
   _internals, acquireLock, humanLine, loadState, matchText, permalink, phiDelay, runStream, webClient,
@@ -133,6 +136,24 @@ beforeEach(() => {
 afterEach(() => {
   Object.assign(_internals, saved);
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("a targeted watch reads an old thread directly and emits only matching replies", async () => {
+  const slack = new FakeSlack();
+  const channel = "C00000001";
+  const root = ts(-10 * 86400);
+  slack.post(channel, { ts: root, user: "U00000001", text: "ready" });
+  slack.post(channel, { ts: ts(-30), user: "U00000001", text: "ready elsewhere" });
+  slack.post(channel, { ts: ts(-25), thread_ts: root, user: "U00000001", text: "waiting" });
+  slack.post(channel, { ts: ts(-20), thread_ts: root, user: "U00000001", text: "ready", subtype: "thread_broadcast" });
+  const options = opts({ channels: [channel], threadTs: root, grep: /ready/, sinceSec: 60 });
+
+  expect(await runStream(slack, options)).toBe(0);
+  expect(emitted().map((reply) => [reply.ts, reply.thread_ts, reply.text])).toEqual([[ts(-20), root, "ready"]]);
+  expect(slack.calls.some((call) => call.startsWith("history "))).toBe(false);
+  const { sinceSec: _since, ...resume } = options;
+  expect(await runStream(slack, resume)).toBe(2);
+  expect(out).toHaveLength(1);
 });
 
 describe("runStream — grep", () => {
@@ -684,10 +705,10 @@ describe("helpers", () => {
   test("the real now/out/err seams", () => {
     expect(Math.abs(saved.now() - Date.now())).toBeLessThan(1000);
     const writes: string[] = [];
-    const o = process.stdout.write, e = process.stderr.write;
-    process.stdout.write = ((c: string) => { writes.push(`o:${c}`); return true; }) as typeof o;
+    const o = console.log, e = process.stderr.write;
+    console.log = (c: string) => { writes.push(`o:${c}\n`); };
     process.stderr.write = ((c: string) => { writes.push(`e:${c}`); return true; }) as typeof e;
-    try { saved.out("x"); saved.err("y"); } finally { process.stdout.write = o; process.stderr.write = e; }
+    try { saved.out("x"); saved.err("y"); } finally { console.log = o; process.stderr.write = e; }
     expect(writes).toEqual(["o:x\n", "e:y\n"]);
   });
   test("the real sleep resolves, and returns at once when aborted", async () => {
@@ -700,6 +721,36 @@ describe("helpers", () => {
     ac2.abort();
     await p;
   });
+});
+
+test("watch CLI outputs filtered JSONL from a reply permalink", async () => {
+  const root = "1700000000.000001";
+  const channel = "C00000001";
+  const matchTs = ((Date.now() - 20_000) / 1000).toFixed(6);
+  const mock = await startMock({ inline: {
+    "auth.test": { ok: true, user_id: SELF, user: "alice", url: "https://acme.slack.com/" },
+    "conversations.info": { ok: true, channel: { id: channel, name: "dev", is_member: true } },
+    "conversations.replies": { ok: true, messages: [
+      { ts: root, user: "U00000001", text: "ready root" },
+      { ts: matchTs, thread_ts: root, user: "U00000001", text: "ready" },
+    ] },
+    "users.info": { ok: true, user: { id: "U00000001", name: "alice" } },
+  } });
+  try {
+    const entry = fileURLToPath(new URL("../ts/cli.ts", import.meta.url));
+    const target = `https://acme.slack.com/archives/${channel}/p${matchTs.replace(".", "")}?thread_ts=${root}`;
+    const { stdout } = await promisify(execFile)("bun", [entry, "watch", target, "--filter=^ready$", "--format=jsonl", "--since=1m", "--once"], {
+      cwd: dir,
+      env: { PATH: process.env.PATH, HOME: dir, XDG_STATE_HOME: dir, SLACK_API_BASE: `${mock.baseUrl}/api`, SLACK_TOKEN: "xoxp-fake" },
+      timeout: 10_000,
+    });
+    expect(stdout.trim().split("\n").map((line) => JSON.parse(line))).toEqual([
+      expect.objectContaining({ ts: matchTs, thread_ts: root, text: "ready", type: "reply" }),
+    ]);
+    expect(mock.requests.filter((r) => r.method === "conversations.replies").map((r) => r.params.ts)).toEqual([root]);
+  } finally {
+    await mock.stop();
+  }
 });
 
 describe("webClient (against the mock Slack API)", () => {
@@ -880,6 +931,26 @@ describe("runStream — relay", () => {
     expect(err.some((l) => l.includes("relay connected — polling every 300s"))).toBe(true);
     const st = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as StreamState;
     expect(st.relay).toEqual({ url: "https://relay.example", seq: 1, epoch: "e1" });
+  });
+
+  test("a targeted watch reads only bells for its thread, then deduplicates the poll", async () => {
+    const slack = new FakeSlack();
+    const relay = new FakeRelay();
+    const stop = new AbortController();
+    const channel = "C00000001";
+    const root = ts(-10 * 86400);
+    const reply = ts(0.5);
+    slack.post(channel, { ts: root, user: "U00000001", text: "root" });
+    stepper({
+      1: () => {
+        slack.post(channel, { ts: reply, thread_ts: root, user: "U00000001", text: "ready" });
+        relay.ring(1, { channel, ts: ts(0.25), thread_ts: ts(-60) });
+        relay.ring(2, { channel, ts: reply, thread_ts: root });
+      },
+    }, stop, 350);
+    expect(await runStream(slack, relayOpts(relay, stop, { channels: [channel], threadTs: root, grep: /ready/ }))).toBe(0);
+    expect(emitted().map((record) => record.ts)).toEqual([reply]);
+    expect(slack.calls.filter((call) => call.startsWith("replies ")).every((call) => call.endsWith(root))).toBe(true);
   });
 
   test("--reactions: a reaction bell is printed as it is, with no read", async () => {
