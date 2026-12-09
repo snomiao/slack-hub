@@ -26,7 +26,7 @@ use crate::relay::{self, Cursor, Event, Failed, Subscriber};
 use crate::tail::parse_since;
 use crate::yaml::Js;
 use crate::yargs::Argv;
-use crate::{cli, conversations, js, out, resolve, settings};
+use crate::{cli, conversations, js, out, resolve, settings, target};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -439,6 +439,7 @@ struct Opts {
     grep: Grep,
     replies_to: Option<HashSet<String>>,
     channels: Option<Vec<String>>,
+    thread_ts: Option<String>,
     self_users: HashSet<String>,
     self_bots: HashSet<String>,
     json: bool,
@@ -530,6 +531,120 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
             out::exit(code)
         }
     }
+}
+
+/// `slack watch <target>` (ts/cli.ts's handler): follow one Slack thread or
+/// existing DM via runStream.
+pub fn watch(ready: &Ready, argv: &Argv) -> ! {
+    if cfg!(not(unix)) {
+        out::hand_back()
+    }
+    let Ok(mut api) = Api::new(&ready.cfg) else { out::hand_back() };
+    match watch_setup(ready, argv, &api) {
+        Err(Stop::HandBack) => out::hand_back(),
+        Err(Stop::Exit(m, code)) => {
+            out::err(&m);
+            out::exit(code)
+        }
+        Ok((opts, token, cookie)) => {
+            #[cfg(unix)]
+            realtime::catch(&[libc::SIGINT, libc::SIGTERM], None);
+            api.set_rate_limit_wait(0.0);
+            let client = Client { api: &api, token, cookie, gap: None, tat: f64::NEG_INFINITY };
+            let code = Stream::new(&ready.cfg, client, opts, argv).run();
+            out::exit(code)
+        }
+    }
+}
+
+fn watch_setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<String>), Stop> {
+    let filter = cli::opt_str(argv, "filter").ok_or(Stop::HandBack)?.ok_or(Stop::HandBack)?;
+    // An invalid pattern's error is JavaScriptCore's to word.
+    let re = grep_regex(&filter, "").map_err(|()| Stop::HandBack)?;
+    let since_sec = match cli::opt_str(argv, "since").ok_or(Stop::HandBack)? {
+        None => None,
+        Some(s) => Some(parse_since(&s).map_err(|e| Stop::Exit(e, 1))?),
+    };
+    let token = ready.token.clone().ok_or(Stop::HandBack)?;
+    ready.tok();
+    let cookie = ready.cookie.clone();
+    let target_arg = cli::opt_str(argv, "target").ok_or(Stop::HandBack)?.ok_or(Stop::HandBack)?;
+    let parsed = match target::parse_target_thread(&ready.cfg, &target_arg, true) {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => return Err(Stop::Exit(e, 1)),
+        Err(_) => return Err(Stop::HandBack),
+    };
+    let thread_ts = parsed.ts.filter(|s| !s.is_empty());
+    let channel = match resolve::resolve_channel_existing_dm(api, &token, &parsed.r#ref, cookie.as_deref()) {
+        Ok(id) => id,
+        Err(api::Fail::HandBack) => return Err(Stop::HandBack),
+        Err(e) => return Err(Stop::Exit(e.message(), 1)),
+    };
+    if thread_ts.is_none() && !channel.starts_with('D') && !channel.starts_with('G') {
+        return Err(Stop::Exit("watch requires a thread permalink or an existing DM".into(), 1));
+    }
+    if thread_ts.is_none() {
+        let probe = Client { api, token: token.clone(), cookie: cookie.clone(), gap: None, tat: f64::NEG_INFINITY };
+        let listed = match probe.list_channels(Some(std::slice::from_ref(&channel))) {
+            Ok(ch) => ch,
+            Err(E::HandBack) => return Err(Stop::HandBack),
+            Err(e) => return Err(Stop::Exit(e.text(), 1)),
+        };
+        if !listed.iter().any(|c| c.is_im || c.is_mpim) {
+            return Err(Stop::Exit("watch requires a thread permalink or an existing DM".into(), 1));
+        }
+    }
+    let me = match api.auth_scopes(&token, cookie.as_deref()) {
+        Ok(a) => me_of(&a).ok_or(Stop::HandBack)?,
+        Err(api::Fail::HandBack) => return Err(Stop::HandBack),
+        Err(e) => return Err(Stop::Exit(e.message(), 1)),
+    };
+    let key = vec![json!(me.url), json!(me.user_id), json!(channel), json!(thread_ts), json!(regexp_source(&filter))];
+    let digest = ring::digest::digest(&ring::digest::SHA256, js::stringify(&Value::Array(key)).as_bytes());
+    let hex: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    let env = |k: &str| ready.cfg.env.get(k).map(str::to_string);
+    let state_home = match env("XDG_STATE_HOME").filter(|s| !s.is_empty()) {
+        Some(s) => s,
+        None => settings::join(&settings::join(ready.cfg.homedir().to_str().ok_or(Stop::HandBack)?, ".local"), "state"),
+    };
+    let state_path = settings::join(&settings::join(&named_dir(&state_home), "watch"), &format!("{}.json", &hex[..16]));
+    let once = cli::flag(argv, "once");
+    let format = cli::opt_str(argv, "format").ok_or(Stop::HandBack)?.ok_or(Stop::HandBack)?;
+    let relay_url = env("SLACK_RELAY_URL").filter(|s| !s.is_empty());
+    let relay_token = env("SLACK_RELAY_TOKEN").filter(|s| !s.is_empty());
+    let relay = match (&relay_url, &relay_token) {
+        (Some(u), Some(t)) if !once => {
+            Some(RelayOpts { url: u.clone(), subscriber: Some(Subscriber::new(u, t, relay::transport(env("SLACK_RELAY_TRANSPORT").as_deref()))), reconcile_ms: 300_000.0 })
+        }
+        _ => None,
+    };
+    let self_users: HashSet<String> = [me.user_id.clone()].into_iter().filter(|s| !s.is_empty()).collect();
+    let self_bots: HashSet<String> = [me.bot_id.clone()].into_iter().filter(|s| !s.is_empty()).collect();
+    Ok((
+        Opts {
+            grep: re,
+            replies_to: None,
+            channels: Some(vec![channel]),
+            thread_ts,
+            self_users,
+            self_bots,
+            json: format == "jsonl",
+            reactions: false,
+            inbox: None,
+            once,
+            since_sec,
+            interval_ms: 45_000.0,
+            thread_window_sec: 3.0 * 86400.0,
+            state_path,
+            team_url: me.url,
+            identity: me.user_id,
+            poll_reason: None,
+            relay,
+            thread_scan_sec: 180.0,
+        },
+        token,
+        cookie,
+    ))
 }
 
 /// The handler up to runStream: options, identity, `--replies-to`,
@@ -687,6 +802,7 @@ fn setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<
             grep: re,
             replies_to,
             channels,
+            thread_ts: None,
             self_users,
             self_bots,
             json: json_out,
@@ -921,6 +1037,11 @@ impl<'a> Stream<'a> {
         let uid = str_of(m, "user").to_string();
         let bid = str_of(m, "bot_id").to_string();
         let tts = str_of(m, "thread_ts").to_string();
+        if let Some(root) = &self.opts.thread_ts {
+            if !is_reply || tts != *root {
+                return Ok(false);
+            }
+        }
         if let Some(ids) = &self.opts.replies_to {
             if is_reply && !tts.is_empty() && (ids.contains(&uid) || ids.contains(&bid)) {
                 let key = format!("{}:{tts}", ch.id);
@@ -1115,6 +1236,28 @@ impl<'a> Stream<'a> {
     /// ts/stream.ts scanChannel.
     fn scan_channel(&mut self, ch: &ChannelRef, now_sec: f64, full: bool) -> Result<(), E> {
         let horizon = now_sec - 5.0;
+        if let Some(root) = self.opts.thread_ts.clone() {
+            let cursor = {
+                let st = self.st(&ch.id);
+                let since = st.get("since").cloned();
+                num_v(js::coalesce(st.get("threads").and_then(|t| t.get(&root)), since.as_ref()))
+            };
+            let mut replies = self.all_replies(&ch.id, &root, &fmt(cursor))?;
+            replies.sort_by(|a, b| num(str_of(a, "ts")).partial_cmp(&num(str_of(b, "ts"))).unwrap_or(std::cmp::Ordering::Equal));
+            for reply in &replies {
+                let ts = str_of(reply, "ts");
+                if ts == root || num(ts) <= cursor || num(ts) > horizon {
+                    continue;
+                }
+                let hit = self.consider(ch, reply, true, None)?;
+                obj_entry(self.st(&ch.id), "threads").insert(root.clone(), json!(ts));
+                if hit {
+                    self.save()?;
+                }
+            }
+            obj_entry(self.st(&ch.id), "threads").insert(root, json!(fmt(cursor.max(horizon))));
+            return self.save();
+        }
         let window_start = now_sec - self.opts.thread_window_sec;
         let cursor = num_v(self.st(&ch.id).get("cursor"));
         let oldest = if full { cursor.min(window_start) } else { cursor };
@@ -1345,6 +1488,11 @@ impl<'a> Stream<'a> {
                 return Ok(true);
             }
         }
+        if let Some(root) = &self.opts.thread_ts {
+            if js::get(Some(bell), "thread_ts") != Some(&json!(root)) {
+                return Ok(true);
+            }
+        }
         let self_of = |k: &str| js::get(Some(bell), k).and_then(Value::as_str);
         if js::get(Some(bell), "kind") == Some(&json!("reaction")) {
             if !self.opts.reactions || self_of("self").is_some_and(|s| self.opts.self_users.contains(s)) {
@@ -1451,7 +1599,15 @@ impl<'a> Stream<'a> {
         let tts = str_of(&m, "thread_ts").to_string();
         let bts = js::to_string(bell_ts);
         let is_reply = !tts.is_empty() && tts != bts && str_of(&m, "subtype") != "thread_broadcast";
-        let polled = self.st_get(&ch.id).and_then(|st| if is_reply { st.get("threads").and_then(|t| t.get(&tts)).cloned() } else { st.get("cursor").cloned() });
+        let polled = self.st_get(&ch.id).and_then(|st| {
+            if let Some(root) = &self.opts.thread_ts {
+                st.get("threads").and_then(|t| t.get(root)).cloned()
+            } else if is_reply {
+                st.get("threads").and_then(|t| t.get(&tts)).cloned()
+            } else {
+                st.get("cursor").cloned()
+            }
+        });
         if let Some(p) = polled {
             if num_v(bell_ts) <= num_v(Some(&p)) {
                 return Ok(true);
@@ -1731,7 +1887,7 @@ impl<'a> Stream<'a> {
             if self.skipped.contains(&ch.id) {
                 continue;
             }
-            let mode = plan.get(&ch.id).copied().unwrap_or("full");
+            let mode = if self.opts.thread_ts.is_some() { "full" } else { plan.get(&ch.id).copied().unwrap_or("full") };
             if mode == "skip" {
                 continue;
             }

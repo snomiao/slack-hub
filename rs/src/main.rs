@@ -259,6 +259,7 @@ const NATIVE: &[(&str, Native)] = &[
     ("agent run", Native::Handler(agent::run)),
     ("tail", Native::Handler(tail::run)),
     ("stream", Native::Handler(stream::run)),
+    ("watch", Native::Handler(stream::watch)),
 ];
 
 /// `SLACK_HUB_NO_NATIVE=1` hands every command back to the JavaScript: the
