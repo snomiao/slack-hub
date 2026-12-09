@@ -89,6 +89,7 @@ jobs:
       parity-timeout-minutes: 60
       smoke: slack --version
       smoke-extra: |
+        [native] slack --version => (rust, release)
         slack --help => slack <command>
         slack-hub watch --help => slack watch <target>
       # On a machine with node and no bun (the launcher starts with
@@ -185,6 +186,7 @@ jobs:
     with:
       smoke: slack --version
       smoke-extra: |
+        [native] slack --version => (rust, release)
         slack --help => slack <command>
         slack-hub watch --help => slack watch <target>
       # On a machine with node and no bun (the launcher starts with

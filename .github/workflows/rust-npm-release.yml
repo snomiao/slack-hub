@@ -56,6 +56,7 @@ jobs:
       # `sent` shows both here.
       smoke: slack --version
       smoke-extra: |
+        [native] slack --version => (rust, release)
         [native] slack --help => slack <command>
         slack-hub watch --help => slack watch <target>
         [native] slack search --help => slack search <query>

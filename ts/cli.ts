@@ -5949,6 +5949,28 @@ async function cmdDownload(token: string, cookie: string | undefined, ref: strin
   console.log(`✓ Downloaded ${name} (${fmtSize(buf.length)}) → ${outPath}`);
 }
 
+function versionBanner(): string {
+  const runtime = process.versions.bun ? "bun" : "node";
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  let version = pkgJson.version;
+  let source = "dev";
+  try {
+    // A bundle can carry the source manifest while the packer supplies the
+    // installed version and launcher metadata on disk.
+    const installed = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    if (typeof installed.version === "string" && installed.version) version = installed.version;
+    if (typeof installed.rustify?.launcher === "number" || installed.name === "slack-term") source = "release";
+  } catch { /* a standalone bundle still has its built-in version */ }
+  if (existsSync(join(root, ".git"))) {
+    const git = spawnSync("git", ["rev-parse", "--short=12", "HEAD"], {
+      cwd: root, encoding: "utf8", timeout: 1000, windowsHide: true,
+    });
+    const revision = git.stdout?.trim();
+    if (git.status === 0 && revision && /^[a-f0-9]+$/.test(revision)) source = `git ${revision}`;
+  }
+  return `${version} (${runtime}, ${source})`;
+}
+
 // --- dispatch ---
 
 async function main(): Promise<void> {
@@ -6275,7 +6297,8 @@ async function main(): Promise<void> {
     .scriptName("slack")
     // yargs' own lookup finds no package.json next to the bundled dist/cli.js
     // and prints "unknown"; the imported one is bundled in.
-    .version(pkgJson.version)
+    .version(cliArgs.some((arg) => arg === "--version" || arg.startsWith("--version="))
+      ? versionBanner() : pkgJson.version)
     // A thrown handler error (e.g. a Slack API failure) is a runtime error, not a usage
     // mistake — print just the clean one-line message, never the command's --help block or a
     // minified source stack. Reserve the usage/help output for actual argument-parse errors
