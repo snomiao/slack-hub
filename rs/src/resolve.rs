@@ -319,6 +319,16 @@ pub fn open_dm(api: &Api, token: &str, user_id: &str, cookie: Option<&str>) -> R
 /// without `#`), a person (`U…`, `@U…`, `@name`, `@me`) as the DM with
 /// them, or `#name` among the channels that are not archived.
 pub fn resolve_channel(api: &Api, token: &str, r: &str, cookie: Option<&str>) -> Result<String, Fail> {
+    resolve_channel_opts(api, token, r, cookie, false)
+}
+
+/// ts/slack.ts resolveChannel(..., { existingDmOnly: true }): never calls
+/// conversations.open, even for `@me` / self.
+pub fn resolve_channel_existing_dm(api: &Api, token: &str, r: &str, cookie: Option<&str>) -> Result<String, Fail> {
+    resolve_channel_opts(api, token, r, cookie, true)
+}
+
+fn resolve_channel_opts(api: &Api, token: &str, r: &str, cookie: Option<&str>, existing_dm_only: bool) -> Result<String, Fail> {
     if let Some(url) = parse_slack_permalink(r).filter(|u| !u.channel.is_empty()) {
         return Ok(url.channel);
     }
@@ -343,6 +353,9 @@ pub fn resolve_channel(api: &Api, token: &str, r: &str, cookie: Option<&str>) ->
         let info = self_info(api, token, cookie)?;
         if is_self(&info, &name_norm)? {
             let user_id = self_id(&info)?;
+            if existing_dm_only {
+                return dm_with_user(api, token, &user_id, cookie, None);
+            }
             let dm = find_existing_dm(api, token, &user_id, cookie)?;
             if !dm.is_empty() {
                 return Ok(dm);
