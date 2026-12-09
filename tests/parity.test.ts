@@ -408,10 +408,9 @@ describe.skipIf(!ENABLED || SELF)("parity: without bun", () => {
     try {
       writeFileSync(join(path, "node"), '#!/bin/sh\necho "node was given $1" >&2\nexit 9\n', { mode: 0o755 });
       const out = await run(RS_IMPL, { args: ["stream", "-e", "("] }, { SLACK_HUB_PACKAGE_ROOT: root, PATH: path });
-      const script = join(root, "ts", "cli.ts");
       expect({ stdout: out.stdout, stderr: out.stderr, exit: out.exit }).toEqual({
         stdout: "",
-        stderr: `cannot run ${script}: it needs bun, which could not be started (No such file or directory (os error 2)). See https://bun.sh\n`,
+        stderr: "slack needs bun for stream: https://bun.sh\n",
         exit: 127,
       });
     } finally {

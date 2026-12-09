@@ -63,6 +63,14 @@ jobs:
         [native] slack news --help => slack news
         slack auth ls => No workspaces configured
         [native:linux,darwin] [handback:win32] slack sent => No sent messages match
+      # On a machine with node and no bun (the launcher starts with
+      # `#!/usr/bin/env node`): the binary answers these itself. What it hands
+      # back to ts/cli.ts, which is TypeScript and runs on bun only, says so.
+      smoke-node-only: |
+        slack --version
+        [native] slack --help => slack <command>
+        [on:linux,darwin] [native] slack sent => No sent messages match
+        [on:win32] [127] [handback] slack sent => slack needs bun for sent: https://bun.sh
 
   # The parity suites run on darwin-arm64 in the build above, against the
   # binary that ships (parity-platforms). The Rust's own unit tests have
