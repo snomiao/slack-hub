@@ -215,7 +215,7 @@ fn word(v: &Value) -> Result<String, Stop> {
 }
 
 /// The commands the middleware lets through without a token.
-const NO_TOKEN: &[&str] = &["", "auth", "login", "agent", "sent", "relay", "jobs", "_post-worker"];
+const NO_TOKEN: &[&str] = &["", "auth", "login", "agent", "sent", "relay", "jobs", "_post-worker", "upgrade"];
 
 /// ts/cli.ts main()'s global middleware. `argv` is the yargs argv (`_`, `$0`,
 /// every option under each of its names): `@bot` sets `as-bot`/`asBot` on it,

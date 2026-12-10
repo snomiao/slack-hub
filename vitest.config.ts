@@ -40,6 +40,7 @@ export default defineConfig({
       "tests/todo-cli.test.ts",
       "tests/agent.test.ts", // command/signal lifecycle is exercised in subprocesses by bun test
       "tests/reply.test.ts",
+      "tests/updates.test.ts", // ts/cli.ts and updates.mjs, run by bun in subprocesses
       "tests/scope.test.ts", // Bun-only: ts/scope.ts reads YAML with Bun.YAML
       "tests/inbox.test.ts", // Bun-only, as scope.test.ts
       "tests/identity.test.ts", // Bun-only, as scope.test.ts

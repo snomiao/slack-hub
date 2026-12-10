@@ -108,7 +108,8 @@ fn join_as(a: &str, b: &str, win: bool) -> String {
         return nodepath::join(&[a, b]);
     }
     let joined = [a, b].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("/");
-    normalize(&joined)
+    // POSIX here on Windows too: `win` decides, not the platform.
+    normalize_as(&joined, false)
 }
 
 fn path_str(p: &Path) -> Result<String, Fail> {

@@ -581,14 +581,16 @@ mod tests {
 
     #[test]
     fn dirnames_as_node() {
-        for (p, d) in [("/a/b", "/a"), ("/a/b/", "/a"), ("/a", "/"), ("/", "/"), ("a", "."), ("", "."), ("a/b", "a"), ("//a", "//"), ("/a//b", "/a/"), ("a/b//", "a")] {
+        for (p, d) in [("/a/b", "/a"), ("/a/b/", "/a"), ("/a", "/"), ("/", "/"), ("a", "."), ("", "."), ("a/b", "a"), ("//a", "//"), ("/a//b", "/a/"), ("a/b//", "a"), ("a\\b", ".")] {
             assert_eq!(dirname_as(p, false), d, "{p}");
         }
         // bun's path.win32.dirname (more in nodepath.rs' corpus).
-        for (p, d) in [("C:\\s\\outbox\\x.yml.lock", "C:\\s\\outbox"), ("C:\\s", "C:\\"), ("C:\\", "C:\\"), ("\\\\srv\\shr\\a", "\\\\srv\\shr\\"), ("a/b", "a")] {
+        for (p, d) in [("C:\\s\\outbox\\x.yml.lock", "C:\\s\\outbox"), ("C:\\s", "C:\\"), ("C:\\", "C:\\"), ("\\\\srv\\shr\\a", "\\\\srv\\shr\\"), ("a/b", "a"), ("a\\b", "a")] {
             assert_eq!(dirname_as(p, true), d, "{p}");
         }
-        assert_eq!(dirname("/a/b") == "/a", !nodepath::WIN);
+        // `dirname` is path.win32's on Windows: told apart by a backslash
+        // (both flavours give "/a" for "/a/b").
+        assert_eq!(dirname("a\\b") == "a", nodepath::WIN);
     }
 
     #[test]

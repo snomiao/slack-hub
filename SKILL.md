@@ -36,6 +36,11 @@ npm install -g slack-hub
 > Previously published as `@snomiao/slack`; that name is deprecated on npm and
 > no longer updated. Install `slack-hub`.
 
+A global install updates itself in the background, at most once a day, and
+the new version runs from the next command on. `slack upgrade` updates it at
+once, `slack upgrade --check` only reports, and `SLACK_HUB_UPDATES=notify` (or
+`off`) stops the automatic installs. See README "Updates".
+
 Rust (native binary):
 
 ```sh

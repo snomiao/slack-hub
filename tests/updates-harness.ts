@@ -1,0 +1,187 @@
+// What the update tests share (tests/updates.test.ts for ts/cli.ts,
+// tests/parity/updates.test.ts for the binary): a stand-in npm registry, a
+// global install of slack-hub laid out as `bun add -g` lays one out, package
+// managers that only write down how they were called, and an environment
+// with nothing of this machine's in it. Nothing is installed anywhere.
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import pkgJson from "../package.json" with { type: "json" };
+
+export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+/** The bun running the tests: the JavaScript is started with it by path,
+ *  since PATH leads to the fake `bun` below. */
+export const BUN = process.execPath;
+/** The version ts/cli.ts reports: the package.json's. */
+export const VERSION: string = pkgJson.version;
+/** The registry's `latest` in these tests. */
+export const LATEST = "9.9.9";
+
+/** A fresh directory for one test. */
+export const tempBase = (): string => realpathSync(mkdtempSync(join(tmpdir(), "slack-updates-")));
+
+export type Registry = { url: string; seen: string[]; close: () => Promise<void> };
+
+/** `/slack-hub/latest` answers LATEST, `/slack-hub/<v>` answers v (not
+ *  deprecated), anything else 404. */
+export async function startRegistry(): Promise<Registry> {
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    seen.push(req.url ?? "");
+    res.setHeader("content-type", "application/json");
+    res.setHeader("connection", "close");
+    const m = /^\/slack-hub\/([^/]+)$/.exec(req.url ?? "");
+    if (!m) {
+      res.statusCode = 404;
+      res.end("{}");
+      return;
+    }
+    const v = decodeURIComponent(m[1]!);
+    res.end(JSON.stringify({ name: "slack-hub", version: v === "latest" ? LATEST : v }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  return {
+    url,
+    seen,
+    close: () => new Promise<void>((resolve) => {
+      server.closeAllConnections();
+      server.close(() => resolve());
+    }),
+  };
+}
+
+/** The environment a command runs in: no CI and no NODE_ENV (`bun test`
+ *  sets it to "test"), either of which turns updates off; the cache, HOME
+ *  and the package managers' global directories under `base`; the registry
+ *  given; PATH with `bin` first when given. */
+export function cleanEnv(base: string, registry: string, extra: Record<string, string> = {}, bin?: string): Record<string, string> {
+  const home = join(base, "home");
+  return {
+    PATH: bin ? `${bin}:${process.env.PATH ?? ""}` : (process.env.PATH ?? ""),
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CACHE_HOME: join(base, "cache"),
+    LOCALAPPDATA: join(base, "cache"),
+    // Were a real package manager ever reached, it would install here, from
+    // the stand-in registry.
+    BUN_INSTALL: join(home, ".bun"),
+    npm_config_prefix: join(base, "npm-prefix"),
+    npm_config_registry: registry,
+    NPM_CONFIG_REGISTRY: registry,
+    BUN_CONFIG_REGISTRY: registry,
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: join(base, "bun-cache"),
+    ...extra,
+  };
+}
+
+/** Where the commands keep the update state, under cleanEnv's cache. */
+export const stateFileIn = (base: string): string => join(base, "cache", "slack-hub", "update-check.txt");
+
+/** slack-hub where `bun add -g` puts it, under `base`/home/.bun: its
+ *  package.json and updates.mjs, and with `entry`, ts/cli.ts copied so that
+ *  its own module URL is the installed package's (the other modules and
+ *  node_modules are the checkout's). */
+export function bunGlobalInstall(base: string, entry = true): string {
+  const root = join(base, "home", ".bun", "install", "global", "node_modules", "slack-hub");
+  mkdirSync(root, { recursive: true });
+  copyFileSync(join(ROOT, "package.json"), join(root, "package.json"));
+  copyFileSync(join(ROOT, "updates.mjs"), join(root, "updates.mjs"));
+  if (entry) {
+    mkdirSync(join(root, "ts"));
+    for (const file of readdirSync(join(ROOT, "ts"))) {
+      if (file === "cli.ts") copyFileSync(join(ROOT, "ts", file), join(root, "ts", file));
+      else symlinkSync(join(ROOT, "ts", file), join(root, "ts", file));
+    }
+    symlinkSync(join(ROOT, "node_modules"), join(root, "node_modules"), "dir");
+  }
+  return root;
+}
+
+/** A directory of package managers (bun, npm, pnpm) that only append how
+ *  they were called to `log`, and a `node` that is the bun running the tests
+ *  (the binary starts updates.mjs with node, else bun, from PATH). */
+export function fakeManagers(base: string): { bin: string; log: string } {
+  const bin = join(base, "fake-bin");
+  const log = join(base, "installs.log");
+  mkdirSync(bin, { recursive: true });
+  for (const manager of ["bun", "npm", "pnpm"]) {
+    writeFileSync(join(bin, manager), `#!/bin/sh\necho "${manager} $*" >> "${log}"\n`);
+    chmodSync(join(bin, manager), 0o755);
+  }
+  writeFileSync(join(bin, "node"), `#!/bin/sh\nexec "${BUN}" "$@"\n`);
+  chmodSync(join(bin, "node"), 0o755);
+  return { bin, log };
+}
+
+export type Ran = { status: number | null; stdout: string; stderr: string };
+
+/** Runs a command to its end. Asynchronous, so the registry in this process
+ *  answers meanwhile. A check it leaves running in the background has no
+ *  hold on these pipes. */
+export function runCommand(cmd: string, args: string[], env: Record<string, string>, cwd: string): Promise<Ran> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d: Buffer) => (stdout += d.toString("utf8")));
+    child.stderr.on("data", (d: Buffer) => (stderr += d.toString("utf8")));
+    child.on("error", reject);
+    child.on("close", (status) => resolve({ status, stdout, stderr }));
+  });
+}
+
+/** Polls until `ok` holds, for up to `ms`; whether it did. */
+export async function until(ok: () => boolean, ms = 20_000): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (ok()) return true;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return ok();
+}
+
+// A terminal for both stdout and stderr (python3's pty module, as the parity
+// runner uses): the notice is printed only there. The output comes back on
+// stdout, with the terminal's CRLF made LF.
+const PTY = [
+  "import os, pty, sys",
+  "pid, fd = pty.fork()",
+  "if pid == 0:",
+  "    os.execvp(sys.argv[1], sys.argv[1:])",
+  "out = bytearray()",
+  "while True:",
+  "    try:",
+  "        b = os.read(fd, 65536)",
+  "    except OSError:",
+  "        break",
+  "    if not b:",
+  "        break",
+  "    out += b",
+  "_, status = os.waitpid(pid, 0)",
+  "sys.stdout.buffer.write(bytes(out))",
+  "sys.exit(os.waitstatus_to_exitcode(status) % 256)",
+].join("\n");
+export const HAVE_PTY = process.platform !== "win32" && spawnSync("python3", ["-I", "-B", "-c", "import pty"]).status === 0;
+
+export async function onATerminal(cmd: string, args: string[], env: Record<string, string>, cwd: string): Promise<Ran> {
+  const r = await runCommand("python3", ["-I", "-B", "-c", PTY, cmd, ...args], env, cwd);
+  return { ...r, stdout: r.stdout.replace(/\r+\n/g, "\n") };
+}
+
+/** The state of a check made `at` that found LATEST, for a bun global
+ *  install: not due again for a day, its notice not shown yet. */
+export const checkedState = (at: number): Record<string, string> => ({
+  attempted: String(at),
+  checked: String(at),
+  latest: LATEST,
+  command: "bun add -g slack-hub@latest",
+});
+
+/** The notice for that state, for the version `current`. */
+export const noticeText = (current: string): string =>
+  `slack-hub ${LATEST} is available (this is ${current}). Update: bun add -g slack-hub@latest\n(SLACK_HUB_UPDATES=off turns these notices off.)\n`;

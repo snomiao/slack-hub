@@ -15,6 +15,10 @@
 //!    JavaScript the package still ships (the hand-back), so nothing changes
 //!    for users.
 //!
+//! Before all of them, as ts/cli.ts main() starts: the update check
+//! (`update_check::start`; its notice is printed by `out::exit`), and
+//! `slack upgrade`, answered at once (`upgrade_args`).
+//!
 //! A command runs here once the parity suites (tests/parity.test.ts,
 //! tests/parity/) show it behaves like the TypeScript. See
 //! https://github.com/snomiao/rustify/blob/main/docs/porting.md.
@@ -130,6 +134,10 @@ mod tznames;
 #[cfg(any(test, target_os = "macos"))]
 mod tznames_macos;
 mod unicode;
+// The update check and `slack upgrade` (README "Updates"), as copied: `poll`,
+// for a daemon, is not used here.
+#[allow(dead_code)]
+mod update_check;
 mod urlguard;
 mod user;
 // ICU's map from a Windows time zone to an IANA one (rs/winzones.gen.mjs).
@@ -272,16 +280,89 @@ fn native() -> bool {
     std::env::var_os("SLACK_HUB_NO_NATIVE").is_none()
 }
 
+/// The update check (README "Updates", rs/src/update_check.rs) at level
+/// `auto`: a newer version is installed in the background, into a global
+/// install the user can write to. ts/cli.ts main() passes the same.
+fn updates_config() -> update_check::Config<'static> {
+    update_check::Config {
+        tool: "slack-hub",
+        package: "slack-hub",
+        current: env!("CARGO_PKG_VERSION"),
+        root: js_fallback::package_root(),
+        level: update_check::Level::Auto,
+        interval: update_check::DAY,
+    }
+}
+
+/// What `update_check::start` keeps to say once the command is done.
+static UPDATES: std::sync::Mutex<Option<update_check::Updates>> = std::sync::Mutex::new(None);
+
+/// The update notice `update_check::start` kept, if any, on stderr: once,
+/// when a natively answered command ends (`out::exit`). ts/cli.ts prints it
+/// at exit too. A hand-back never gets here: the JavaScript prints it.
+pub fn finish_updates() {
+    let updates = UPDATES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    if let Some(updates) = updates {
+        updates.finish();
+    }
+}
+
+/// The arguments as ts/cli.ts gets them: bun drops a `--` that comes right
+/// after the script.
+fn as_typed(args: &[String]) -> &[String] {
+    if args.first().is_some_and(|a| a == "--") { &args[1..] } else { args }
+}
+
+/// `slack upgrade [--check] [--to <version>]`: the arguments after `upgrade`,
+/// when the command line has this shape (each option at most once), which
+/// main() answers before anything reads the dotenv files or parses. Any other
+/// `upgrade` command line (`--help`, an unknown option, `-w x`) goes the usual
+/// way: yargs' help and usage errors from the table, else the JavaScript.
+fn upgrade_args(args: &[String]) -> Option<&[String]> {
+    let (first, rest) = args.split_first()?;
+    if first != "upgrade" {
+        return None;
+    }
+    let (mut check, mut to) = (false, false);
+    let mut i = 0;
+    while i < rest.len() {
+        let a = rest[i].as_str();
+        if a == "--check" && !check {
+            check = true;
+        } else if a == "--to" && !to && rest.get(i + 1).is_some_and(|v| !v.is_empty() && !v.starts_with('-')) {
+            to = true;
+            i += 1;
+        } else if a.strip_prefix("--to=").is_some_and(|v| !v.is_empty()) && !to {
+            to = true;
+        } else {
+            return None;
+        }
+        i += 1;
+    }
+    Some(rest)
+}
+
 fn main() {
     out::start_clock();
-    let Ok(args) = std::env::args_os().skip(1).map(|a| a.into_string()).collect::<Result<Vec<String>, _>>() else {
+    let args = std::env::args_os().skip(1).map(|a| a.into_string()).collect::<Result<Vec<String>, _>>();
+    let updates = updates_config();
+    // At most once a day a check in the background, before anything is
+    // answered or handed back. Not for `upgrade`, which checks the registry
+    // itself and must not race a background install (ts/cli.ts skips it too).
+    if !args.as_deref().is_ok_and(|a| as_typed(a).first().is_some_and(|w| w == "upgrade")) {
+        let kept = update_check::start(&updates);
+        *UPDATES.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(kept);
+    }
+    let Ok(args) = args else {
         js_fallback::run(JS_ENTRY)
     };
     if !native() {
         js_fallback::run(JS_ENTRY)
     }
-    // bun drops a `--` that comes right after the script: ts/cli.ts never sees it.
-    let args = if args.first().is_some_and(|a| a == "--") { &args[1..] } else { &args[..] };
+    let args = as_typed(&args);
+    if let Some(rest) = upgrade_args(args) {
+        std::process::exit(update_check::upgrade(&updates, rest))
+    }
     // The bare version command diagnoses this executable independently of
     // workspace configuration, which can otherwise require a hand-back.
     if args == ["--version"] {
