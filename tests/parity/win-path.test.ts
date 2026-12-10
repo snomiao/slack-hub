@@ -6,7 +6,7 @@ import { describe, test, expect } from "../harness.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { winPathCorpus } from "./win-path.ts";
+import { driveRelative, winPathCorpus } from "./win-path.ts";
 
 describe("path.win32 corpus", () => {
   test("bun gives what win-path.json records", () => {
@@ -18,5 +18,12 @@ describe("path.win32 corpus", () => {
       writeFileSync(file, `{\n "paths": ${lines(corpus.paths)},\n "joins": ${lines(corpus.joins)},\n "resolves": ${lines(corpus.resolves)}\n}\n`);
     }
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(corpus);
+  });
+
+  test("no case depends on the working directory it was recorded in", () => {
+    // Every working directory is given; one taken from process.cwd() (POSIX
+    // here, written with `\` by path.win32) would differ on each machine.
+    const here = process.cwd().replaceAll("/", "\\");
+    expect(winPathCorpus().resolves.filter((c) => c.resolve.includes(here) || driveRelative(c.p))).toEqual([]);
   });
 });

@@ -37,6 +37,12 @@ const CHOSEN = [
 /** The working directories `resolve` is tried from (absolute, as process.cwd() is). */
 const CWDS = ["C:\\w\\d", "c:\\W", "C:\\", "D:\\a\\b", "\\\\srv\\shr\\d", "\\\\srv\\shr\\", "\\\\SRV\\Shr\\d\\e"];
 
+/** `X:` with no separator after it: relative to that drive's own working
+ *  directory, which bun takes from the environment or process.cwd(). The
+ *  Rust hands such a path back (nodepath::resolve), and bun's answer would
+ *  name the machine's own working directory, so the corpus leaves it out. */
+export const driveRelative = (p: string): boolean => /^[A-Za-z]:(?![\\/])/.test(p);
+
 export type PathCase = { p: string; normalize: string; dirname: string; basename: string };
 export type JoinCase = { parts: string[]; join: string };
 export type ResolveCase = { cwd: string; p: string; resolve: string };
@@ -52,9 +58,9 @@ export function winPathCorpus(): WinPathCorpus {
     const parts = i < CHOSEN.length ? [pick(CWDS), CHOSEN[i]!] : Array.from({ length: 2 + Math.floor(next() * 2) }, () => (next() < 0.3 ? pick(CWDS) : made(4)));
     return { parts, join: win32.join(...parts) };
   });
-  const resolves = inputs.slice(0, 700).map((p) => {
+  const resolves = inputs.slice(0, 700).flatMap((p) => {
     const cwd = pick(CWDS);
-    return { cwd, p, resolve: win32.resolve(cwd, p) };
+    return driveRelative(p) ? [] : [{ cwd, p, resolve: win32.resolve(cwd, p) }];
   });
   return { paths, joins, resolves };
 }
