@@ -677,8 +677,8 @@ slack stream --grep '<@U00000001>' --replies-to self --json   # + every reply in
   `reply_users`, and the id's own replies the stream has seen (kept in the state
   file for 30 days). `reply_users` lists at most five people, so a thread cut short
   there is read once in full (as is one whose list is missing). A bot can appear
-  as its user id (`U…`) or bot id (`B…`); `self`, or a `B…` id, covers both. Polling only reaches threads inside `--thread-window`;
-  with the relay, a reply in an older thread is caught too.
+  as its user id (`U…`) or bot id (`B…`); `self`, or a `B…` id, covers both. Polling reaches threads inside `--thread-window` and threads registered with
+  `--threads-file`. The relay also catches replies in older unregistered threads.
 - **No self-echo.** Posts by the streaming identity are excluded by sender id (its user
   id and bot id; with `--as-user`, the bot's posts too) — the same text from anyone
   else still matches.
@@ -716,8 +716,20 @@ slack stream --grep '<@U00000001>' --replies-to self --json   # + every reply in
     bucket, `--calls-per-min` (default `40`, under Tier 3's ~50/min; 10 at once).
   A message is held back until it is 5 s old, so a cursor never skips one Slack has
   not made visible yet. Rate limits honour `Retry-After`.
-- **Not covered:** edits (a message edited *into* matching is not re-emitted), and —
-  without the relay — replies in a thread whose parent is older than `--thread-window`.
+- **Track specific threads at any age.** Run
+  `slack stream --relay --inbox --grep '.*' --channel D00000001 --threads-file .slack-hub/threads.txt`.
+  The file takes one `CHANNEL_ID:THREAD_TS` root per line, for example
+  `D00000001:1700000000.000100`. Blank lines and lines starting with `#` are
+  ignored. Replace the file atomically to add or remove registrations while the
+  stream runs. Each poll reloads it and checks registered threads in channels
+  the stream already watches, even when it skips an idle DM's history.
+  Checks use `conversations.replies` and the existing pacing and match filters.
+  Registered cursors are kept in stream state past `--thread-window`. A new
+  registration with no saved cursor starts from this run's start or `--since`,
+  whichever applies, and never before the root. Removing a registration returns
+  the thread to normal discovery and cursor expiry. Inbox delivery still uses
+  scope subscriptions.
+- Edits that make a message begin matching are not re-emitted.
 - **Failures are loud and distinguishable.** A network/API error retries the cycle
   with φ backoff (`2s·1.618ⁿ`, capped at 5 min), one stderr line per attempt; after
   12 consecutive failures (≈16 min) it exits. A channel it cannot read is skipped with

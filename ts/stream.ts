@@ -30,8 +30,8 @@
 // Both paths emit through one `seen` set, so a message is never printed twice.
 //
 // Not covered (documented in README): edits (a message edited INTO matching is
-// not re-emitted), and replies to a thread whose parent is older than the
-// thread window.
+// not re-emitted), and replies to untracked threads older than the polling
+// window when there is no relay.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -166,6 +166,8 @@ export type StreamOpts = {
   channels?: string[];
   /** Follow only replies to this root, even when the root predates the scan window. */
   threadTs?: string;
+  /** Reload these channel and thread registrations on each poll. */
+  threadsFile?: string;
   /** Sender ids whose posts are never emitted: the identity itself (user id / bot id). */
   selfUsers: Set<string>;
   selfBots: Set<string>;
@@ -389,11 +391,12 @@ async function consider(
   const ts = str(m.ts);
   // A message can arrive twice — from a relay bell and from the poll — and
   // must be printed once.
-  // Recorded only while a relay can deliver (the only second path); always
-  // checked, since a relay run may have printed it ahead of the poll.
+  // Tracked broadcasts can also arrive from both history and replies.
+  // Always check for matches emitted ahead of the current cursor.
   const key = `${ch.id}:${ts}`;
   if (ctx.state.seen?.[key] !== undefined) return false;
-  if (ctx.opts.relay && !ctx.opts.once) (ctx.state.seen ??= {})[key] = num(ts);
+  const trackedBroadcast = ctx.opts.threadsFile !== undefined && str(m.subtype) === "thread_broadcast";
+  if (trackedBroadcast || (ctx.opts.relay && !ctx.opts.once)) (ctx.state.seen ??= {})[key] = num(ts);
   const threadTs = str(m.thread_ts) || null;
   const senderId = uid || bid;
   const senderName = uid
@@ -489,27 +492,62 @@ async function allPages(fetch: (cursor?: string) => Promise<Page>): Promise<Reco
   return out;
 }
 
+function readTrackedThreads(path: string): Map<string, string[]> {
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
+  } catch {
+    throw new StreamFatal(`--threads-file: cannot read ${path}`);
+  }
+  const tracked = new Map<string, string[]>();
+  for (const [i, line] of text.split("\n").entries()) {
+    const entry = line.trim();
+    if (!entry || entry.startsWith("#")) continue;
+    const match = /^([CDG][A-Z0-9]{8,}):(\d{10}\.\d{6})$/.exec(entry);
+    if (!match) throw new StreamFatal(`--threads-file: ${path}:${i + 1}: expected CHANNEL_ID:THREAD_TS`);
+    const [, channel, root] = match;
+    const roots = tracked.get(channel!) ?? [];
+    if (!roots.includes(root!)) roots.push(root!);
+    tracked.set(channel!, roots);
+  }
+  return tracked;
+}
+
+/** Read a registered thread directly, without looking for its parent in history. */
+async function scanThread(ctx: Ctx, ch: ChannelRef, root: string, start: number, horizon: number, tracked: boolean): Promise<void> {
+  const st = ctx.state.channels[ch.id]!;
+  if (tracked && st.threads[root] === undefined) {
+    st.threads[root] = fmt(start);
+    saveState(ctx.opts.statePath, ctx.state);
+  }
+  const cursor = num(st.threads[root] ?? fmt(start));
+  if (tracked && cursor >= horizon) return;
+  const ids = ctx.opts.repliesTo;
+  const check = ids !== undefined && knownMember(ctx, ch, ids, root) === undefined;
+  const from = check ? Math.min(cursor, ctx.notJoined?.get(`${ch.id}:${root}`) ?? 0) : cursor;
+  const replies = (await allPages((c) => ctx.client.replies(ch.id, root, fmt(from), c)))
+    .sort((a, b) => num(str(a.ts)) - num(str(b.ts)));
+  const parent = replies.find((r) => str(r.ts) === root);
+  if (check) readMembership(ctx, ch, ids, root, replies);
+  for (const reply of replies) {
+    const ts = str(reply.ts);
+    if (ts === root || num(ts) <= cursor || num(ts) > horizon) continue;
+    const hit = await consider(ctx, ch, reply, true, parent);
+    st.threads[root] = ts;
+    if (hit) saveState(ctx.opts.statePath, ctx.state);
+  }
+  st.threads[root] = fmt(Math.max(cursor, horizon));
+  saveState(ctx.opts.statePath, ctx.state);
+}
+
 /** Scan one channel up to `horizon` (now − settle) and advance its cursors.
  *  `full` re-reads the whole thread window (finding replies under older
  *  parents); otherwise only what is past the cursor is read. */
-export async function scanChannel(ctx: Ctx, ch: ChannelRef, nowSec: number, full = true): Promise<void> {
+export async function scanChannel(ctx: Ctx, ch: ChannelRef, nowSec: number, full = true, tracked: string[] = []): Promise<void> {
   const st = ctx.state.channels[ch.id]!;
   const horizon = nowSec - (ctx.opts.settleSec ?? 5);
   const root = ctx.opts.threadTs;
-  if (root) {
-    const cursor = num(st.threads[root] ?? st.since);
-    const replies = await allPages((c) => ctx.client.replies(ch.id, root, fmt(cursor), c));
-    for (const reply of replies.sort((a, b) => num(str(a.ts)) - num(str(b.ts)))) {
-      const ts = str(reply.ts);
-      if (ts === root || num(ts) <= cursor || num(ts) > horizon) continue;
-      const hit = await consider(ctx, ch, reply, true);
-      st.threads[root] = ts;
-      if (hit) saveState(ctx.opts.statePath, ctx.state);
-    }
-    st.threads[root] = fmt(Math.max(cursor, horizon));
-    saveState(ctx.opts.statePath, ctx.state);
-    return;
-  }
+  if (root) return scanThread(ctx, ch, root, num(st.since), horizon, false);
   const windowStart = nowSec - ctx.opts.threadWindowSec;
   const cursor = num(st.cursor);
   const oldest = full ? Math.min(cursor, windowStart) : cursor;
@@ -539,7 +577,7 @@ export async function scanChannel(ctx: Ctx, ch: ChannelRef, nowSec: number, full
   for (const p of msgs) {
     const pts = str(p.ts);
     const latest = num(str(p.latest_reply));
-    if (!latest || str(p.thread_ts) !== pts) continue;
+    if (!latest || str(p.thread_ts) !== pts || tracked.includes(pts)) continue;
     const tc = num(st.threads[pts] ?? st.since);
     if (latest <= tc) continue;
     // When --replies-to cannot tell from the parent whether the ids are in this
@@ -562,7 +600,7 @@ export async function scanChannel(ctx: Ctx, ch: ChannelRef, nowSec: number, full
     st.threads[pts] = fmt(Math.max(num(st.threads[pts] ?? "0"), Math.min(latest, horizon)));
   }
   // Forget threads that slid out of the window.
-  for (const k of Object.keys(st.threads)) if (num(k) < windowStart) delete st.threads[k];
+  for (const k of Object.keys(st.threads)) if (num(k) < windowStart && !tracked.includes(k)) delete st.threads[k];
   saveState(ctx.opts.statePath, ctx.state);
 }
 
@@ -1010,6 +1048,8 @@ export async function runStream(client: StreamClient, opts: StreamOpts): Promise
         bus.full = false;
         const nowSec = _internals.now() / 1000;
         try {
+          const tracked = opts.threadsFile === undefined ? undefined : readTrackedThreads(opts.threadsFile);
+          const start = runStartSec - (opts.sinceSec ?? 0);
           if (cycle % refreshEvery === 0) await refresh(nowSec);
 
           const periodSec = Math.max(0, opts.threadScanSec ?? 180);
@@ -1020,22 +1060,34 @@ export async function runStream(client: StreamClient, opts: StreamOpts): Promise
             if (opts.signal?.aborted) break;
             if (skipped.has(ch.id)) continue;
             const mode = opts.threadTs ? "full" : plan.get(ch.id) ?? "full";
-            if (mode === "skip") continue;
-            for (;;) {
+            const roots = tracked?.get(ch.id) ?? [];
+            let historyPending = mode !== "skip";
+            let i = 0;
+            while (!opts.signal?.aborted && (historyPending || i < roots.length)) {
               try {
-                const st = state.channels[ch.id]!;
-                // An idle channel whose period is up has nothing in the window to
-                // re-read: the cursor read stands in for the full one.
-                const idleDue = mode === "cursor" && st.scanned !== undefined &&
-                  num(st.latest ?? "0") < nowSec - opts.threadWindowSec && nowSec - num(st.scanned) >= periodSec;
-                await scanChannel(ctx, ch, nowSec, mode === "full");
-                if (idleDue) { st.scanned = fmt(nowSec); saveState(opts.statePath, state); }
-                break;
+                if (historyPending) {
+                  const st = state.channels[ch.id]!;
+                  // An idle channel whose period is up has nothing in the window to
+                  // re-read: the cursor read stands in for the full one.
+                  const idleDue = mode === "cursor" && st.scanned !== undefined &&
+                    num(st.latest ?? "0") < nowSec - opts.threadWindowSec && nowSec - num(st.scanned) >= periodSec;
+                  await scanChannel(ctx, ch, nowSec, mode === "full", roots);
+                  if (idleDue) { st.scanned = fmt(nowSec); saveState(opts.statePath, state); }
+                  historyPending = false;
+                } else {
+                  const root = roots[i]!;
+                  await scanThread(ctx, ch, root, Math.max(start, num(root)), nowSec - (opts.settleSec ?? 5), true);
+                  i++;
+                }
               } catch (e) {
                 if (e instanceof RateLimitError) {
                   coolDown(e);
                   await _internals.sleep(cooldownUntil - _internals.now(), opts.signal);
-                  if (opts.signal?.aborted) break;
+                  continue;
+                }
+                if (!historyPending && (/thread_not_found|message_not_found/.test(errText(e)) || classify(e) === "channel")) {
+                  _internals.err(`slack stream: cannot read tracked thread ${ch.id}:${roots[i]}: ${errText(e)}`);
+                  i++;
                   continue;
                 }
                 if (classify(e) === "channel") {

@@ -440,6 +440,7 @@ struct Opts {
     replies_to: Option<HashSet<String>>,
     channels: Option<Vec<String>>,
     thread_ts: Option<String>,
+    threads_file: Option<String>,
     self_users: HashSet<String>,
     self_bots: HashSet<String>,
     json: bool,
@@ -626,6 +627,7 @@ fn watch_setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, O
             replies_to: None,
             channels: Some(vec![channel]),
             thread_ts,
+            threads_file: None,
             self_users,
             self_bots,
             json: format == "jsonl",
@@ -803,6 +805,7 @@ fn setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<
             replies_to,
             channels,
             thread_ts: None,
+            threads_file: cli::opt_str(argv, "threads-file").ok_or(Stop::HandBack)?,
             self_users,
             self_bots,
             json: json_out,
@@ -1067,7 +1070,8 @@ impl<'a> Stream<'a> {
         if self.state.get("seen").and_then(|s| s.get(&key)).is_some() {
             return Ok(false);
         }
-        if self.opts.relay.is_some() && !self.opts.once {
+        let tracked_broadcast = self.opts.threads_file.is_some() && str_of(m, "subtype") == "thread_broadcast";
+        if tracked_broadcast || (self.opts.relay.is_some() && !self.opts.once) {
             obj_entry(&mut self.state, "seen").insert(key, json!(num(&ts)));
         }
         let thread_ts = if tts.is_empty() { None } else { Some(tts.clone()) };
@@ -1233,30 +1237,48 @@ impl<'a> Stream<'a> {
 
     // ── scanning ──
 
+    /// Read a registered thread directly, without looking for its parent in history.
+    fn scan_thread(&mut self, ch: &ChannelRef, root: &str, start: f64, horizon: f64, tracked: bool) -> Result<(), E> {
+        let saved = self.st(&ch.id).get("threads").and_then(|t| t.get(root)).map(|c| num_v(Some(c)));
+        if tracked && saved.is_none() {
+            obj_entry(self.st(&ch.id), "threads").insert(root.into(), json!(fmt(start)));
+            self.save()?;
+        }
+        let cursor = saved.unwrap_or(start);
+        if tracked && cursor >= horizon {
+            return Ok(());
+        }
+        let ids = self.opts.replies_to.clone();
+        let check = ids.as_ref().is_some_and(|ids| self.known_member(ch, ids, root, None).is_none());
+        let key = format!("{}:{root}", ch.id);
+        let from = if check { cursor.min(self.not_joined.as_ref().and_then(|n| n.get(&key)).copied().unwrap_or(0.0)) } else { cursor };
+        let mut replies = self.all_replies(&ch.id, root, &fmt(from))?;
+        replies.sort_by(|a, b| num(str_of(a, "ts")).total_cmp(&num(str_of(b, "ts"))));
+        let parent = replies.iter().find(|r| str_of(r, "ts") == root);
+        if let (true, Some(ids)) = (check, &ids) {
+            self.read_membership(ch, ids, root, &replies);
+        }
+        for reply in &replies {
+            let ts = str_of(reply, "ts");
+            if ts == root || num(ts) <= cursor || num(ts) > horizon {
+                continue;
+            }
+            let hit = self.consider(ch, reply, true, parent)?;
+            obj_entry(self.st(&ch.id), "threads").insert(root.into(), json!(ts));
+            if hit {
+                self.save()?;
+            }
+        }
+        obj_entry(self.st(&ch.id), "threads").insert(root.into(), json!(fmt(cursor.max(horizon))));
+        self.save()
+    }
+
     /// ts/stream.ts scanChannel.
-    fn scan_channel(&mut self, ch: &ChannelRef, now_sec: f64, full: bool) -> Result<(), E> {
+    fn scan_channel(&mut self, ch: &ChannelRef, now_sec: f64, full: bool, tracked: &[String]) -> Result<(), E> {
         let horizon = now_sec - 5.0;
         if let Some(root) = self.opts.thread_ts.clone() {
-            let cursor = {
-                let st = self.st(&ch.id);
-                let since = st.get("since").cloned();
-                num_v(js::coalesce(st.get("threads").and_then(|t| t.get(&root)), since.as_ref()))
-            };
-            let mut replies = self.all_replies(&ch.id, &root, &fmt(cursor))?;
-            replies.sort_by(|a, b| num(str_of(a, "ts")).partial_cmp(&num(str_of(b, "ts"))).unwrap_or(std::cmp::Ordering::Equal));
-            for reply in &replies {
-                let ts = str_of(reply, "ts");
-                if ts == root || num(ts) <= cursor || num(ts) > horizon {
-                    continue;
-                }
-                let hit = self.consider(ch, reply, true, None)?;
-                obj_entry(self.st(&ch.id), "threads").insert(root.clone(), json!(ts));
-                if hit {
-                    self.save()?;
-                }
-            }
-            obj_entry(self.st(&ch.id), "threads").insert(root, json!(fmt(cursor.max(horizon))));
-            return self.save();
+            let since = num_v(self.st(&ch.id).get("since"));
+            return self.scan_thread(ch, &root, since, horizon, false);
         }
         let window_start = now_sec - self.opts.thread_window_sec;
         let cursor = num_v(self.st(&ch.id).get("cursor"));
@@ -1293,7 +1315,7 @@ impl<'a> Stream<'a> {
         for p in &msgs {
             let pts = str_of(p, "ts").to_string();
             let latest = num(str_of(p, "latest_reply"));
-            if latest == 0.0 || str_of(p, "thread_ts") != pts {
+            if latest == 0.0 || str_of(p, "thread_ts") != pts || tracked.contains(&pts) {
                 continue;
             }
             let tc = {
@@ -1328,7 +1350,7 @@ impl<'a> Stream<'a> {
             threads.insert(pts, json!(fmt(prev.max(latest.min(horizon)))));
         }
         let threads = obj_entry(self.st(&ch.id), "threads");
-        let old: Vec<String> = threads.keys().filter(|k| num(k) < window_start).cloned().collect();
+        let old: Vec<String> = threads.keys().filter(|k| num(k) < window_start && !tracked.contains(k)).cloned().collect();
         for k in old {
             threads.shift_remove(&k);
         }
@@ -1874,6 +1896,8 @@ impl<'a> Stream<'a> {
 
     /// One poll cycle: refresh every tenth, then each channel as planned.
     fn cycle_once(&mut self, now_sec: f64, last_skip: &mut String) -> Result<(), E> {
+        let tracked = self.opts.threads_file.as_deref().map(read_tracked_threads).transpose()?.unwrap_or_default();
+        let start = self.run_start_sec - self.opts.since_sec.unwrap_or(0.0);
         if self.cycle.is_multiple_of(10) {
             self.refresh(now_sec)?;
         }
@@ -1888,25 +1912,43 @@ impl<'a> Stream<'a> {
                 continue;
             }
             let mode = if self.opts.thread_ts.is_some() { "full" } else { plan.get(&ch.id).copied().unwrap_or("full") };
-            if mode == "skip" {
-                continue;
-            }
+            let tracked_roots = tracked.get(&ch.id).map_or(&[][..], Vec::as_slice);
+            let mut history_pending = mode != "skip";
+            let mut roots = tracked_roots.iter();
+            let mut root = roots.next();
             let window_start = now_sec - self.opts.thread_window_sec;
-            loop {
-                let idle_due = {
+            while !self.aborted() && (history_pending || root.is_some()) {
+                let idle_due = history_pending && {
                     let st = self.st(&ch.id);
                     mode == "cursor"
                         && st.get("scanned").is_some()
                         && num_v(js::coalesce(st.get("latest"), Some(&json!("0")))) < window_start
                         && now_sec - num_v(st.get("scanned")) >= period_sec
                 };
-                match self.scan_channel(&ch, now_sec, mode == "full") {
+                let result = if history_pending {
+                    self.scan_channel(&ch, now_sec, mode == "full", tracked_roots)
+                } else if let Some(root) = root {
+                    self.scan_thread(&ch, root, start.max(num(root)), now_sec - 5.0, true)
+                } else {
+                    break;
+                };
+                match result {
                     Ok(()) => {
                         if idle_due {
                             self.st(&ch.id).insert("scanned".into(), json!(fmt(now_sec)));
                             self.save()?;
                         }
-                        break;
+                        if history_pending {
+                            history_pending = false;
+                        } else {
+                            root = roots.next();
+                        }
+                    }
+                    Err(E::Other(m)) if !history_pending && (m.contains("thread_not_found") || m.contains("message_not_found") || classify(&m) == "channel") => {
+                        if let Some(ts) = root {
+                            err(&format!("slack stream: cannot read tracked thread {}:{ts}: {m}", ch.id));
+                        }
+                        root = roots.next();
                     }
                     Err(E::RateLimit(after, _)) => {
                         self.cool_down(after);
@@ -1931,6 +1973,26 @@ impl<'a> Stream<'a> {
         }
         Ok(())
     }
+}
+
+fn read_tracked_threads(path: &str) -> Result<HashMap<String, Vec<String>>, E> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|_| E::Fatal(format!("--threads-file: cannot read {path}")))?;
+    let mut tracked: HashMap<String, Vec<String>> = HashMap::new();
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((channel, root)) = line.split_once(':').filter(|(c, t)| resolve::is_channel_id(c) && settings::is_ts(t)) else {
+            return Err(E::Fatal(format!("--threads-file: {path}:{}: expected CHANNEL_ID:THREAD_TS", i + 1)));
+        };
+        let roots = tracked.entry(channel.into()).or_default();
+        if !roots.iter().any(|ts| ts == root) {
+            roots.push(root.into());
+        }
+    }
+    Ok(tracked)
 }
 
 /// pruneSeen / pruneJoined: entries older than `oldest` go, and the map
