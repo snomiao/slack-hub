@@ -1212,14 +1212,16 @@ mod tests {
         let path = dir.join("pinlog-C1-1.2.lock");
         let held = std::fs::read_to_string(&path).unwrap();
         assert!(held.starts_with(&format!("pid={} since=", std::process::id())));
-        // Our own live pid holds it.
+        // Our own live pid holds it. On Windows whether a pid runs is not
+        // known here (pid_alive), so a held lock is left to the JavaScript.
         match acquire_lock(&dir, "pinlog-C1-1.2") {
-            Err(LockFail::Busy(h)) => assert!(!h.contains("nonce=")),
+            Err(LockFail::Busy(h)) if cfg!(unix) => assert!(!h.contains("nonce=")),
+            Err(LockFail::Other) if !cfg!(unix) => {}
             _ => panic!("expected busy"),
         }
         // A dead holder's lock is broken.
         std::fs::write(&path, "pid=999999999 since=x nonce=y\n").unwrap();
-        assert!(acquire_lock(&dir, "pinlog-C1-1.2").is_ok());
+        assert_eq!(acquire_lock(&dir, "pinlog-C1-1.2").is_ok(), cfg!(unix));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

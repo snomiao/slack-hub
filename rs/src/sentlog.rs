@@ -610,7 +610,8 @@ mod tests {
 
     #[test]
     fn pids() {
-        assert!(pid_alive(f64::from(std::process::id())));
+        // Windows: no pid is known to run (the JavaScript answers there).
+        assert_eq!(pid_alive(f64::from(std::process::id())), cfg!(unix));
         for dead in [0.0, -1.0, 1.5, f64::NAN, 2_147_483_648.0, 2_147_480_000.0] {
             assert!(!pid_alive(dead), "{dead}");
         }
