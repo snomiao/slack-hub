@@ -72,6 +72,21 @@ describe.skipIf(!UNIX)("slack upgrade (ts/cli.ts)", () => {
     expect(r.status).toBe(2);
     expect(existsSync(log)).toBe(false);
   });
+
+  for (const args of [["--help"], ["-h"], ["help"], ["--check", "--help"], ["--to", "1.2.3", "--help"]]) {
+    test(`upgrade ${args.join(" ")}: the usage; nothing is asked or installed`, { timeout: 30_000 }, async () => {
+      const b = fresh();
+      const root = bunGlobalInstall(b);
+      const { bin, log } = fakeManagers(b);
+      const r = await runCommand(BUN, [join(root, "ts", "cli.ts"), "upgrade", ...args], cleanEnv(b, registry.url, {}, bin), b);
+      expect(r.status).toBe(0);
+      expect(r.stdout.startsWith("slack upgrade\n\nUpdate slack-hub with the package manager that installed it\n")).toBe(true);
+      expect(r.stderr).toBe("");
+      // A check writes the state first: none was made.
+      expect(existsSync(stateFileIn(b))).toBe(false);
+      expect(existsSync(log)).toBe(false);
+    });
+  }
 });
 
 describe.skipIf(!UNIX)("the background check (ts/cli.ts)", () => {

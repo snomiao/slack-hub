@@ -58,6 +58,22 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
     expect(readFileSync(log, "utf8")).toBe("bun add -g slack-hub@latest\n");
   });
 
+  for (const args of [["--help"], ["-h"], ["help"], ["--check", "--help"], ["--to", "1.2.3", "--help"]]) {
+    test(`slack upgrade ${args.join(" ")}: the usage, from the table; nothing is asked or installed`, { timeout: 30_000 }, async () => {
+      const b = fresh();
+      const root = bunGlobalInstall(b, false);
+      const { bin, log } = fakeManagers(b);
+      const r = await runCommand(RUST_BIN, ["upgrade", ...args], cleanEnv(b, registry.url, { ...TRACE, SLACK_HUB_PACKAGE_ROOT: root }, bin), b);
+      expect(r.status).toBe(0);
+      expect(r.stdout.startsWith("slack upgrade\n\nUpdate slack-hub with the package manager that installed it\n")).toBe(true);
+      // Not handed back (there is no JavaScript here), nothing else said.
+      expect(r.stderr).toBe("");
+      // A check writes the state first: none was made.
+      expect(existsSync(stateFileIn(b))).toBe(false);
+      expect(existsSync(log)).toBe(false);
+    });
+  }
+
   test("a global install is checked in the background, and the newer version installed with its manager (level auto)", { timeout: 40_000 }, async () => {
     const b = fresh();
     const root = bunGlobalInstall(b, false);
