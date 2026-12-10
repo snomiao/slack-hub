@@ -45,11 +45,6 @@ fn yaml_file(o: &Obj) -> String {
     format!("{}\n", yaml::stringify(&Js::Obj(o.clone())))
 }
 
-/// `path.slice(path.lastIndexOf("/") + 1)`.
-fn base_name(path: &str) -> &str {
-    &path[path.rfind('/').map_or(0, |i| i + 1)..]
-}
-
 /// ts/inbox.ts listOutbox: outbox/*.yml holding a string `to` and `text`, by name.
 pub fn list_outbox(scope: &Scope) -> Result<Vec<Listed>, Fail> {
     inbox::list_dir(&settings::join(&scope.dir, "outbox"), &["to", "text"])
@@ -57,23 +52,10 @@ pub fn list_outbox(scope: &Scope) -> Result<Vec<Listed>, Fail> {
 
 // ─────────────────────────────── outbox add ───────────────────────────────
 
-/// Windows: node's `path.join` writes `\`, which the paths here (made with
-/// settings::join) do not; the JavaScript answers there.
-fn windows() {
-    if cfg!(windows) {
-        out::hand_back()
-    }
-}
-
 pub fn add(ready: &Ready, argv: &Argv) -> ! {
-    windows();
     let (Ok(Some(dest)), Ok(Some(message))) = (alias::string(argv, "dest"), alias::string(argv, "message")) else { out::hand_back() };
     let Ok(in_reply_to) = alias::string(argv, "in-reply-to") else { out::hand_back() };
     let stdin = escapes::is_stdin_arg(Some(&message), &raw_args());
-    // stdin can be put back for the JavaScript only on Unix.
-    if stdin && cfg!(not(unix)) {
-        out::hand_back()
-    }
     let text = if stdin { escapes::stdin_text() } else { message };
     let answer = js_fallback::attempt(|| match cmd_add(ready, &dest, &text, in_reply_to.filter(|r| !r.is_empty())) {
         Ok(code) => Ok(code),
@@ -124,7 +106,6 @@ fn cmd_add(ready: &Ready, dest: &str, text: &str, in_reply_to: Option<String>) -
 // ─────────────────────────────── outbox ls ───────────────────────────────
 
 pub fn ls(ready: &Ready, _argv: &Argv) -> ! {
-    windows();
     scope::serve(|| {
         let items = list_outbox(&settings::find_scope(&ready.cfg)?)?;
         let mut lines = Vec::new();
@@ -252,7 +233,6 @@ struct Planned {
 }
 
 pub fn flush(ready: &Ready, argv: &Argv) -> ! {
-    windows();
     let answer = js_fallback::attempt(|| match plan_flush(ready, argv) {
         Ok(next) => Ok(next),
         Err(Fail::HandBack) => Err(js_fallback::HandBack),
@@ -426,7 +406,7 @@ fn send_batch(ready: &Ready, batch: Batch) -> ! {
 /// file gone, the answered inbox entry archived; the record's path.
 fn record_sent(scope: &Scope, p: &Planned, ts: &Value, link: &Value) -> Result<String, Fail> {
     let item = &p.item;
-    let name = base_name(&item.file);
+    let name = inbox::base_name(&item.file);
     let mut o = item.entry.clone();
     o.remove("error");
     o.set("text".into(), Js::Str(p.redacted.text.clone()));
@@ -438,7 +418,7 @@ fn record_sent(scope: &Scope, p: &Planned, ts: &Value, link: &Value) -> Result<S
     o.set("channel".into(), Js::Str(p.channel.clone()));
     o.set("thread_ts".into(), Js::Str(p.thread_ts.clone()));
     o.set("sent_at".into(), Js::Str(scope::now_iso()));
-    let to = settings::join(&settings::join(&scope.dir, "sent"), name);
+    let to = settings::join(&settings::join(&scope.dir, "sent"), &name);
     scope::atomic_write(&to, &yaml_file(&o))?;
     std::fs::remove_file(&item.file).map_err(|e| scope::fs_error(&e, "unlink", &item.file))?;
     if let Some(Js::Str(r)) = item.entry.get("in_reply_to").filter(|v| inbox::truthy(Some(v))) {

@@ -15,7 +15,9 @@
 //! exit code 1. And on Windows a runtime found as an .exe is started by the
 //! name the `#!` line gives, as the shims start it, where Windows finds the
 //! same file by that name, so that it sees `bun` as its argv[0], not the
-//! path.)
+//! path. Added in slack-hub: on Windows, where the JavaScript is a child
+//! process, a command that read stdin before it handed back gives it what
+//! it read through a pipe, `feed_stdin`.)
 //!
 //! For the time when the Rust binary is already the command users run but some
 //! commands still exist only in the package's JavaScript. The binary handles
@@ -74,6 +76,8 @@ use std::io::Write;
 use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::process::Command;
+#[cfg(not(unix))]
+use std::sync::Mutex;
 
 /// Environment variable the npm launcher sets to the package directory when
 /// the binary runs from the platform package. Use the same name as
@@ -98,6 +102,40 @@ pub const TRACE_LINE: &str = "rustify: handed back to the JavaScript";
 
 fn tracing() -> bool {
     std::env::var_os(TRACE_ENV).is_some_and(|value| !value.is_empty())
+}
+
+/// What `feed_stdin` was given, for `run`.
+#[cfg(not(unix))]
+static FED: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+
+/// For a command that read stdin and then hands back, where the JavaScript
+/// is a child process (Windows): `run` starts it with these bytes on its
+/// stdin, through a pipe closed after them, in place of this process's
+/// stdin, which has been read to its end. (On Linux and macOS the
+/// JavaScript replaces this process and reads fd 0: put the bytes back
+/// there instead, see rs/src/escapes.rs.) Without it, the JavaScript
+/// inherits this process's stdin.
+#[cfg(not(unix))]
+pub fn feed_stdin(bytes: Vec<u8>) {
+    *FED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(bytes);
+}
+
+/// `command.status()`, with `stdin` (when given) written to the child's
+/// stdin through a pipe that is closed after it, so that the child reads
+/// it to its end. The writing is on a thread of its own: a child that does
+/// not read it all ends all the same, and its exit status is the answer
+/// (the write then fails on the broken pipe, which is no error here).
+#[cfg_attr(unix, allow(dead_code))]
+fn status_fed(command: &mut Command, stdin: Option<&[u8]>) -> std::io::Result<std::process::ExitStatus> {
+    let Some(bytes) = stdin else { return command.status() };
+    let mut child = command.stdin(std::process::Stdio::piped()).spawn()?;
+    if let Some(mut pipe) = child.stdin.take() {
+        let bytes = bytes.to_vec();
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(&bytes);
+        });
+    }
+    child.wait()
 }
 
 /// Directory of the npm package this binary was installed with, if any.
@@ -194,6 +232,8 @@ pub fn run(entry: &str) -> ! {
         }
         not_started(&script, candidates, last_error);
     }
+    #[cfg(not(unix))]
+    let fed = FED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
     #[cfg(windows)]
     {
         stay_alive_on_ctrl_c();
@@ -211,7 +251,7 @@ pub fn run(entry: &str) -> ! {
             };
             let words: Vec<OsString> = runtime[1..].iter().map(OsString::from).collect();
             let start_as = start_name(&runtime[0], &program, &windows_first_dirs(), |file| file.is_file());
-            match command(&start_as, &words).status() {
+            match status_fed(&mut command(&start_as, &words), fed.as_deref()) {
                 Ok(status) => std::process::exit(status.code().unwrap_or(1)),
                 // Rust refuses to start a batch file (bun.cmd) with an
                 // argument that cmd.exe would not hand over unchanged.
@@ -235,7 +275,7 @@ pub fn run(entry: &str) -> ! {
         let candidates = fallbacks(&script);
         let mut last_error = None;
         for name in candidates {
-            match command(name.as_ref(), &[]).status() {
+            match status_fed(&mut command(name.as_ref(), &[]), fed.as_deref()) {
                 Ok(status) => std::process::exit(status.code().unwrap_or(1)),
                 Err(error) => last_error = Some(error),
             }
@@ -1049,5 +1089,27 @@ mod tests {
         let failed = [("node", Some(std::io::Error::from(std::io::ErrorKind::PermissionDenied))), ("bun", None)];
         let text = missing_runtime(script, true, &failed);
         assert!(text.starts_with("cannot run C:\\pkg\\wtx.mjs: its #! line names node; node could not be started (") && text.ends_with("), and bun was not found in PATH"), "{text}");
+    }
+
+    /// The child that Windows starts reads what stdin held, to its end; one
+    /// that reads none of it still ends, with its own exit code; without
+    /// bytes it inherits stdin. (`sh` stands in for the JavaScript.)
+    #[cfg(unix)]
+    #[test]
+    fn a_child_reads_the_stdin_it_is_fed() {
+        let sh = |script: &str| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            command
+        };
+        let code = |command: &mut Command, stdin: Option<&[u8]>| status_fed(command, stdin).unwrap().code();
+        assert_eq!(code(&mut sh(r#"test "$(cat)" = "héllo ¥n""#), Some("héllo ¥n".as_bytes())), Some(0));
+        assert_eq!(code(&mut sh("test -z \"$(cat)\""), Some(b"")), Some(0));
+        // More than a pipe holds: written as it is read.
+        let big = vec![b'x'; 4 << 20];
+        assert_eq!(code(&mut sh("n=$(wc -c); test $n -eq 4194304"), Some(&big)), Some(0));
+        assert_eq!(code(&mut sh("exit 3"), Some(&big)), Some(3));
+        // Not fed: the stdin the command was given (inherited, unless set).
+        assert_eq!(code(sh("test -z \"$(cat)\"").stdin(std::process::Stdio::null()), None), Some(0));
     }
 }

@@ -6,6 +6,7 @@
 
 use crate::config::{Config, HandBack};
 use crate::middleware::Ready;
+#[cfg(unix)]
 use crate::profiles_write as pw;
 use crate::yargs::Argv;
 use crate::{js, js_fallback, out};
@@ -278,7 +279,7 @@ fn cmd_init(_: &Config, _: InitOpts) -> Result<i32, HandBack> {
 fn cmd_init(cfg: &Config, o: InitOpts) -> Result<i32, HandBack> {
     cfg.check_workspace(o.workspace.as_deref())?;
     let cwd = cfg.cwd.to_str().ok_or(HandBack)?.to_string();
-    let root = pw::resolve(&cfg.cwd, &o.dir);
+    let root = pw::resolve(&cfg.cwd, &o.dir).ok_or(HandBack)?;
     let name = match o.name {
         Some(n) => n,
         None => worker_name_from(&root),

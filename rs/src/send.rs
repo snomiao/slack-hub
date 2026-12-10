@@ -592,10 +592,6 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
     let Some(o) = opts(argv) else { out::hand_back() };
     let args = raw_args();
-    // stdin can be put back for the JavaScript only on Unix.
-    if cfg!(not(unix)) && escapes::is_stdin_arg(Some(&o.message), &args) {
-        out::hand_back();
-    }
     let cfg = &ready.cfg;
     let Some(user_token) = ready.token.clone() else { out::hand_back() };
     let ck = ready.cookie.clone();

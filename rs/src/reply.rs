@@ -161,10 +161,6 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     let hand_back = || -> ! { send::hand_back() };
     let args = send::process_args();
     let (Ok(mut dest), Ok(mut message), Ok(to)) = (opt_str(argv, "dest"), opt_str(argv, "message"), opt_str(argv, "to")) else { hand_back() };
-    // stdin can be put back for the JavaScript only on Unix.
-    if cfg!(not(unix)) && args.iter().any(|a| a == "-") {
-        hand_back();
-    }
     let to = to.filter(|t| !t.is_empty());
     // `slack reply --to <link> 'text'`: the one positional is the text.
     if to.is_some() && message.is_none() {

@@ -184,11 +184,6 @@ fn given(argv: &Argv, key: &str) -> Result<Option<String>, HandBack> {
 
 /// The `sent` handler.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    // Windows: node's `path` writes `\` in the log's path and resolves
-    // --cwd its own way; the JavaScript answers there.
-    if cfg!(windows) {
-        out::hand_back()
-    }
     match answer(ready, argv) {
         Ok(code) => out::exit(code),
         Err(HandBack) => out::hand_back(),
@@ -229,10 +224,12 @@ fn answer(ready: &Ready, argv: &Argv) -> Result<i32, HandBack> {
     let kind = given(argv, "kind")?;
     let cwd = match given(argv, "cwd")? {
         None => None,
+        // `realpathSync(resolve(cwd))`, else `resolve(cwd)`: on Windows as
+        // `path.win32` and libuv give them (rs/src/nodepath.rs).
         Some(c) => {
-            let raw = crate::profiles_write::resolve(&cfg.cwd, &c);
+            let raw = crate::profiles_write::resolve(&cfg.cwd, &c).ok_or(HandBack)?;
             Some(match std::fs::canonicalize(&raw) {
-                Ok(p) => p.to_str().ok_or(HandBack)?.to_string(),
+                Ok(p) => crate::nodepath::realpath_text(p.to_str().ok_or(HandBack)?).unwrap_or(raw),
                 Err(_) => raw,
             })
         }

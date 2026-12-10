@@ -51,9 +51,9 @@ jobs:
       # machine, more on a hosted runner.
       parity-timeout-minutes: 60
       # Every command is answered by the binary itself; the parity job covers
-      # those that need a token and Slack. On Windows a few still hand back
-      # to the JavaScript (the sent log, file writes, the long-running ones):
-      # `sent` shows both here.
+      # those that need a token and Slack. On Windows too the sent log and
+      # the scope's files are the binary's (paths as `path.win32` writes
+      # them); a few long-running ones still hand back to the JavaScript.
       smoke: slack --version
       smoke-extra: |
         [native] slack --version => (rust, release)
@@ -62,7 +62,7 @@ jobs:
         [native] slack search --help => slack search <query>
         [native] slack news --help => slack news
         slack auth ls => No workspaces configured
-        [native:linux,darwin] [handback:win32] slack sent => No sent messages match
+        [native] slack sent => No sent messages match
 
   # The parity suites run on darwin-arm64 in the build above, against the
   # binary that ships (parity-platforms). The Rust's own unit tests have

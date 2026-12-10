@@ -4,7 +4,10 @@
 //!
 //! stdin can be read once. A command that read it and then hands the
 //! invocation to the JavaScript first puts what it read back where the
-//! JavaScript will read it (`give_back_stdin`), so it reads the same text.
+//! JavaScript will read it (`give_back_stdin`), so it reads the same text:
+//! on Linux and macOS at fd 0, which the JavaScript inherits as it replaces
+//! this process; on Windows, where it is a child process, through a pipe
+//! (`js_fallback::feed_stdin`).
 
 use crate::js;
 use std::cell::RefCell;
@@ -103,13 +106,14 @@ pub fn stdin_bytes() -> Vec<u8> {
 
 /// Before a hand-back: stdin as it was, if `stdin_text` (or `stdin_bytes`) read it. `false` when
 /// it cannot be put back (then the invocation must not be handed back).
+/// Nothing read, nothing changes: the JavaScript reads this process's stdin.
 pub fn give_back_stdin() -> bool {
     let Some(bytes) = READ.with(|r| r.borrow_mut().take()) else { return true };
-    put_back(&bytes)
+    put_back(bytes)
 }
 
 #[cfg(unix)]
-fn put_back(bytes: &[u8]) -> bool {
+fn put_back(bytes: Vec<u8>) -> bool {
     use std::io::{Seek, Write};
     use std::os::fd::AsRawFd;
     // An unnamed file holding the bytes, at its start, as fd 0.
@@ -117,16 +121,19 @@ fn put_back(bytes: &[u8]) -> bool {
     let path = dir.join(format!("slack-stdin-{}-{}", std::process::id(), crate::quiet::now_ms()));
     let Ok(mut f) = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path) else { return false };
     let _ = std::fs::remove_file(&path);
-    if f.write_all(bytes).is_err() || f.rewind().is_err() {
+    if f.write_all(&bytes).is_err() || f.rewind().is_err() {
         return false;
     }
     // SAFETY: dup2 onto stdin; both descriptors are valid here.
     unsafe { libc::dup2(f.as_raw_fd(), 0) == 0 }
 }
 
+/// The JavaScript is a child process here: `js_fallback::run` writes the
+/// bytes to its stdin.
 #[cfg(not(unix))]
-fn put_back(_: &[u8]) -> bool {
-    false
+fn put_back(bytes: Vec<u8>) -> bool {
+    crate::js_fallback::feed_stdin(bytes);
+    true
 }
 
 #[cfg(test)]

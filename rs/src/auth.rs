@@ -399,7 +399,7 @@ fn cmd_save(cfg: &Config, o: SaveOpts) -> Result<i32, HandBack> {
         _ => fail(&format!("Workspace \"{name}\" has no session cookie. Run: slack auth chrome -w {name} or slack auth firefox -w {name}")),
     };
     let Some(Value::String(token)) = selected.profile.get("token") else { return Err(HandBack) };
-    let path = pw::resolve(&cfg.cwd, &o.envfile);
+    let path = pw::resolve(&cfg.cwd, &o.envfile).ok_or(HandBack)?;
     pw::save_to_env_file(Path::new(&path), &[("SLACK_TOKEN", token.as_str()), ("SLACK_COOKIE", cookie.as_str())])?;
     out::out(&format!("Saved token and cookie for workspace \"{name}\" to {path}"));
     Ok(0)
@@ -508,8 +508,11 @@ fn read_stdin() -> Result<String, HandBack> {
 
 /// Before a hand-back: what was read from stdin, at fd 0 again, for the
 /// JavaScript to read from the start. An unlinked temporary file holds it.
+/// Elsewhere the JavaScript is a child process, fed it through a pipe.
 fn give_back_stdin() {
     let Some(bytes) = STDIN.with(|s| s.borrow_mut().take()) else { return };
+    #[cfg(not(unix))]
+    js_fallback::feed_stdin(bytes);
     #[cfg(unix)]
     {
         use std::io::{Seek, Write};
@@ -532,9 +535,9 @@ fn give_back_stdin() {
             }
             break;
         }
+        out::err("slack: stdin was read and cannot be given to the JavaScript; rerun with SLACK_HUB_NO_NATIVE=1");
+        out::exit(1)
     }
-    out::err("slack: stdin was read and cannot be given to the JavaScript; rerun with SLACK_HUB_NO_NATIVE=1");
-    out::exit(1)
 }
 
 #[cfg(test)]

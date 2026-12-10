@@ -81,6 +81,7 @@ mod middleware;
 mod msgfmt;
 mod newlines;
 mod news;
+mod nodepath;
 mod out;
 mod outbox;
 mod pinlog;

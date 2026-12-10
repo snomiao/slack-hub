@@ -10,8 +10,9 @@
 //! cannot write) is handed back, and the JavaScript fetches again. An upload
 //! is a write from the first POST of the file's bytes on: up to there the
 //! same holds, and after it every failure is reported here, in the
-//! TypeScript's words. Paths are taken as POSIX paths (`node:path` on Linux
-//! and macOS): on Windows both commands hand back.
+//! TypeScript's words. Paths are joined and named as `node:path` does it
+//! where the binary runs: POSIX paths on Linux and macOS, `path.win32` on
+//! Windows (rs/src/nodepath.rs).
 
 use crate::api::{self, Api, Fail};
 use crate::delete::{code_of, confirms, self_identity, thrown, truthy_str};
@@ -19,7 +20,7 @@ use crate::middleware::Ready;
 use crate::send::{self, Code, Stop};
 use crate::writers::fmt_size;
 use crate::yargs::Argv;
-use crate::{cli, gate, js, jsre, out, quiet, resolve, urlguard};
+use crate::{cli, gate, js, jsre, nodepath, out, quiet, resolve, urlguard};
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
@@ -142,8 +143,16 @@ fn answer_ls(api: &Api, token: &str, cookie: Option<&str>, o: &LsOpts) -> Result
 
 // ─────────────────────────────── node:path ───────────────────────────────
 
-/// `path.basename(p)` (POSIX): the last segment, trailing slashes dropped.
+/// `path.basename(p)`: the last segment, trailing slashes dropped (on
+/// Windows `path.win32.basename`, either separator, never a drive's `X:`).
 fn basename(p: &str) -> String {
+    basename_as(p, nodepath::WIN)
+}
+
+fn basename_as(p: &str, win: bool) -> String {
+    if win {
+        return nodepath::basename(p);
+    }
     let t = p.trim_end_matches('/');
     t.rsplit('/').next().unwrap_or("").to_string()
 }
@@ -183,8 +192,16 @@ fn normalize(p: &str) -> String {
     }
 }
 
-/// `path.join(a, b)` (POSIX): the non-empty parts joined, normalised.
+/// `path.join(a, b)`: the non-empty parts joined, normalised (on Windows
+/// `path.win32.join`).
 fn join(a: &str, b: &str) -> String {
+    join_as(a, b, nodepath::WIN)
+}
+
+fn join_as(a: &str, b: &str, win: bool) -> String {
+    if win {
+        return nodepath::join(&[a, b]);
+    }
     let parts: Vec<&str> = [a, b].into_iter().filter(|s| !s.is_empty()).collect();
     if parts.is_empty() {
         return ".".into();
@@ -208,9 +225,6 @@ fn parse_file_id(r: &str) -> Option<String> {
 
 /// The `download` handler.
 pub fn download(ready: &Ready, argv: &Argv) -> ! {
-    if cfg!(windows) {
-        out::hand_back()
-    }
     let (Some(r), Some(dest)) = (argv.str("ref").map(str::to_string), cli::opt_str(argv, "dest")) else { out::hand_back() };
     let Some(token) = ready.token.as_deref() else { out::hand_back() };
     ready.tok();
@@ -303,9 +317,6 @@ fn upload_args(argv: &Argv) -> Option<UploadArgs> {
 /// The `upload` handler: `--as-bot` uploads with the bot token (and no
 /// cookie), else the token and cookie of the workspace.
 pub fn upload(ready: &Ready, argv: &Argv) -> ! {
-    if cfg!(windows) {
-        out::hand_back()
-    }
     let Some(a) = upload_args(argv) else { out::hand_back() };
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
     let (token, cookie) = if js::truthy(argv.get("as-bot")) {
@@ -478,6 +489,8 @@ mod tests {
     // Each expectation is what bun 1.4's node:path gives.
     #[test]
     fn posix_paths() {
+        let basename = |p: &str| basename_as(p, false);
+        let join = |a: &str, b: &str| join_as(a, b, false);
         assert_eq!(basename("a/b.txt"), "b.txt");
         assert_eq!(basename("a/b/"), "b");
         assert_eq!(basename("//"), "");
@@ -497,6 +510,24 @@ mod tests {
         assert_eq!(join("/", ""), "/");
         assert_eq!(join("a/..", ""), ".");
         assert_eq!(join("a/../", ""), "./");
+    }
+
+    // bun 1.4's path.win32 (more in nodepath.rs' corpus).
+    #[test]
+    fn windows_paths() {
+        let basename = |p: &str| basename_as(p, true);
+        let join = |a: &str, b: &str| join_as(a, b, true);
+        assert_eq!(basename("C:\\Users\\alice\\report.pdf"), "report.pdf");
+        assert_eq!(basename("dir/sub\\a.png"), "a.png");
+        assert_eq!(basename("a\\b\\"), "b");
+        assert_eq!(basename("C:a.txt"), "a.txt");
+        assert_eq!(basename("C:"), "");
+        assert_eq!(join("out", "a.txt"), "out\\a.txt");
+        assert_eq!(join("C:\\Users\\alice\\Downloads\\", "a.txt"), "C:\\Users\\alice\\Downloads\\a.txt");
+        assert_eq!(join("./out//", "a.txt"), "out\\a.txt");
+        assert_eq!(join("\\\\srv\\shr", "a.txt"), "\\\\srv\\shr\\a.txt");
+        assert_eq!(join("D:/", "a.txt"), "D:\\a.txt");
+        assert_eq!(join("..", "a.txt"), "..\\a.txt");
     }
 
     #[test]
