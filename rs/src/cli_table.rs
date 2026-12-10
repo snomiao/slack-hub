@@ -1818,11 +1818,11 @@ pub static LEVELS: &[Level] = &[
     // slack stream
     Level {
         key: "stream",
-        keys: &["version", "workspace", "w", "as-user", "help", "grep", "e", "ignore-case", "i", "channel", "replies-to", "json", "once", "since", "interval", "thread-window", "thread-scan", "calls-per-min", "state", "relay", "reconcile", "inbox", "reactions"],
+        keys: &["version", "workspace", "w", "as-user", "help", "grep", "e", "ignore-case", "i", "channel", "replies-to", "json", "once", "since", "interval", "thread-window", "threads-file", "thread-scan", "calls-per-min", "state", "relay", "reconcile", "inbox", "reactions"],
         alias: &[("workspace", &["w"]), ("help", &["h"]), ("grep", &["e"]), ("ignore-case", &["i"])],
         array: &["channel", "replies-to"],
         boolean: &["version", "as-user", "help", "ignore-case", "i", "json", "once", "as-user", "relay", "inbox", "reactions"],
-        string: &["workspace", "w", "grep", "e", "channel", "replies-to", "since", "interval", "thread-window", "thread-scan", "state", "reconcile"],
+        string: &["workspace", "w", "grep", "e", "channel", "replies-to", "since", "interval", "thread-window", "threads-file", "thread-scan", "state", "reconcile"],
         number: &["calls-per-min"],
         defaults: &[("ignore-case", Lit::Bool(false)), ("json", Lit::Bool(false)), ("once", Lit::Bool(false)), ("interval", Lit::Str("45s")), ("thread-window", Lit::Str("3d")), ("thread-scan", Lit::Str("3m")), ("calls-per-min", Lit::Num(40.0)), ("as-user", Lit::Bool(false)), ("relay", Lit::Bool(true)), ("reconcile", Lit::Str("5m")), ("inbox", Lit::Bool(false)), ("reactions", Lit::Bool(false))],
         choices: &[],
@@ -4679,6 +4679,8 @@ Options:
       --interval       Poll interval (e.g. 30s, 2m)    [string] [default: "45s"]
       --thread-window  Watch replies in threads whose parent is at most this old
                                                         [string] [default: "3d"]
+      --threads-file   Poll registered threads at any age; reload a file of
+                       CHANNEL_ID:THREAD_TS lines on each poll          [string]
       --thread-scan    Polling: re-read each channel's whole --thread-window
                        this often (cycles in between read only what is new)
                                                         [string] [default: "3m"]

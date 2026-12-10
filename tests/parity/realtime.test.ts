@@ -346,6 +346,50 @@ const STREAM_CASES: Case[] = [
     check: all(exits(0), has("stdout", "↳ @Alice: deploy in thread")),
   },
   {
+    name: "stream --threads-file: resume a months-old DM thread and deliver to its inbox",
+    args: STREAM("--once", "--inbox", "--state", "s.json", "--threads-file", "threads.txt"),
+    env: BOT_ENV, nowTs: CLOCK,
+    files: {
+      "work/threads.txt": `# Retained tracking thread\n\nD00000001:${at(90 * 86400)}\nD00000001:${at(90 * 86400)}\n`,
+      "work/s.json": JSON.stringify({
+        version: 1, identity: "U00000009",
+        channels: { D00000001: { since: at(5000), cursor: at(1200), threads: { [at(90 * 86400)]: at(2400) } } },
+      }),
+      ".config/slack-hub/scopes": "{home}/work/.slack-hub\n",
+      "work/.slack-hub/settings.yml": `subscriptions:\n  tracking: {channel: D00000001, thread_ts: "${at(90 * 86400)}"}\n`,
+    },
+    fixtures: {
+      ...STREAM_BASE, ...byChannel({}),
+      "conversations.replies": { __sequence: [
+        { __status: 429, __retryAfter: 0 },
+        { ok: true, messages: [
+          msg(at(90 * 86400), "U00000009", "deploy parent"),
+          msg(at(2500), "U00000002", "deploy already seen", { thread_ts: at(90 * 86400) }),
+          msg(at(100), "U00000002", "deploy new reply", { thread_ts: at(90 * 86400) }),
+        ] },
+      ] },
+    },
+    check: all(exits(0), has("stdout", "deploy new reply"), (o) => {
+      expect(o.stdout).not.toContain("deploy already seen");
+      expect(o.stdout).not.toContain("deploy parent");
+      const dmRequests = o.requests.filter((r) => r.params.channel === "D00000001");
+      expect(dmRequests.filter((r) => r.method === "conversations.history").map((r) => r.params.oldest)).toEqual(["<now-259200>"]);
+      expect(dmRequests.filter((r) => r.method === "conversations.replies").map((r) => [r.params.ts, r.params.oldest])).toEqual([
+        [at(90 * 86400), at(2400)], [at(90 * 86400), at(2400)],
+      ]);
+      expect(Object.keys(o.files)).toContain(`work/.slack-hub/inbox/D00000001-${at(100)}.yml`);
+      const state = JSON.parse(o.files["work/s.json"]!);
+      expect(state.channels.D00000001.threads[at(90 * 86400)]).toBe("<now-5>");
+    }),
+  },
+  {
+    name: "stream --threads-file: invalid rows identify the line before polling",
+    args: STREAM("--once", "--threads-file", "threads.txt"), env: BOT_ENV, nowTs: CLOCK,
+    fixtures: STREAM_BASE,
+    files: { "work/threads.txt": "# thread roots\nD00000001:invalid\n" },
+    check: all(exits(3), has("stderr", "--threads-file: threads.txt:2: expected CHANNEL_ID:THREAD_TS"), calls("auth.test")),
+  },
+  {
     name: "stream --once --replies-to self: replies in a thread the identity started",
     args: ["stream", "-e", "^never$", ...ONCE_SINCE, "--replies-to", "self", "--json"], env: BOT_ENV, nowTs: CLOCK,
     fixtures: {

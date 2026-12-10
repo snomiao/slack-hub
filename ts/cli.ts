@@ -9027,6 +9027,7 @@ async function main(): Promise<void> {
         .option("since", { type: "string", describe: "Replay from this long ago (e.g. 30m, 2h), ignoring the saved cursor" })
         .option("interval", { type: "string", default: "45s", describe: "Poll interval (e.g. 30s, 2m)" })
         .option("thread-window", { type: "string", default: "3d", describe: "Watch replies in threads whose parent is at most this old" })
+        .option("threads-file", { type: "string", describe: "Poll registered threads at any age; reload a file of CHANNEL_ID:THREAD_TS lines on each poll" })
         .option("thread-scan", { type: "string", default: "3m", describe: "Polling: re-read each channel's whole --thread-window this often (cycles in between read only what is new)" })
         .option("calls-per-min", { type: "number", default: 40, describe: "Polling: pace conversations.history/replies to this many calls per minute (0 = unpaced)" })
         .option("state", { type: "string", describe: "Cursor file (default: one per identity+grep+channels under $XDG_STATE_HOME/slack-hub/stream/)" })
@@ -9167,6 +9168,7 @@ async function main(): Promise<void> {
           ...(sinceSec !== undefined ? { sinceSec } : {}),
           intervalMs,
           threadWindowSec: windowSec,
+          ...(argv["threads-file"] !== undefined ? { threadsFile: argv["threads-file"] } : {}),
           threadScanSec,
           callsPerMin: argv["calls-per-min"],
           ...(relay ? {} : { pollReason }),
