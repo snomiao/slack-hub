@@ -2044,6 +2044,36 @@ describe("runStream — polling fallback", () => {
     expect(emitted().map((m) => m.text)).toEqual(["@mybot tracked broadcast"]);
   });
 
+  test("an unreadable registry or malformed line fails before scanning", async () => {
+    const s = new FakeSlack();
+    const threadsFile = join(dir, "threads.txt");
+    expect(await runStream(s, opts({ threadsFile }))).toBe(3);
+    expect(err.at(-1)).toContain("--threads-file: cannot read");
+    writeFileSync(threadsFile, "# tracked threads\nD00000001:invalid\n");
+    expect(await runStream(s, opts({ threadsFile }))).toBe(3);
+    expect(err.at(-1)).toContain("threads.txt:2: expected CHANNEL_ID:THREAD_TS");
+    expect(s.calls).toEqual([]);
+  });
+
+  test("a deleted tracked thread leaves other registered threads readable", async () => {
+    const s = new FakeSlack();
+    const channel = "C00000001";
+    const deleted = ts(-90 * 86400);
+    const live = ts(-80 * 86400);
+    const threadsFile = join(dir, "threads.txt");
+    writeFileSync(threadsFile, `${channel}:${deleted}\n${channel}:${live}\n`);
+    const replies = s.replies.bind(s);
+    s.replies = async (id, root, oldest, cursor) => {
+      if (root === deleted) throw new Error("thread_not_found");
+      return replies(id, root, oldest, cursor);
+    };
+    s.post(channel, { ts: live, thread_ts: live, user: SELF, text: "tracking thread" });
+    s.post(channel, { ts: ts(-20), thread_ts: live, user: "U00000002", text: "untagged reply" });
+    expect(await runStream(s, opts({ threadsFile, sinceSec: 60, repliesTo: new Set([SELF]) }))).toBe(0);
+    expect(err.at(-1)).toContain(`cannot read tracked thread ${channel}:${deleted}`);
+    expect(emitted().map((m) => [m.text, m.match])).toEqual([["untagged reply", "replies-to"]]);
+  });
+
   test("a DM that wakes up is read every cycle again", async () => {
     const s = new FakeSlack();
     s.channels = [{ id: "D00000001", name: "D00000001", isIm: true, user: "U00000001" }];
