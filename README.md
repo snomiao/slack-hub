@@ -88,6 +88,46 @@ cargo install --path rs
 A binary built this way has no TypeScript beside it, so an input it would hand
 back fails with a message saying so: use the npm package for everyday use.
 
+## Updates
+
+slack-hub updates itself. At most once a day, a `slack` command asks npm in
+the background whether there is a newer slack-hub; the command does not wait
+for the answer. When there is one, and slack-hub is a global install you can
+write to (`bun add -g`, `npm install -g` or `pnpm add -g`), it is installed with
+that same package manager and runs from the next command on. On a terminal,
+after the command's own output, stderr says so once:
+
+```
+slack-hub 2.4.0 is installed; it runs from the next start (this is 2.3.0).
+(SLACK_HUB_UPDATES=off turns these notices off.)
+```
+
+Where it cannot install, for example into an npm prefix owned by root, the
+notice gives the command instead:
+`slack-hub 2.4.0 is available (this is 2.3.0). Update: npm install -g slack-hub@latest`.
+
+```sh
+slack upgrade               # install the latest version now, with the manager that installed slack-hub
+slack upgrade --check       # only report whether there is a newer version
+slack upgrade --to 2.3.0    # a version or a dist-tag
+```
+
+To change this, set one of these in the environment (not in a `.env` file):
+
+- `SLACK_HUB_UPDATES=notify`: check and tell, but never install.
+- `SLACK_HUB_UPDATES=off`: no checks and no notices. `slack upgrade` still works.
+- `SLACK_HUB_UPDATES=auto`: the default.
+- `SLACK_HUB_NO_UPDATE_NOTIFIER=1` or `NO_UPDATE_NOTIFIER=1`: the same as `off`.
+
+Updates are off in CI (when `CI` is set) and when `NODE_ENV=test`. A copy that
+is not a global install, such as a project's dependency, an `npx` or `bunx`
+run, or a checkout, is never updated and prints no notice: its project's
+lockfile decides. There, `slack upgrade` says how to update it instead.
+
+The last check is kept in `~/.cache/slack-hub/update-check.txt`
+(`%LOCALAPPDATA%\slack-hub\` on Windows). The levels this follows are described in
+[rustify's docs/updates.md](https://github.com/snomiao/rustify/blob/main/docs/updates.md).
+
 ## JavaScript and TypeScript
 
 The relay server and client can also be imported without starting the CLI:

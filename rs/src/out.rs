@@ -235,9 +235,11 @@ pub fn raw(text: &str) {
     write_all(1, text.as_bytes());
 }
 
-/// `process.exit(code)`.
+/// `process.exit(code)`. Its "exit" listeners in ts/cli.ts' order: the
+/// update notice (main() registers it first), the timing line, the command's.
 pub fn exit(code: i32) -> ! {
     commit();
+    crate::finish_updates();
     timing_exit();
     run_at_exit();
     crate::readline::restore_terminal();

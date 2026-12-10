@@ -30,7 +30,7 @@ pub static LEVELS: &[Level] = &[
             Command { key: "read", aliases: &["msgs"], level: 77, demanded: &[], optional: &[Positional { names: &["target"], variadic: false }] },
             Command { key: "thread", aliases: &[], level: 91, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["ts"], variadic: false }], optional: &[] },
             Command { key: "channel", aliases: &["channels", "ch"], level: 28, demanded: &[], optional: &[] },
-            Command { key: "user", aliases: &["usr"], level: 105, demanded: &[], optional: &[] },
+            Command { key: "user", aliases: &["usr"], level: 106, demanded: &[], optional: &[] },
             Command { key: "news", aliases: &[], level: 63, demanded: &[], optional: &[] },
             Command { key: "search", aliases: &[], level: 86, demanded: &[Positional { names: &["query"], variadic: false }], optional: &[] },
             Command { key: "send", aliases: &[], level: 87, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["message"], variadic: false }], optional: &[] },
@@ -54,7 +54,7 @@ pub static LEVELS: &[Level] = &[
             Command { key: "react", aliases: &[], level: 76, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["emoji"], variadic: false }], optional: &[] },
             Command { key: "todo", aliases: &[], level: 93, demanded: &[], optional: &[] },
             Command { key: "mytodo", aliases: &[], level: 61, demanded: &[], optional: &[] },
-            Command { key: "upload", aliases: &[], level: 104, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["file"], variadic: true }], optional: &[] },
+            Command { key: "upload", aliases: &[], level: 105, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["file"], variadic: true }], optional: &[] },
             Command { key: "files", aliases: &[], level: 46, demanded: &[], optional: &[] },
             Command { key: "lists", aliases: &[], level: 54, demanded: &[], optional: &[] },
             Command { key: "download", aliases: &[], level: 37, demanded: &[Positional { names: &["ref"], variadic: false }], optional: &[Positional { names: &["dest"], variadic: false }] },
@@ -63,9 +63,10 @@ pub static LEVELS: &[Level] = &[
             Command { key: "drafts", aliases: &[], level: 38, demanded: &[], optional: &[] },
             Command { key: "auth", aliases: &[], level: 12, demanded: &[], optional: &[] },
             Command { key: "relay", aliases: &[], level: 78, demanded: &[], optional: &[] },
-            Command { key: "watch", aliases: &[], level: 108, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
+            Command { key: "watch", aliases: &[], level: 109, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
             Command { key: "stream", aliases: &[], level: 89, demanded: &[], optional: &[] },
             Command { key: "tail", aliases: &[], level: 90, demanded: &[], optional: &[Positional { names: &["target"], variadic: false }] },
+            Command { key: "upgrade", aliases: &[], level: 104, demanded: &[], optional: &[] },
             Command { key: "login", aliases: &[], level: 60, demanded: &[], optional: &[] },
         ],
         default_command: None,
@@ -2111,6 +2112,25 @@ pub static LEVELS: &[Level] = &[
         conflicts: &[],
         populate_double_dash: false,
     },
+    // slack upgrade
+    Level {
+        key: "upgrade",
+        keys: &["version", "workspace", "w", "as-user", "help", "check", "to"],
+        alias: &[("workspace", &["w"]), ("help", &["h"])],
+        array: &[],
+        boolean: &["version", "as-user", "help", "check"],
+        string: &["workspace", "w", "to"],
+        number: &[],
+        defaults: &[("check", Lit::Bool(false))],
+        choices: &[],
+        demanded: &[],
+        hidden: &[],
+        commands: &[],
+        default_command: None,
+        demand_command: None,
+        conflicts: &[],
+        populate_double_dash: false,
+    },
     // slack upload
     Level {
         key: "upload",
@@ -2144,8 +2164,8 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "ls", aliases: &["list"], level: 107, demanded: &[], optional: &[] },
-            Command { key: "get", aliases: &[], level: 106, demanded: &[Positional { names: &["user"], variadic: false }], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 108, demanded: &[], optional: &[] },
+            Command { key: "get", aliases: &[], level: 107, demanded: &[Positional { names: &["user"], variadic: false }], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some(""), max_msg: None }),
@@ -2361,17 +2381,18 @@ pub const HELP: &[(&str, u16)] = &[
     ("todos ls", 115),
     ("todos remove", 113),
     ("todos rm", 113),
-    ("upload", 116),
-    ("user", 117),
-    ("user get", 118),
-    ("user list", 119),
-    ("user ls", 119),
-    ("usr", 120),
-    ("usr get", 121),
-    ("usr list", 122),
-    ("usr ls", 122),
+    ("upgrade", 116),
+    ("upload", 117),
+    ("user", 118),
+    ("user get", 119),
+    ("user list", 120),
+    ("user ls", 120),
+    ("usr", 121),
+    ("usr get", 122),
+    ("usr list", 123),
+    ("usr ls", 123),
     ("vote", 88),
-    ("watch", 123),
+    ("watch", 124),
 ];
 
 pub const HELP_TEXTS: &[&str] = &[
@@ -2479,6 +2500,8 @@ Commands:
                                             resumable
   slack tail [target]                       Stream new messages in real time
                                             (like tail -f)
+  slack upgrade                             Update slack-hub with the package
+                                            manager that installed it
 
 Options:
       --version    Show version number                                 [boolean]
@@ -5010,6 +5033,20 @@ Options:
       --json       One JSON object per item (raw fields + permalink + message
                    text)                              [boolean] [default: false]"#,
     // 116
+    r#"slack upgrade
+
+Update slack-hub with the package manager that installed it
+
+Options:
+      --version    Show version number                                 [boolean]
+  -w, --workspace  Workspace name                                       [string]
+      --as-user    Act as the user session on purpose (not accepted for writes
+                   from inside an agent: name the person with slack @<who>)
+                                                                       [boolean]
+  -h, --help       Show help                                           [boolean]
+      --check      Report only; install nothing       [boolean] [default: false]
+      --to         A version or dist-tag to install, e.g. 1.2.3         [string]"#,
+    // 117
     r#"slack upload <target> <file..>
 
 Upload one or more files to a channel or DM
@@ -5036,7 +5073,7 @@ Options:
       --as-bot              Upload via the bot token (xoxb / SLACK_BOT_TOKEN);
                             `slack @bot upload …` does this too
                                                       [boolean] [default: false]"#,
-    // 117
+    // 118
     r#"slack user
 
 User commands
@@ -5052,7 +5089,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 118
+    // 119
     r#"slack user get <user>
 
 Show user details
@@ -5067,7 +5104,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 119
+    // 120
     r#"slack user ls
 
 List workspace members
@@ -5087,7 +5124,7 @@ Options:
                    shared channels — they are in ANOTHER workspace, so
                    users.list never returns them (costs one API call per shared
                    channel)                           [boolean] [default: false]"#,
-    // 120
+    // 121
     r#"slack user
 
 User commands
@@ -5103,7 +5140,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 121
+    // 122
     r#"slack usr get <user>
 
 Show user details
@@ -5118,7 +5155,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 122
+    // 123
     r#"slack usr ls
 
 List workspace members
@@ -5138,7 +5175,7 @@ Options:
                    shared channels — they are in ANOTHER workspace, so
                    users.list never returns them (costs one API call per shared
                    channel)                           [boolean] [default: false]"#,
-    // 123
+    // 124
     r#"slack watch <target>
 
 Watch new messages in one Slack thread or existing DM

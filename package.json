@@ -56,6 +56,7 @@
     "dist/",
     "sdk/",
     "worker/src/",
+    "updates.mjs",
     "README.md",
     "SKILL.md",
     "LICENSE"

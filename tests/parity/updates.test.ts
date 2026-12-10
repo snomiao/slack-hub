@@ -1,0 +1,159 @@
+// The binary and the update check (README "Updates", rs/src/update_check.rs):
+// the check main() starts before anything is answered or handed back, the
+// notice `out::exit` prints, and `slack upgrade`, answered before anything
+// parses the command line, unless yargs has to answer it (help, usage
+// errors). tests/updates.test.ts has the same for ts/cli.ts. A stand-in
+// registry answers, and the package managers only write down how they were
+// called: nothing is installed, nothing reaches npm.
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { readState, writeState } from "../../updates.mjs";
+import { afterAll, beforeAll, describe, expect, test } from "../harness.ts";
+import {
+  HAVE_PTY, LATEST, ROOT, VERSION, bunGlobalInstall, checkedState, cleanEnv, fakeManagers, noticeText, onATerminal,
+  runCommand, startRegistry, stateFileIn, tempBase, until, type Registry,
+} from "../updates-harness.ts";
+import { ENABLED, RUST_BIN, SELF, all, exits, has, parity } from "./runner.ts";
+
+const TRACE = { RUSTIFY_HANDBACK_TRACE: "1" };
+const HANDED_BACK = "rustify: handed back to the JavaScript";
+const OFF: Record<string, string>[] = [{ CI: "true" }, { SLACK_HUB_UPDATES: "off" }, { NO_UPDATE_NOTIFIER: "1" }, { SLACK_HUB_NO_UPDATE_NOTIFIER: "1" }];
+/** The notice, for whichever version the binary was built as. */
+const NOTICE = new RegExp(`slack-hub ${LATEST.replaceAll(".", "\\.")} is available \\(this is [^)]+\\)\\. Update: bun add -g slack-hub@latest\\n\\(SLACK_HUB_UPDATES=off turns these notices off\\.\\)\\n`, "g");
+
+describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's update check", () => {
+  let registry: Registry;
+  const bases: string[] = [];
+  beforeAll(async () => {
+    registry = await startRegistry();
+  });
+  afterAll(async () => {
+    await registry.close();
+    for (const b of bases) rmSync(b, { recursive: true, force: true });
+  });
+  const fresh = (): string => {
+    const b = tempBase();
+    bases.push(b);
+    return b;
+  };
+
+  test("slack upgrade --check reports the registry's latest version, natively", { timeout: 30_000 }, async () => {
+    const b = fresh();
+    const r = await runCommand(RUST_BIN, ["upgrade", "--check"], cleanEnv(b, registry.url, { ...TRACE, SLACK_HUB_PACKAGE_ROOT: ROOT }), b);
+    expect(r.stderr).not.toContain(HANDED_BACK);
+    expect(r.stdout).toMatch(/^slack-hub 9\.9\.9 is available \(this is [^)]+\)\.\nUpdate it where it was installed \(a checkout\)\.\n$/);
+    expect(r.status).toBe(0);
+    expect(registry.seen).toContain("/slack-hub/latest");
+  });
+
+  test("slack upgrade installs with the package manager that installed this copy", { timeout: 30_000 }, async () => {
+    const b = fresh();
+    const root = bunGlobalInstall(b, false);
+    const { bin, log } = fakeManagers(b);
+    const r = await runCommand(RUST_BIN, ["upgrade"], cleanEnv(b, registry.url, { ...TRACE, SLACK_HUB_PACKAGE_ROOT: root }, bin), b);
+    expect(r.stderr).not.toContain(HANDED_BACK);
+    expect(r.stderr).toContain("Running: bun add -g slack-hub@latest");
+    expect(r.status).toBe(0);
+    // No check in the background besides: it would install as well, at the same time.
+    await new Promise((r) => setTimeout(r, 2000));
+    expect(readFileSync(log, "utf8")).toBe("bun add -g slack-hub@latest\n");
+  });
+
+  test("a global install is checked in the background, and the newer version installed with its manager (level auto)", { timeout: 40_000 }, async () => {
+    const b = fresh();
+    const root = bunGlobalInstall(b, false);
+    const { bin, log } = fakeManagers(b);
+    const env = cleanEnv(b, registry.url, { ...TRACE, SLACK_HUB_PACKAGE_ROOT: root }, bin);
+    const r = await runCommand(RUST_BIN, ["--version"], env, b);
+    expect(r).toEqual({ status: 0, stdout: `${VERSION} (rust, release)\n`, stderr: "" });
+    expect(await until(() => readState(stateFileIn(b)).installed === LATEST)).toBe(true);
+    expect(readFileSync(log, "utf8")).toBe(`bun add -g slack-hub@${LATEST}\n`);
+    const attempted = readState(stateFileIn(b)).attempted;
+    // Not again the same day.
+    await runCommand(RUST_BIN, ["--version"], env, b);
+    expect(readState(stateFileIn(b)).attempted).toBe(attempted);
+  });
+
+  for (const off of OFF) {
+    test(`${Object.keys(off)[0]}: no check starts, no state is written`, { timeout: 30_000 }, async () => {
+      const b = fresh();
+      const root = bunGlobalInstall(b, false);
+      const { bin, log } = fakeManagers(b);
+      const r = await runCommand(RUST_BIN, ["--version"], cleanEnv(b, registry.url, { ...off, SLACK_HUB_PACKAGE_ROOT: root }, bin), b);
+      expect(r).toEqual({ status: 0, stdout: `${VERSION} (rust, release)\n`, stderr: "" });
+      // The state is written before a check starts, so it would be there by now.
+      expect(existsSync(stateFileIn(b))).toBe(false);
+      expect(existsSync(log)).toBe(false);
+    });
+  }
+
+  describe.skipIf(!HAVE_PTY)("on a terminal", () => {
+    test("the notice comes after the command's output, once per check", { timeout: 30_000 }, async () => {
+      const b = fresh();
+      const root = bunGlobalInstall(b, false);
+      const at = Date.now();
+      writeState(stateFileIn(b), checkedState(at));
+      const env = cleanEnv(b, registry.url, { SLACK_HUB_PACKAGE_ROOT: root });
+      const first = await onATerminal(RUST_BIN, ["--version"], env, b);
+      expect(first.status).toBe(0);
+      expect(first.stdout.replace(NOTICE, "<notice>\n")).toBe(`${VERSION} (rust, release)\n<notice>\n`);
+      expect(readState(stateFileIn(b)).notified).toBe(String(at));
+      const second = await onATerminal(RUST_BIN, ["--version"], env, b);
+      expect(second.stdout).toBe(`${VERSION} (rust, release)\n`);
+    });
+
+    test("the notice comes after a usage error too", { timeout: 30_000 }, async () => {
+      const b = fresh();
+      const root = bunGlobalInstall(b, false);
+      writeState(stateFileIn(b), checkedState(Date.now()));
+      const r = await onATerminal(RUST_BIN, ["--bogus"], cleanEnv(b, registry.url, { ...TRACE, SLACK_HUB_PACKAGE_ROOT: root, NO_COLOR: "1" }), b);
+      expect(r.status).toBe(1);
+      expect(r.stdout).not.toContain(HANDED_BACK);
+      const marked = r.stdout.replace(NOTICE, "<notice>\n");
+      expect(marked.startsWith("Specify a command. Run with --help for usage.\n\nslack <command>\n")).toBe(true);
+      expect(marked.endsWith("]\n<notice>\n")).toBe(true);
+      expect(marked.split("<notice>").length).toBe(2);
+    });
+
+    test("handed back, the JavaScript prints it: once", { timeout: 30_000 }, async () => {
+      const b = fresh();
+      const root = bunGlobalInstall(b);
+      writeState(stateFileIn(b), checkedState(Date.now()));
+      const r = await onATerminal(RUST_BIN, ["--version"], cleanEnv(b, registry.url, { SLACK_HUB_PACKAGE_ROOT: root, SLACK_HUB_NO_NATIVE: "1" }), b);
+      expect(r.status).toBe(0);
+      expect(r.stdout.startsWith(`${VERSION} (bun, `)).toBe(true);
+      expect(r.stdout.endsWith(`)\n${noticeText(VERSION)}`)).toBe(true);
+      expect(r.stdout.match(NOTICE)?.length).toBe(1);
+    });
+
+    for (const off of OFF) {
+      test(`${Object.keys(off)[0]}: no notice`, { timeout: 30_000 }, async () => {
+        const b = fresh();
+        const root = bunGlobalInstall(b, false);
+        const state = checkedState(Date.now());
+        writeState(stateFileIn(b), state);
+        const r = await onATerminal(RUST_BIN, ["--version"], cleanEnv(b, registry.url, { ...off, SLACK_HUB_PACKAGE_ROOT: root }), b);
+        expect(r.stdout).toBe(`${VERSION} (rust, release)\n`);
+        expect(readState(stateFileIn(b))).toEqual(state);
+      });
+    }
+  });
+});
+
+// What yargs answers for `slack upgrade`, as for every command: its help and
+// its usage errors, from the table. A shape main() does not answer at once
+// goes on to the JavaScript. The registry is a closed port: none of these may
+// ask it.
+const NO_REGISTRY = { npm_config_registry: "http://127.0.0.1:9/" };
+parity("cli: slack upgrade, the yargs way", [
+  { name: "upgrade help: the help, not an upgrade", args: ["upgrade", "help"], env: NO_REGISTRY, check: all(exits(0), has("stdout", "slack upgrade\n\nUpdate slack-hub")) },
+  { name: "upgrade -h", args: ["upgrade", "-h"], env: NO_REGISTRY, check: all(exits(0), has("stdout", "--check")) },
+  { name: "upgrade --check --help", args: ["upgrade", "--check", "--help"], env: NO_REGISTRY, check: all(exits(0), has("stdout", "--to")) },
+  { name: "upgrade with an unknown option", args: ["upgrade", "--bogus"], env: NO_REGISTRY, check: all(exits(1), has("stderr", "Unknown argument: bogus\n\nslack upgrade")) },
+  { name: "upgrade with a positional", args: ["upgrade", "x"], env: NO_REGISTRY, check: all(exits(1), has("stderr", "Unknown argument: x")) },
+  {
+    name: "upgrade --to with no value: handed back, and refused there",
+    args: ["upgrade", "--to"],
+    env: { ...NO_REGISTRY, SLACK_HUB_PACKAGE_ROOT: ROOT },
+    check: all(exits(2), has("stderr", "--to takes a version or a dist-tag")),
+  },
+]);

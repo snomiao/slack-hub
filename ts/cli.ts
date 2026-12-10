@@ -23,6 +23,9 @@ import { DEFAULT_DIR, initRelay, initReport, relayHealth } from "./relayInit.ts"
 import { agentCommands } from "./agent.ts";
 import { hubEnv, namedDir, renameNotice } from "./brand.ts";
 import pkgJson from "../package.json" with { type: "json" };
+// The update check and `slack upgrade` (README "Updates"). The file sits at the
+// package root because the native binary starts it there too.
+import { onStart, packageRoot, upgrade, versionAt } from "../updates.mjs";
 
 import {
   ASK_KEYCAPS,
@@ -5974,6 +5977,11 @@ function versionBanner(): string {
 // --- dispatch ---
 
 async function main(): Promise<void> {
+  // At most once a day, a check for a newer slack-hub in the background; at
+  // level auto it also installs it, into a global install the user can write
+  // to. A notice, if any, goes to stderr at exit. `slack upgrade` checks the
+  // registry itself and must not race a background install.
+  if (hideBin(process.argv)[0] !== "upgrade") onStart({ pkg: "slack-hub", tool: "slack-hub", from: import.meta.url, level: "auto" });
   // Before any output: Bun drops console writes that meet a full pipe (see stdout.ts).
   installSyncConsole();
   loadDotenvFiles();
@@ -6326,7 +6334,8 @@ async function main(): Promise<void> {
       }
       // `sent` reads only the local log — no token, no network. `relay` writes
       // local files (init) or talks to the user's own relay (health): no Slack token.
-      if (!cmd || ["auth", "login", "agent", "sent", "relay", "jobs", "_post-worker"].includes(cmd)) return;
+      // `upgrade` talks to the npm registry only.
+      if (!cmd || ["auth", "login", "agent", "sent", "relay", "jobs", "_post-worker", "upgrade"].includes(cmd)) return;
       try {
         const active = resolveToken((argv as W).workspace);
         const bot = resolveBotToken();
@@ -9210,6 +9219,22 @@ async function main(): Promise<void> {
           ...(cookie !== undefined ? { cookie } : {}),
           ...(argv.rtm === false ? { noRtm: true } : {}),
         }, signal.signal);
+      },
+    )
+    .command(
+      "upgrade",
+      "Update slack-hub with the package manager that installed it",
+      (y) => y
+        .option("check", { type: "boolean", default: false, describe: "Report only; install nothing" })
+        .option("to", { type: "string", describe: "A version or dist-tag to install, e.g. 1.2.3" }),
+      async (argv) => {
+        // An option given twice is an array: the last one counts.
+        const last = <T>(v: T | T[]): T | undefined => (Array.isArray(v) ? v.at(-1) : v);
+        const to = last(argv.to);
+        const args = [...(last(argv.check) === true ? ["--check"] : []), ...(to === undefined ? [] : ["--to", to])];
+        const root = packageRoot(import.meta.url, "slack-hub");
+        const current = (root ? versionAt(root) : null) ?? pkgJson.version;
+        process.exit(await upgrade({ pkg: "slack-hub", tool: "slack-hub", current, root, args }));
       },
     )
     .command("login", false as unknown as string, (y2) => y2
