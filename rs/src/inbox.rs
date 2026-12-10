@@ -19,7 +19,7 @@ use crate::scope::{self, Fail};
 use crate::settings::{self, Scope};
 use crate::yaml::{self, Js, Obj};
 use crate::yargs::Argv;
-use crate::{cli, gate, js, js_fallback, out, realtime};
+use crate::{cli, gate, js, js_fallback, nodepath, out, realtime};
 use serde_json::{json, Value};
 
 /// One file of inbox/ (ts/inbox.ts Listed<InboxEntry>).
@@ -88,6 +88,27 @@ pub fn list_dir(dir: &str, keys: &[&str]) -> Result<Vec<Listed>, Fail> {
     Ok(out)
 }
 
+/// `basename(file)` of a listed file's path (`join(dir, name)`): its name,
+/// which its archived/ (or sent/) copy is given. On Windows
+/// `path.win32.basename`, which also ends at a `\`.
+pub fn base_name(path: &str) -> String {
+    base_name_as(path, nodepath::WIN)
+}
+
+fn base_name_as(path: &str, win: bool) -> String {
+    if win {
+        return nodepath::basename(path);
+    }
+    path[path.rfind('/').map_or(0, |i| i + 1)..].to_string()
+}
+
+/// ts/inbox.ts markDone's match by name: the file's path ends with
+/// `<sep><r>` or `<sep><r>.yml` (`path.sep`: `\` on Windows).
+fn names(file: &str, r: &str, win: bool) -> bool {
+    let sep = if win { '\\' } else { '/' };
+    file == r || file.ends_with(&format!("{sep}{r}")) || file.ends_with(&format!("{sep}{r}.yml"))
+}
+
 /// ts/inbox.ts listInbox: inbox/*.yml that hold an entry (string ts, channel
 /// and text), by file name, then by `Number(ts)`.
 pub fn list_inbox(scope: &Scope) -> Result<Vec<Listed>, Fail> {
@@ -110,10 +131,10 @@ pub fn mark_done(scope: &Scope, r: &str) -> Result<Option<String>, Fail> {
     let hit = if settings::is_ts(r) {
         items.iter().find(|i| i.str("ts") == r)
     } else {
-        items.iter().find(|i| i.file == r || i.file.ends_with(&format!("/{r}")) || i.file.ends_with(&format!("/{r}.yml")))
+        items.iter().find(|i| names(&i.file, r, nodepath::WIN))
     };
     let Some(hit) = hit else { return Ok(None) };
-    let to = settings::join(&scope.dir, &format!("archived/{}", &hit.file[hit.file.rfind('/').map_or(0, |i| i + 1)..]));
+    let to = settings::join(&settings::join(&scope.dir, "archived"), &base_name(&hit.file));
     js_fallback::commit();
     std::fs::rename(&hit.file, &to).map_err(|e| scope::rename_error(&e, &hit.file, &to))?;
     Ok(Some(to))
@@ -126,7 +147,16 @@ pub fn mark_nudged(item: &mut Listed, now: &str) -> Result<(), Fail> {
     scope::atomic_write(&item.file, &format!("{}\n", yaml::stringify(&Js::Obj(item.entry.clone()))))?;
     // `new Date(item.mtimeMs)`: whole milliseconds.
     let t = std::time::UNIX_EPOCH + std::time::Duration::from_millis(item.mtime_ms.max(0.0).floor() as u64);
-    std::fs::File::open(&item.file)
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    // Windows sets a file's times through a handle that may write its
+    // attributes (FILE_WRITE_ATTRIBUTES), as libuv's utime opens it.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        open.read(false).access_mode(0x0100);
+    }
+    open.open(&item.file)
         .and_then(|f| f.set_times(std::fs::FileTimes::new().set_accessed(t).set_modified(t)))
         .map_err(|e| scope::fs_error(&e, "utime", &item.file))
 }
@@ -223,10 +253,6 @@ pub fn done(ready: &Ready, argv: &Argv) -> ! {
 }
 
 pub fn listen(ready: &Ready, argv: &Argv) -> ! {
-    // Each line names its file as node's path.join writes it: with `\` on Windows.
-    if cfg!(windows) {
-        out::hand_back()
-    }
     scope::serve(|| cmd_listen(ready, argv))
 }
 
@@ -429,6 +455,25 @@ mod tests {
         for (x, r) in [(0.5, 1.0), (1.49, 1.0), (2.5, 3.0), (90.25, 90.0), (0.0, 0.0)] {
             assert_eq!(js_round(x), r, "{x}");
         }
+    }
+
+    /// `done <name>` and the archived/ (or sent/) copy, as ts/inbox.ts finds
+    /// and names them: by `path.sep` and `path.basename`.
+    #[test]
+    fn listed_files_by_name() {
+        let posix = "/w/.slack-hub/inbox/C00000001-1700000000.000100.yml";
+        let win = "C:\\w\\.slack-hub\\inbox\\C00000001-1700000000.000100.yml";
+        assert_eq!(base_name_as(posix, false), "C00000001-1700000000.000100.yml");
+        assert_eq!(base_name_as(win, true), "C00000001-1700000000.000100.yml");
+        assert_eq!(base_name_as("\\\\srv\\shr\\.slack-hub\\outbox\\a.yml", true), "a.yml");
+        for r in ["C00000001-1700000000.000100", "C00000001-1700000000.000100.yml", "inbox/C00000001-1700000000.000100.yml", posix] {
+            assert!(names(posix, r, false), "{r}");
+        }
+        for r in ["C00000001-1700000000.000100", "inbox\\C00000001-1700000000.000100.yml", win] {
+            assert!(names(win, r, true), "{r}");
+        }
+        assert!(!names(win, "inbox/C00000001-1700000000.000100.yml", true));
+        assert!(!names(posix, "00000001-1700000000.000100", false));
     }
 
     #[test]

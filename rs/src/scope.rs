@@ -17,7 +17,7 @@
 use crate::config::Config;
 use crate::settings::{self, Alias, Scope, Subscription};
 use crate::yaml::{self, Js, Obj};
-use crate::{js, js_fallback, out, profiles_write};
+use crate::{js, js_fallback, nodepath, out, profiles_write};
 use std::path::Path;
 
 /// Why a scope operation stopped.
@@ -137,8 +137,16 @@ pub fn rename_error(e: &std::io::Error, from: &str, to: &str) -> Fail {
     Fail::Error(format!("{} '{from}' -> '{to}'", profiles_write::fs_message(e, "rename", None)))
 }
 
-/// `path.dirname(p)`, Node's posix algorithm.
+/// `path.dirname(p)`: Node's posix algorithm, or on Windows its win32 one
+/// (rs/src/nodepath.rs).
 pub fn dirname(p: &str) -> String {
+    dirname_as(p, nodepath::WIN)
+}
+
+fn dirname_as(p: &str, win: bool) -> String {
+    if win {
+        return nodepath::dirname(p);
+    }
     let b = p.as_bytes();
     if b.is_empty() {
         return ".".into();
@@ -332,7 +340,7 @@ pub struct InitPlan {
 /// settings.yml says (`given`: prefix, channel, as_bot), with every reason to
 /// hand back checked.
 pub fn init_check(cfg: &Config, parent: &str, given: &Obj) -> Result<InitPlan, Fail> {
-    let dir = scope_dir_in(&profiles_write::resolve(&cfg.cwd, parent));
+    let dir = scope_dir_in(&profiles_write::resolve(&cfg.cwd, parent).ok_or(Fail::HandBack)?);
     let settings = if given.is_empty() { SETTINGS.to_string() } else { format!("{SETTINGS}\n{}\n", yaml::stringify(&Js::Obj(given.clone()))) };
     let register = dir != settings::global_scope_dir(cfg)?;
     if register {
@@ -451,12 +459,13 @@ pub fn shared_write_refusal(cfg: &Config, scope: &Scope, cwd: &str) -> Result<Op
         Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{home}{rest}"),
         _ => owner.clone(),
     };
-    let real = |p: &str| -> String {
-        let r = profiles_write::resolve(&cfg.cwd, p);
-        std::fs::canonicalize(&r).ok().and_then(|c| c.to_str().map(str::to_string)).unwrap_or(r)
+    // `realpathSync(resolve(p))`, else `resolve(p)`.
+    let real = |p: &str| -> Result<String, Fail> {
+        let r = profiles_write::resolve(&cfg.cwd, p).ok_or(Fail::HandBack)?;
+        Ok(std::fs::canonicalize(&r).ok().and_then(|c| c.to_str().and_then(nodepath::realpath_text)).unwrap_or(r))
     };
-    let o = real(&expanded);
-    let c = real(cwd);
+    let o = real(&expanded)?;
+    let c = real(cwd)?;
     let under = if o.ends_with('/') { o.clone() } else { format!("{o}/") };
     if c == o || c.starts_with(&under) {
         return Ok(None);
@@ -573,8 +582,13 @@ mod tests {
     #[test]
     fn dirnames_as_node() {
         for (p, d) in [("/a/b", "/a"), ("/a/b/", "/a"), ("/a", "/"), ("/", "/"), ("a", "."), ("", "."), ("a/b", "a"), ("//a", "//"), ("/a//b", "/a/"), ("a/b//", "a")] {
-            assert_eq!(dirname(p), d, "{p}");
+            assert_eq!(dirname_as(p, false), d, "{p}");
         }
+        // bun's path.win32.dirname (more in nodepath.rs' corpus).
+        for (p, d) in [("C:\\s\\outbox\\x.yml.lock", "C:\\s\\outbox"), ("C:\\s", "C:\\"), ("C:\\", "C:\\"), ("\\\\srv\\shr\\a", "\\\\srv\\shr\\"), ("a/b", "a")] {
+            assert_eq!(dirname_as(p, true), d, "{p}");
+        }
+        assert_eq!(dirname("/a/b") == "/a", !nodepath::WIN);
     }
 
     #[test]

@@ -132,6 +132,7 @@ fn mkdtemp(prefix: &str) -> Option<String> {
             })
             .collect();
         let dir = format!("{prefix}{suffix}");
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut b = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
@@ -239,9 +240,10 @@ fn tmpdir(cfg: &Config) -> String {
 /// for a shared directory (temp, home).
 pub fn lane_agent(cfg: &Config, cwd: &str, agents: &[Agent]) -> Option<f64> {
     let home = cfg.homedir().to_string_lossy().into_owned();
-    let dir = resolve(&cfg.cwd, cwd);
-    let tmp = resolve(&cfg.cwd, &tmpdir(cfg));
-    if dir == resolve(&cfg.cwd, &home) || dir == tmp || dir.starts_with(&format!("{tmp}/")) {
+    // `None` only on Windows, for what only the JavaScript resolves.
+    let dir = resolve(&cfg.cwd, cwd)?;
+    let tmp = resolve(&cfg.cwd, &tmpdir(cfg))?;
+    if dir == resolve(&cfg.cwd, &home)? || dir == tmp || dir.starts_with(&format!("{tmp}/")) {
         return None;
     }
     // `a.cwd.replace(/^~(?=\/|$)/, homedir())`.
@@ -249,7 +251,7 @@ pub fn lane_agent(cfg: &Config, cwd: &str, agents: &[Agent]) -> Option<f64> {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", js::substitution(&home, p, 0, "~")),
         _ => p.to_string(),
     };
-    let here: Vec<&Agent> = agents.iter().filter(|a| resolve(&cfg.cwd, &expand(&a.cwd)) == dir && pid_alive(a.pid)).collect();
+    let here: Vec<&Agent> = agents.iter().filter(|a| resolve(&cfg.cwd, &expand(&a.cwd)).as_ref() == Some(&dir) && pid_alive(a.pid)).collect();
     match here[..] {
         [one] => Some(one.pid),
         _ => None,

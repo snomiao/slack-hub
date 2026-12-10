@@ -46,10 +46,38 @@ fn describe(e: &std::io::Error) -> (String, &'static str) {
         ("EBUSY", "resource busy or locked"), ("EMFILE", "too many open files"), ("EFBIG", "file too large"),
     ];
     #[cfg(not(unix))]
-    const TEXTS: &[(&str, &str)] = &[];
+    const TEXTS: &[(&str, &str)] = WINDOWS_TEXTS;
     let code = errno_code(e);
     let text = TEXTS.iter().find(|(c, _)| *c == code).map_or("unknown error", |(_, t)| t);
     (code, text)
+}
+
+/// What Node's (libuv's) errors on Windows are called and say, for the
+/// codes `WINDOWS_CODES` gives.
+#[cfg_attr(unix, allow(dead_code))]
+const WINDOWS_TEXTS: &[(&str, &str)] = &[
+    ("EACCES", "permission denied"), ("EPERM", "operation not permitted"), ("ENOENT", "no such file or directory"),
+    ("EEXIST", "file already exists"), ("ENOTDIR", "not a directory"), ("EISDIR", "illegal operation on a directory"),
+    ("ENOSPC", "no space left on device"), ("EROFS", "read-only file system"), ("EIO", "i/o error"),
+    ("ENAMETOOLONG", "name too long"), ("ELOOP", "too many symbolic links encountered"), ("EBUSY", "resource busy or locked"),
+    ("EMFILE", "too many open files"), ("ENOTEMPTY", "directory not empty"), ("EXDEV", "cross-device link not permitted"),
+    ("EINVAL", "invalid argument"),
+];
+
+/// libuv's uv_translate_sys_error for the Windows (Win32) errors a file
+/// operation gives, which Node and bun name their errors by: a denied
+/// access is EPERM there, a bad name or a missing drive ENOENT.
+const WINDOWS_CODES: &[(i32, &str)] = &[
+    (2, "ENOENT"), (3, "ENOENT"), (15, "ENOENT"), (123, "ENOENT"), (161, "ENOENT"), (267, "ENOENT"),
+    (5, "EPERM"), (1314, "EPERM"), (998, "EACCES"), (1920, "EACCES"), (80, "EEXIST"), (183, "EEXIST"),
+    (32, "EBUSY"), (33, "EBUSY"), (112, "ENOSPC"), (39, "ENOSPC"), (82, "ENOSPC"), (19, "EROFS"),
+    (206, "ENAMETOOLONG"), (4, "EMFILE"), (145, "ENOTEMPTY"), (17, "EXDEV"), (1921, "ELOOP"), (1, "EISDIR"),
+    (87, "EINVAL"), (13, "EINVAL"), (29, "EIO"), (30, "EIO"), (31, "EIO"), (23, "EIO"), (110, "EIO"), (1117, "EIO"),
+];
+
+/// The libuv name of a Windows error code, `UNKNOWN` for the others.
+fn windows_code(raw: Option<i32>) -> &'static str {
+    raw.and_then(|n| WINDOWS_CODES.iter().find(|(k, _)| *k == n)).map_or("UNKNOWN", |(_, name)| name)
 }
 
 fn errno_code(e: &std::io::Error) -> String {
@@ -65,7 +93,7 @@ fn errno_code(e: &std::io::Error) -> String {
             return (*name).to_string();
         }
     }
-    "UNKNOWN".to_string()
+    if cfg!(windows) { windows_code(e.raw_os_error()) } else { "UNKNOWN" }.to_string()
 }
 
 /// The error bun's fs functions throw: `CODE: text, syscall 'path'`
@@ -207,10 +235,19 @@ pub fn save_to_env_file(path: &Path, updates: &[(&str, &str)]) -> Result<(), Han
     chmod(path, 0o600)
 }
 
-/// `path.resolve(p)` on Linux and macOS: against the working directory, with
-/// `.` and `..` taken away by the letter, as Node does it, without looking at
-/// the file system.
-pub fn resolve(cwd: &Path, p: &str) -> String {
+/// `path.resolve(p)`: against the working directory, with `.` and `..`
+/// taken away by the letter, as Node does it, without looking at the file
+/// system. On Windows `path.win32.resolve`, which is `None` for a path only
+/// the JavaScript can resolve (a drive-relative `D:x`, see
+/// nodepath::resolve); on Linux and macOS never `None`.
+pub fn resolve(cwd: &Path, p: &str) -> Option<String> {
+    resolve_as(cwd, p, crate::nodepath::WIN)
+}
+
+fn resolve_as(cwd: &Path, p: &str, win: bool) -> Option<String> {
+    if win {
+        return crate::nodepath::resolve(cwd.to_str()?, p);
+    }
     let joined = if p.starts_with('/') { p.to_string() } else { format!("{}/{p}", cwd.display()) };
     let mut parts: Vec<&str> = Vec::new();
     for seg in joined.split('/') {
@@ -222,7 +259,7 @@ pub fn resolve(cwd: &Path, p: &str) -> String {
             s => parts.push(s),
         }
     }
-    format!("/{}", parts.join("/"))
+    Some(format!("/{}", parts.join("/")))
 }
 
 /// One entry of ts/profiles.ts listProfiles.
@@ -429,6 +466,7 @@ mod tests {
     #[test]
     fn resolve_is_node_path_resolve() {
         let cwd = Path::new("/home/u/work");
+        let resolve = |cwd: &Path, p: &str| resolve_as(cwd, p, false).unwrap();
         assert_eq!(resolve(cwd, "x"), "/home/u/work/x");
         assert_eq!(resolve(cwd, ""), "/home/u/work");
         assert_eq!(resolve(cwd, "."), "/home/u/work");
@@ -436,6 +474,28 @@ mod tests {
         assert_eq!(resolve(cwd, "/x/../../.."), "/");
         assert_eq!(resolve(cwd, "/"), "/");
         assert_eq!(resolve(cwd, ".env.local"), "/home/u/work/.env.local");
+        // On Windows: path.win32.resolve, and what only the JavaScript resolves.
+        let cwd = Path::new("C:\\Users\\alice\\work");
+        assert_eq!(resolve_as(cwd, "../a//b/./c/", true).as_deref(), Some("C:\\Users\\alice\\a\\b\\c"));
+        assert_eq!(resolve_as(cwd, ".", true).as_deref(), Some("C:\\Users\\alice\\work"));
+        assert_eq!(resolve_as(cwd, "/x", true).as_deref(), Some("C:\\x"));
+        assert_eq!(resolve_as(cwd, "D:x", true), None);
+    }
+
+    /// A Windows error is named as libuv names it, and said as Node says it.
+    #[test]
+    fn windows_errors_are_named_as_libuv_names_them() {
+        assert_eq!(windows_code(Some(2)), "ENOENT");
+        assert_eq!(windows_code(Some(3)), "ENOENT");
+        assert_eq!(windows_code(Some(5)), "EPERM");
+        assert_eq!(windows_code(Some(183)), "EEXIST");
+        assert_eq!(windows_code(Some(32)), "EBUSY");
+        assert_eq!(windows_code(Some(145)), "ENOTEMPTY");
+        assert_eq!(windows_code(Some(9999)), "UNKNOWN");
+        assert_eq!(windows_code(None), "UNKNOWN");
+        for (_, name) in WINDOWS_CODES {
+            assert!(WINDOWS_TEXTS.iter().any(|(c, _)| c == name), "{name} has no text");
+        }
     }
 
     #[test]
