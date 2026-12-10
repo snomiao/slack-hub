@@ -9,7 +9,7 @@
 //   them (behind the --code gate) and moves each to sent/ with its ts and
 //   permalink; a failure stays in outbox/ with `error` and `attempts`.
 import { existsSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join, sep } from "node:path";
 import { redact } from "./redact.ts";
 import { atomicWrite, readSettings, registeredScopes, setAlias, whoSubscribes, type Alias, type Scope } from "./scope.ts";
 
@@ -131,9 +131,10 @@ export function markDone(scope: Scope, ref: string): string | undefined {
   const items = listInbox(scope);
   const hit = TS_RE.test(ref)
     ? items.find((i) => i.entry.ts === ref)
-    : items.find((i) => i.file === ref || i.file.endsWith(`/${ref}`) || i.file.endsWith(`/${ref}.yml`));
+    : items.find((i) => i.file === ref || i.file.endsWith(`${sep}${ref}`) || i.file.endsWith(`${sep}${ref}.yml`));
   if (!hit) return undefined;
-  const to = join(scope.dir, "archived", hit.file.slice(hit.file.lastIndexOf("/") + 1));
+  // `basename`, not the text after the last "/": on Windows join() writes "\".
+  const to = join(scope.dir, "archived", basename(hit.file));
   renameSync(hit.file, to);
   return to;
 }
@@ -172,7 +173,7 @@ export function addOutbox(scope: Scope, e: OutboxEntry, now = new Date()): { fil
 /** After Slack returned a ts: the sent/ record (text redacted), the outbox
  *  file gone, and the answered inbox entry archived. */
 export function recordSent(scope: Scope, item: Listed<OutboxEntry>, sent: { ts: string; permalink: string; channel: string; thread_ts: string }, now = new Date()): string {
-  const name = item.file.slice(item.file.lastIndexOf("/") + 1);
+  const name = basename(item.file);
   const r = redact(item.entry.text);
   const { error: _e, ...rest } = item.entry;
   atomicWrite(join(scope.dir, "sent", name), yaml({ ...rest, text: r.text, ...(r.kinds.length ? { redacted: r.kinds } : {}), ...sent, sent_at: now.toISOString() }));
