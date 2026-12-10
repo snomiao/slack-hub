@@ -8,9 +8,10 @@
 //! rings it, and so does any thread that has queued something for the main
 //! thread (a relay bell, a child's exit). The main thread does all the
 //! printing, since rs/src/out.rs keeps its state per thread.
-
-// Windows hands these commands back: what only they use is unused there.
-#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+//!
+//! Windows has no signals but console control events, which are caught as
+//! the signals they stand for: Ctrl+C and Ctrl+Break as SIGINT, the console
+//! closing (or the session ending) as SIGTERM.
 
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Condvar, Mutex};
@@ -97,9 +98,17 @@ pub fn sleep(ms: f64) {
 
 // ─────────────────────────────── signals ───────────────────────────────
 
+/// SIGINT, numbered as `os.constants.signals` numbers it on every platform.
+pub const SIGINT: i32 = 2;
+/// SIGTERM, likewise.
+pub const SIGTERM: i32 = 15;
+#[cfg(unix)]
+const _: () = assert!(SIGINT == libc::SIGINT && SIGTERM == libc::SIGTERM);
+
 /// The first caught signal (0: none).
 static CAUGHT: AtomicI32 = AtomicI32::new(0);
 /// The write end of the pipe the handler reports through (-1: none yet).
+#[cfg(unix)]
 static PIPE_W: AtomicI32 = AtomicI32::new(-1);
 /// What each caught signal runs, on the helper thread.
 static ACTION: Mutex<Option<fn(i32)>> = Mutex::new(None);
@@ -174,6 +183,113 @@ pub fn release(sigs: &[i32]) {
     for &s in sigs {
         // SAFETY: restoring the default disposition.
         unsafe { libc::signal(s, libc::SIG_DFL) };
+    }
+}
+
+/// The signals `catch` catches, one bit each (`1 << sig`).
+#[cfg(windows)]
+static CAUGHT_SIGS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Whether `on_console` is registered (it stays so; `CAUGHT_SIGS` decides).
+#[cfg(windows)]
+static HANDLER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Held while a caught event runs its action, one at a time as the Unix
+/// helper thread runs them: Windows gives every event a thread of its own.
+#[cfg(windows)]
+static TURN: Mutex<()> = Mutex::new(());
+
+/// `sig`'s bit in `CAUGHT_SIGS` (none past 31).
+#[cfg(windows)]
+fn bit(sig: i32) -> u32 {
+    u32::try_from(sig).ok().filter(|&s| s < 32).map_or(0, |s| 1 << s)
+}
+
+/// The console control handler, on the thread Windows starts for the event:
+/// one standing for a caught signal is handled here, any other goes on to
+/// the next handler (in the end the default, ExitProcess).
+#[cfg(windows)]
+unsafe extern "system" fn on_console(event: u32) -> win32::Bool {
+    let sig = match event {
+        win32::CTRL_C_EVENT | win32::CTRL_BREAK_EVENT => SIGINT,
+        win32::CTRL_CLOSE_EVENT | win32::CTRL_LOGOFF_EVENT | win32::CTRL_SHUTDOWN_EVENT => SIGTERM,
+        _ => return 0,
+    };
+    if CAUGHT_SIGS.load(Ordering::SeqCst) & bit(sig) == 0 {
+        return 0;
+    }
+    let _ = CAUGHT.compare_exchange(0, sig, Ordering::SeqCst, Ordering::SeqCst);
+    {
+        let _turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
+        // The action first, as on Unix: one that exits must not let a woken
+        // main thread do one more thing.
+        let action = *ACTION.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(f) = action {
+            f(sig);
+        }
+        ring();
+    }
+    if sig == SIGTERM {
+        // Windows ends the process as soon as this returns: hold it, so the
+        // woken main thread finishes (and exits) first, as libuv holds its
+        // CTRL_CLOSE_EVENT handler. Windows still ends it after its grace.
+        loop {
+            std::thread::park();
+        }
+    }
+    1
+}
+
+/// `process.on(<each of sigs>, …)`: the signals are caught from here on
+/// (`stopped`, the bell), and each one caught runs `action` with its number
+/// on the event's thread (`None`: nothing more). A command that has to stop
+/// at once (`tail`'s `process.exit(0)`) does it there.
+#[cfg(windows)]
+pub fn catch(sigs: &[i32], action: Option<fn(i32)>) {
+    *ACTION.lock().unwrap_or_else(|p| p.into_inner()) = action;
+    for &s in sigs {
+        CAUGHT_SIGS.fetch_or(bit(s), Ordering::SeqCst);
+    }
+    if !HANDLER.swap(true, Ordering::SeqCst) {
+        // SAFETY: registering a handler routine that lives as long as the program.
+        unsafe { win32::SetConsoleCtrlHandler(Some(on_console), 1) };
+    }
+}
+
+/// `process.removeListener`: the signals do what they do by default again.
+#[cfg(windows)]
+pub fn release(sigs: &[i32]) {
+    for &s in sigs {
+        CAUGHT_SIGS.fetch_and(!bit(s), Ordering::SeqCst);
+    }
+}
+
+/// What the long-running commands use of kernel32 (which std links already).
+#[cfg(windows)]
+#[allow(non_snake_case, clippy::upper_case_acronyms)]
+pub mod win32 {
+    pub type Handle = *mut core::ffi::c_void;
+    pub type Bool = i32;
+
+    pub const CTRL_C_EVENT: u32 = 0;
+    pub const CTRL_BREAK_EVENT: u32 = 1;
+    pub const CTRL_CLOSE_EVENT: u32 = 2;
+    pub const CTRL_LOGOFF_EVENT: u32 = 5;
+    pub const CTRL_SHUTDOWN_EVENT: u32 = 6;
+
+    pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    pub const SYNCHRONIZE: u32 = 0x0010_0000;
+    pub const STILL_ACTIVE: u32 = 259;
+    pub const ERROR_ACCESS_DENIED: i32 = 5;
+    pub const INFINITE: u32 = u32::MAX;
+    pub const WAIT_OBJECT_0: u32 = 0;
+    pub const WAIT_TIMEOUT: u32 = 0x102;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        pub fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> Bool>, add: Bool) -> Bool;
+        pub fn OpenProcess(access: u32, inherit: Bool, pid: u32) -> Handle;
+        pub fn GetExitCodeProcess(process: Handle, code: *mut u32) -> Bool;
+        pub fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
+        pub fn CloseHandle(handle: Handle) -> Bool;
     }
 }
 

@@ -7,11 +7,8 @@
 //! `--since`, `--timeout`, `--exit-on-message`, `--no-rtm`) it first tries
 //! RTM: client.boot's WebSocket, three times 2 s apart, then polls. Lines are
 //! written as `process.stdout.write` writes them; RTM's notes go to stderr
-//! as `process.stderr.write` does. On Windows (no SIGINT to catch) it is the
-//! JavaScript's.
-
-// Windows hands these commands back: what only they use is unused there.
-#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+//! as `process.stderr.write` does. On Windows, Ctrl+C (or Ctrl+Break) is the
+//! SIGINT (rs/src/realtime.rs).
 
 use crate::api::{Api, Fail};
 use crate::cache::Cache;
@@ -241,7 +238,6 @@ fn poll_cycle(api: &Api, fmt: &mut Fmt, token: &str, channel: &str, cursor: &str
 }
 
 /// `process.on("SIGINT", () => { signal.abort(); process.exit(0); })`.
-#[cfg(unix)]
 fn exit_now(_: i32) {
     // `process.exit(0)`: main()'s exit hook (SLACK_HUB_TIMING) too.
     out::timing_exit();
@@ -249,36 +245,31 @@ fn exit_now(_: i32) {
 }
 
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    #[cfg(not(unix))]
-    out::hand_back();
-    #[cfg(unix)]
-    {
-        let opts = (|| {
-            Some((
-                cli::opt_str(argv, "target")?,
-                cli::opt_str(argv, "since")?,
-                cli::opt_str(argv, "thread")?,
-                cli::opt_str(argv, "watch-thread")?,
-                cli::opt_str(argv, "timeout")?,
-                argv.get("interval")?.as_f64()?,
-            ))
-        })();
-        let Some((t, since, thread, watch, timeout, interval)) = opts else { out::hand_back() };
-        // A delay setTimeout warns about (negative, past 2^31-1 ms) is printed
-        // in bun's words, with its pid.
-        if !(0.0..=2_147_483_647.0).contains(&interval) {
-            out::hand_back()
-        }
-        let (Some(token), Ok(api)) = (ready.token.as_deref(), Api::new(&ready.cfg)) else { out::hand_back() };
-        ready.tok();
-        realtime::catch(&[libc::SIGINT], Some(exit_now));
-        out::commit();
-        let o = Opts { since, thread, watch, timeout, interval, me: cli::flag(argv, "me"), exit_on_message: cli::flag(argv, "exit-on-message"), rtm: cli::flag(argv, "rtm") };
-        match cmd_tail(&api, token, ready.cookie.as_deref(), t.as_deref(), &o) {
-            Ok(()) => out::exit(0),
-            Err(Fail::HandBack) => out::hand_back(),
-            Err(e) => cli::fail(&e.message()),
-        }
+    let opts = (|| {
+        Some((
+            cli::opt_str(argv, "target")?,
+            cli::opt_str(argv, "since")?,
+            cli::opt_str(argv, "thread")?,
+            cli::opt_str(argv, "watch-thread")?,
+            cli::opt_str(argv, "timeout")?,
+            argv.get("interval")?.as_f64()?,
+        ))
+    })();
+    let Some((t, since, thread, watch, timeout, interval)) = opts else { out::hand_back() };
+    // A delay setTimeout warns about (negative, past 2^31-1 ms) is printed
+    // in bun's words, with its pid.
+    if !(0.0..=2_147_483_647.0).contains(&interval) {
+        out::hand_back()
+    }
+    let (Some(token), Ok(api)) = (ready.token.as_deref(), Api::new(&ready.cfg)) else { out::hand_back() };
+    ready.tok();
+    realtime::catch(&[realtime::SIGINT], Some(exit_now));
+    out::commit();
+    let o = Opts { since, thread, watch, timeout, interval, me: cli::flag(argv, "me"), exit_on_message: cli::flag(argv, "exit-on-message"), rtm: cli::flag(argv, "rtm") };
+    match cmd_tail(&api, token, ready.cookie.as_deref(), t.as_deref(), &o) {
+        Ok(()) => out::exit(0),
+        Err(Fail::HandBack) => out::hand_back(),
+        Err(e) => cli::fail(&e.message()),
     }
 }
 
@@ -294,7 +285,6 @@ struct Opts {
 }
 
 /// ts/tail.ts cmdTail.
-#[cfg(unix)]
 fn cmd_tail(api: &Api, token: &str, cookie: Option<&str>, t: Option<&str>, o: &Opts) -> Result<(), Fail> {
     use realtime::now_ms;
     let Some(t) = t.filter(|t| !t.is_empty()) else {
@@ -436,7 +426,6 @@ fn cmd_tail(api: &Api, token: &str, cookie: Option<&str>, t: Option<&str>, o: &O
     }
 }
 
-#[cfg(unix)]
 mod rtm {
     //! ts/rtm.ts tailRTMImpl: client.boot's WebSocket, three tries 2 s apart.
     use super::{line, str_of, Filter, Seen};

@@ -14,8 +14,9 @@
 //!
 //! `--grep` runs as an ECMAScript RegExp (rs/src/jsre.rs); one that does not
 //! compile, or whose source JavaScriptCore might write otherwise, is the
-//! JavaScript's. So are Windows (no signals to catch) and delays setTimeout
-//! would warn about.
+//! JavaScript's. So are delays setTimeout would warn about. On Windows,
+//! Ctrl+C (or Ctrl+Break) is the SIGINT and the console closing the SIGTERM
+//! (rs/src/realtime.rs).
 
 use crate::api::{self, Api, AuthScopes};
 use crate::inbox::{self, Incoming};
@@ -512,9 +513,6 @@ fn named_dir(base: &str) -> String {
 }
 
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    if cfg!(not(unix)) {
-        out::hand_back()
-    }
     let Ok(mut api) = Api::new(&ready.cfg) else { out::hand_back() };
     match setup(ready, argv, &api) {
         Err(Stop::HandBack) => out::hand_back(),
@@ -523,8 +521,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
             out::exit(code)
         }
         Ok((opts, token, cookie)) => {
-            #[cfg(unix)]
-            realtime::catch(&[libc::SIGINT, libc::SIGTERM], None);
+            realtime::catch(&[realtime::SIGINT, realtime::SIGTERM], None);
             // The stream schedules around Retry-After itself.
             api.set_rate_limit_wait(0.0);
             let client = Client { api: &api, token, cookie, gap: None, tat: f64::NEG_INFINITY };
@@ -537,9 +534,6 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
 /// `slack watch <target>` (ts/cli.ts's handler): follow one Slack thread or
 /// existing DM via runStream.
 pub fn watch(ready: &Ready, argv: &Argv) -> ! {
-    if cfg!(not(unix)) {
-        out::hand_back()
-    }
     let Ok(mut api) = Api::new(&ready.cfg) else { out::hand_back() };
     match watch_setup(ready, argv, &api) {
         Err(Stop::HandBack) => out::hand_back(),
@@ -548,8 +542,7 @@ pub fn watch(ready: &Ready, argv: &Argv) -> ! {
             out::exit(code)
         }
         Ok((opts, token, cookie)) => {
-            #[cfg(unix)]
-            realtime::catch(&[libc::SIGINT, libc::SIGTERM], None);
+            realtime::catch(&[realtime::SIGINT, realtime::SIGTERM], None);
             api.set_rate_limit_wait(0.0);
             let client = Client { api: &api, token, cookie, gap: None, tat: f64::NEG_INFINITY };
             let code = Stream::new(&ready.cfg, client, opts, argv).run();
@@ -914,7 +907,7 @@ impl<'a> Stream<'a> {
 
     fn save(&self) -> Result<(), E> {
         let path = &self.opts.state_path;
-        let dir = crate::scope::dirname(path);
+        let dir = dirname(path);
         if !std::path::Path::new(&dir).is_dir() {
             std::fs::create_dir_all(&dir).map_err(|e| fs_error(&e, "mkdir", &dir))?;
         }
@@ -982,7 +975,7 @@ impl<'a> Stream<'a> {
     fn acquire_lock(&mut self) -> Result<(), E> {
         let path = &self.opts.state_path;
         let lock = format!("{path}.lock");
-        let dir = crate::scope::dirname(&lock);
+        let dir = dirname(&lock);
         if !std::path::Path::new(&dir).is_dir() {
             std::fs::create_dir_all(&dir).map_err(|e| fs_error(&e, "mkdir", &dir))?;
         }
@@ -2012,6 +2005,24 @@ fn fs_error(e: &std::io::Error, syscall: &str, path: &str) -> E {
     E::Other(crate::profiles_write::fs_message(e, syscall, Some(std::path::Path::new(path))))
 }
 
+/// node:path's `dirname`, for the directory to create.
+#[cfg(not(windows))]
+fn dirname(path: &str) -> String {
+    crate::scope::dirname(path)
+}
+
+/// node:path's `dirname` on Windows, which also splits at `\` and keeps a
+/// drive's root (`C:\`).
+#[cfg(windows)]
+fn dirname(path: &str) -> String {
+    match std::path::Path::new(path).parent() {
+        Some(p) if p.as_os_str().is_empty() => ".".into(),
+        Some(p) => p.to_string_lossy().into_owned(),
+        None => path.into(),
+    }
+}
+
+/// `_internals.pidAlive`: `process.kill(pid, 0)` succeeds, or fails with EPERM.
 #[cfg(unix)]
 fn pid_alive(pid: f64) -> bool {
     if !(1.0..=i32::MAX as f64).contains(&pid) || pid.fract() != 0.0 {
@@ -2022,9 +2033,39 @@ fn pid_alive(pid: f64) -> bool {
     r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-#[cfg(not(unix))]
-fn pid_alive(_: f64) -> bool {
-    true
+/// `_internals.pidAlive` on Windows, where libuv's `kill(pid, 0)` opens the
+/// process and finds it still running; a process it may not open is alive
+/// (EPERM), one that is gone (no such pid) is not.
+#[cfg(windows)]
+fn pid_alive(pid: f64) -> bool {
+    use crate::realtime::win32;
+    if !(1.0..=i32::MAX as f64).contains(&pid) || pid.fract() != 0.0 {
+        return false;
+    }
+    let denied = || std::io::Error::last_os_error().raw_os_error() == Some(win32::ERROR_ACCESS_DENIED);
+    // SAFETY: OpenProcess only opens a handle, which is closed below.
+    let h = unsafe { win32::OpenProcess(win32::PROCESS_QUERY_LIMITED_INFORMATION | win32::SYNCHRONIZE, 0, pid as u32) };
+    if h.is_null() {
+        return denied();
+    }
+    let mut code = 0u32;
+    // SAFETY: `h` is an open process handle; `code` is a valid out-pointer.
+    let alive = if unsafe { win32::GetExitCodeProcess(h, &mut code) } == 0 {
+        denied()
+    } else {
+        // A process that exited with 259 (STILL_ACTIVE) is told apart by
+        // waiting on it.
+        // SAFETY: a zero-timeout wait on the open handle.
+        code == win32::STILL_ACTIVE
+            && match unsafe { win32::WaitForSingleObject(h, 0) } {
+                win32::WAIT_TIMEOUT => true,
+                win32::WAIT_OBJECT_0 => false,
+                _ => denied(),
+            }
+    };
+    // SAFETY: closing the handle opened above, once.
+    unsafe { win32::CloseHandle(h) };
+    alive
 }
 
 /// ts/stream.ts relayLoop, on its own thread: subscribe, resume where the

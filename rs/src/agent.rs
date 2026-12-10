@@ -6,7 +6,9 @@
 //! SIGTERM are passed on to the command (SIGKILL follows 5 s later), the
 //! last heartbeat is waited for before the final status, and the exit code is
 //! the command's, 128 + the signal's number, or 127 when it cannot start.
-//! On Windows (no such signals) it is the JavaScript's.
+//! On Windows, Ctrl+C (or Ctrl+Break) is the SIGINT and the console closing
+//! the SIGTERM (rs/src/realtime.rs), and passing a signal on terminates the
+//! command, as libuv's `child.kill` does there.
 
 use crate::api::{self, Api};
 use crate::middleware::Ready;
@@ -138,9 +140,6 @@ fn command_line() -> Option<Vec<String>> {
 
 /// `slack agent run <target> -- <command…>`.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    if cfg!(not(unix)) {
-        out::hand_back()
-    }
     let Some((title, env_name)) = common(argv) else { out::hand_back() };
     let Some(t) = argv.str("target") else { out::hand_back() };
     let Some(every) = argv.get("every").and_then(Value::as_f64) else { out::hand_back() };
@@ -176,14 +175,20 @@ mod child {
     //! spawns it, watched from a thread that rings the bell when it ends.
     use crate::realtime;
     use std::os::unix::process::ExitStatusExt;
+    use std::sync::atomic::{AtomicI32, Ordering};
     use std::sync::{Arc, Mutex};
 
+    pub const SIGKILL: i32 = libc::SIGKILL;
+
     pub struct Child {
-        pub pid: i32,
+        pid: i32,
         /// The exit code as runAgent works it out: the code, or 128 + the
         /// signal's number; `None` while it runs.
-        pub done: Arc<Mutex<Option<i32>>>,
+        done: Arc<Mutex<Option<i32>>>,
     }
+
+    /// The running command's pid (0: none), for `pass_on`.
+    static RUNNING: AtomicI32 = AtomicI32::new(0);
 
     pub fn spawn(cmd: &[String]) -> Option<Child> {
         let mut c = std::process::Command::new(&cmd[0]).args(&cmd[1..]).spawn().ok()?;
@@ -211,34 +216,158 @@ mod child {
             // SAFETY: kill(2) on the child's pid, which is not reaped before `exited`.
             unsafe { libc::kill(self.pid, sig) };
         }
+
+        /// Makes it the command `pass_on` passes a signal on to.
+        pub fn adopt(&self) {
+            RUNNING.store(self.pid, Ordering::SeqCst);
+        }
+    }
+
+    /// No command to pass a signal on to any more.
+    pub fn disown() {
+        RUNNING.store(0, Ordering::SeqCst);
+    }
+
+    /// `child.kill(sig)` on the adopted command, once.
+    pub fn pass_on(sig: i32) {
+        let pid = RUNNING.swap(0, Ordering::SeqCst);
+        if pid > 0 {
+            // SAFETY: kill(2) on the child's pid, not reaped yet (RUNNING is cleared first).
+            unsafe { libc::kill(pid, sig) };
+        }
     }
 }
 
-/// The running command's pid (0: none), for `forward`.
-#[cfg(unix)]
-static CHILD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+#[cfg(windows)]
+mod child {
+    //! The command, spawned as `spawn(cmd, args, { stdio: "inherit" })`
+    //! spawns it, watched from a thread that rings the bell when it ends.
+    //! Windows has no signals to send it: `child.kill(sig)` is libuv's
+    //! TerminateProcess (exit code 1) for any of them, and so is `kill`.
+    use crate::realtime::{self, win32};
+    use std::os::windows::io::AsRawHandle;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex, MutexGuard};
+
+    pub const SIGKILL: i32 = 9;
+
+    /// The process, shared: its handle stays open while any clone lives.
+    type Proc = Arc<Mutex<std::process::Child>>;
+
+    pub struct Child {
+        proc: Proc,
+        /// The exit code; `None` while it runs.
+        done: Arc<Mutex<Option<i32>>>,
+    }
+
+    /// The running command, for `pass_on`.
+    static RUNNING: Mutex<Option<Proc>> = Mutex::new(None);
+
+    fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+        m.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Bun's `which` on Windows, which its `spawn` runs the command through:
+    /// a name not ending in .exe, .cmd or .bat is tried with each of them, a
+    /// path from the current directory (then like a name), a name in each
+    /// PATH directory. `None`: std's own search (.exe only) is left.
+    fn which(bin: &str) -> Option<PathBuf> {
+        const EXTS: [&str; 3] = ["exe", "cmd", "bat"];
+        let has_ext = bin.len() >= 4 && bin.is_char_boundary(bin.len() - 4) && EXTS.iter().any(|e| bin[bin.len() - 4..].eq_ignore_ascii_case(&format!(".{e}")));
+        let find = |base: PathBuf| -> Option<PathBuf> {
+            if has_ext {
+                return base.is_file().then_some(base);
+            }
+            EXTS.iter()
+                .map(|e| {
+                    let mut p = base.clone().into_os_string();
+                    p.push(format!(".{e}"));
+                    PathBuf::from(p)
+                })
+                .find(|p| p.is_file())
+        };
+        if Path::new(bin).is_absolute() {
+            return find(PathBuf::from(bin));
+        }
+        if bin.contains(['/', '\\']) {
+            if let Some(p) = std::env::current_dir().ok().and_then(|d| find(d.join(bin))) {
+                return Some(p);
+            }
+        }
+        let path = std::env::var_os("PATH")?;
+        path.to_str()?.split(';').filter(|d| !d.is_empty()).find_map(|d| find(Path::new(d).join(bin)))
+    }
+
+    pub fn spawn(cmd: &[String]) -> Option<Child> {
+        // std runs a .cmd or .bat through cmd.exe, its arguments escaped (or refused).
+        let program = which(&cmd[0]).map_or_else(|| cmd[0].clone().into(), PathBuf::into_os_string);
+        let c = std::process::Command::new(program).args(&cmd[1..]).spawn().ok()?;
+        let handle = c.as_raw_handle() as usize;
+        let proc: Proc = Arc::new(Mutex::new(c));
+        let done = Arc::new(Mutex::new(None));
+        let (p, d) = (proc.clone(), done.clone());
+        std::thread::spawn(move || {
+            // Waited on without the lock, which `kill` takes meanwhile.
+            let code = loop {
+                // SAFETY: the handle stays open while `p` lives.
+                unsafe { win32::WaitForSingleObject(handle as win32::Handle, win32::INFINITE) };
+                match lock(&p).try_wait() {
+                    Ok(Some(s)) => break s.code().unwrap_or(1),
+                    // A wait that failed: poll instead.
+                    Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+                    Err(_) => break 1,
+                }
+            };
+            *lock(&d) = Some(code);
+            realtime::ring();
+        });
+        Some(Child { proc, done })
+    }
+
+    impl Child {
+        pub fn exited(&self) -> Option<i32> {
+            *lock(&self.done)
+        }
+
+        /// `child.kill(sig)`: TerminateProcess, whatever the signal.
+        pub fn kill(&self, _sig: i32) {
+            let _ = lock(&self.proc).kill();
+        }
+
+        /// Makes it the command `pass_on` passes a signal on to.
+        pub fn adopt(&self) {
+            *lock(&RUNNING) = Some(self.proc.clone());
+        }
+    }
+
+    /// No command to pass a signal on to any more.
+    pub fn disown() {
+        *lock(&RUNNING) = None;
+    }
+
+    /// `child.kill(sig)` on the adopted command, once.
+    pub fn pass_on(_sig: i32) {
+        let running = lock(&RUNNING).take();
+        if let Some(p) = running {
+            let _ = lock(&p).kill();
+        }
+    }
+}
 
 /// runAgent's `stop`, on the signal: the first one only, passed on to the
 /// command while it runs (a repeated interrupt must not bypass the final
 /// write). The main thread follows up with SIGKILL 5 s later.
-#[cfg(unix)]
 fn forward(sig: i32) {
     if crate::realtime::stopped() != Some(sig) {
         return;
     }
-    let pid = CHILD.swap(0, std::sync::atomic::Ordering::SeqCst);
-    if pid > 0 {
-        // SAFETY: kill(2) on the child's pid, not reaped yet (CHILD is cleared first).
-        unsafe { libc::kill(pid, sig) };
-    }
+    child::pass_on(sig);
 }
 
 /// ts/agent.ts runAgent.
-#[cfg(unix)]
 fn run_agent(api: &Api, token: &str, thread: &Value, command: &[String], every: f64, title: Option<&str>, close: bool) -> i32 {
     use crate::realtime::{self, now_ms};
-    use std::sync::atomic::Ordering;
-    let sigs = [libc::SIGINT, libc::SIGTERM];
+    let sigs = [realtime::SIGINT, realtime::SIGTERM];
     realtime::catch(&sigs, Some(forward));
     let mut code = 1;
     // attempted: even a lost response may have set processing remotely.
@@ -259,7 +388,7 @@ fn run_agent(api: &Api, token: &str, thread: &Value, command: &[String], every: 
                 code = 127;
             }
             Some(c) => {
-                CHILD.store(c.pid, Ordering::SeqCst);
+                c.adopt();
                 // A signal that came while it started found no child to pass it to.
                 if let Some(sig) = realtime::stopped() {
                     forward(sig);
@@ -279,7 +408,7 @@ fn run_agent(api: &Api, token: &str, thread: &Value, command: &[String], every: 
                     }
                     if kill_at.is_some_and(|k| now_ms() >= k) {
                         kill_at = Some(f64::INFINITY);
-                        c.kill(libc::SIGKILL);
+                        c.kill(child::SIGKILL);
                     }
                     if now_ms() >= next_beat {
                         if realtime::stopped().is_none() {
@@ -295,7 +424,7 @@ fn run_agent(api: &Api, token: &str, thread: &Value, command: &[String], every: 
                     }
                     realtime::wait_until(seen, kill_at.map_or(next_beat, |k| k.min(next_beat)));
                 }
-                CHILD.store(0, Ordering::SeqCst);
+                child::disown();
             }
         },
         Ok(()) => {}
@@ -308,9 +437,4 @@ fn run_agent(api: &Api, token: &str, thread: &Value, command: &[String], every: 
     }
     realtime::release(&sigs);
     realtime::stopped().map_or(code, |sig| 128 + sig)
-}
-
-#[cfg(not(unix))]
-fn run_agent(_: &Api, _: &str, _: &Value, _: &[String], _: f64, _: Option<&str>, _: bool) -> i32 {
-    out::hand_back()
 }
