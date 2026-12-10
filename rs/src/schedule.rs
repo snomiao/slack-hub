@@ -110,16 +110,6 @@ fn iso_fields(s: &str) -> Option<([i64; 7], Option<i64>)> {
     Some(([y, mo, d, h, mi, sec, ms], offset))
 }
 
-/// The local zone as `Date` uses it, as jiff knows it; `HandBack` for one
-/// this binary cannot vouch for.
-fn local_tz(cfg: &Config) -> Result<jiff::tz::TimeZone, HandBack> {
-    let name = tz::local_zone(cfg)?;
-    if crate::quiet::DISAGREE.contains(&name) {
-        return Err(HandBack);
-    }
-    jiff::tz::TimeZone::get(name).map_err(|_| HandBack)
-}
-
 /// ts/cli.ts parsePostAt.
 pub fn parse_post_at(cfg: &Config, at: &str) -> Result<PostAt, HandBack> {
     if at.len() >= 10 && at.bytes().all(|b| b.is_ascii_digit()) {
@@ -142,7 +132,7 @@ pub fn parse_post_at(cfg: &Config, at: &str) -> Result<PostAt, HandBack> {
         None => {
             // A local time in a gap or a fold: which one JavaScriptCore picks
             // is not proven here.
-            local_tz(cfg)?.to_ambiguous_timestamp(civil).unambiguous().map_err(|_| HandBack)?.as_millisecond()
+            tz::local_tz(cfg)?.to_ambiguous_timestamp(civil).unambiguous().map_err(|_| HandBack)?.as_millisecond()
         }
     };
     Ok(PostAt::At((ms as f64 / 1000.0).floor()))

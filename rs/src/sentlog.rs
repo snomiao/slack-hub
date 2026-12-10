@@ -400,16 +400,14 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// A wall-clock time in the local zone (bun's, where chrono answers for it:
-/// `tz::check_local_clock`) as epoch ms; 1970-2099 only.
+/// A wall-clock time in the local zone (bun's, where this binary's clock
+/// answers for it: `tz::check_local_clock`) as epoch ms; 1970-2099 only.
 fn local_ms(cfg: &Config, year: i64, wall: i64) -> Result<f64, HandBack> {
     crate::tz::check_local_clock(cfg)?;
     if !(1970..=2099).contains(&year) {
         return Err(HandBack);
     }
-    use chrono::TimeZone;
-    let naive = chrono::DateTime::from_timestamp_millis(wall).ok_or(HandBack)?.naive_utc();
-    Ok(chrono::Local.from_local_datetime(&naive).single().ok_or(HandBack)?.timestamp_millis() as f64)
+    crate::tz::local_wall_ms(wall)
 }
 
 /// `Date.parse(s)` for the ISO shapes JavaScriptCore's ES5 parser takes
@@ -612,7 +610,8 @@ mod tests {
 
     #[test]
     fn pids() {
-        assert!(pid_alive(f64::from(std::process::id())));
+        // Windows: no pid is known to run (the JavaScript answers there).
+        assert_eq!(pid_alive(f64::from(std::process::id())), cfg!(unix));
         for dead in [0.0, -1.0, 1.5, f64::NAN, 2_147_483_648.0, 2_147_480_000.0] {
             assert!(!pid_alive(dead), "{dead}");
         }

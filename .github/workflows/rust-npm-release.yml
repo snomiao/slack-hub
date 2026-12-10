@@ -75,3 +75,42 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked --manifest-path rs/Cargo.toml
+
+  # The same on Windows, whose branches the other runs never take: the local
+  # zone ICU finds without TZ (rs/src/tz.rs, from rs/src/winzones.rs) and the
+  # clock jiff reads there. tz::tests::windows_clock_as_bun_gives_it checks
+  # both against bun itself, so bun is installed; it runs again below under
+  # other Windows zones and home regions, the two things ICU reads.
+  cargo-test-windows:
+    name: Rust unit tests on Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: cargo test --locked --manifest-path rs/Cargo.toml
+      - name: The local zone against bun, under other Windows zones
+        # Windows PowerShell: Set-WinHomeLocation is its International module.
+        shell: powershell
+        run: |
+          # (Windows zone, home region GeoID): what ICU maps to a zone.
+          $cases = @(
+            @("Tokyo Standard Time", 122),          # Japan: Asia/Tokyo
+            @("India Standard Time", 113),          # India: Asia/Calcutta, named Asia/Kolkata
+            @("Eastern Standard Time", 244),        # United States: America/New_York
+            @("Eastern Standard Time", 39),         # Canada: America/Toronto
+            @("FLE Standard Time", 241),            # Ukraine: Europe/Kiev, named Europe/Kyiv
+            @("Pacific Standard Time_dstoff", 244)  # daylight saving time off
+          )
+          foreach ($c in $cases) {
+            tzutil /s $c[0]
+            Set-WinHomeLocation -GeoId $c[1]
+            Write-Host "::group::$($c[0]), GeoId $($c[1])"
+            cargo test --locked --manifest-path rs/Cargo.toml --bin slack windows_clock_as_bun_gives_it -- --nocapture
+            $status = $LASTEXITCODE
+            Write-Host "::endgroup::"
+            if ($status -ne 0) { exit $status }
+          }

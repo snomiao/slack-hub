@@ -131,6 +131,9 @@ mod tznames_macos;
 mod unicode;
 mod urlguard;
 mod user;
+// ICU's map from a Windows time zone to an IANA one (rs/winzones.gen.mjs).
+#[cfg(any(test, windows))]
+mod winzones;
 mod ws;
 mod writers;
 #[cfg(test)]
