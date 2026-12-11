@@ -25,7 +25,7 @@ import { hubEnv, namedDir, renameNotice } from "./brand.ts";
 import pkgJson from "../package.json" with { type: "json" };
 // The update check and `slack upgrade` (README "Updates"). The file sits at the
 // package root because the native binary starts it there too.
-import { onStart, packageRoot, upgrade, versionAt } from "../updates.mjs";
+import { isUpgrade, onStart, packageRoot, upgrade, versionAt } from "../updates.mjs";
 
 import {
   ASK_KEYCAPS,
@@ -5981,7 +5981,7 @@ async function main(): Promise<void> {
   // level auto it also installs it, into a global install the user can write
   // to. A notice, if any, goes to stderr at exit. `slack upgrade` checks the
   // registry itself and must not race a background install.
-  if (hideBin(process.argv)[0] !== "upgrade") onStart({ pkg: "slack-hub", tool: "slack-hub", from: import.meta.url, level: "auto" });
+  if (!isUpgrade(hideBin(process.argv))) onStart({ pkg: "slack-hub", tool: "slack-hub", from: import.meta.url, level: "auto" });
   // Before any output: Bun drops console writes that meet a full pipe (see stdout.ts).
   installSyncConsole();
   loadDotenvFiles();
