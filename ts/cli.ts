@@ -68,7 +68,7 @@ import { keepLanePrefix, tickText } from "./tick.ts";
 import { applyIdentity, inAgent, listIdentities, splitWho, userSessionRefusal } from "./identity.ts";
 import { emojiMap, firstDifference, normText, storedAsSent } from "./readback.ts";
 import { choiceHint, choiceQuestionLang } from "./choiceHint.ts";
-import { pronounWarning } from "./pronounHint.ts";
+import { pronounLines } from "./pronounHint.ts";
 import { addOutbox, deliver, listInbox, listOutbox, markDone, markNudged, overdue, recordFailure, recordSent as recordOutboxSent } from "./inbox.ts";
 import {
   POLL_KEYCAPS,
@@ -3818,7 +3818,6 @@ async function cmdAsk(token: string, args: AskArgs): Promise<void> {
   // leaving it as the two characters `\` `n` in a button someone has to read is
   // worse than turning it into the space it becomes.
   const escChoices = args.choices.map(unescapeArg);
-  { const w = pronounWarning("ask", [question, body, ...escChoices]); if (w) console.error(stripTerminalControls(w)); }
   const reactable = escChoices.slice(0, ASK_MAX_REACTION_CHOICES);
   const overflow = escChoices.slice(ASK_MAX_REACTION_CHOICES);
 
@@ -3895,6 +3894,10 @@ async function cmdAsk(token: string, args: AskArgs): Promise<void> {
       ...(explain ? [`  Explain:  ℹ️ pill offered — pressing it asks you to explain; it is never an answer`] : []),
       ...(args.voidAfter ? [`  Then void: ${stripTerminalControls(args.voidAfter.link)} (reason: ${stripTerminalControls(args.voidAfter.reason || "none")}) — replaced by this question`] : []),
       `  Language: ${lang} (${({ flag: "--lang", env: "SLACK_HUB_LANG", readers: "answerers' Slack locale", content: "the question's text", system: "system locale", default: "default" })[picked.source]}; override with --lang)`,
+      // A pronoun names nobody once the card is read out of context: say so
+      // here, where the asker looks before committing. Preview only — the
+      // code hashes the posted text, so the --code run is unchanged.
+      ...pronounLines(lang, question, body, escChoices).map(stripTerminalControls),
       `--------------------------------────────────`,
     ], recipientTz);
   }
@@ -5115,7 +5118,6 @@ async function cmdPoll(token: string, args: PollArgs): Promise<void> {
 
   const choices = args.choices.map(unescapeArg);
   const multi = !!args.multi;
-  { const w = pronounWarning("poll", [question, body, ...choices]); if (w) console.error(stripTerminalControls(w)); }
   const until = args.until ?? "";
   const message = pollBuildText(question, body, choices, { multi, deadline: until });
   guardUrlBoundaries(message, args.allowUrlAdjacent);
@@ -5154,6 +5156,8 @@ async function cmdPoll(token: string, args: PollArgs): Promise<void> {
       `  Rule:     ${multi ? "any number of votes per person (--multi)" : "one vote per person"}${until ? ` — closes ${until}` : ""}`,
       // Said out loud at the gate: this is the surprising half of the command.
       `  Note:     your own votes are not counted (the pills are seeds you added, so they can't be told apart)`,
+      // As on the ask gate, in the language the card's text is written in.
+      ...pronounLines(askResolveLang({ content: [question, body, ...choices] })?.lang ?? "en", question, body, choices).map(stripTerminalControls),
       `--------------------------------────────────`,
     ], recipientTz);
   }

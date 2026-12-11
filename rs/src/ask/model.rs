@@ -118,6 +118,13 @@ pub struct AskCopy {
     how_reply_n: String,
     void_stamp: String,
     superseded_by: String,
+    /// The gate's pronoun warning (pronoun.rs): shown, never posted.
+    pub pronoun_header: String,
+    pronoun_match: String,
+    pronoun_more: String,
+    pronoun_question: String,
+    pronoun_body: String,
+    pronoun_choice: String,
 }
 
 impl AskCopy {
@@ -141,6 +148,12 @@ impl AskCopy {
             how_reply_n: raw("howReplyN")?,
             void_stamp: raw("voidStamp")?,
             superseded_by: raw("supersededBy")?,
+            pronoun_header: s("pronounHeader")?,
+            pronoun_match: raw("pronounMatch")?,
+            pronoun_more: raw("pronounMore")?,
+            pronoun_question: s("pronounQuestion")?,
+            pronoun_body: s("pronounBody")?,
+            pronoun_choice: raw("pronounChoice")?,
         };
         // The templates filled later are checked now, while the command can
         // still hand back: after a post it could not.
@@ -149,6 +162,9 @@ impl AskCopy {
         c.how_reply_n(0)?;
         c.void_stamp("")?;
         c.superseded_by("")?;
+        c.pronoun_match("", "", "")?;
+        c.pronoun_more(0)?;
+        c.pronoun_choice(0)?;
         Ok(c)
     }
 
@@ -182,6 +198,31 @@ impl AskCopy {
     /// `supersededBy(link)`.
     pub fn superseded_by(&self, link: &str) -> Result<String, HandBack> {
         fill(&self.superseded_by, &[("link", link.to_string())])
+    }
+
+    /// `pronounMatch(field, word, context)`.
+    pub fn pronoun_match(&self, field: &str, word: &str, context: &str) -> Result<String, HandBack> {
+        fill(&self.pronoun_match, &[("field", field.to_string()), ("word", word.to_string()), ("context", context.to_string())])
+    }
+
+    /// `pronounMore(n)`.
+    pub fn pronoun_more(&self, n: usize) -> Result<String, HandBack> {
+        fill(&self.pronoun_more, &[("n", n.to_string())])
+    }
+
+    /// `pronounField("question")`.
+    pub fn pronoun_question(&self) -> &str {
+        &self.pronoun_question
+    }
+
+    /// `pronounField("body")`.
+    pub fn pronoun_body(&self) -> &str {
+        &self.pronoun_body
+    }
+
+    /// `pronounField("choice", n)`.
+    pub fn pronoun_choice(&self, n: usize) -> Result<String, HandBack> {
+        fill(&self.pronoun_choice, &[("n", n.to_string())])
     }
 }
 

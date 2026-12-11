@@ -1,5 +1,5 @@
 {
-  "$comment": "slack-hub language pack. Strings slack ask posts into Slack, and the patterns the choice-question hint looks for. Loaded at call time: edit and rerun, no rebuild. A .slack-hub/locales/<lang>.json overrides keys here. ask.* marked WIRE are matched back exactly on questions already posted: never reword them.",
+  "$comment": "slack-hub language pack. Strings slack ask posts into Slack (ask.pronoun* are the exception: the ask/poll gate's pronoun warning, shown to the asker and never posted), and the patterns the choice-question hint looks for. Loaded at call time: edit and rerun, no rebuild. A .slack-hub/locales/<lang>.json overrides keys here. ask.* marked WIRE are matched back exactly on questions already posted: never reword them.",
   "lang": "ja",
   "locale_prefixes": [
     "ja"
@@ -20,7 +20,13 @@
     "howReply": "返信",
     "howReplyN": "返信 ({n})",
     "voidStamp": "_無効{reason} — この質問への回答は受け付けません。_",
-    "supersededBy": "↪ 新しい質問: {link}"
+    "supersededBy": "↪ 新しい質問: {link}",
+    "pronounHeader": "⚠ 人称代名詞があります。カードは文脈なしに複数の人が読み、回答は記録に残ります。誰が動くのかを名前 (人またはレーン。例: alice、deploybot) で書いてください。警告のみです。",
+    "pronounMatch": "{field}: 「{word}」 — {context}",
+    "pronounMore": "… ほか {n} 件",
+    "pronounQuestion": "質問",
+    "pronounBody": "本文",
+    "pronounChoice": "選択肢 {n}"
   },
   "choice_patterns": [
     "[（(]\\s*(?:是|はい|する|あり|可)\\s*[／/・|]\\s*(?:否|いいえ|しない|なし|不可)\\s*[）)]",

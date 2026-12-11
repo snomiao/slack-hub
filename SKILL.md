@@ -171,10 +171,19 @@ on an existing pill. Reactions, not Block Kit buttons: `block_actions` are deliv
 to a Request URL or a Socket Mode socket, neither of which a short-lived CLI can own
 without losing clicks. A reaction is durable state anyone can read back later.
 
-- **Name people, not pronouns.** In ask/poll text, name people (e.g. alice, 田中さん, deploybot)
-  instead of 你/我/you/I — when a bot posts on someone's behalf the reader can't tell who a
-  pronoun means. `ask` and `poll` print a non-blocking stderr warning naming the matched word
-  (company terms 弊社/当社/御社 are fine; URLs, code spans and @mentions are skipped).
+- **Name who acts, not a pronoun.** In the question, the choices and `--body`, write who does
+  what by name: a person or a lane (`alice 来上`, `deploybot が再送`, `bob re-approves`), never
+  我/你/您/咱们, 私/僕/俺/あなた/君/我々, or I/me/my/we/us/our/you/your. A card is read out of
+  context, by more than one person, and its answer is kept on record, so 「我来上」 names
+  nobody once it is forwarded or read a week later. The `ask` and `poll` gates list each
+  pronoun they find (field, word, a little context) in a `--- Pronouns ---` section of the
+  preview. Warning only: the `--code` run is unchanged (the code hashes the posted text, not
+  the preview). Known limits: CJK has no word boundaries, so a few compounds are skipped by
+  rule (自我, 我慢, 迷你; 私/僕/君 before another kanji, as in 私立 隐私 君主; 君 after a name,
+  as in 山田君), and a rarer one can still warn. English is matched as whole words, `I` only
+  as a capital, all-caps words (US) as acronyms, joined tokens (I/O, us-east-1) not at all.
+  Third person, kana spellings (わたし), possessives (yours), code, URLs, Slack `<…>` tokens,
+  `:emoji:` and @names are not checked.
 - **The question must @tag whoever may answer** (`@alice`, or `@here`/`@channel` for the
   whole channel). Only their reaction/reply is taken as the answer; an unaddressed
   question is refused (exit 3) rather than let the first bystander decide it. In a 1:1 DM

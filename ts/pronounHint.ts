@@ -1,44 +1,130 @@
-// The pronoun warning on ask/poll: a question a bot posts on someone's behalf
-// is read by people who cannot tell who 「你」「我」 / "you" / "I" refer to —
-// the poster, the bot, or the reader. Name people (alice, 田中さん, deploybot)
-// instead. Warning only — never blocks.
+// The pronoun check on the ask/poll gate.
 //
-// Company terms (弊社/当社/御社) are fine and not flagged.
+// A card is read out of context, by more than one person, and its answer is
+// kept on record. A choice that says 「我来上」 or "I'll take it" names nobody
+// once the card is forwarded, quoted, or read a week later: which "I"? So the
+// gate lists every personal pronoun in the question, the body and the choices
+// (field, word, a little context) and asks for a name instead: a person or a
+// lane. Warning only: nothing is refused, and the --code flow is untouched
+// (the code hashes what is posted, not this preview).
+//
+// The words are first and second person only, the ones that hide who acts and
+// who is asked:
+//   zh 我 我们 你 你们 您 咱们 · ja 私 僕 俺 あなた 君 我々 · en I me my we us our you your
+//
+// Known limits (README and SKILL.md say the same). A heuristic, not a parser:
+// - CJK has no word boundaries. A short list of compounds is skipped (自我,
+//   我慢, 忘我, 无我, 唯我, 迷你; 私/僕/君 followed by another kanji, as in
+//   私立 私信 隐私 公僕 君主; 君 after a name, as in 山田君), so a rarer
+//   compound can still warn, and a pronoun written straight before a kanji
+//   (私見) can be missed; 私達, 私自身, 僕等 and 君達 are kept.
+// - English: whole words only; `I` only as a capital; all-caps words (US, ME)
+//   are taken for acronyms; joined tokens (I/O, us-east-1, my.cnf) are not
+//   words. A roman numeral I (Phase I) still warns.
+// - Not checked: third person, kana spellings (わたし, ぼく, きみ),
+//   possessives and reflexives (yours, myself), company words (弊社, 当社).
+// - Code spans, URLs, Slack <…> tokens, :emoji: and @names are skipped.
+//
+// One source for two implementations: rs/src/ask/pronoun.rs runs these same
+// pattern strings through jsre (ECMAScript semantics, UTF-16 indices), and
+// tests/parity/ask-poll.test.ts holds the two gates to the same output.
+import { ASK_COPY, type AskLang } from "./ask.ts";
 
-/** Text with what cannot be prose removed: code, URLs, Slack <…> tokens and
- *  bare @mentions — a pronoun inside a link or a handle is not a pronoun. */
-function prose(text: string): string {
-  return text
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/`[^`\n]*`/g, " ")
-    .replace(/<[^>\s]*>/g, " ")
-    .replace(/https?:\/\/\S+/g, " ")
-    .replace(/@[\p{L}\p{N}._-]+/gu, " ");
+/** What cannot be prose, blanked to spaces of the same length (so every index
+ *  still points into the original): code, Slack's <…> tokens, URLs, :emoji:,
+ *  @names. Applied in this order. */
+export const PRONOUN_MASKS: readonly (readonly [string, string])[] = [
+  ["```[\\s\\S]*?```", "g"],
+  ["`[^`\\n]*`", "g"],
+  ["<(?:[@#!]|https?:|mailto:)[^>\\n]*>", "g"],
+  ["https?:\\/\\/\\S+", "g"],
+  [":[a-z0-9_+-]+:", "g"],
+  ["@[\\p{L}\\p{N}._-]+", "gu"],
+];
+
+/** zh and ja. Longest first; each single character carries its own guard
+ *  against the compounds it hides in (see the limits above). */
+export const PRONOUN_CJK =
+  "我们|你们|咱们|我々|あなた|俺|(?<!迷)你|您" +
+  "|(?<![忘无無唯])(?:(?<=[来來出源发發各独獨]自)|(?<!自))我(?!慢(?!\\p{Script=Han}))" +
+  "|(?<![公自隐隱无無走徇营營偏家])私(?:(?=[達达共宛]|自身|個人)|(?!\\p{Script=Han}))" +
+  "|(?<![公奴下家老臣童僮義义忠])僕(?:(?=[達达等]|自身)|(?!\\p{Script=Han}))" +
+  "|(?<![\\p{Script=Han}\\p{Script=Katakana}\\p{Script=Latin}\\p{N}ー])君(?:(?=[達达等]|自身)|(?!\\p{Script=Han}))";
+
+/** en: whole words. Not after a letter, digit or a joining character (paths,
+ *  options, handles), not before a letter or digit, and not before a joining
+ *  character that continues the token (I/O, us-east-1, my.cnf). */
+export const PRONOUN_EN =
+  "(?<![\\p{Script=Latin}\\p{N}_\\-/.@#\\\\~+=&%$])" +
+  "(?:I|[Mm][EeYy]|[Ww][Ee]|[Uu][Ss]|[Oo][Uu][Rr]|[Yy][Oo][Uu][Rr]?)" +
+  "(?![\\p{Script=Latin}\\p{N}_])(?![\\-/.@\\\\][\\p{Script=Latin}\\p{N}])";
+
+/** Code units of context kept on each side of a match. */
+const CONTEXT = 10;
+/** Matches listed before the rest are summed up as "… and N more". */
+export const PRONOUN_MAX_LINES = 10;
+export const PRONOUN_SECTION = "--- Pronouns ---------------------------------";
+
+export type PronounMatch = {
+  /** As written: `我`, `you`, `I`. */
+  word: string;
+  /** UTF-16 index in the field's text. */
+  index: number;
+  /** The word in brackets with up to CONTEXT code units either side, taken
+   *  from the masked text (so no `<@U…>` halves), whitespace runs as one
+   *  space, `…` where it was cut. */
+  context: string;
+};
+
+function mask(text: string): string {
+  let t = text;
+  for (const [src, flags] of PRONOUN_MASKS) t = t.replace(new RegExp(src, flags), (m) => " ".repeat(m.length));
+  return t;
 }
 
-// CJK: no word boundaries, so longest first; 其他 (= "other") is not 他.
-// 君 only stands alone — after a name (田中君) it is an honorific suffix.
-const CJK = /(?<!其)(?:他们|她们|我们|咱们|我々|彼女|あなた|你|您|我|他|她|私|僕|俺|彼)|(?<![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])君/gu;
-const EN = /(?<![A-Za-z0-9_'’-])(?:I|me|my|we|us|our|you|your|he|she|him|her|they|them)(?![A-Za-z0-9_-])/gi;
+const isHigh = (u: number) => u >= 0xd800 && u <= 0xdbff;
+const isLow = (u: number) => u >= 0xdc00 && u <= 0xdfff;
 
-/** The distinct pronouns found in `text`, in order of appearance. */
-export function pronounMatches(text: string): string[] {
-  const p = prose(text);
-  const hits: { i: number; w: string }[] = [];
-  for (const re of [CJK, EN]) {
-    for (const m of p.matchAll(re)) {
-      // English "I" only as the capital pronoun, never a lowercase "i".
-      if (re === EN && m[0].toLowerCase() === "i" && m[0] !== "I") continue;
-      hits.push({ i: m.index!, w: m[0] });
+function context(text: string, start: number, end: number): string {
+  let a = Math.max(0, start - CONTEXT);
+  let b = Math.min(text.length, end + CONTEXT);
+  // Never cut a surrogate pair in half.
+  if (a > 0 && isLow(text.charCodeAt(a))) a--;
+  if (b < text.length && isHigh(text.charCodeAt(b - 1))) b++;
+  const s = `${a > 0 ? "…" : ""}${text.slice(a, start)}[${text.slice(start, end)}]${text.slice(end, b)}${b < text.length ? "…" : ""}`;
+  return s.replace(/\s+/g, " ");
+}
+
+/** Every personal pronoun in `text`, in order of appearance. */
+export function pronounMatches(text: string): PronounMatch[] {
+  const p = mask(text);
+  const hits: PronounMatch[] = [];
+  for (const src of [PRONOUN_CJK, PRONOUN_EN]) {
+    for (const m of p.matchAll(new RegExp(src, "gu"))) {
+      const w = m[0];
+      if (w.length > 1 && /^[A-Z]+$/.test(w)) continue; // US, ME: an acronym, not a person
+      hits.push({ word: w, index: m.index!, context: context(p, m.index!, m.index! + w.length) });
     }
   }
-  hits.sort((a, b) => a.i - b.i);
-  return [...new Set(hits.map((h) => h.w))];
+  return hits.sort((x, y) => x.index - y.index);
 }
 
-/** The stderr warning for `slack ask|poll`, or undefined when clean. */
-export function pronounWarning(cmd: "ask" | "poll", texts: string[]): string | undefined {
-  const words = [...new Set(texts.flatMap(pronounMatches))];
-  if (!words.length) return undefined;
-  return `⚠ slack ${cmd}: personal pronoun(s) ${words.map((w) => `「${w}」`).join(" ")} — readers can't tell who that is when a bot posts on someone's behalf; name people instead (e.g. alice, 田中さん, deploybot)`;
+/** The gate's pronoun section for a card: empty when it names people
+ *  throughout. Its words come from the language pack of `lang`. */
+export function pronounLines(lang: AskLang, question: string, body: string, choices: string[]): string[] {
+  const c = ASK_COPY[lang];
+  const fields: { label: string; text: string }[] = [
+    { label: c.pronounField("question"), text: question },
+    { label: c.pronounField("body"), text: body },
+    ...choices.map((text, i) => ({ label: c.pronounField("choice", i + 1), text })),
+  ];
+  const all = fields.flatMap((f) => pronounMatches(f.text).map((m) => ({ label: f.label, m })));
+  if (!all.length) return [];
+  const shown = all.slice(0, PRONOUN_MAX_LINES);
+  return [
+    PRONOUN_SECTION,
+    `  ${c.pronounHeader}`,
+    ...shown.map(({ label, m }) => `    ${c.pronounMatch(label, m.word, m.context)}`),
+    ...(all.length > shown.length ? [`    ${c.pronounMore(all.length - shown.length)}`] : []),
+  ];
 }
