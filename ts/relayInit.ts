@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import pkg from "../package.json" with { type: "json" };
+import { relayNotice, UPDATE_CLI } from "./relay.ts";
 
 /** The wrangler the repo deploys worker/ with (worker/package.json). */
 export const WRANGLER_VERSION = "4.105.0";
@@ -175,10 +176,11 @@ export function initReport(r: Extract<InitResult, { ok: true }>, cwd: string = p
   ].join("\n");
 }
 
-export type HealthResult = { code: 0 | 1 | 2; out: string };
+export type HealthResult = { code: 0 | 1 | 2; out: string; note?: string };
 
 /** GET /health on the relay (read-only). 0 = ok, 1 = unhealthy/unreachable,
- *  2 = not configured. */
+ *  2 = not configured. `note`, for stderr: the relay is older than this CLI,
+ *  or speaks another relay protocol, and which side to update. */
 export async function relayHealth(
   url: string | undefined,
   token: string | undefined,
@@ -197,13 +199,15 @@ export async function relayHealth(
     const body = await res.text();
     if (res.status === 401) return { code: 1, out: `slack relay health: 401 unauthorized — SLACK_RELAY_TOKEN does not match the relay's RELAY_TOKEN secret` };
     if (!res.ok) return { code: 1, out: `slack relay health: HTTP ${res.status} from ${target}${body ? `: ${body.slice(0, 200)}` : ""}` };
-    let json: { ok?: unknown };
+    let json: { ok?: unknown; version?: unknown; protocol?: unknown };
     try {
       json = JSON.parse(body) as typeof json;
     } catch {
       return { code: 1, out: `slack relay health: not a slack-hub relay (non-JSON reply from ${target})` };
     }
-    return { code: json.ok === true ? 0 : 1, out: JSON.stringify(json, null, 2) };
+    const code = json.ok === true ? 0 : 1;
+    const note = typeof json === "object" && json !== null && !Array.isArray(json) ? relayNotice(json, { update: UPDATE_CLI, older: true }) : null;
+    return { code, out: JSON.stringify(json, null, 2), ...(note ? { note: `slack relay health: ${note}` } : {}) };
   } catch (e) {
     return { code: 1, out: `slack relay health: cannot reach ${target}: ${e instanceof Error ? e.message : String(e)}` };
   }

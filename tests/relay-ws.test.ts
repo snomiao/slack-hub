@@ -2,10 +2,13 @@ import { describe, test, expect, beforeAll, afterAll } from "./harness.ts";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
-  bearerProtocol, LEGACY_WS_PROTOCOL, relaySubscriber, relayTransport, WS_PROTOCOL,
+  bearerProtocol, LEGACY_WS_PROTOCOL, relaySubscriber, relayTransport, VERSION, WS_PROTOCOL,
   type Doorbell, type Hello, type RelayHandlers, type WebSocketCtor, type WebSocketLike,
 } from "../ts/relay.ts";
 import { base64url, LEGACY_PROTOCOL, PROTOCOL, protocolAuthorized } from "../worker/src/hub.ts";
+
+/** What every request to /ws and /stream says about the client. */
+const ME = `version=${encodeURIComponent(VERSION)}&protocol=1`;
 
 /** An in-memory WebSocket the test drives from the "server" side. */
 class FakeWs implements WebSocketLike {
@@ -79,7 +82,7 @@ describe("relaySubscriber over WebSocket (fake socket)", () => {
     const ac = new AbortController();
     const p = relaySubscriber("https://relay.example/", "tok-1", 60_000, { WebSocket: Fake, ackDelayMs: 20 })({ seq: 4, epoch: "e 1" }, ac.signal, r);
     const ws = last();
-    expect(ws.url).toBe("wss://relay.example/ws?after=4&epoch=e%201");
+    expect(ws.url).toBe(`wss://relay.example/ws?after=4&epoch=e%201&${ME}`);
     expect(ws.protocols).toEqual([WS_PROTOCOL, LEGACY_WS_PROTOCOL, bearerProtocol("tok-1")]);
     expect(ws.protocols.join()).not.toContain("tok-1");
     ws.open();
@@ -111,7 +114,7 @@ describe("relaySubscriber over WebSocket (fake socket)", () => {
     FakeWs.all = [];
     const p = relaySubscriber("http://relay.example", "t", 60_000, { WebSocket: Fake, pingMs: 10 })(undefined, new AbortController().signal, rec());
     const ws = last();
-    expect(ws.url).toBe("ws://relay.example/ws");
+    expect(ws.url).toBe(`ws://relay.example/ws?${ME}`);
     ws.open();
     await tick(35);
     expect(ws.sent.filter((s) => s === "ping").length).toBeGreaterThanOrEqual(2);
@@ -225,7 +228,7 @@ describe("relaySubscriber falls back to SSE when the socket cannot open", () => 
     const p = relaySubscriber(base, "tok-1", 60_000, { WebSocket: Fake })({ seq: 2 }, new AbortController().signal, r);
     last().fail();
     await p;
-    expect(seen.at(-1)).toBe("/stream?after=2");
+    expect(seen.at(-1)).toBe(`/stream?after=2&${ME}`);
     expect(r.hellos).toEqual([{ seq: 2, gap: false, retention_sec: 3600, via: "sse" }]);
     expect(r.bells).toEqual([[3, { channel: "C00000001", ts: "1.000001" }]]);
   });
@@ -290,7 +293,7 @@ describe.skipIf(typeof Bun === "undefined")("relaySubscriber against a real WebS
     try {
       const r = rec();
       await relaySubscriber(`http://127.0.0.1:${server.port}`, "tok-1", 5_000, { ackDelayMs: 1 })({ seq: 7, epoch: "e" }, new AbortController().signal, r);
-      expect(got.url).toBe("/ws?after=7&epoch=e");
+      expect(got.url).toBe(`/ws?after=7&epoch=e&${ME}`);
       expect(got.protocol).toBe(`${PROTOCOL}, ${LEGACY_PROTOCOL}, ${bearerProtocol("tok-1")}`);
       expect(r.hellos).toEqual([{ seq: 7, gap: true, retention_sec: 3600, epoch: "e", via: "websocket" }]);
       expect(r.bells).toEqual([[8, { channel: "C00000001", ts: "8.000001" }]]);

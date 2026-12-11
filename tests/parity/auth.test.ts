@@ -16,6 +16,7 @@ import {
   all, exits, handedBack, has, parity, run, same,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
+import { VERSION } from "../../sdk/version.ts";
 
 const PROFILES_JSON = ".config/slack-cli/profiles.json";
 const noToken = { SLACK_TOKEN: null };
@@ -240,6 +241,15 @@ const RELAY: Case[] = [
     name: "relay health: numbers and key order as JSON.stringify writes them", args: ["relay", "health", "--url", "{mock}", "--token", "t"],
     fixtures: { health: { __raw: String.raw`{"ok":true,"n":1.0,"big":12345678901234567890,"2":"b","1":"a","s":"é\/","e":1E-7,"o":{"ok":false}}` } }, check: exits(0),
   },
+  // The relay's version against this one's (sdk/client.ts relayNotice), on
+  // stderr; the cases above are relays that report none.
+  { name: "relay health: this relay's version", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { ok: true, version: VERSION, protocol: 1 } }, check: all(exits(0), has("stdout", `"version": "${VERSION}"`), (o) => expect(o.stderr).toBe("")) },
+  { name: "relay health: an older relay", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { ok: true, version: "0.0.1", protocol: 1 } }, check: all(exits(0), has("stderr", `slack relay health: the relay runs slack-hub 0.0.1, older than this one (${VERSION}) — update the relay: install slack-hub@latest in the app that mounts it, then redeploy\n`)) },
+  { name: "relay health: an older relay that is not ok", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { ok: false, version: "0.0.1-rc.1" } }, check: all(exits(1), has("stderr", "older than this one")) },
+  { name: "relay health: another relay protocol", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { ok: true, version: "999.0.0", protocol: 2 } }, check: has("stderr", "the relay (slack-hub 999.0.0) speaks relay protocol 2") },
+  { name: "relay health: what does not read as a version or a protocol", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { ok: true, version: "\u001b[2J1.0", protocol: "2" } }, check: (o) => expect(o.stderr).toBe("") },
+  { name: "relay health: protocols that are not one", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { __raw: `{"ok":true,"version":"1.0.0-a..b","protocol":2.5}` } } },
+  { name: "relay health: an old relay", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { ok: true, latest: 3 } }, check: has("stderr", `slack relay health: the relay does not report its version, so it is older than this slack-hub (${VERSION})`) },
 ];
 
 // ─────────────────────────────── tests ───────────────────────────────

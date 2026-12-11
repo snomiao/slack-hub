@@ -83,7 +83,7 @@
   },
   "scripts": {
     "dev": "bun run ts/cli.ts",
-    "build": "bun build ts/cli.ts --target=node --outfile dist/cli.js --minify && bun run build:sdk",
+    "build": "bun scripts/sdk-version.ts && bun build ts/cli.ts --target=node --outfile dist/cli.js --minify && bun run build:sdk",
     "typecheck": "tsrs --noEmit",
     "typecheck:tsc": "tsc --noEmit",
     "typecheck:worker": "bun install --cwd worker --frozen-lockfile && tsrs --noEmit -p worker && tsrs --noEmit -p worker/test",

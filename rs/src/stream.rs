@@ -1476,6 +1476,10 @@ impl<'a> Stream<'a> {
         }
         let via = js::to_string(js::get(Some(h), "via"));
         self.set_live(true, &via);
+        // Once per connection: the relay's version against ours.
+        if let Some(note) = relay::notice(h, false) {
+            err(&format!("slack stream: {note}"));
+        }
     }
 
     /// Start the relay's thread: ts/stream.ts relayLoop.

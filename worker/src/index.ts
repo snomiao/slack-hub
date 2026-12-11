@@ -26,6 +26,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { type Doorbell } from "./slack.ts";
 import SlackHubWorker from "../../sdk/worker.ts";
+import { RELAY_PROTOCOL, VERSION } from "../../sdk/version.ts";
 import * as hub from "./hub.ts";
 import type { Router } from "./router/do.ts";
 import { routerFetch } from "./router/fetch.ts";
@@ -209,6 +210,7 @@ export class Relay extends DurableObject<Env> {
       return Response.json({
         ok: true, epoch: this.epoch, latest, oldest, clients: this.clients.size + sockets.length,
         websocket_clients: sockets.length, sse_clients: this.clients.size, retention_sec: RETENTION_SEC,
+        version: VERSION, protocol: RELAY_PROTOCOL,
       });
     }
 
@@ -217,7 +219,7 @@ export class Relay extends DurableObject<Env> {
     const { from, gap } = hub.resumePoint(
       url.searchParams.get("after") ?? req.headers.get("last-event-id"), url.searchParams.get("epoch"), this.epoch, oldest, latest,
     );
-    const hello = { seq: from, gap, retention_sec: RETENTION_SEC, epoch: this.epoch };
+    const hello = { seq: from, gap, retention_sec: RETENTION_SEC, epoch: this.epoch, version: VERSION, protocol: RELAY_PROTOCOL };
 
     if (url.pathname === "/ws") {
       const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];

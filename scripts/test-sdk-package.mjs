@@ -8,6 +8,8 @@ import { createRequire } from "node:module";
 import assert from "node:assert/strict";
 
 const root = resolve(import.meta.dirname, "..");
+// The build wrote it into the relay and client it compiled (sdk/version.ts).
+const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const temporary = mkdtempSync(join(tmpdir(), "slack-hub-sdk-package-"));
 const run = (command, args, cwd = root) => {
   const result = spawnSync(command, args, { cwd, encoding: "utf8", timeout: 120_000 });
@@ -27,7 +29,10 @@ const worker = new SlackHubWorker({ signingSecret: "synthetic-secret", token: "s
 try {
   const client = new SlackHubClient({ url: "https://relay.example", token: "synthetic-token",
     fetch: (url, init) => worker.fetch(new Request(url, init)) });
-  assert.equal((await client.health()).latest, 0);
+  const health = await client.health();
+  assert.equal(health.latest, 0);
+  assert.equal(health.version, ${JSON.stringify(version)});
+  assert.equal(health.protocol, 1);
   assert.equal((await worker.fetch(new Request("https://relay.example/health"))).status, 401);
   assert.equal(typeof client.subscribe, "function");
 } finally { worker.close(); }
@@ -76,7 +81,10 @@ console.log(Relay, Router, fetch);
     try {
       const response = await runtime.dispatchFetch("https://relay.example/health", { headers: { authorization: "Bearer synthetic-token" } });
       assert.equal(response.status, 200);
-      assert.equal((await response.json()).latest, 0);
+      const health = await response.json();
+      assert.equal(health.latest, 0);
+      assert.equal(health.version, version);
+      assert.equal(health.protocol, 1);
       assert.equal((await runtime.dispatchFetch("https://relay.example/health")).status, 401);
     } finally { await runtime.dispose(); }
   }

@@ -17,7 +17,7 @@ import { diagnoseBotMessaging, formatDiagnosis } from "./botdoctor.ts";
 import { cmdAuthLogin, cmdAuthLoginChrome, cmdAuthChrome, cmdAuthFirefox, cmdAuthToken, cmdAuthApp, cmdAuthSave, cmdAuthTokens } from "./auth.ts";
 import { cmdTail, parseSince as parseDuration } from "./tail.ts";
 import { phiDelay, runStream, webClient, type StreamMatch } from "./stream.ts";
-import { relaySubscriber, relayTransport } from "./relay.ts";
+import { relayNotice, relaySubscriber, relayTransport, UPDATE_CLI } from "./relay.ts";
 import { acquirePushLock, askPushMessage, askPushTag, laneAgent, liveAgents, notifyAgent } from "./askPush.ts";
 import { DEFAULT_DIR, initRelay, initReport, relayHealth } from "./relayInit.ts";
 import { agentCommands } from "./agent.ts";
@@ -4573,7 +4573,11 @@ async function askPushWatch(run: (only?: Set<string>) => Promise<unknown>, since
       for (let attempt = 0; ; attempt++) {
         try {
           await subscribe(undefined, new AbortController().signal, {
-            hello: () => { attempt = 0; },
+            hello: (h) => {
+              attempt = 0;
+              const note = relayNotice(h, { update: UPDATE_CLI });
+              if (note) console.error(`slack ask --watch: ${note}`);
+            },
             bell: (_seq, b) => {
               const key = `${b.channel}:${b.thread_ts ?? b.ts}`;
               const open = uncollectedAsks(sinceMs()) ?? [];
@@ -8966,6 +8970,7 @@ async function main(): Promise<void> {
           async (argv) => {
             const r = await relayHealth(argv.url ?? process.env.SLACK_RELAY_URL, argv.token ?? process.env.SLACK_RELAY_TOKEN);
             (r.code === 0 ? console.log : console.error)(r.out);
+            if (r.note) console.error(r.note);
             process.exit(r.code);
           },
         )

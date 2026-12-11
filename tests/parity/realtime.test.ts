@@ -13,6 +13,7 @@
 import { AUTH, USERS, all, exits, handedBack, has, parity, type Case, type InlineFixtures, type Outcome, type Route } from "./runner.ts";
 import { expect } from "../harness.ts";
 import { createHash } from "node:crypto";
+import { VERSION } from "../../sdk/version.ts";
 
 const noRequests = (o: Outcome) => expect(o.requests).toEqual([]);
 const calls = (...methods: string[]) => (o: Outcome) => expect(o.requests.map((r) => r.method)).toEqual(methods);
@@ -547,6 +548,36 @@ const RELAY_CASES: Case[] = [
     fixtures: { ...STREAM_BASE, ...MESSAGES, ws: { __ws: [{ steps: [{ wait: 300 }, { send: HELLO }, { wait: 200 }, { close: 4008, reason: "overflow" }] }, { steps: [{ send: { ...HELLO, seq: 6 } }, { send: bell(7, { channel: "C00000001", ts: LATER(100) }) }] }] }, ...BELL_MSG(LATER(100), "deploy after reconnect") },
     stop: { signal: "SIGTERM", when: "deploy after reconnect", after: 1500 },
     check: has("stderr", "slack stream: relay unavailable (relay: WebSocket closed (4008 overflow)) — polling every 3600s"),
+  },
+  // Versions: the client's in the query; the relay's in its hello, a notice
+  // once per connection when the protocols differ (sdk/client.ts relayNotice).
+  {
+    name: "stream over the relay: a relay on another protocol says which side to update, once per connection",
+    args: RELAYED, env: RELAY_ENV, nowTs: CLOCK,
+    fixtures: {
+      ...STREAM_BASE, ...MESSAGES, ...BELL_MSG(LATER(100), "deploy after reconnect"),
+      ws: { __ws: [{ steps: [{ wait: 300 }, { send: { ...HELLO, version: "99.0.0", protocol: 2 } }, { wait: 200 }, { close: 4008, reason: "overflow" }] }, { steps: [{ send: { ...HELLO, seq: 6, version: "99.0.0", protocol: 2 } }, { send: bell(7, { channel: "C00000001", ts: LATER(100) }) }] }] },
+    },
+    stop: { signal: "SIGTERM", when: "deploy after reconnect", after: 1500 },
+    check: all(
+      has("stderr", `slack stream: the relay (slack-hub 99.0.0) speaks relay protocol 2, this slack-hub ${VERSION} speaks 1 — update this one: slack upgrade\n`),
+      (o) => expect(o.stderr.split("speaks relay protocol 2").length).toBe(3),
+      (o) => expect(o.sockets.map((k) => k.params)).toEqual([{ after: "0", version: VERSION, protocol: "1" }, { after: "5", epoch: "e1", version: VERSION, protocol: "1" }]),
+    ),
+  },
+  {
+    name: "stream over the relay's SSE: a relay on this protocol says nothing more",
+    args: RELAYED, env: { ...RELAY_ENV, SLACK_RELAY_TRANSPORT: "sse" }, nowTs: CLOCK,
+    fixtures: { ...STREAM_BASE, ...MESSAGES, stream: { __sse: { steps: [{ wait: 300 }, { send: `event: hello\ndata: ${JSON.stringify({ seq: 2, gap: false, retention_sec: 60, version: "0.0.1", protocol: 1 })}\n\n` }] } } },
+    stop: { signal: "SIGTERM", when: "relay connected", after: 1000 },
+    check: all(has("stderr", "relay connected (sse)"), (o) => expect(o.stderr).not.toContain("relay protocol"), (o) => expect(o.sockets[0]?.params).toEqual({ after: "0", version: VERSION, protocol: "1" })),
+  },
+  {
+    name: "stream over the relay's SSE: another protocol, and a version that does not read as one",
+    args: RELAYED, env: { ...RELAY_ENV, SLACK_RELAY_TRANSPORT: "sse" }, nowTs: CLOCK,
+    fixtures: { ...STREAM_BASE, ...MESSAGES, stream: { __sse: { steps: [{ wait: 300 }, { send: `event: hello\ndata: ${JSON.stringify({ seq: 2, gap: false, retention_sec: 60, version: "\u001b[2J", protocol: 3.0 })}\n\n` }] } } },
+    stop: { signal: "SIGTERM", when: "relay protocol", after: 500 },
+    check: has("stderr", `slack stream: the relay speaks relay protocol 3, this slack-hub ${VERSION} speaks 1 — update this one: slack upgrade\n`),
   },
   {
     name: "stream over the relay: a hello with a gap polls again",

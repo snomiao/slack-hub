@@ -10,18 +10,147 @@
 //! and hands each hello and bell to `on`; it returns when the server ends
 //! the stream normally, `on` hangs up, or the process is stopping, and fails
 //! as the TypeScript's promise rejects, with its message.
+//!
+//! Versions (sdk/version.ts): the query of /ws and /stream carries this
+//! slack-hub's version and relay protocol; the relay's hello and /health
+//! carry its own, and `notice` compares them as sdk/client.ts relayNotice.
 
+use crate::js_fallback;
 use crate::realtime;
 use crate::ws::{base64url, Frame, Ws};
 use crate::js;
 use serde_json::{json, Value};
+use std::cmp::Ordering;
 use std::io::Read;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 pub const WS_PROTOCOL: &str = "slack-hub-relay.v1";
 pub const LEGACY_WS_PROTOCOL: &str = "slack-term-relay.v1";
 /// Received-but-unacked bells that trigger an ack at once.
 const ACK_EVERY: f64 = 32.0;
+/// sdk/version.ts RELAY_PROTOCOL: raised whenever the relay's behaviour on
+/// the wire changes incompatibly; a relay that reports none speaks 1.
+pub const RELAY_PROTOCOL: u32 = 1;
+/// ts/relay.ts UPDATE_CLI: how a notice tells the user to update the CLI.
+pub const UPDATE_CLI: &str = "update this one: slack upgrade";
+/// A relay is the slack-hub dependency of the app that mounts it.
+const UPDATE_RELAY: &str = "update the relay: install slack-hub@latest in the app that mounts it, then redeploy";
+
+/// This slack-hub's version, as the TypeScript's sdk/version.ts has it (and
+/// `slack --version` reads it): the installed package's package.json, which a
+/// release stamps, else the package.json this binary was built from. Read
+/// once, so a background update of the package does not change it.
+pub fn version() -> &'static str {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    VERSION.get_or_init(|| {
+        let of = |text: &str| -> Option<String> {
+            let v = serde_json::from_str::<Value>(text).ok()?.get("version")?.as_str()?.to_string();
+            (!v.is_empty()).then_some(v)
+        };
+        js_fallback::package_root()
+            .and_then(|root| std::fs::read_to_string(root.join("package.json")).ok())
+            .and_then(|text| of(&text))
+            .or_else(|| of(include_str!("../../package.json")))
+            .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
+    })
+}
+
+/// `1.2.3`, `v1.2.3`, `1.2.3-beta.4`, `1.2.3+build` (at most 64 characters):
+/// its numbers and pre-release identifiers (sdk/client.ts parseVersion).
+fn parse_version(v: &str) -> Option<(Vec<&str>, Vec<&str>)> {
+    let ident = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+    if v.len() > 64 {
+        return None;
+    }
+    let v = v.strip_prefix('v').unwrap_or(v);
+    let (v, build) = v.split_once('+').map_or((v, None), |(a, b)| (a, Some(b)));
+    if build.is_some_and(|b| !ident(b)) {
+        return None;
+    }
+    let (core, pre) = v.split_once('-').map_or((v, None), |(a, b)| (a, Some(b)));
+    if pre.is_some_and(|p| !ident(p)) {
+        return None;
+    }
+    let core: Vec<&str> = core.split('.').collect();
+    if core.iter().any(|c| c.is_empty() || !c.bytes().all(|b| b.is_ascii_digit())) {
+        return None;
+    }
+    Some((core, pre.map_or_else(Vec::new, |p| p.split('.').collect())))
+}
+
+/// Two runs of digits by value, leading zeros aside.
+fn compare_digits(a: &str, b: &str) -> Ordering {
+    let trim = |s: &str| -> String {
+        let t = s.trim_start_matches('0');
+        if t.is_empty() { "0".into() } else { t.into() }
+    };
+    let (x, y) = (trim(a), trim(b));
+    x.len().cmp(&y.len()).then_with(|| x.cmp(&y))
+}
+
+/// Semver precedence (sdk/client.ts compareVersions): Equal when the same or
+/// when either cannot be read.
+fn compare_versions(a: &str, b: &str) -> Ordering {
+    let (Some((xc, xp)), Some((yc, yp))) = (parse_version(a), parse_version(b)) else { return Ordering::Equal };
+    for i in 0..xc.len().max(yc.len()) {
+        let c = compare_digits(xc.get(i).copied().unwrap_or("0"), yc.get(i).copied().unwrap_or("0"));
+        if c != Ordering::Equal {
+            return c;
+        }
+    }
+    // A pre-release comes before its release.
+    if xp.is_empty() || yp.is_empty() {
+        return yp.len().cmp(&xp.len());
+    }
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    for i in 0..xp.len().max(yp.len()) {
+        let (Some(p), Some(q)) = (xp.get(i), yp.get(i)) else {
+            return if xp.get(i).is_none() { Ordering::Less } else { Ordering::Greater };
+        };
+        let c = match (digits(p), digits(q)) {
+            (true, true) => compare_digits(p, q),
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+            (false, false) => p.cmp(q),
+        };
+        if c != Ordering::Equal {
+            return c;
+        }
+    }
+    Ordering::Equal
+}
+
+/// sdk/client.ts relayNotice as the CLI calls it (`update` UPDATE_CLI, and
+/// `older` for `slack relay health`): the relay's version and protocol, from
+/// its hello or its /health, against this slack-hub's.
+pub fn notice(relay: &Value, older: bool) -> Option<String> {
+    notice_for(relay, older, version(), RELAY_PROTOCOL)
+}
+
+fn notice_for(relay: &Value, older: bool, ours: &str, our_protocol: u32) -> Option<String> {
+    let raw = js::get(Some(relay), "version");
+    let version = raw.and_then(Value::as_str).filter(|v| parse_version(v).is_some());
+    let protocol = match js::get(Some(relay), "protocol") {
+        None => Some(1.0),
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(_) => None,
+    };
+    if let Some(p) = protocol.filter(|p| p.fract() == 0.0 && (1.0..=9_007_199_254_740_991.0).contains(p) && *p != f64::from(our_protocol)) {
+        let runs = version.map_or(String::new(), |v| format!(" (slack-hub {v})"));
+        let fix = if p > f64::from(our_protocol) { UPDATE_CLI } else { UPDATE_RELAY };
+        return Some(format!("the relay{runs} speaks relay protocol {}, this slack-hub {ours} speaks {our_protocol} — {fix}", js::num_to_string(p)));
+    }
+    if older && raw.is_none() {
+        return Some(format!("the relay does not report its version, so it is older than this slack-hub ({ours}) — {UPDATE_RELAY}"));
+    }
+    match version {
+        Some(v) if older && compare_versions(v, ours) == Ordering::Less => {
+            Some(format!("the relay runs slack-hub {v}, older than this one ({ours}) — {UPDATE_RELAY}"))
+        }
+        _ => None,
+    }
+}
 
 /// What the relay said.
 pub enum Event {
@@ -73,13 +202,14 @@ pub fn encode_uri_component(s: &str) -> String {
     o
 }
 
-/// ts/relay.ts resumeQuery.
+/// ts/relay.ts resumeQuery: where to resume, then this slack-hub's version
+/// and relay protocol.
 fn resume_query(after: &Cursor) -> String {
     let epoch = match &after.epoch {
         Some(e) if js::truthy(Some(e)) => format!("&epoch={}", encode_uri_component(&js::to_string(Some(e)))),
         _ => String::new(),
     };
-    format!("?after={}{epoch}", js::to_string(Some(&after.seq)))
+    format!("?after={}{epoch}&version={}&protocol={RELAY_PROTOCOL}", js::to_string(Some(&after.seq)), encode_uri_component(version()))
 }
 
 /// `Number(v)` for what a JSON value holds (a bell's seq).
@@ -372,9 +502,43 @@ mod tests {
 
     #[test]
     fn resume_queries() {
-        assert_eq!(resume_query(&Cursor { seq: json!(4), epoch: Some(json!("e 1/ü")) }), "?after=4&epoch=e%201%2F%C3%BC");
-        assert_eq!(resume_query(&Cursor { seq: json!(0), epoch: None }), "?after=0");
-        assert_eq!(resume_query(&Cursor { seq: json!(2), epoch: Some(json!("")) }), "?after=2");
+        let v = format!("&version={}&protocol=1", encode_uri_component(version()));
+        assert_eq!(resume_query(&Cursor { seq: json!(4), epoch: Some(json!("e 1/ü")) }), format!("?after=4&epoch=e%201%2F%C3%BC{v}"));
+        assert_eq!(resume_query(&Cursor { seq: json!(0), epoch: None }), format!("?after=0{v}"));
+        assert_eq!(resume_query(&Cursor { seq: json!(2), epoch: Some(json!("")) }), format!("?after=2{v}"));
+    }
+
+    #[test]
+    fn versions_compare_as_semver() {
+        use Ordering::*;
+        let long = "1".repeat(65);
+        for (a, b, want) in [
+            ("2.4.0", "2.5.0", Less), ("2.10.0", "2.9.9", Greater), ("v2.5.0", "2.5", Equal), ("2.5.0", "2.5.0+build.1", Equal),
+            ("2.5.0-rc.1", "2.5.0", Less), ("2.5.0-rc.2", "2.5.0-rc.10", Less), ("2.5.0-rc", "2.5.0-rc.1", Less),
+            ("2.5.0-1", "2.5.0-alpha", Less), ("2.5.0-beta", "2.5.0-alpha", Greater), ("007.0.0", "7.0.0", Equal),
+            ("dev", "1.0.0", Equal), ("1.0.0", "", Equal), ("1..0", "1.0.0", Equal), (long.as_str(), "1.0.0", Equal),
+        ] {
+            assert_eq!(compare_versions(a, b), want, "{a} vs {b}");
+        }
+    }
+
+    #[test]
+    fn notices_as_the_typescript_words_them() {
+        let n = |relay: Value, older: bool| notice_for(&relay, older, "2.5.0", 1);
+        // An old relay (nothing reported) speaks protocol 1: nothing to say, unless asked about age.
+        assert_eq!(n(json!({ "seq": 1 }), false), None);
+        assert_eq!(n(json!({ "ok": true }), true).as_deref(), Some("the relay does not report its version, so it is older than this slack-hub (2.5.0) — update the relay: install slack-hub@latest in the app that mounts it, then redeploy"));
+        assert_eq!(n(json!({ "version": "2.5.0", "protocol": 1 }), true), None);
+        assert_eq!(n(json!({ "version": "2.6.0", "protocol": 1 }), true), None);
+        assert_eq!(n(json!({ "version": "2.4.1", "protocol": 1 }), false), None);
+        assert_eq!(n(json!({ "version": "2.4.1", "protocol": 1 }), true).as_deref(), Some("the relay runs slack-hub 2.4.1, older than this one (2.5.0) — update the relay: install slack-hub@latest in the app that mounts it, then redeploy"));
+        assert_eq!(n(json!({ "version": "3.0.0", "protocol": 2.0 }), false).as_deref(), Some("the relay (slack-hub 3.0.0) speaks relay protocol 2, this slack-hub 2.5.0 speaks 1 — update this one: slack upgrade"));
+        assert_eq!(notice_for(&json!({ "version": "2.5.0" }), false, "3.0.0", 2).as_deref(), Some("the relay (slack-hub 2.5.0) speaks relay protocol 1, this slack-hub 3.0.0 speaks 2 — update the relay: install slack-hub@latest in the app that mounts it, then redeploy"));
+        // What does not read as a version or a protocol is neither shown nor compared.
+        assert_eq!(n(json!({ "version": "\u{1b}[2J", "protocol": 3 }), false).as_deref(), Some("the relay speaks relay protocol 3, this slack-hub 2.5.0 speaks 1 — update this one: slack upgrade"));
+        for p in [json!(0), json!(-2), json!(1.5), json!("2"), Value::Null, json!(9_007_199_254_740_992.0)] {
+            assert_eq!(n(json!({ "version": "x", "protocol": p }), true), None);
+        }
     }
 
     #[test]

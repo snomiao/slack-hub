@@ -420,13 +420,17 @@ fn cmd_health(cfg: &Config, o: HealthOpts) -> Result<i32, HandBack> {
         return Err(HandBack);
     }
     let text = js::stringify_pretty(&json);
-    if js::get(Some(&json), "ok") == Some(&Value::Bool(true)) {
+    let ok = js::get(Some(&json), "ok") == Some(&Value::Bool(true));
+    if ok {
         out::out(&text);
-        Ok(0)
     } else {
         out::err(&text);
-        Ok(1)
     }
+    // The relay's version against this CLI's (sdk/client.ts relayNotice).
+    if let Some(note) = json.is_object().then(|| crate::relay::notice(&json, true)).flatten() {
+        out::err(&format!("slack relay health: {note}"));
+    }
+    Ok(if ok { 0 } else { 1 })
 }
 
 #[cfg(test)]

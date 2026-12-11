@@ -45,11 +45,22 @@ all (an older relay, a proxy that strips upgrades, a runtime without
 | Path | Auth | What |
 |---|---|---|
 | `POST /slack/events` | Slack signing secret (`X-Slack-Signature`, ±5 min) | Answers `url_verification`; stores one bell per `message` / `app_mention` event. Acks with a single SQLite insert, well inside Slack's 3 s. Retries collapse on `(channel, ts)`. |
-| `GET /ws?after=<seq>&epoch=<e>` | Subprotocols `slack-hub-relay.v1` (or the pre-rename `slack-term-relay.v1`) **and** `bearer.<base64url($RELAY_TOKEN)>` (or `Authorization: Bearer`) | WebSocket (below). Rejected with 401 before the upgrade is accepted. |
-| `GET /stream?after=<seq>` | `Authorization: Bearer $RELAY_TOKEN` | SSE (kept for older clients). First an `event: hello` frame `{seq, gap, retention_sec}`, then the backlog after `seq`, then live `event: bell` frames (`id:` = seq). A keepalive comment goes out every 25 s. `Last-Event-ID` works as well as `?after`. Pass `&epoch=` from the last hello: the epoch names the relay's storage, so a client resuming against a reset relay is told `gap: true` and gets everything kept, even once the new numbers have passed its old seq. If `after` is omitted, the stream starts from now. `gap: true` means some bells after `after` are gone (expired, or the relay was reset): everything still kept is replayed, and the client should also catch up by polling. |
-| `GET /health` | Bearer | `{epoch, latest, oldest, clients, websocket_clients, sse_clients, retention_sec}` |
+| `GET /ws?after=<seq>&epoch=<e>&version=<v>&protocol=<n>` | Subprotocols `slack-hub-relay.v1` (or the pre-rename `slack-term-relay.v1`) **and** `bearer.<base64url($RELAY_TOKEN)>` (or `Authorization: Bearer`) | WebSocket (below). Rejected with 401 before the upgrade is accepted. |
+| `GET /stream?after=<seq>&version=<v>&protocol=<n>` | `Authorization: Bearer $RELAY_TOKEN` | SSE (kept for older clients). First an `event: hello` frame `{seq, gap, retention_sec, epoch, version, protocol}`, then the backlog after `seq`, then live `event: bell` frames (`id:` = seq). A keepalive comment goes out every 25 s. `Last-Event-ID` works as well as `?after`. Pass `&epoch=` from the last hello: the epoch names the relay's storage, so a client resuming against a reset relay is told `gap: true` and gets everything kept, even once the new numbers have passed its old seq. If `after` is omitted, the stream starts from now. `gap: true` means some bells after `after` are gone (expired, or the relay was reset): everything still kept is replayed, and the client should also catch up by polling. |
+| `GET /health` | Bearer | `{epoch, latest, oldest, clients, websocket_clients, sse_clients, retention_sec, version, protocol}` |
 
 At most 16 clients (both kinds) at once; more get 503.
+
+**Versions.** `version` is the relay's slack-hub version and `protocol` the
+relay protocol, an integer raised only when the wire changes incompatibly
+(1: everything on this page). Clients send theirs in the query (`version`,
+`protocol`; older clients send neither). Nothing is refused over a version: a
+client that finds another protocol, or a relay older than a feature it needs,
+says on stderr which side to update (`slack relay health` also shows a relay
+older than the CLI). Update a relay by installing `slack-hub@latest` where it
+is deployed and redeploying it (a `slack relay init` folder:
+`npm install slack-hub@latest`, then `npx wrangler deploy`); update the CLI
+with `slack upgrade`.
 
 ### The WebSocket protocol (`/ws`)
 
@@ -63,7 +74,7 @@ selects only `slack-hub-relay.v1` (or `slack-term-relay.v1` for an old client), 
 
 **Messages** are JSON text, one per frame:
 
-- server → client: `{"type":"hello","seq","gap","retention_sec","epoch"}` first
+- server → client: `{"type":"hello","seq","gap","retention_sec","epoch","version","protocol"}` first
   (same resume rules as SSE: `after`, `epoch`, `gap`); then
   `{"type":"bell","seq":n,"bell":{channel,ts,thread_ts?,self?}}` — the backlog
   after `seq`, then live bells; and `"pong"` (from the runtime).
