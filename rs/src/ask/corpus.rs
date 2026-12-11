@@ -100,6 +100,9 @@ fn copy_json(c: &AskCopy) -> Value {
         "answeredVia": [c.answered_via("reaction 1️⃣", "alice").unwrap(), c.answered_via("x", "").unwrap()],
         "howReaction": c.how_reaction("2️⃣").unwrap(), "howReplyN": c.how_reply_n(12).unwrap(),
         "voidStamp": [c.void_stamp("why").unwrap(), c.void_stamp("").unwrap()], "supersededBy": c.superseded_by("https://x.example").unwrap(),
+        "pronounHeader": c.pronoun_header,
+        "pronounMatch": c.pronoun_match("question", "you", "can [you] check").unwrap(), "pronounMore": c.pronoun_more(3).unwrap(),
+        "pronounField": [c.pronoun_question(), c.pronoun_body(), c.pronoun_choice(2).unwrap()],
     })
 }
 
@@ -204,6 +207,7 @@ fn run(c: &Copies, f: &str, input: &Value) -> Value {
         }
         "askNextPollDelay" => num(ask_next_poll_delay(input[0].as_f64().unwrap(), input[1].as_f64().unwrap())),
         "askFlatten" => json!(ask_flatten(s(input))),
+        "pronounMatches" => json!(super::pronoun::matches(s(input)).iter().map(|m| json!({ "word": m.word, "index": m.index, "context": m.context })).collect::<Vec<_>>()),
         "pollBuildText" => match poll_build_text(c, s(&input["question"]), s(&input["body"]), &strings(&input["choices"]), input["multi"] == json!(true), s(&input["deadline"]), &strings(&input["invalid"])) {
             Ok(t) => json!(t),
             Err(e) => json!({ "thrown": e }),
