@@ -349,7 +349,7 @@ fn main() {
     // At most once a day a check in the background, before anything is
     // answered or handed back. Not for `upgrade`, which checks the registry
     // itself and must not race a background install (ts/cli.ts skips it too).
-    if !args.as_deref().is_ok_and(|a| as_typed(a).first().is_some_and(|w| w == "upgrade")) {
+    if !args.as_deref().is_ok_and(update_check::is_upgrade) {
         let kept = update_check::start(&updates);
         *UPDATES.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(kept);
     }

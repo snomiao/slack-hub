@@ -5,18 +5,19 @@
 // errors). tests/updates.test.ts has the same for ts/cli.ts. A stand-in
 // registry answers, and the package managers only write down how they were
 // called: nothing is installed, nothing reaches npm.
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname } from "node:path";
 import { readState, writeState } from "../../updates.mjs";
 import { afterAll, beforeAll, describe, expect, test } from "../harness.ts";
 import {
   HAVE_PTY, LATEST, ROOT, VERSION, bunGlobalInstall, checkedState, cleanEnv, fakeManagers, noticeText, onATerminal,
-  runCommand, startRegistry, stateFileIn, tempBase, until, type Registry,
+  runCommand, startRegistry, stateFileOf, stateFilesIn, tempBase, until, type Registry,
 } from "../updates-harness.ts";
 import { ENABLED, RUST_BIN, SELF, all, exits, has, parity } from "./runner.ts";
 
 const TRACE = { RUSTIFY_HANDBACK_TRACE: "1" };
 const HANDED_BACK = "rustify: handed back to the JavaScript";
-const OFF: Record<string, string>[] = [{ CI: "true" }, { SLACK_HUB_UPDATES: "off" }, { NO_UPDATE_NOTIFIER: "1" }, { SLACK_HUB_NO_UPDATE_NOTIFIER: "1" }];
+const OFF: Record<string, string>[] = [{ CI: "true" }, { SLACK_HUB_UPDATES: "off" }, { NO_UPDATE_NOTIFIER: "1" }, { SLACK_HUB_NO_UPDATE_NOTIFIER: "1" }, { SUDO_USER: "alice" }];
 /** The notice, for whichever version the binary was built as. */
 const NOTICE = new RegExp(`slack-hub ${LATEST.replaceAll(".", "\\.")} is available \\(this is [^)]+\\)\\. Update: bun add -g slack-hub@latest\\n\\(SLACK_HUB_UPDATES=off turns these notices off\\.\\)\\n`, "g");
 
@@ -48,14 +49,35 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
   test("slack upgrade installs with the package manager that installed this copy", { timeout: 30_000 }, async () => {
     const b = fresh();
     const root = bunGlobalInstall(b, false);
-    const { bin, log } = fakeManagers(b);
-    const r = await runCommand(RUST_BIN, ["upgrade"], cleanEnv(b, registry.url, { ...TRACE, SLACK_HUB_PACKAGE_ROOT: root }, bin), b);
+    const { bin, log, seen } = fakeManagers(b);
+    const r = await runCommand(RUST_BIN, ["upgrade"], cleanEnv(b, registry.url, { ...TRACE, SLACK_HUB_PACKAGE_ROOT: root, SLACK_TOKEN: "from-the-shell" }, bin), b);
     expect(r.stderr).not.toContain(HANDED_BACK);
     expect(r.stderr).toContain("Running: bun add -g slack-hub@latest");
     expect(r.status).toBe(0);
+    // The install runs in the state's directory, without the Slack token.
+    expect(readFileSync(seen, "utf8")).toBe(`${dirname(stateFileOf(b, root))} SLACK_TOKEN=unset\n`);
     // No check in the background besides: it would install as well, at the same time.
     await new Promise((r) => setTimeout(r, 2000));
     expect(readFileSync(log, "utf8")).toBe("bun add -g slack-hub@latest\n");
+  });
+
+  test("slack upgrade waits for a background install that holds the install lock", { timeout: 60_000 }, async () => {
+    const b = fresh();
+    const root = bunGlobalInstall(b, false);
+    const { bin, log } = fakeManagers(b);
+    const lock = `${stateFileOf(b, root)}.install-lock`;
+    mkdirSync(dirname(lock), { recursive: true });
+    writeFileSync(lock, "");
+    // The background install ends once upgrade has said it waits for it.
+    const r = await runCommand(RUST_BIN, ["upgrade"], cleanEnv(b, registry.url, { ...TRACE, SLACK_HUB_PACKAGE_ROOT: root }, bin), b, (text) => {
+      if (text.includes("waiting for it")) rmSync(lock, { force: true });
+    });
+    expect(r.stderr).not.toContain(HANDED_BACK);
+    expect(r.stderr).toContain("slack-hub upgrade: an update is being installed in the background; waiting for it");
+    expect(r.stderr).toContain("Running: bun add -g slack-hub@latest");
+    expect(r.status).toBe(0);
+    expect(readFileSync(log, "utf8")).toBe("bun add -g slack-hub@latest\n");
+    expect(existsSync(lock)).toBe(false);
   });
 
   for (const args of [["--help"], ["-h"], ["help"], ["--check", "--help"], ["--to", "1.2.3", "--help"]]) {
@@ -69,7 +91,7 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
       // Not handed back (there is no JavaScript here), nothing else said.
       expect(r.stderr).toBe("");
       // A check writes the state first: none was made.
-      expect(existsSync(stateFileIn(b))).toBe(false);
+      expect(stateFilesIn(b)).toEqual([]);
       expect(existsSync(log)).toBe(false);
     });
   }
@@ -77,16 +99,21 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
   test("a global install is checked in the background, and the newer version installed with its manager (level auto)", { timeout: 40_000 }, async () => {
     const b = fresh();
     const root = bunGlobalInstall(b, false);
-    const { bin, log } = fakeManagers(b);
-    const env = cleanEnv(b, registry.url, { ...TRACE, SLACK_HUB_PACKAGE_ROOT: root }, bin);
+    const { bin, log, seen } = fakeManagers(b);
+    const env = cleanEnv(b, registry.url, { ...TRACE, SLACK_HUB_PACKAGE_ROOT: root, SLACK_TOKEN: "from-the-shell" }, bin);
     const r = await runCommand(RUST_BIN, ["--version"], env, b);
     expect(r).toEqual({ status: 0, stdout: `${VERSION} (rust, release)\n`, stderr: "" });
-    expect(await until(() => readState(stateFileIn(b)).installed === LATEST)).toBe(true);
+    const file = stateFileOf(b, root);
+    expect(await until(() => readState(file).installed === LATEST)).toBe(true);
     expect(readFileSync(log, "utf8")).toBe(`bun add -g slack-hub@${LATEST}\n`);
-    const attempted = readState(stateFileIn(b)).attempted;
+    // The check and its install run in the state's directory, without the Slack token.
+    expect(readFileSync(seen, "utf8")).toBe(`${dirname(file)} SLACK_TOKEN=unset\n`);
+    // One state, this copy's: the binary and updates.mjs name it alike.
+    expect(stateFilesIn(b)).toEqual([basename(file)]);
+    const attempted = readState(file).attempted;
     // Not again the same day.
     await runCommand(RUST_BIN, ["--version"], env, b);
-    expect(readState(stateFileIn(b)).attempted).toBe(attempted);
+    expect(readState(file).attempted).toBe(attempted);
   });
 
   for (const off of OFF) {
@@ -97,7 +124,7 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
       const r = await runCommand(RUST_BIN, ["--version"], cleanEnv(b, registry.url, { ...off, SLACK_HUB_PACKAGE_ROOT: root }, bin), b);
       expect(r).toEqual({ status: 0, stdout: `${VERSION} (rust, release)\n`, stderr: "" });
       // The state is written before a check starts, so it would be there by now.
-      expect(existsSync(stateFileIn(b))).toBe(false);
+      expect(stateFilesIn(b)).toEqual([]);
       expect(existsSync(log)).toBe(false);
     });
   }
@@ -107,12 +134,12 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
       const b = fresh();
       const root = bunGlobalInstall(b, false);
       const at = Date.now();
-      writeState(stateFileIn(b), checkedState(at));
+      writeState(stateFileOf(b, root), checkedState(at));
       const env = cleanEnv(b, registry.url, { SLACK_HUB_PACKAGE_ROOT: root });
       const first = await onATerminal(RUST_BIN, ["--version"], env, b);
       expect(first.status).toBe(0);
       expect(first.stdout.replace(NOTICE, "<notice>\n")).toBe(`${VERSION} (rust, release)\n<notice>\n`);
-      expect(readState(stateFileIn(b)).notified).toBe(String(at));
+      expect(readState(stateFileOf(b, root)).notified).toBe(String(at));
       const second = await onATerminal(RUST_BIN, ["--version"], env, b);
       expect(second.stdout).toBe(`${VERSION} (rust, release)\n`);
     });
@@ -120,7 +147,7 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
     test("the notice comes after a usage error too", { timeout: 30_000 }, async () => {
       const b = fresh();
       const root = bunGlobalInstall(b, false);
-      writeState(stateFileIn(b), checkedState(Date.now()));
+      writeState(stateFileOf(b, root), checkedState(Date.now()));
       const r = await onATerminal(RUST_BIN, ["--bogus"], cleanEnv(b, registry.url, { ...TRACE, SLACK_HUB_PACKAGE_ROOT: root, NO_COLOR: "1" }), b);
       expect(r.status).toBe(1);
       expect(r.stdout).not.toContain(HANDED_BACK);
@@ -133,7 +160,7 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
     test("handed back, the JavaScript prints it: once", { timeout: 30_000 }, async () => {
       const b = fresh();
       const root = bunGlobalInstall(b);
-      writeState(stateFileIn(b), checkedState(Date.now()));
+      writeState(stateFileOf(b, root), checkedState(Date.now()));
       const r = await onATerminal(RUST_BIN, ["--version"], cleanEnv(b, registry.url, { SLACK_HUB_PACKAGE_ROOT: root, SLACK_HUB_NO_NATIVE: "1" }), b);
       expect(r.status).toBe(0);
       expect(r.stdout.startsWith(`${VERSION} (bun, `)).toBe(true);
@@ -146,10 +173,11 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
         const b = fresh();
         const root = bunGlobalInstall(b, false);
         const state = checkedState(Date.now());
-        writeState(stateFileIn(b), state);
+        writeState(stateFileOf(b, root), state);
         const r = await onATerminal(RUST_BIN, ["--version"], cleanEnv(b, registry.url, { ...off, SLACK_HUB_PACKAGE_ROOT: root }), b);
         expect(r.stdout).toBe(`${VERSION} (rust, release)\n`);
-        expect(readState(stateFileIn(b))).toEqual(state);
+        expect(readState(stateFileOf(b, root))).toEqual(state);
+        expect(stateFilesIn(b)).toEqual([basename(stateFileOf(b, root))]);
       });
     }
   });

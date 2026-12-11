@@ -119,13 +119,21 @@ To change this, set one of these in the environment (not in a `.env` file):
 - `SLACK_HUB_UPDATES=auto`: the default.
 - `SLACK_HUB_NO_UPDATE_NOTIFIER=1` or `NO_UPDATE_NOTIFIER=1`: the same as `off`.
 
-Updates are off in CI (when `CI` is set) and when `NODE_ENV=test`. A copy that
-is not a global install, such as a project's dependency, an `npx` or `bunx`
-run, or a checkout, is never updated and prints no notice: its project's
-lockfile decides. There, `slack upgrade` says how to update it instead.
+Updates are off in CI (when `CI` is set), when `NODE_ENV=test`, and under
+`sudo`. A copy that is not a global install, such as a project's dependency, an
+`npx` or `bunx` run, or a checkout, is never updated and prints no notice: its
+project's lockfile decides. There, `slack upgrade` says how to update it
+instead. When a background install is under way, `slack upgrade` waits for it
+rather than installing beside it.
 
-The last check is kept in `~/.cache/slack-hub/update-check.txt`
-(`%LOCALAPPDATA%\slack-hub\` on Windows). The levels this follows are described in
+The check and the install run in slack-hub's cache directory and get only the
+variables they need: where things are installed, npm, bun and pnpm settings,
+and proxies. Tokens such as `SLACK_TOKEN`, whether from your shell or from a
+project's `.env`, never reach them.
+
+Each installed copy keeps its last check in its own
+`~/.cache/slack-hub/update-check-<id>.txt` (`%LOCALAPPDATA%\slack-hub\` on
+Windows). The levels this follows are described in
 [rustify's docs/updates.md](https://github.com/snomiao/rustify/blob/main/docs/updates.md).
 
 ## JavaScript and TypeScript

@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pkgJson from "../package.json" with { type: "json" };
+import { stateFile } from "../updates.mjs";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** The bun running the tests: the JavaScript is started with it by path,
@@ -79,8 +80,21 @@ export function cleanEnv(base: string, registry: string, extra: Record<string, s
   };
 }
 
-/** Where the commands keep the update state, under cleanEnv's cache. */
-export const stateFileIn = (base: string): string => join(base, "cache", "slack-hub", "update-check.txt");
+/** The update state of the copy at `root`, under cleanEnv's cache: each
+ *  copy has its own file (update-check-<copy id>.txt). */
+export const stateFileOf = (base: string, root: string): string =>
+  stateFile("slack-hub", { XDG_CACHE_HOME: join(base, "cache"), LOCALAPPDATA: join(base, "cache") }, process.platform, root);
+
+/** Every update state file under cleanEnv's cache, whichever copy it is for
+ *  (and an install lock or a half-written file, which start the same way):
+ *  none at all is what "no check started" looks like. */
+export function stateFilesIn(base: string): string[] {
+  try {
+    return readdirSync(join(base, "cache", "slack-hub")).filter((f) => f.startsWith("update-check")).sort();
+  } catch {
+    return [];
+  }
+}
 
 /** slack-hub where `bun add -g` puts it, under `base`/home/.bun: its
  *  package.json and updates.mjs, and with `entry`, ts/cli.ts copied so that
@@ -103,33 +117,38 @@ export function bunGlobalInstall(base: string, entry = true): string {
 }
 
 /** A directory of package managers (bun, npm, pnpm) that only append how
- *  they were called to `log`, and a `node` that is the bun running the tests
- *  (the binary starts updates.mjs with node, else bun, from PATH). */
-export function fakeManagers(base: string): { bin: string; log: string } {
+ *  they were called to `log`, and to `seen` the directory they ran in and
+ *  whether they got SLACK_TOKEN; and a `node` that is the bun running the
+ *  tests (the binary starts updates.mjs with node, else bun, from PATH). */
+export function fakeManagers(base: string): { bin: string; log: string; seen: string } {
   const bin = join(base, "fake-bin");
   const log = join(base, "installs.log");
+  const seen = join(base, "installs-seen.log");
   mkdirSync(bin, { recursive: true });
   for (const manager of ["bun", "npm", "pnpm"]) {
-    writeFileSync(join(bin, manager), `#!/bin/sh\necho "${manager} $*" >> "${log}"\n`);
+    writeFileSync(join(bin, manager), `#!/bin/sh\necho "${manager} $*" >> "${log}"\necho "$(pwd) SLACK_TOKEN=\${SLACK_TOKEN-unset}" >> "${seen}"\n`);
     chmodSync(join(bin, manager), 0o755);
   }
   writeFileSync(join(bin, "node"), `#!/bin/sh\nexec "${BUN}" "$@"\n`);
   chmodSync(join(bin, "node"), 0o755);
-  return { bin, log };
+  return { bin, log, seen };
 }
 
 export type Ran = { status: number | null; stdout: string; stderr: string };
 
 /** Runs a command to its end. Asynchronous, so the registry in this process
  *  answers meanwhile. A check it leaves running in the background has no
- *  hold on these pipes. */
-export function runCommand(cmd: string, args: string[], env: Record<string, string>, cwd: string): Promise<Ran> {
+ *  hold on these pipes. `onStderr` sees its stderr so far, as it comes. */
+export function runCommand(cmd: string, args: string[], env: Record<string, string>, cwd: string, onStderr?: (text: string) => void): Promise<Ran> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (d: Buffer) => (stdout += d.toString("utf8")));
-    child.stderr.on("data", (d: Buffer) => (stderr += d.toString("utf8")));
+    child.stderr.on("data", (d: Buffer) => {
+      stderr += d.toString("utf8");
+      onStderr?.(stderr);
+    });
     child.on("error", reject);
     child.on("close", (status) => resolve({ status, stdout, stderr }));
   });
