@@ -1,6 +1,7 @@
 import { resumePoint } from "../worker/src/hub.ts";
 import type { Doorbell } from "../worker/src/slack.ts";
 import type { RelayBackend, SlackHubWorkerOptions } from "./worker.ts";
+import { RELAY_PROTOCOL, VERSION } from "./version.ts";
 
 type Event = { seq: number; at: number; key: string; bell: Doorbell };
 type Client = { controller: ReadableStreamDefaultController<Uint8Array>; stop(): void; cleanup(): void };
@@ -57,6 +58,7 @@ export class MemoryRelay implements RelayBackend {
     if (url.pathname === "/health") return Response.json({
       ok: true, epoch: this.#epoch, latest: this.#seq, oldest, clients: this.#clients.size,
       websocket_clients: 0, sse_clients: this.#clients.size, retention_sec: this.#retention,
+      version: VERSION, protocol: RELAY_PROTOCOL,
     });
     // A runtime's upgrade API is deliberately not assumed. The shared client
     // falls back to SSE; an injected backend can implement /ws itself.
@@ -71,7 +73,7 @@ export class MemoryRelay implements RelayBackend {
         client = { controller, stop, cleanup: () => request.signal.removeEventListener("abort", stop) };
         this.#clients.add(client);
         request.signal.addEventListener("abort", stop, { once: true });
-        controller.enqueue(encode.encode(`event: hello\ndata: ${JSON.stringify({ seq: from, gap, retention_sec: this.#retention, epoch: this.#epoch })}\n\n`));
+        controller.enqueue(encode.encode(`event: hello\ndata: ${JSON.stringify({ seq: from, gap, retention_sec: this.#retention, epoch: this.#epoch, version: VERSION, protocol: RELAY_PROTOCOL })}\n\n`));
         for (const event of this.#events) if (event.seq > from) controller.enqueue(encode.encode(frame(event)));
         if (request.signal.aborted) stop();
       },

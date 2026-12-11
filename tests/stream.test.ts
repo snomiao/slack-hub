@@ -9,7 +9,7 @@ import {
   _internals, acquireLock, humanLine, loadState, matchText, permalink, phiDelay, runStream, webClient,
   type ChannelRef, type Page, type StreamClient, type StreamOpts, type StreamMatch, type StreamState,
 } from "../ts/stream.ts";
-import { RelayAuthError, type Doorbell, type RelayHandlers, type Subscribe } from "../ts/relay.ts";
+import { RelayAuthError, VERSION, type Doorbell, type RelayHandlers, type Subscribe } from "../ts/relay.ts";
 import { RateLimitError, type Json } from "../ts/slack.ts";
 import { startMock, type MockHandle } from "./mock.ts";
 
@@ -861,6 +861,8 @@ class FakeRelay {
   gap = false;
   latest = 0;
   epoch = "e1";
+  /** What the hello says about the relay (an old relay says nothing). */
+  about: { version?: string; protocol?: number } = {};
   subscribe: Subscribe = (after, signal, on) => {
     this.afters.push(after?.seq);
     const e = this.fail.shift();
@@ -871,7 +873,7 @@ class FakeRelay {
     const reset = after !== undefined && (after.seq > this.latest || (after.epoch !== undefined && after.epoch !== this.epoch));
     // A retention gap still replays whatever survives after the cursor.
     const from = reset ? 0 : (after?.seq ?? this.latest);
-    on.hello({ seq: from, gap: this.gap || reset, retention_sec: 3600, epoch: this.epoch });
+    on.hello({ seq: from, gap: this.gap || reset, retention_sec: 3600, epoch: this.epoch, ...this.about });
     // Like the Worker: replay what is kept after the resume point.
     for (const [seq, bell] of this.log) if (seq > from) on.bell(seq, bell);
     return new Promise((res) => {
@@ -1285,6 +1287,25 @@ describe("runStream — relay", () => {
     expect(r.afters).toEqual([0, 3]);
     expect(historyCalls(s)).toBeGreaterThan(polls); // caught up long before reconcileMs
     expect(err.filter((l) => l.includes("relay unavailable (stream closed)"))).toHaveLength(1);
+  });
+
+  test("a relay's version: a notice once per connection when its protocol differs; none when it matches or is not reported", async () => {
+    for (const [about, notices] of [
+      [{}, []],
+      [{ version: "0.0.1", protocol: 1 }, []],
+      [{ version: "99.0.0", protocol: 2 }, Array(2).fill(`slack stream: the relay (slack-hub 99.0.0) speaks relay protocol 2, this slack-hub ${VERSION} speaks 1 — update this one: slack upgrade`)],
+    ] as const) {
+      err = [];
+      const s = new FakeSlack();
+      const r = new FakeRelay();
+      r.about = about;
+      const ac = new AbortController();
+      stepper({ 2: () => r.end(), 6: () => ac.abort() }, ac);
+      expect(await runStream(s, relayOpts(r, ac))).toBe(0);
+      expect(r.afters).toHaveLength(2); // two connections
+      expect(err.filter((l) => l.includes("relay protocol"))).toEqual(notices);
+      expect(err.some((l) => l.includes("relay connected"))).toBe(true);
+    }
   });
 
   test("a rejected token disables the relay for the run; polling carries on", async () => {

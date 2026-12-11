@@ -253,7 +253,7 @@ describe("feature flag: no ROUTER binding", () => {
     expect(res.status).toBe(200);
     expect(await relaySql("SELECT ts FROM bells")).toEqual([{ ts }]);
     const health = await worker.fetch(new Request(`${BASE}/health`, { headers: { authorization: "Bearer test-relay-token" } }), plain());
-    expect(await health.json()).toMatchObject({ ok: true, latest: 1, websocket_clients: 0 });
+    expect(await health.json()).toMatchObject({ ok: true, latest: 1, websocket_clients: 0, version: expect.any(String), protocol: 1 });
     expect((await worker.fetch(new Request(`${BASE}/ws`), plain())).status).toBe(401);
     expect((await worker.fetch(new Request(`${BASE}/health`), plain())).status).toBe(401);
   });

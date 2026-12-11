@@ -186,6 +186,14 @@ of the exported `RelayBackend` interface: `ring(bell)` and `fetch(request)`.
 It receives verified bells and authenticated stream/health requests. Storage,
 expiry, cross-instance fan-out and WebSocket upgrades belong to that backend.
 
+The relay tells its clients which slack-hub it runs: `/health` and the first
+message of every stream (the hello) carry `version`, the slack-hub version,
+and `protocol`, the relay protocol, an integer raised only when the wire
+changes incompatibly (it is 1). A backend of your own should add both, from
+the exported `VERSION` and `RELAY_PROTOCOL`. Clients send theirs as
+`?version=…&protocol=…` on `/stream` and `/ws`. Neither side refuses the
+other over a version, and a peer that sends none is served as before.
+
 ### Connect from JavaScript
 
 ```ts
@@ -214,6 +222,18 @@ browser clients, configure CORS on the hosting server.
 
 The TypeScript CLI uses this same client implementation for streaming and watch
 subscriptions. The native Rust CLI speaks the same relay protocol directly.
+
+`relayNotice(hello)` compares the relay's version and protocol with this
+client's. It returns `null`, or a sentence that says which side to update and
+how when they differ in a way that matters: another relay protocol, or, with
+`{ needs: { version, for } }`, a relay older than a feature you use. With
+`{ older: true }` it also speaks up about a relay that is only older than this
+client. `slack stream` and `slack watch` print it on stderr once per
+connection; `slack relay health` prints the relay's `version` in its JSON and
+says on stderr when the relay is older than the CLI. To update a relay,
+install `slack-hub@latest` in the app that mounts it and redeploy (for a
+`slack relay init` folder: `npm install slack-hub@latest`, then
+`npx wrangler deploy`); to update the CLI, run `slack upgrade`.
 
 ### Cloudflare Durable Objects adapter
 

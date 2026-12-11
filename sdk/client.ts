@@ -12,6 +12,14 @@
 // If the socket cannot be opened at all (a relay from before /ws, a proxy
 // that strips upgrades, a runtime without WebSocket), the same connection
 // falls back to the old Server-Sent Events endpoint, /stream, over fetch.
+//
+// Versions: the client puts its slack-hub version and relay protocol in the
+// query of /ws and /stream; the relay puts its own in the hello and /health.
+// relayNotice() compares them. Neither side refuses the other over them.
+
+import { RELAY_PROTOCOL, VERSION } from "./version.ts";
+
+export { RELAY_PROTOCOL, VERSION };
 
 /** A bell: where a message just appeared. */
 export type Doorbell = {
@@ -32,6 +40,8 @@ export type Doorbell = {
  *  names the relay's storage: a new one means its numbering restarted. */
 export type Hello = {
   seq: number; gap: boolean; retention_sec: number; epoch?: string;
+  /** The relay's slack-hub version and relay protocol, from relays that report them. */
+  version?: string; protocol?: number;
   /** Client-side: which transport this connection uses. */
   via?: Transport;
 };
@@ -130,8 +140,11 @@ export function relayTransport(v: string | undefined): "auto" | Transport {
  *  per ack. */
 const ACK_EVERY = 32;
 
+/** The query of /ws and /stream: where to resume, then this client's version
+ *  and protocol (a relay from before them ignores both). */
 function resumeQuery(after: Cursor | undefined): string {
-  return after === undefined ? "" : `?after=${after.seq}${after.epoch ? `&epoch=${encodeURIComponent(after.epoch)}` : ""}`;
+  const resume = after === undefined ? "" : `after=${after.seq}${after.epoch ? `&epoch=${encodeURIComponent(after.epoch)}` : ""}&`;
+  return `?${resume}version=${encodeURIComponent(VERSION)}&protocol=${RELAY_PROTOCOL}`;
 }
 
 export function relaySubscriber(baseUrl: string, token: string, idleMs = 70_000, opts: RelayOptions = {}): Subscribe {
@@ -304,7 +317,93 @@ export type RelayHealth = {
   websocket_clients: number;
   sse_clients: number;
   retention_sec: number;
+  /** The relay's slack-hub version and relay protocol, from relays that report them. */
+  version?: string;
+  protocol?: number;
 };
+
+/** `1.2.3`, `v1.2.3`, `1.2.3-beta.4`, `1.2.3+build` (at most 64 characters):
+ *  its numbers and pre-release identifiers, or null. */
+function parseVersion(v: string): { core: string[]; pre: string[] } | null {
+  const m = v.length <= 64 ? /^v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v) : null;
+  return m ? { core: m[1]!.split("."), pre: m[2] ? m[2].split(".") : [] } : null;
+}
+
+/** Two runs of digits by value, leading zeros aside. */
+function compareDigits(a: string, b: string): number {
+  const x = a.replace(/^0+(?=\d)/, "");
+  const y = b.replace(/^0+(?=\d)/, "");
+  return x.length !== y.length ? Math.sign(x.length - y.length) : x === y ? 0 : x > y ? 1 : -1;
+}
+
+/** Semver precedence: 1 when `a` is newer, -1 when older, 0 when the same or
+ *  either cannot be read. */
+function compareVersions(a: string, b: string): number {
+  const x = parseVersion(a);
+  const y = parseVersion(b);
+  if (!x || !y) return 0;
+  for (let i = 0; i < Math.max(x.core.length, y.core.length); i++) {
+    const c = compareDigits(x.core[i] ?? "0", y.core[i] ?? "0");
+    if (c) return c;
+  }
+  // A pre-release comes before its release.
+  if (!x.pre.length || !y.pre.length) return Math.sign(y.pre.length - x.pre.length);
+  for (let i = 0; i < Math.max(x.pre.length, y.pre.length); i++) {
+    const p = x.pre[i];
+    const q = y.pre[i];
+    if (p === undefined || q === undefined) return p === undefined ? -1 : 1;
+    const pn = /^\d+$/.test(p);
+    const qn = /^\d+$/.test(q);
+    const c = pn && qn ? compareDigits(p, q) : pn !== qn ? (pn ? -1 : 1) : p === q ? 0 : p > q ? 1 : -1;
+    if (c) return c;
+  }
+  return 0;
+}
+
+/** A relay is the slack-hub dependency of the app that mounts it. */
+const UPDATE_RELAY = "update the relay: install slack-hub@latest in the app that mounts it, then redeploy";
+
+export type RelayNoticeOptions = {
+  /** What to do to update this client. Default: install slack-hub@latest in
+   *  this app; the slack CLI says `update this one: slack upgrade`. */
+  update?: string;
+  /** Also speak up when the relay is only older than this client, as
+   *  `slack relay health` does. */
+  older?: boolean;
+  /** A feature this client uses that needs a relay of at least `version`. */
+  needs?: { version: string; for: string };
+  /** This client, when it is not this copy of slack-hub. */
+  client?: { version: string; protocol: number };
+};
+
+/** The relay's slack-hub version and relay protocol, from its hello or its
+ *  /health, against this client's: when they differ in a way that matters, a
+ *  sentence that says which side to update and how; otherwise null. A relay
+ *  that reports no protocol speaks 1. It is a notice: nothing refuses the
+ *  connection over it. */
+export function relayNotice(relay: { version?: unknown; protocol?: unknown }, options: RelayNoticeOptions = {}): string | null {
+  const self = options.client ?? { version: VERSION, protocol: RELAY_PROTOCOL };
+  const update = options.update ?? "update this one: install slack-hub@latest in this app";
+  // A version is shown only when it reads as one.
+  const version = typeof relay.version === "string" && parseVersion(relay.version) ? relay.version : undefined;
+  const protocol = relay.protocol === undefined ? 1 : relay.protocol;
+  if (typeof protocol === "number" && Number.isSafeInteger(protocol) && protocol > 0 && protocol !== self.protocol) {
+    const speaks = `the relay${version ? ` (slack-hub ${version})` : ""} speaks relay protocol ${protocol}, this slack-hub ${self.version} speaks ${self.protocol}`;
+    return `${speaks} — ${protocol > self.protocol ? update : UPDATE_RELAY}`;
+  }
+  const needs = options.needs;
+  if (needs && (relay.version === undefined || (version && compareVersions(version, needs.version) < 0))) {
+    const runs = version ? `the relay runs slack-hub ${version}` : "the relay does not report its version";
+    return `${runs}; ${needs.for} needs slack-hub ${needs.version} or newer — ${UPDATE_RELAY}`;
+  }
+  if (options.older && relay.version === undefined) {
+    return `the relay does not report its version, so it is older than this slack-hub (${self.version}) — ${UPDATE_RELAY}`;
+  }
+  if (options.older && version && compareVersions(version, self.version) < 0) {
+    return `the relay runs slack-hub ${version}, older than this one (${self.version}) — ${UPDATE_RELAY}`;
+  }
+  return null;
+}
 
 /** Relay client shared by library consumers and the slack CLI. */
 export default class SlackHubClient {

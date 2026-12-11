@@ -2,7 +2,7 @@ import { describe, test, expect, beforeAll, afterAll } from "./harness.ts";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createHmac } from "node:crypto";
-import { parseSse, relaySubscriber, RelayAuthError, type Doorbell, type Hello, type Subscribe } from "../ts/relay.ts";
+import { parseSse, relaySubscriber, RelayAuthError, VERSION, type Doorbell, type Hello, type Subscribe } from "../ts/relay.ts";
 import { doorbellOf, plausiblySigned, readLimited, safeEqual, verifySlack } from "../worker/src/slack.ts";
 
 describe("parseSse", () => {
@@ -21,6 +21,9 @@ describe("parseSse", () => {
     expect(got).toEqual(["message="]);
   });
 });
+
+/** What every request to /stream and /ws says about the client. */
+const ME = `version=${encodeURIComponent(VERSION)}&protocol=1`;
 
 /** The SSE transport alone, as relays from before /ws serve it. */
 const sseOnly = (base: string, token: string, idleMs?: number): Subscribe => relaySubscriber(base, token, idleMs, { transport: "sse" });
@@ -63,14 +66,14 @@ describe("relaySubscriber over SSE (against a local SSE server)", () => {
     await sseOnly(base, "tok-1")({ seq: 4, epoch: "e 1" }, new AbortController().signal, {
       hello: (h) => hellos.push(h), bell: (s, b) => bells.push([s, b]),
     });
-    expect(seen.at(-1)).toEqual({ auth: "Bearer tok-1", url: "/stream?after=4&epoch=e%201" });
+    expect(seen.at(-1)).toEqual({ auth: "Bearer tok-1", url: `/stream?after=4&epoch=e%201&${ME}` });
     expect(hellos).toEqual([{ seq: 4, gap: false, retention_sec: 3600, via: "sse" }]);
     expect(bells).toEqual([
       [5, { channel: "C00000001", ts: "1.000001" }],
       [6, { channel: "C00000001", ts: "2.000001", thread_ts: "1.000001" }],
     ]);
     await sseOnly(base, "tok-1")(undefined, new AbortController().signal, { hello: () => {}, bell: () => {} });
-    expect(seen.at(-1)!.url).toBe("/stream");
+    expect(seen.at(-1)!.url).toBe(`/stream?${ME}`);
   });
 
   test("a CRLF pair split across chunks still separates frames", async () => {

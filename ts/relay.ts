@@ -6,3 +6,6 @@ import SlackHubClient, { type RelayOptions, type Subscribe } from "../sdk/client
 export function relaySubscriber(baseUrl: string, token: string, idleMs = 70_000, options: RelayOptions = {}): Subscribe {
   return new SlackHubClient({ url: baseUrl, token, idleMs, ...options }).subscribe;
 }
+
+/** How a relay notice (relayNotice) tells the CLI's user to update it. */
+export const UPDATE_CLI = "update this one: slack upgrade";

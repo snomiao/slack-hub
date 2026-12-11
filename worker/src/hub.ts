@@ -11,7 +11,8 @@
 // nothing lives in memory, and nothing waits on a timer.
 //
 // The guarantees are those of the SSE path:
-//   - hello first: {seq, gap, retention_sec, epoch}, from the same resume rules;
+//   - hello first: {seq, gap, retention_sec, epoch, version, protocol}, from the
+//     same resume rules;
 //   - then the backlog after seq, read from storage in REPLAY_BATCH steps, and
 //     only then live bells — the switch happens right after a read that came
 //     back empty, synchronously, so a bell rung meanwhile is never lost: it is
@@ -29,7 +30,9 @@ import { type Doorbell as Bell, safeEqual } from "./slack.ts";
 export type { Bell };
 export type Row = { seq: number; channel: string; ts: string; thread_ts: string | null; self: string | null;
   kind?: string | null; user?: string | null; rid?: string | null };
-export type Hello = { seq: number; gap: boolean; retention_sec: number; epoch: string };
+export type Hello = { seq: number; gap: boolean; retention_sec: number; epoch: string;
+  /** The relay's slack-hub version and relay protocol (sdk/version.ts). */
+  version?: string; protocol?: number };
 
 /** Per-socket state, kept with serializeAttachment (2 KiB max; this is ~100 B). */
 export type Attachment = {

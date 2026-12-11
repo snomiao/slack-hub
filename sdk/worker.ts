@@ -3,7 +3,9 @@ import { protocolAuthorized } from "../worker/src/hub.ts";
 import { MemoryRelay } from "./memory.ts";
 
 /** Supply shared, durable storage and runtime-specific upgrades through this port.
- * The backend receives authenticated stream/health requests and verified bells. */
+ * The backend receives authenticated stream/health requests and verified bells.
+ * Its hello and /health should carry `version: VERSION` and
+ * `protocol: RELAY_PROTOCOL`, so clients can tell which side to update. */
 export interface RelayBackend {
   ring(bell: Doorbell): void | Promise<void>;
   fetch(request: Request): Response | Promise<Response>;
@@ -83,3 +85,4 @@ export default class SlackHubWorker {
 }
 
 export type { Doorbell };
+export { RELAY_PROTOCOL, VERSION } from "./version.ts";

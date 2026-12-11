@@ -36,7 +36,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Cursor, Doorbell, Subscribe } from "./relay.ts";
-import { RelayAuthError } from "./relay.ts";
+import { RelayAuthError, relayNotice, UPDATE_CLI } from "./relay.ts";
 import { conversationInfo, history, RateLimitError, repliesPage, userConversations, userName, type Json } from "./slack.ts";
 
 export type ChannelRef = { id: string; name: string; isIm: boolean; isMpim?: boolean; user?: string };
@@ -873,6 +873,9 @@ export async function runStream(client: StreamClient, opts: StreamOpts): Promise
               }
               after = { seq: h.seq, ...(h.epoch ? { epoch: h.epoch } : {}) };
               setLive(true, h.via);
+              // Once per connection: the relay's version against ours.
+              const note = relayNotice(h, { update: UPDATE_CLI });
+              if (note) _internals.err(`slack stream: ${note}`);
             },
             bell: (seq, bell) => {
               if (paused) return;
