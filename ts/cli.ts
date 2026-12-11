@@ -68,6 +68,7 @@ import { keepLanePrefix, tickText } from "./tick.ts";
 import { applyIdentity, inAgent, listIdentities, splitWho, userSessionRefusal } from "./identity.ts";
 import { emojiMap, firstDifference, normText, storedAsSent } from "./readback.ts";
 import { choiceHint, choiceQuestionLang } from "./choiceHint.ts";
+import { pronounWarning } from "./pronounHint.ts";
 import { addOutbox, deliver, listInbox, listOutbox, markDone, markNudged, overdue, recordFailure, recordSent as recordOutboxSent } from "./inbox.ts";
 import {
   POLL_KEYCAPS,
@@ -3817,6 +3818,7 @@ async function cmdAsk(token: string, args: AskArgs): Promise<void> {
   // leaving it as the two characters `\` `n` in a button someone has to read is
   // worse than turning it into the space it becomes.
   const escChoices = args.choices.map(unescapeArg);
+  { const w = pronounWarning("ask", [question, body, ...escChoices]); if (w) console.error(stripTerminalControls(w)); }
   const reactable = escChoices.slice(0, ASK_MAX_REACTION_CHOICES);
   const overflow = escChoices.slice(ASK_MAX_REACTION_CHOICES);
 
@@ -5113,6 +5115,7 @@ async function cmdPoll(token: string, args: PollArgs): Promise<void> {
 
   const choices = args.choices.map(unescapeArg);
   const multi = !!args.multi;
+  { const w = pronounWarning("poll", [question, body, ...choices]); if (w) console.error(stripTerminalControls(w)); }
   const until = args.until ?? "";
   const message = pollBuildText(question, body, choices, { multi, deadline: until });
   guardUrlBoundaries(message, args.allowUrlAdjacent);

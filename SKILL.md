@@ -171,6 +171,10 @@ on an existing pill. Reactions, not Block Kit buttons: `block_actions` are deliv
 to a Request URL or a Socket Mode socket, neither of which a short-lived CLI can own
 without losing clicks. A reaction is durable state anyone can read back later.
 
+- **Name people, not pronouns.** In ask/poll text, name people (e.g. alice, 田中さん, deploybot)
+  instead of 你/我/you/I — when a bot posts on someone's behalf the reader can't tell who a
+  pronoun means. `ask` and `poll` print a non-blocking stderr warning naming the matched word
+  (company terms 弊社/当社/御社 are fine; URLs, code spans and @mentions are skipped).
 - **The question must @tag whoever may answer** (`@alice`, or `@here`/`@channel` for the
   whole channel). Only their reaction/reply is taken as the answer; an unaddressed
   question is refused (exit 3) rather than let the first bystander decide it. In a 1:1 DM
