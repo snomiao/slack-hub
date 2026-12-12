@@ -367,6 +367,8 @@ const EDIT: Case[] = [
   { name: "edit: answered", args: ["ask", "--edit", LINK], fixtures: { ...BASE, ...AT(msg(RESOLVED)) }, check: has("stderr", "already answered (answer: 2. no) — cannot be changed") },
   { name: "edit: not mine, --as-bot", args: ["ask", "--edit", LINK, "--as-bot"], env: { SLACK_BOT_TOKEN: "xoxb-bot" }, fixtures: { ...BASE, ...BOT_AUTH, ...AT(OWN_OPEN) }, check: has("stderr", "not a question posted by you (@bot (U000000B0) — Acme [as bot])") },
   { name: "edit: an unresolved tag", args: ["ask", "--edit", LINK, "@nobody q"], fixtures: { ...BASE, ...AT(OWN_OPEN), "conversations.members": { ok: true, members: [] } }, check: exits(3) },
+  { name: "edit: pronouns in the edited card", args: ["ask", "--edit", LINK, "@alice 我来上线吗？", "--body", "mail me@x.example if you can"], fixtures: { ...BASE, ...AT(OWN_OPEN) }, check: all(exits(1), has("stdout", "--- Pronouns ---------------------------------\n"), has("stdout", `    question: "我" — … [我]来上线吗？\n`), has("stdout", `    body: "you" — …xample if [you] can\n`), lacks("stdout", `"me"`)) },
+  { name: "edit: no pronouns, no section", args: ["ask", "--edit", LINK, "@alice ship it today?"], fixtures: { ...BASE, ...AT(OWN_OPEN) }, check: all(exits(1), lacks("stdout", "Pronouns")) },
 ];
 askParity("ask --edit: refusals and the gate", EDIT);
 confirmed("ask --edit", [

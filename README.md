@@ -331,8 +331,9 @@ slack ask "#eng" "@here 誰か見れる?" "見る" "あとで"            # anyo
 # (In a 1:1 DM the other party counts automatically — no tag needed.)
 # Name who acts, not a pronoun: "alice 来上", not "我来上" (question, choices and --body alike).
 # A card is read out of context, by more than one person, and its answer is kept on record.
-# The ask/poll gate lists each pronoun it finds (zh 我 我们 你 你们 您 咱们, ja 私 僕 俺 あなた
-# 君 我々, en I me my we us our you your) with its field and context, under "--- Pronouns ---".
+# The ask, ask --edit and poll gates list each pronoun they find (zh 我 我们 你 你们 您 咱们,
+# ja 私 僕 俺 あなた 君 我々, en I me my we us our you your) with its field and context,
+# under "--- Pronouns ---".
 # Warning only; the --code run is unchanged. Limits (CJK compounds, acronyms): see SKILL.md.
 # A tag that resolves to no one (no match, ambiguous, or the user list could not be read)
 # refuses the ask rather than dropping that answerer. With --as-bot, @tags and an

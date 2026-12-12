@@ -4173,6 +4173,9 @@ async function cmdAskEdit(token: string, args: {
            ...choices.map((c, i) => `    + ${i + 1}. ${askFlatten(c)}`)]
         : [`  Choices: (unchanged)`]),
       ...(lang !== old.lang ? [`  Language: ${old.lang} → ${lang} (the instructions are rewritten)`] : []),
+      // The edited card is read out of context as much as a new one: the same
+      // pronoun check as the ask gate, on the card as it will read.
+      ...pronounLines(lang, question, body, choices).map(stripTerminalControls),
       `----------------------------------------------`,
     ]);
   }
