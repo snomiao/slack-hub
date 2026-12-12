@@ -17,6 +17,7 @@ import {
 } from "../../ts/ask.ts";
 import { pollBuildClosedText, pollBuildText, pollParseMessage, pollTally } from "../../ts/poll.ts";
 import { keepLanePrefix, tickText } from "../../ts/tick.ts";
+import { pronounMatches } from "../../ts/pronounHint.ts";
 import { ROOT } from "./runner.ts";
 
 /** pollFormatTallies from ts/cli.ts's source (cli.ts runs main() when imported). */
@@ -86,6 +87,15 @@ const REPLIES = [
   "1", "１", "1.", "1)", "1 -", "1-2", "2. 中止", "「中止」。", "中止", "ｙｅｓ", "YES!", "1️⃣", "2️⃣", " 2️⃣ ", "10", "100", "(release)", "1. (Release)",
   "yes no", "  ", "", "*yes*", "1 yes", "2 yes", "Yes.", "no?", "11", "11. opt 11", "12 opt 12", "⑦", "Ⅻ", "０", "0", "1 . yes", "1：yes", "1、 no",
   "`no`", "~~yes~~", "『続行』", "（中止）", "[hold]", "1] yes", "opt 3", "OPT  3", "opt 3", "3\nopt 3", "﻿yes﻿",
+];
+/** The gate's pronoun check: each language, the compounds and tokens it
+ *  must leave alone, the masks, and the context cut around surrogate pairs. */
+const PRONOUN_INPUTS = [
+  "这次由我来上线吗？", "我们", "你们看", "咱们", "您好", "迷你版", "自我介绍", "来自我们", "来自我的", "我慢して", "我慢慢来",
+  "私が", "私立", "隐私。", "私達", "私自身", "公僕", "僕ら", "俺", "あなた方", "君は", "それで君が", "山田君", "タロウ君", "Taro君", "君主", "君達", "我々",
+  "Should I?", "I'm", "iOS", "IPv4", "I/O", "US", "Us too", "us-east-1", "my.cnf", "me@x.example", "yours", "your call", "'you'",
+  "you@x.example", "请@bob 看，我来", "怪我人", "Myページ", "タイプI", "`you`", "```\nyou\n```", "<@U00000001|you>", "<https://x.example/our|our doc>", "https://x.example/you", ":us:", "@me", "Phase I.",
+  "𠀋𠀋𠀋𠀋𠀋𠀋\n我来", "a\u001b[31myou", "line one\n\n  you\tthere", "you you you you you you you you you you you you",
 ];
 const MATCH_CHOICES: string[][] = [["yes", "no"], ["中止", "続行"], ["(Release)", "Hold"], CHOICE_SETS[3]!, ["0", "1", "2"], ["yes", "yes"], ["", "x"]];
 
@@ -195,6 +205,7 @@ export function bunGives(): Record_[] {
     pollTexts.push(":bar_chart: *q*\n_投票終了_\n\n:one: ×2  a\n:three: ×1  c", ":bar_chart: *q*\n\n:one: × 2 a", ":bar_chart: *q*", ":bar_chart: *q*\n1️⃣ ×007  a\r");
     for (const t of pollTexts) rec("pollParseMessage", t, () => pollParseMessage(t));
     for (const t of ["a\n b", "a \t\n\n  b\nc", "x\u2028\ny", "no break  here", "\n", " \ufeff\n\u00a0"]) rec("askFlatten", t, () => askFlatten(t));
+    for (const t of PRONOUN_INPUTS) rec("pronounMatches", t, () => pronounMatches(t));
     const REACTIONS = [
       { name: "one", users: ["U1", "U2", "U9"] }, { name: "two", users: ["U2", "U3"] }, { name: "three", users: ["U4"] }, { name: "one", users: ["U5"] }, { name: "eyes", users: ["U6"] },
     ];
@@ -225,5 +236,7 @@ function copyOf(lang: AskLang) {
     ...Object.fromEntries(Object.entries(c).filter(([, v]) => typeof v === "string")),
     answeredVia: [c.answeredVia("reaction 1️⃣", "alice"), c.answeredVia("x", "")], howReaction: c.howReaction("2️⃣"), howReplyN: c.howReplyN(12),
     voidStamp: [c.voidStamp("why"), c.voidStamp("")], supersededBy: c.supersededBy("https://x.example"),
+    pronounMatch: c.pronounMatch("choice 1", "you", "[you] check"), pronounMore: c.pronounMore(3),
+    pronounChoice: c.pronounChoice(2),
   };
 }

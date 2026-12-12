@@ -171,6 +171,21 @@ on an existing pill. Reactions, not Block Kit buttons: `block_actions` are deliv
 to a Request URL or a Socket Mode socket, neither of which a short-lived CLI can own
 without losing clicks. A reaction is durable state anyone can read back later.
 
+- **Choices name who acts, not a pronoun.** A choice is what the answerer clicks, and the
+  answer is kept on record in its words, so write who does what by name: a person or a lane
+  (`alice 来上`, `deploybot が再送`, `bob re-approves`), never 我/你/您/咱们, 私/僕/俺/あなた/君/我々,
+  or I/me/my/we/us/our/you/your. A choice 「我来上」 names nobody once someone else clicks
+  it, or the answer is read a week later. The `ask`, `ask --edit` and `poll` gates list each
+  pronoun in the choices (choice number, word, a little context) in a `--- Pronouns ---`
+  section of the preview; the question and `--body` are not checked. Warning only: the
+  `--code` run is unchanged (the code hashes the posted text, not the preview). Known
+  limits: CJK has no word boundaries, so a few compounds are skipped by rule (自我, 我慢,
+  怪我, 迷你; 私/僕/君 before another kanji, as in 私立 隐私 君主; 君 after a name, as in
+  山田君), and a rarer one can still warn (我儘). English is matched as whole words, `I`
+  only as a capital, all-caps words (US) as acronyms, joined tokens (I/O, us-east-1,
+  me@example.com, Myページ) not at all; a roman numeral (Phase I) still warns. Third
+  person, kana spellings (わたし), possessives (yours), code, URLs, Slack `<…>` tokens,
+  `:emoji:` and @names are not checked.
 - **The question must @tag whoever may answer** (`@alice`, or `@here`/`@channel` for the
   whole channel). Only their reaction/reply is taken as the answer; an unaddressed
   question is refused (exit 3) rather than let the first bystander decide it. In a 1:1 DM

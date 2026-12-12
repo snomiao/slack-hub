@@ -168,6 +168,12 @@ interface AskCopy {
   howReplyN: (n: number) => string;
   voidStamp: (reason: string) => string;
   supersededBy: (link: string) => string;
+  /** The gate's pronoun warning (ts/pronounHint.ts). Shown to the asker in
+   *  the preview, never posted. */
+  pronounHeader: string;
+  pronounMatch: (field: string, word: string, context: string) => string;
+  pronounMore: (n: number) => string;
+  pronounChoice: (n: number) => string;
 }
 
 /** The standing "none of these" choice (`otherThread` / `otherHere`), listed
@@ -206,6 +212,10 @@ function askCopyOf(lang: AskLang): AskCopy {
     howReplyN: (n) => s("howReplyN", { n }),
     voidStamp: (reason) => s("voidStamp", { reason: reason ? `: ${reason}` : "" }),
     supersededBy: (link) => s("supersededBy", { link }),
+    pronounHeader: s("pronounHeader"),
+    pronounMatch: (field, word, context) => s("pronounMatch", { field, word, context }),
+    pronounMore: (n) => s("pronounMore", { n }),
+    pronounChoice: (n) => s("pronounChoice", { n }),
   };
 }
 
