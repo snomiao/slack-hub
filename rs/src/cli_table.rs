@@ -1546,13 +1546,13 @@ pub static LEVELS: &[Level] = &[
     // slack poll
     Level {
         key: "poll",
-        keys: &["version", "workspace", "w", "as-user", "help", "target", "question", "choices", "multi", "until", "results", "close", "names", "no-notify", "code", "body", "allow-url-adjacent", "channel-id", "user-id", "as-bot"],
+        keys: &["version", "workspace", "w", "as-user", "help", "target", "question", "choices", "multi", "until", "results", "close", "names", "no-notify", "no-record", "code", "body", "allow-url-adjacent", "channel-id", "user-id", "as-bot"],
         alias: &[("workspace", &["w"]), ("help", &["h"]), ("target", &[]), ("question", &[]), ("choices", &[])],
         array: &["choices"],
-        boolean: &["version", "as-user", "help", "multi", "names", "no-notify", "allow-url-adjacent", "as-bot"],
+        boolean: &["version", "as-user", "help", "multi", "names", "no-notify", "no-record", "allow-url-adjacent", "as-bot"],
         string: &["workspace", "w", "target", "question", "choices", "until", "results", "close", "code", "body", "channel-id", "user-id"],
         number: &[],
-        defaults: &[("choices", Lit::EmptyArray), ("multi", Lit::Bool(false)), ("names", Lit::Bool(false)), ("no-notify", Lit::Bool(false)), ("allow-url-adjacent", Lit::Bool(false)), ("as-bot", Lit::Bool(false))],
+        defaults: &[("choices", Lit::EmptyArray), ("multi", Lit::Bool(false)), ("names", Lit::Bool(false)), ("no-notify", Lit::Bool(false)), ("no-record", Lit::Bool(false)), ("allow-url-adjacent", Lit::Bool(false)), ("as-bot", Lit::Bool(false))],
         choices: &[],
         demanded: &[],
         hidden: &[],
@@ -4357,7 +4357,10 @@ Options:
                             slack @<who>)                              [boolean]
   -h, --help                Show help                                  [boolean]
       --multi               Let one person pick several choices (default: one
-                            vote per person)          [boolean] [default: false]
+                            vote per person). A ☑️ pill is seeded after the
+                            choices: a voter's picks count once they press it,
+                            so a half-made selection is never counted.
+                                                      [boolean] [default: false]
       --until               Deadline shown in the message (display only —
                             closing is still `--close`)                 [string]
       --results             Count an existing poll: pass its permalink. Posts
@@ -4370,6 +4373,9 @@ Options:
       --no-notify           With --results: do not write the invalid-ballot
                             notice back into the message (keeps it strictly
                             read-only)                [boolean] [default: false]
+      --no-record           With --close: do not write who voted for what into
+                            the closed poll (by default it lists each voter's
+                            choices under the tally)  [boolean] [default: false]
       --code                Safety hash to confirm the post             [string]
       --body                Extra context shown under the question      [string]
       --allow-url-adjacent  Warn instead of refusing ambiguous bare URL

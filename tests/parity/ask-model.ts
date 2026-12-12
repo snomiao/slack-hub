@@ -202,6 +202,27 @@ export function bunGives(): Record_[] {
       for (const choices of [["a", "b"], ["a", "b", "c"], ["a", "b", "c", "d"]]) rec("pollTally", { choices, reactions: REACTIONS, exclude: ["U9"], multi }, () => pollTally(choices, REACTIONS, new Set(["U9"]), multi));
     }
     rec("pollTally", { choices: ["a", "b"], reactions: [{ name: "one", users: ["U1", "U1"] }, { name: "two", users: ["U2"] }], exclude: [], multi: false }, () => pollTally(["a", "b"], [{ name: "one", users: ["U1", "U1"] }, { name: "two", users: ["U2"] }], new Set(), false));
+    // --multi with the ☑️ submit pill, and the per-voter record --close writes.
+    for (const p of [
+      { question: "Days?", body: "", choices: ["mon", "tue", "wed"], multi: true, submit: true, deadline: "", invalid: [] },
+      { question: "q", body: "b", choices: ["a", "b"], multi: true, submit: true, deadline: "Fri", invalid: ["U00000002"] },
+      { question: "q", body: "", choices: ["a", "b"], multi: false, submit: true, deadline: "", invalid: [] },
+    ]) {
+      rec("pollBuildText", p, () => pollBuildText(p.question, p.body, p.choices, { multi: p.multi, submit: p.submit, deadline: p.deadline, invalid: p.invalid }));
+      const t = pollBuildText(p.question, p.body, p.choices, { multi: p.multi, submit: p.submit, deadline: p.deadline, invalid: p.invalid });
+      for (const v of [t, t.replace(/:one:/g, "1️⃣"), t.replace(/\n\n:one:/, "\n:one:")]) rec("pollParseMessage", v, () => pollParseMessage(v));
+    }
+    const SUBMIT = [...REACTIONS, { name: "ballot_box_with_check", users: ["U2", "U4", "U9", "U7"] }];
+    for (const choices of [["a", "b"], ["a", "b", "c"]]) {
+      rec("pollTally", { choices, reactions: SUBMIT, exclude: ["U9"], multi: true, submit: true }, () => pollTally(choices, SUBMIT, new Set(["U9"]), true, true));
+      rec("pollTally", { choices, reactions: REACTIONS, exclude: ["U9"], multi: true, submit: true }, () => pollTally(choices, REACTIONS, new Set(["U9"]), true, true));
+    }
+    for (const voters of [[["U1", "U2"], ["U2"], []], [[], [], []], [["U3"], ["U1", "U3"], ["U3", "U3"]]]) {
+      const t = [{ choice: "ramen", count: voters[0]!.length }, { choice: "soba", count: voters[1]!.length }, { choice: "udon", count: voters[2]!.length }];
+      rec("pollBuildClosedText", { question: "Lunch?", tallies: t, voters }, () => pollBuildClosedText("Lunch?", t, voters));
+      const closed = pollBuildClosedText("Lunch?", t, voters);
+      rec("pollParseMessage", closed, () => pollParseMessage(closed));
+    }
     const TICKS = [
       "⬜ 1. a\n⬜ 2. b", "⬜️1. a\n✅ 2. b", ":white_large_square: 3. x", "✅ 1. done\n:white_check_mark:2. done", "nothing", "⬜ 01. a\n⬜ 1. b", "⬜ 1. a\n⬜  1. again",
       "⬜\t7.", "⬜ 1.5. odd", "⬜ 99999999999999999999. big",
