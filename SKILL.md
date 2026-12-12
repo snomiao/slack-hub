@@ -197,6 +197,13 @@ without losing clicks. A reaction is durable state anyone can read back later.
   `--explain-exit` stops with exit `7` (stdout empty; `--json` `status: "explain"`) on the
   run that posts that note, so a `--timeout 0` poller hears about it once. Only the
   question's audience counts; bots and the asker are ignored.
+- **`--multi`: several picks, submitted with ☑️.** The answerer presses every pill that
+  applies, then ☑️ (seeded after the pills) to submit; a reply naming the numbers
+  (`1 3`, `1,3`, `1、3`, `2️⃣ 4️⃣`) also answers. Pills pressed without ☑️ are never
+  collected, so a half-made selection is not taken — the ☑️ press is the snapshot, and
+  the ✅ rewrite keeps every chosen line (later reaction changes no longer count). Two
+  submitters must agree on the same set. Stdout is the chosen choices, one per line;
+  `--json` adds `answers` and `choices` (1-based). Needs at least two choices.
 - **The instructions are posted in `ja` or `en`.** `--lang` (or `SLACK_HUB_LANG`) decides;
   otherwise the answerers' Slack locale when they all share one, else the language the
   question is written in, else the system locale, else `ja`. The confirm gate prints the

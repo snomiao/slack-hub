@@ -315,6 +315,9 @@ slack react "<permalink>" eyes --remove   # take a reaction back
 # stays open. --wait/--waitFor say so on stderr and may post ONE thread note (once per
 # question) saying an explanation is coming; --explain-exit makes that exit 7.
 # --pending only reports a ℹ️ press — it posts nothing.
+# --multi lets the answerer pick several choices: they press every pill that applies,
+# then ☑️ to submit (or reply with the numbers, "1 3"). Nothing is collected before ☑️,
+# so a half-made selection is never taken; the ✅ card lists every chosen choice.
 # The instructions are posted in ja or en: --lang / SLACK_HUB_LANG, else the
 # answerers' Slack locale, else the question's own language, else $LANG, else ja.
 slack ask "@bob" "本番に出してよい?" "出してよい" "待って"

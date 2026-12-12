@@ -34,6 +34,8 @@ import {
   ASK_OTHER_MARKERS,
   ASK_EXPLAIN_MARKER,
   ASK_RESOLVED_MARKER,
+  ASK_SUBMIT_MARKER,
+  ASK_SUBMIT_GLYPH,
   ASK_MAX_REACTION_CHOICES,
   askBuildText,
   askIsExplainNote,
@@ -43,6 +45,7 @@ import {
   askExplainReject,
   askFlatten,
   askMatchChoice,
+  askMatchChoices,
   applyInvalidNotice,
   readInvalidNotice,
   askResolveLang,
@@ -2861,6 +2864,8 @@ interface AskArgs {
   wait?: boolean;
   /** `--explain`: offer the ℹ️ pill — "explain this first", never an answer. */
   explain?: boolean;
+  /** `--multi`: any number of choices may be picked (☑️ submits). */
+  multi?: boolean;
   /** `--explain-exit` with `--wait`: exit 7 when an explanation is requested. */
   explainExit?: boolean;
   /** `--json` with `--wait`: one JSON object on stdout (answer, notes, cursor). */
@@ -2996,6 +3001,9 @@ interface AskWaitCtx {
   explainExit?: boolean;
   /** The question offers the ℹ️ pill — so the ✅ rewrite takes our seed off. */
   explain?: boolean;
+  /** `--multi`: several choices may be picked. Settled by an answerer's ☑️
+   *  (every pill they are on) or a reply naming numbers, never by pills alone. */
+  multi?: boolean;
 }
 
 /** A reply from the question's audience that is NOT the answer — an extra
@@ -3094,11 +3102,15 @@ function askNextCursor(...tss: (string | undefined)[]): string {
 async function askEmit(
   token: string,
   o: { json: boolean; shown: string; asBot: boolean; cookie?: string | undefined },
-  r: { status: "answered" | "freetext" | "ambiguous" | "timeout" | "void" | "explain"; answer: string | null; how?: string; who?: string; reason?: string; supersededBy?: string; notes: AskNote[]; cursor: string; explain?: string[] },
+  r: { status: "answered" | "freetext" | "ambiguous" | "timeout" | "void" | "explain"; answer: string | null; how?: string; who?: string; reason?: string; supersededBy?: string; notes: AskNote[]; cursor: string; explain?: string[]; answers?: string[]; choices?: number[] },
 ): Promise<void> {
   if (o.json) {
     console.log(JSON.stringify({
       status: r.status, answer: r.answer, how: r.how ?? null, who: r.who ?? null,
+      // A --multi answer: every choice picked, and their 1-based numbers.
+      // `answer` is the same choices one per line. Only on a multi answer, so
+      // the object every single-choice caller reads is unchanged.
+      ...(r.choices ? { answers: r.answers ?? [], choices: r.choices } : {}),
       ...(r.status === "void" ? { reason: r.reason ?? "", supersededBy: r.supersededBy ?? null } : {}),
       // Who is asking for an explanation right now. Only when someone is, so
       // the object every existing caller reads is unchanged otherwise.
@@ -3324,11 +3336,58 @@ function askPoller(token: string, ctx: AskWaitCtx, readOnly = false): {
     }
   }
 
+  /** What the multi poller last said, so a state is reported once, not every tick. */
+  let multiReported = "";
+  /** A `--multi` question. Pills alone settle nothing — a selection still
+   *  being made looks the same as a finished one — so only an answerer on ☑️
+   *  counts, with every pill they are on. Several submitters must agree on the
+   *  same set; a split is never resolved by guessing, as with one choice. No
+   *  invalid-ballot notice: several pills from one person is the point here. */
+  function answerFromMultiReactions(msg: Record<string, Json>): AskFound | null {
+    const reactions = asArray(msg.reactions).map(asRecord);
+    const submit = reactions.find((x) => x.name === ASK_SUBMIT_MARKER);
+    const submitted = submit ? asArray(submit.users).filter(isAnswerer) : [];
+    const sets = new Map<string, number[]>();
+    const empty: string[] = [];
+    for (const u of submitted) {
+      const picks: number[] = [];
+      for (let i = 0; i < reactable.length; i++) {
+        const r = reactions.find((x) => x.name === ASK_KEYCAPS[i]!.name);
+        if (r && asArray(r.users).includes(u)) picks.push(i + 1);
+      }
+      if (picks.length) sets.set(u, picks);
+      else empty.push(u);
+    }
+    const say = (key: string, line: string): void => {
+      if (readOnly || key === multiReported) return;
+      multiReported = key;
+      console.error(line);
+    };
+    if (!sets.size) {
+      if (empty.length) say(`empty:${empty.sort().join(",")}`, `  (${empty.map((u) => `<@${u}>`).join(", ")} pressed ${ASK_SUBMIT_GLYPH} with no choice selected; waiting)`);
+      return null;
+    }
+    const distinct = new Set([...sets.values()].map((p) => p.join(",")));
+    if (distinct.size > 1) {
+      const shown = [...sets].map(([u, p]) => `<@${u}>: ${p.map((n) => ASK_KEYCAPS[n - 1]!.glyph).join(" ")}`).join(" / ");
+      say(`split:${shown}`, `  (submitted selections differ — ${shown}; waiting until they agree)`);
+      return null;
+    }
+    const [who, picks] = [...sets][0]!;
+    return {
+      answer: picks.map((n) => reactable[n - 1]!).join("\n"),
+      how: copy.howReaction(picks.map((n) => ASK_KEYCAPS[n - 1]!.glyph).join(" ")),
+      who,
+      choices: picks,
+    };
+  }
+
   async function answerFromReactions(msg: Record<string, Json>): Promise<AskFound | null> {
     // Only a question that offers ℹ️ treats it as a request — on any other,
     // ℹ️ is just an emoji somebody added.
     if (ctx.explain) await noteExplain(msg);
     if (reactable.length) noteOther(msg);
+    if (ctx.multi) return answerFromMultiReactions(msg);
     const picks = humanChoices(msg);
     // Nothing ambiguous any more — take the notice back down if one is up.
     if (picks.length <= 1 && readInvalidNotice(typeof msg.text === "string" ? msg.text : "").length) {
@@ -3383,6 +3442,16 @@ function askPoller(token: string, ctx: AskWaitCtx, readOnly = false): {
       // A question asked WITHOUT choices is answered by whatever comes back —
       // there is nothing to match against, and every reply is the answer.
       if (!candidates.length) return { answer: t, how: copy.howReply, who: m.user, ts: String(m.ts) };
+      if (ctx.multi) {
+        // "1 3", "1、3", "2️⃣ 4️⃣" — or one choice, by number or by text.
+        const mm = askMatchChoices(t, candidates);
+        if (mm.kind === "chosen") {
+          return {
+            answer: mm.indexes.map((n) => candidates[n - 1]!).join("\n"),
+            how: copy.howReplyN(mm.indexes.join(", ")), who: m.user, ts: String(m.ts), choices: mm.indexes,
+          };
+        }
+      }
       const match = askMatchChoice(t, candidates);
       if (match.kind === "chosen") {
         // Answer with the CHOICE, not with the reply that selected it: "2" and
@@ -3491,9 +3560,9 @@ async function askWaitForAnswer(token: string, ctx: AskWaitCtx): Promise<never> 
    *  invite an answer; the answerer's own reaction cannot be removed by us and
    *  stays put — which is exactly what leaves the chosen number visible. */
   async function markResolved(found: AskFound): Promise<void> {
-    for (let i = 0; i < reactable.length; i++) {
+    for (const name of [...reactable.map((_, i) => ASK_KEYCAPS[i]!.name), ...(ctx.multi ? [ASK_SUBMIT_MARKER] : [])]) {
       try {
-        await reactionRemove(token, channelId, ts, ASK_KEYCAPS[i]!.name, cookie);
+        await reactionRemove(token, channelId, ts, name, cookie);
       } catch {
         // Already removed, or someone else's reaction — neither is fatal.
       }
@@ -3513,7 +3582,7 @@ async function askWaitForAnswer(token: string, ctx: AskWaitCtx): Promise<never> 
       // The body and the chosen option stay; only what no longer applies goes.
       // Built from the message as it is NOW (an edit made in Slack after asking
       // is kept). Not seen this run — the bare form, as before.
-      const keep = state.ownText ? askResolvedKeep(state.ownText, found.choice) : undefined;
+      const keep = state.ownText ? askResolvedKeep(state.ownText, found.choices ?? found.choice) : undefined;
       await editMessage(token, channelId, ts, askBuildResolvedText(question, found, who, ctx.lang, keep), cookie, true);
       // Swap the marker for the resolved one so search reflects reality:
       // `has::question: OR has::heavy_plus_sign:` should list what still needs
@@ -3594,6 +3663,10 @@ async function askWaitForAnswer(token: string, ctx: AskWaitCtx): Promise<never> 
         status: "answered", answer: found.answer, how: found.how, notes,
         cursor: askNextCursor(ts, ctx.after, found.ts, ...notes.map((n) => n.ts)),
       };
+      if (found.choices) {
+        r.choices = found.choices;
+        r.answers = found.choices.map((n) => candidates[n - 1]!);
+      }
       // Collected: the local sent-log row (if this machine asked it) drops off
       // `ask --pending`. Only here, where the answer actually reaches a caller.
       markAskCollected(channelId, ts, found.answer, r.cursor);
@@ -3817,6 +3890,11 @@ async function cmdAsk(token: string, args: AskArgs): Promise<void> {
   // leaving it as the two characters `\` `n` in a button someone has to read is
   // worse than turning it into the space it becomes.
   const escChoices = args.choices.map(unescapeArg);
+  const multi = !!args.multi;
+  if (multi && escChoices.length < 2) {
+    console.error(`Error: --multi lets the answerer pick several choices — give at least two (got ${escChoices.length}).`);
+    process.exit(ASK_EXIT_ERROR);
+  }
   const reactable = escChoices.slice(0, ASK_MAX_REACTION_CHOICES);
   const overflow = escChoices.slice(ASK_MAX_REACTION_CHOICES);
 
@@ -3839,7 +3917,7 @@ async function cmdAsk(token: string, args: AskArgs): Promise<void> {
   }
   const lang = picked.lang;
   const explain = args.explain ?? askExplainDefault();
-  const message = askBuildText(question, body, reactable, overflow, threadOnly, lang, explain);
+  const message = askBuildText(question, body, reactable, overflow, threadOnly, lang, explain, multi);
   guardUrlBoundaries(message, args.allowUrlAdjacent);
 
   // Preview the destination's last message, exactly as `send` does — the gate's
@@ -3890,6 +3968,7 @@ async function cmdAsk(token: string, args: AskArgs): Promise<void> {
       // shown as its own line rather than left to be inferred from the body.
       `  Answerable by: ${audienceLabel}`,
       `  Via:      ${threadOnly ? "reactions or thread replies" : "reactions or replies in this DM"}`,
+      ...(multi ? [`  Multiple: any number of choices — settled when an answerer presses ${ASK_SUBMIT_GLYPH}, or replies with the numbers (\"1 3\")`] : []),
       ...(explain ? [`  Explain:  ℹ️ pill offered — pressing it asks you to explain; it is never an answer`] : []),
       ...(args.voidAfter ? [`  Then void: ${stripTerminalControls(args.voidAfter.link)} (reason: ${stripTerminalControls(args.voidAfter.reason || "none")}) — replaced by this question`] : []),
       `  Language: ${lang} (${({ flag: "--lang", env: "SLACK_HUB_LANG", readers: "answerers' Slack locale", content: "the question's text", system: "system locale", default: "default" })[picked.source]}; override with --lang)`,
@@ -3921,8 +4000,9 @@ async function cmdAsk(token: string, args: AskArgs): Promise<void> {
   // `two|one|question|three`. See ts/reactionSeed.ts for the evidence and for
   // SLACK_REACTION_SEED_GAP_MS.
   const seedMarker = reactable.length ? ASK_OTHER_MARKER : ASK_MARKER;
+  // A multi question's ☑️ (submit) comes right after the pills it submits.
   await seedReactionsInOrder(
-    [...reactable.map((_, i) => ASK_KEYCAPS[i]!.name), seedMarker, ...(explain ? [ASK_EXPLAIN_MARKER] : [])],
+    [...reactable.map((_, i) => ASK_KEYCAPS[i]!.name), ...(multi ? [ASK_SUBMIT_MARKER] : []), seedMarker, ...(explain ? [ASK_EXPLAIN_MARKER] : [])],
     (name) => reactionAdd(token, channelId, ts, name, cookie),
     (name, e) => {
       const why = e instanceof Error ? e.message : String(e);
@@ -3982,6 +4062,7 @@ async function cmdAsk(token: string, args: AskArgs): Promise<void> {
     explain,
     explainExit: !!args.explainExit,
   };
+  if (multi) ctx.multi = true;
   if (threadTs) ctx.threadParentTs = threadTs;
   if (cookie) ctx.cookie = cookie;
   await askWaitForAnswer(token, ctx);
@@ -4140,7 +4221,11 @@ async function cmdAskEdit(token: string, args: {
   const reactable = choices.slice(0, ASK_MAX_REACTION_CHOICES);
   const overflow = choices.slice(ASK_MAX_REACTION_CHOICES);
   const oldText = typeof t.msg.text === "string" ? t.msg.text : "";
-  let next = askBuildText(question, body, reactable, overflow, old.threadOnly, lang, old.explain);
+  if (old.multi && reactable.length + overflow.length < 2) {
+    console.error(`✗ This is a --multi question — keep at least two choices (or void it and ask again without --multi)`);
+    process.exit(ASK_EXIT_ERROR);
+  }
+  let next = askBuildText(question, body, reactable, overflow, old.threadOnly, lang, old.explain, !!old.multi);
   // An invalid-ballot notice still in force stays (it names the people who
   // have to fix their vote); it is only possible when the options did not change.
   const invalid = readInvalidNotice(oldText);
@@ -4180,7 +4265,8 @@ async function cmdAskEdit(token: string, args: {
   if (choicesChanged) {
     // Re-seed in order: 1..n then ➕ last, as a fresh question has them. The
     // old marker comes off as whatever it was seeded as (❓ on an old pill).
-    const tail = (m: string) => old.explain ? [m, ASK_EXPLAIN_MARKER] : [m];
+    // A multi question's ☑️ sits between the pills and the marker.
+    const tail = (m: string) => [...(old.multi ? [ASK_SUBMIT_MARKER] : []), m, ...(old.explain ? [ASK_EXPLAIN_MARKER] : [])];
     for (const name of [...old.reactable.map((_, i) => ASK_KEYCAPS[i]!.name), ...tail(oldSeed)]) {
       try { await reactionRemove(token, t.channelId, t.ts, name, args.cookie); } catch { /* already gone */ }
     }
@@ -4687,7 +4773,7 @@ async function askApplyVoid(token: string, t: AskVoidTarget, reason: string, sup
     console.error(`✗ ${shown}: failed to rewrite: ${e instanceof Error ? e.message : String(e)}`);
     return false;
   }
-  for (const name of [...t.parsed.reactable.map((_, i) => ASK_KEYCAPS[i]!.name), t.seedMarker, ...(t.parsed.explain ? [ASK_EXPLAIN_MARKER] : [])]) {
+  for (const name of [...t.parsed.reactable.map((_, i) => ASK_KEYCAPS[i]!.name), ...(t.parsed.multi ? [ASK_SUBMIT_MARKER] : []), t.seedMarker, ...(t.parsed.explain ? [ASK_EXPLAIN_MARKER] : [])]) {
     try { await reactionRemove(token, t.channelId, t.ts, name, cookie); } catch { /* not ours / already gone */ }
   }
   try {
@@ -4913,7 +4999,12 @@ async function cmdAskWaitFor(token: string, args: { link: string; timeout: numbe
       if (answerSkipped || !how.byReply) return false;
       if (editedTs && Number(m.ts) > Number(editedTs)) return false;
       const t = typeof m.text === "string" ? m.text.trim() : "";
-      const hit = t === parsed.answer || (how.n !== undefined && (new RegExp(`^[(（]?${how.n}(?![0-9])`).test(t) || askReplyPicked(t, parsed.answer, how.n)));
+      const hit = t === parsed.answer || (how.n !== undefined && (new RegExp(`^[(（]?${how.n}(?![0-9])`).test(t) || askReplyPicked(t, parsed.answer, how.n)))
+        || (how.ns !== undefined && (() => {
+          // A --multi reply: the one that names exactly the numbers the stamp records.
+          const picked = askMatchChoices(t, Array.from({ length: Math.max(...how.ns!) }, () => ""));
+          return picked.kind === "chosen" && picked.indexes.join(",") === how.ns!.join(",");
+        })());
       if (hit) answerSkipped = true;
       return hit;
     };
@@ -5010,6 +5101,7 @@ function askWaitCtxFrom(
     explain: parsed.explain,
     explainExit: !!o.explainExit,
   };
+  if (parsed.multi) ctx.multi = true;
   if (loc.threadTs) ctx.threadParentTs = loc.threadTs;
   if (o.cookie) ctx.cookie = o.cookie;
   if (o.after) ctx.after = o.after;
@@ -7389,6 +7481,7 @@ async function main(): Promise<void> {
         .option("limit", { type: "number", default: 50, describe: "With --ls: how many recent asks to check" })
         .option("reason", { type: "string", describe: "With --void: why it is void (written into the message)" })
         .option("superseded-by", { type: "string", describe: "With --void: permalink of the question that replaces it" })
+        .option("multi", { type: "boolean", describe: "Let the answerer pick SEVERAL choices: they press every pill that applies, then ☑️ (seeded after the pills) to submit — pills alone never settle it — or reply with the numbers (\"1 3\", \"1,3\"). The answer is every chosen choice, one per line on stdout; --json adds `answers` and `choices` (1-based). Several submitters must pick the same set. Needs at least two choices. A re-ask or edit keeps it." })
         .option("explain", { type: "boolean", describe: "Also offer an ℹ️ 'explain' pill (seeded after ➕): pressing it asks YOU to explain the question in its thread and is never an answer — the question stays open. --wait/--waitFor report it on stderr (and as `explain` in --json), and post one thread note per question. Default: $SLACK_HUB_ASK_EXPLAIN=1 turns it on; --no-explain turns it off." })
         .option("explain-exit", { type: "boolean", default: false, describe: "With --wait / --waitFor: exit 7 (stdout empty; --json status \"explain\") when someone presses ℹ️ — once per question, on the run that posts the thread note. The question stays open: explain, then collect again." })
         .option("json", { type: "boolean", default: false, describe: "With --pending: one JSON object per answered question (sender, answer, collect command). With --wait / --waitFor: print ONE JSON object on stdout — {status, answer, how, who, notes:[{ts,user,text,permalink}], cursor, permalink} — instead of the bare answer. `notes` are the audience's replies that are not the answer (thread replies; plain replies too in a 1:1 DM). Exit codes unchanged." })
@@ -7548,6 +7641,7 @@ async function main(): Promise<void> {
           if (!argv.lang) argv.lang = t.parsed.lang;
           // A re-ask offers what the old question offered, unless told otherwise.
           if (argv.explain === undefined && t.parsed.explain) argv.explain = true;
+          if (argv.multi === undefined && t.parsed.multi) argv.multi = true;
           argv.void = undefined;
         }
         if (!voidAfter && (argv.target === "void" || voidFlag.length)) {
@@ -7677,6 +7771,7 @@ async function main(): Promise<void> {
         if (argv.wait) args.wait = true;
         if (argv.json) args.json = true;
         if (typeof argv.explain === "boolean") args.explain = argv.explain;
+        if (argv.multi) args.multi = true;
         if (argv["explain-exit"]) args.explainExit = true;
         if (voidAfter) args.voidAfter = voidAfter;
         if (argv["channel-id"]) args.channelId = argv["channel-id"];

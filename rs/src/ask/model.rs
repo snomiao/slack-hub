@@ -41,6 +41,8 @@ pub const ASK_OTHER_MARKERS: [&str; 2] = [ASK_OTHER_MARKER, ASK_MARKER];
 /// The "explain" pill (ℹ️).
 pub const ASK_EXPLAIN_MARKER: &str = "information_source";
 pub const ASK_EXPLAIN_PREFIX: &str = ":information_source: ";
+/// The submit pill of a `--multi` question (☑️).
+pub const ASK_SUBMIT_MARKER: &str = "ballot_box_with_check";
 /// What `markResolved` stamps on a settled question (✅).
 pub const ASK_RESOLVED_MARKER: &str = "white_check_mark";
 pub const ASK_RESOLVED_PREFIX: &str = ":white_check_mark: ";
@@ -106,6 +108,8 @@ pub struct AskCopy {
     pub instruction_reaction_here: String,
     pub instruction_text_thread: String,
     pub instruction_text_here: String,
+    pub instruction_multi_thread: String,
+    pub instruction_multi_here: String,
     pub overflow_note: String,
     pub other_thread: String,
     pub other_here: String,
@@ -129,6 +133,8 @@ impl AskCopy {
             instruction_reaction_here: s("instructionReactionHere")?,
             instruction_text_thread: s("instructionTextThread")?,
             instruction_text_here: s("instructionTextHere")?,
+            instruction_multi_thread: s("instructionMultiThread")?,
+            instruction_multi_here: s("instructionMultiHere")?,
             overflow_note: s("overflowNote")?,
             other_thread: format!("{ASK_OTHER_PREFIX}{}", s("otherThread")?),
             other_here: format!("{ASK_OTHER_PREFIX}{}", s("otherHere")?),
@@ -152,9 +158,16 @@ impl AskCopy {
         Ok(c)
     }
 
-    /// The four instruction lines, in the order the TypeScript lists them.
-    fn instructions(&self) -> [&str; 4] {
-        [&self.instruction_reaction_thread, &self.instruction_reaction_here, &self.instruction_text_thread, &self.instruction_text_here]
+    /// The six instruction lines, in the order the TypeScript lists them.
+    fn instructions(&self) -> [&str; 6] {
+        [
+            &self.instruction_reaction_thread,
+            &self.instruction_reaction_here,
+            &self.instruction_text_thread,
+            &self.instruction_text_here,
+            &self.instruction_multi_thread,
+            &self.instruction_multi_here,
+        ]
     }
 
     /// `answeredVia(how, who)`.
@@ -418,7 +431,7 @@ pub fn ask_is_explain_note(copies: &Copies, text: Option<&str>) -> bool {
 
 /// askBuildText: the question body.
 #[allow(clippy::too_many_arguments)]
-pub fn ask_build_text(copies: &Copies, question: &str, body: &str, reactable: &[String], overflow: &[String], thread_only: bool, lang: Lang, explain: bool) -> String {
+pub fn ask_build_text(copies: &Copies, question: &str, body: &str, reactable: &[String], overflow: &[String], thread_only: bool, lang: Lang, explain: bool, multi: bool) -> String {
     let c = copies.of(lang);
     let mut lines: Vec<String> = vec![format!("{ASK_MARKER_PREFIX}*{question}*")];
     if !body.is_empty() {
@@ -438,7 +451,12 @@ pub fn ask_build_text(copies: &Copies, question: &str, body: &str, reactable: &[
             lines.push(c.overflow_note.clone());
         }
         lines.push(String::new());
-        lines.push(if thread_only { c.instruction_reaction_thread.clone() } else { c.instruction_reaction_here.clone() });
+        lines.push(match (multi, thread_only) {
+            (true, true) => c.instruction_multi_thread.clone(),
+            (true, false) => c.instruction_multi_here.clone(),
+            (false, true) => c.instruction_reaction_thread.clone(),
+            (false, false) => c.instruction_reaction_here.clone(),
+        });
     } else {
         lines.push(String::new());
         if explain {
@@ -581,6 +599,8 @@ fn ask_resolved_stamp_index(lines: &[&str]) -> isize {
 pub struct ResolvedHow {
     pub by_reply: bool,
     pub n: Option<f64>,
+    /// The numbers a multi-select reply named (`返信 (1, 3)`), when it named two or more.
+    pub ns: Option<Vec<f64>>,
 }
 
 pub fn ask_resolved_how(text: &str) -> ResolvedHow {
@@ -588,9 +608,19 @@ pub fn ask_resolved_how(text: &str) -> ResolvedHow {
     let at = ask_resolved_stamp_index(&lines);
     let stamp = if at > 0 { lines[at as usize] } else { lines.get(1).copied().unwrap_or("") };
     let u = jsre::utf16(stamp);
-    match re(r"^_(?:返信|Answered by reply)(?: \((\d+)\))?", "").exec(&u, 0) {
-        None => ResolvedHow { by_reply: false, n: None },
-        Some(m) => ResolvedHow { by_reply: true, n: m.text(&u, 1).filter(|d| !d.is_empty()).map(|d| js::string_to_number(&d)) },
+    match re(r"^_(?:返信|Answered by reply)(?: \((\d+)((?:, \d+)+)?\))?", "").exec(&u, 0) {
+        None => ResolvedHow { by_reply: false, n: None, ns: None },
+        Some(m) => {
+            let first = m.text(&u, 1).filter(|d| !d.is_empty());
+            match m.text(&u, 2).filter(|d| !d.is_empty()) {
+                Some(rest) => {
+                    let mut ns = vec![js::string_to_number(&first.unwrap_or_default())];
+                    ns.extend(rest.split(", ").filter(|d| !d.is_empty()).map(js::string_to_number));
+                    ResolvedHow { by_reply: true, n: None, ns: Some(ns) }
+                }
+                None => ResolvedHow { by_reply: true, n: first.map(|d| js::string_to_number(&d)), ns: None },
+            }
+        }
     }
 }
 
@@ -609,6 +639,8 @@ pub struct Open {
     pub thread_only: bool,
     pub lang: Lang,
     pub explain: bool,
+    /// A `--multi` question: several choices may be picked.
+    pub multi: bool,
 }
 
 /// AskParsed.
@@ -712,8 +744,9 @@ pub fn ask_parse_message(copies: &Copies, text: &str) -> AskParsed {
     let last = lines.last().copied().unwrap_or("");
     let Some(lang) = ASK_LANGS.into_iter().find(|&l| copies.of(l).instructions().contains(&last)) else { return AskParsed::Other };
     let c = copies.of(lang);
-    let thread_only = last == c.instruction_reaction_thread || last == c.instruction_text_thread;
-    let has_choices = last == c.instruction_reaction_thread || last == c.instruction_reaction_here;
+    let multi = last == c.instruction_multi_thread || last == c.instruction_multi_here;
+    let thread_only = last == c.instruction_reaction_thread || last == c.instruction_text_thread || last == c.instruction_multi_thread;
+    let has_choices = multi || last == c.instruction_reaction_thread || last == c.instruction_reaction_here;
 
     let mut lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
     if let Some(rest) = lines[0].strip_prefix(ASK_MARKER_PREFIX) {
@@ -802,7 +835,7 @@ pub fn ask_parse_message(copies: &Copies, text: &str) -> AskParsed {
     let to = usize::try_from(body_end).unwrap_or(0).max(from).min(view.len());
     let body = view[from..to].join("\n");
     let body = body.trim_start_matches('\n').trim_end_matches('\n').to_string();
-    AskParsed::Open(Open { question, body, reactable, overflow, thread_only, lang, explain })
+    AskParsed::Open(Open { question, body, reactable, overflow, thread_only, lang, explain, multi })
 }
 
 /// askSeedMarker: the marker reaction an open question was seeded with (➕,
