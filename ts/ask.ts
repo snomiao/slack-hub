@@ -173,7 +173,7 @@ interface AskCopy {
   pronounHeader: string;
   pronounMatch: (field: string, word: string, context: string) => string;
   pronounMore: (n: number) => string;
-  pronounField: (kind: "question" | "body" | "choice", n?: number) => string;
+  pronounChoice: (n: number) => string;
 }
 
 /** The standing "none of these" choice (`otherThread` / `otherHere`), listed
@@ -215,8 +215,7 @@ function askCopyOf(lang: AskLang): AskCopy {
     pronounHeader: s("pronounHeader"),
     pronounMatch: (field, word, context) => s("pronounMatch", { field, word, context }),
     pronounMore: (n) => s("pronounMore", { n }),
-    pronounField: (kind, n) =>
-      kind === "choice" ? s("pronounChoice", { n: n ?? 0 }) : s(kind === "body" ? "pronounBody" : "pronounQuestion"),
+    pronounChoice: (n) => s("pronounChoice", { n }),
   };
 }
 

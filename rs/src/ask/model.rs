@@ -122,8 +122,6 @@ pub struct AskCopy {
     pub pronoun_header: String,
     pronoun_match: String,
     pronoun_more: String,
-    pronoun_question: String,
-    pronoun_body: String,
     pronoun_choice: String,
 }
 
@@ -151,8 +149,6 @@ impl AskCopy {
             pronoun_header: s("pronounHeader")?,
             pronoun_match: raw("pronounMatch")?,
             pronoun_more: raw("pronounMore")?,
-            pronoun_question: s("pronounQuestion")?,
-            pronoun_body: s("pronounBody")?,
             pronoun_choice: raw("pronounChoice")?,
         };
         // The templates filled later are checked now, while the command can
@@ -210,17 +206,7 @@ impl AskCopy {
         fill(&self.pronoun_more, &[("n", n.to_string())])
     }
 
-    /// `pronounField("question")`.
-    pub fn pronoun_question(&self) -> &str {
-        &self.pronoun_question
-    }
-
-    /// `pronounField("body")`.
-    pub fn pronoun_body(&self) -> &str {
-        &self.pronoun_body
-    }
-
-    /// `pronounField("choice", n)`.
+    /// `pronounChoice(n)`.
     pub fn pronoun_choice(&self, n: usize) -> Result<String, HandBack> {
         fill(&self.pronoun_choice, &[("n", n.to_string())])
     }

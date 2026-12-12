@@ -1,12 +1,14 @@
 // The pronoun check on the ask, ask --edit and poll gates.
 //
-// A card is read out of context, by more than one person, and its answer is
-// kept on record. A choice that says 「我来上」 or "I'll take it" names nobody
-// once the card is forwarded, quoted, or read a week later: which "I"? So the
-// gate lists every personal pronoun in the question, the body and the choices
-// (field, word, a little context) and asks for a name instead: a person or a
-// lane. Warning only: nothing is refused, and the --code flow is untouched
-// (the code hashes what is posted, not this preview).
+// A choice is what the answerer clicks, and the answer is kept on record as
+// that choice's words. A choice that says 「我来上」 or "I'll take it" names
+// nobody once it is clicked by someone else, forwarded, or read a week later:
+// which "I"? So the gate lists every personal pronoun in the choices (choice
+// number, word, a little context) and asks for a name instead: a person or a
+// lane. The question and the body are not checked: the answer is the choice,
+// and a hint an agent can read is enough. Warning only: nothing is refused,
+// and the --code flow is untouched (the code hashes what is posted, not this
+// preview).
 //
 // The words are first and second person only, the ones that hide who acts and
 // who is asked:
@@ -115,16 +117,11 @@ export function pronounMatches(text: string): PronounMatch[] {
   return hits.sort((x, y) => x.index - y.index);
 }
 
-/** The gate's pronoun section for a card: empty when it names people
- *  throughout. Its words come from the language pack of `lang`. */
-export function pronounLines(lang: AskLang, question: string, body: string, choices: string[]): string[] {
+/** The gate's pronoun section for a card's choices: empty when they name
+ *  people throughout. Its words come from the language pack of `lang`. */
+export function pronounLines(lang: AskLang, choices: string[]): string[] {
   const c = ASK_COPY[lang];
-  const fields: { label: string; text: string }[] = [
-    { label: c.pronounField("question"), text: question },
-    { label: c.pronounField("body"), text: body },
-    ...choices.map((text, i) => ({ label: c.pronounField("choice", i + 1), text })),
-  ];
-  const all = fields.flatMap((f) => pronounMatches(f.text).map((m) => ({ label: f.label, m })));
+  const all = choices.flatMap((text, i) => pronounMatches(text).map((m) => ({ label: c.pronounChoice(i + 1), m })));
   if (!all.length) return [];
   const shown = all.slice(0, PRONOUN_MAX_LINES);
   return [

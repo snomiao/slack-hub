@@ -113,12 +113,12 @@ fn cmd_poll(c: &Ctx, token: &str, a: &PollArgs) -> Result<(), Stop> {
         let closes = if until.is_empty() { String::new() } else { format!(" — closes {until}") };
         lines.push(format!("  Rule:     {rule}{closes}"));
         lines.push("  Note:     your own votes are not counted (the pills are seeds you added, so they can't be told apart)".into());
-        // As on the ask gate, in the language the card's text is written in.
+        // As on the ask gate (choices only), in the language the card's text is written in.
         let mut content: Vec<&str> = vec![&question, &body];
         content.extend(choices.iter().map(String::as_str));
         let sys = super::post::system_locale(c);
         let lang = ask_resolve_lang(None, hub_env(c.cfg, "LANG"), &[], &content, sys.as_deref()).map_or(Lang::En, |(l, _)| l);
-        let pronouns = super::pronoun::lines(c.copies.of(lang), &question, &body, &choices).map_err(|_| Stop::HandBack)?;
+        let pronouns = super::pronoun::lines(c.copies.of(lang), &choices).map_err(|_| Stop::HandBack)?;
         lines.extend(pronouns.iter().map(|l| strip_terminal_controls(l)));
         lines.push("--------------------------------────────────".into());
         let clock = gate::clock_line(c.cfg, crate::quiet::now_ms(), recipient_tz.as_deref())?;

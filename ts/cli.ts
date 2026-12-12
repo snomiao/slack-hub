@@ -3894,10 +3894,10 @@ async function cmdAsk(token: string, args: AskArgs): Promise<void> {
       ...(explain ? [`  Explain:  ℹ️ pill offered — pressing it asks you to explain; it is never an answer`] : []),
       ...(args.voidAfter ? [`  Then void: ${stripTerminalControls(args.voidAfter.link)} (reason: ${stripTerminalControls(args.voidAfter.reason || "none")}) — replaced by this question`] : []),
       `  Language: ${lang} (${({ flag: "--lang", env: "SLACK_HUB_LANG", readers: "answerers' Slack locale", content: "the question's text", system: "system locale", default: "default" })[picked.source]}; override with --lang)`,
-      // A pronoun names nobody once the card is read out of context: say so
-      // here, where the asker looks before committing. Preview only — the
-      // code hashes the posted text, so the --code run is unchanged.
-      ...pronounLines(lang, question, body, escChoices).map(stripTerminalControls),
+      // A pronoun in a choice names nobody once someone else clicks it: say
+      // so here, where the asker looks before committing. Choices only; preview
+      // only — the code hashes the posted text, so the --code run is unchanged.
+      ...pronounLines(lang, escChoices).map(stripTerminalControls),
       `--------------------------------────────────`,
     ], recipientTz);
   }
@@ -4173,9 +4173,8 @@ async function cmdAskEdit(token: string, args: {
            ...choices.map((c, i) => `    + ${i + 1}. ${askFlatten(c)}`)]
         : [`  Choices: (unchanged)`]),
       ...(lang !== old.lang ? [`  Language: ${old.lang} → ${lang} (the instructions are rewritten)`] : []),
-      // The edited card is read out of context as much as a new one: the same
-      // pronoun check as the ask gate, on the card as it will read.
-      ...pronounLines(lang, question, body, choices).map(stripTerminalControls),
+      // The same pronoun check as the ask gate, on the choices as they will read.
+      ...pronounLines(lang, choices).map(stripTerminalControls),
       `----------------------------------------------`,
     ]);
   }
@@ -5159,8 +5158,8 @@ async function cmdPoll(token: string, args: PollArgs): Promise<void> {
       `  Rule:     ${multi ? "any number of votes per person (--multi)" : "one vote per person"}${until ? ` — closes ${until}` : ""}`,
       // Said out loud at the gate: this is the surprising half of the command.
       `  Note:     your own votes are not counted (the pills are seeds you added, so they can't be told apart)`,
-      // As on the ask gate, in the language the card's text is written in.
-      ...pronounLines(askResolveLang({ content: [question, body, ...choices] })?.lang ?? "en", question, body, choices).map(stripTerminalControls),
+      // As on the ask gate (choices only), in the language the card's text is written in.
+      ...pronounLines(askResolveLang({ content: [question, body, ...choices] })?.lang ?? "en", choices).map(stripTerminalControls),
       `--------------------------------────────────`,
     ], recipientTz);
   }

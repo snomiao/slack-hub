@@ -21,11 +21,9 @@
     "howReplyN": "reply ({n})",
     "voidStamp": "_Void{reason} — this question no longer takes answers._",
     "supersededBy": "↪ Replaced by: {link}",
-    "pronounHeader": "⚠ Personal pronouns. A card is read out of context, by more than one person, and its answer is kept on record: write who acts by name (a person or a lane, e.g. alice, deploybot) instead. Warning only.",
+    "pronounHeader": "⚠ Personal pronouns in the choices. A choice is what the answerer clicks, and the answer is kept on record in its words: write who acts by name (a person or a lane, e.g. alice, deploybot) instead. Warning only.",
     "pronounMatch": "{field}: \"{word}\" — {context}",
     "pronounMore": "… and {n} more",
-    "pronounQuestion": "question",
-    "pronounBody": "body",
     "pronounChoice": "choice {n}"
   },
   "choice_patterns": [

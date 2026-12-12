@@ -21,11 +21,9 @@
     "howReplyN": "返信 ({n})",
     "voidStamp": "_無効{reason} — この質問への回答は受け付けません。_",
     "supersededBy": "↪ 新しい質問: {link}",
-    "pronounHeader": "⚠ 人称代名詞があります。カードは文脈なしに複数の人が読み、回答は記録に残ります。誰が動くのかを名前 (人またはレーン。例: alice、deploybot) で書いてください。警告のみです。",
+    "pronounHeader": "⚠ 選択肢に人称代名詞があります。選択肢は回答者が押すもので、回答はその文言のまま記録に残ります。誰が動くのかを名前 (人またはレーン。例: alice、deploybot) で書いてください。警告のみです。",
     "pronounMatch": "{field}: 「{word}」 — {context}",
     "pronounMore": "… ほか {n} 件",
-    "pronounQuestion": "質問",
-    "pronounBody": "本文",
     "pronounChoice": "選択肢 {n}"
   },
   "choice_patterns": [

@@ -101,8 +101,8 @@ fn copy_json(c: &AskCopy) -> Value {
         "howReaction": c.how_reaction("2️⃣").unwrap(), "howReplyN": c.how_reply_n(12).unwrap(),
         "voidStamp": [c.void_stamp("why").unwrap(), c.void_stamp("").unwrap()], "supersededBy": c.superseded_by("https://x.example").unwrap(),
         "pronounHeader": c.pronoun_header,
-        "pronounMatch": c.pronoun_match("question", "you", "can [you] check").unwrap(), "pronounMore": c.pronoun_more(3).unwrap(),
-        "pronounField": [c.pronoun_question(), c.pronoun_body(), c.pronoun_choice(2).unwrap()],
+        "pronounMatch": c.pronoun_match("choice 1", "you", "[you] check").unwrap(), "pronounMore": c.pronoun_more(3).unwrap(),
+        "pronounChoice": c.pronoun_choice(2).unwrap(),
     })
 }
 

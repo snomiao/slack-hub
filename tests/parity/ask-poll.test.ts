@@ -192,16 +192,17 @@ const ARGS: Case[] = [
 askParity("ask: the confirm gate", GATE);
 
 // The pronoun warning (ts/pronounHint.ts, rs/src/ask/pronoun.rs): the same
-// patterns, the same context, the same pack copy, on both gates.
+// patterns, the same context, the same pack copy, on both gates. Choices only:
+// the question and the body are not checked.
 const lacks = (stream: "stdout" | "stderr", needle: string) => (o: Outcome) => expect(o[stream]).not.toContain(needle);
 const PRONOUNS: Case[] = [
-  { name: "pronouns: zh, each field, in the card's language", args: ["ask", "#general", "@alice 这次由我来上线吗？", "我来上", "alice 来上", "你们看", "--body", "背景: 咱们先停，您确认"], fixtures: BASE, check: all(exits(1), has("stdout", "--- Pronouns ---------------------------------\n"), has("stdout", "    質問: 「我」 — … 这次由[我]来上线吗？\n"), has("stdout", "    選択肢 1: 「我」 — [我]来上\n"), has("stdout", "    選択肢 3: 「你们」 — [你们]看\n"), has("stdout", "「咱们」"), has("stdout", "「您」"), notPosted) },
-  { name: "pronouns: ja, and an honorific that is not one", args: ["ask", "#general", "@alice 私が出しますか？", "あなたの判断で", "君に任せる", "我々で", "僕がやる", "俺がやる", "山田君で"], fixtures: BASE, check: all(has("stdout", "「私」"), has("stdout", "「あなた」"), has("stdout", "「君」 — [君]に任せる"), has("stdout", "「我々」"), has("stdout", "「僕」"), has("stdout", "「俺」"), lacks("stdout", "選択肢 7")) },
-  { name: "pronouns: en, whole words only", args: ["ask", "#general", "@alice Should I deploy to the US region, or do you?", "I will", "we wait", "tell us", "my call", "our call", "your call", "ping me", "iOS", "IPv4", "I/O"], fixtures: BASE, check: all(has("stdout", `    question: "I" — … Should [I] deploy to…\n`), has("stdout", `    question: "you" — …on, or do [you]?\n`), has("stdout", `    choice 7: "me" — ping [me]\n`), lacks("stdout", "choice 8"), lacks("stdout", "choice 10"), lacks("stdout", `"US"`)) },
-  { name: "pronouns: past ten, the rest counted", args: ["ask", "#general", `@alice ${"you ".repeat(12)}?`], fixtures: BASE, check: has("stdout", "    … and 2 more\n") },
-  { name: "pronouns: compounds, code and links are not", args: ["ask", "#general", "@alice 自我介绍 我慢して `I am you` https://x.example/you :us: ok?", "私立", "隐私", "公僕", "君主", "迷你"], fixtures: BASE, check: all(exits(1), lacks("stdout", "Pronouns")) },
+  { name: "pronouns: zh, choices only, in the card's language", args: ["ask", "#general", "@alice 这次由我来上线吗？", "我来上", "alice 来上", "你们看", "--body", "背景: 咱们先停，您确认"], fixtures: BASE, check: all(exits(1), has("stdout", "--- Pronouns ---------------------------------\n"), has("stdout", "    選択肢 1: 「我」 — [我]来上\n"), has("stdout", "    選択肢 3: 「你们」 — [你们]看\n"), lacks("stdout", "選択肢 2:"), lacks("stdout", "質問: "), lacks("stdout", "「咱们」"), lacks("stdout", "「您」"), notPosted) },
+  { name: "pronouns: ja, and an honorific that is not one", args: ["ask", "#general", "@alice 私が出しますか？", "私が出す", "あなたの判断で", "君に任せる", "我々で", "僕がやる", "俺がやる", "山田君で"], fixtures: BASE, check: all(has("stdout", "    選択肢 1: 「私」 — [私]が出す\n"), has("stdout", "「あなた」"), has("stdout", "「君」 — [君]に任せる"), has("stdout", "「我々」"), has("stdout", "「僕」"), has("stdout", "「俺」"), lacks("stdout", "選択肢 7")) },
+  { name: "pronouns: en, whole words only", args: ["ask", "#general", "@alice Should I deploy, or do you?", "I will", "we wait", "tell us", "my call", "our call", "your call", "ping me", "iOS", "US region", "I/O"], fixtures: BASE, check: all(has("stdout", `    choice 1: "I" — [I] will\n`), has("stdout", `    choice 7: "me" — ping [me]\n`), lacks("stdout", "choice 8"), lacks("stdout", "choice 9"), lacks("stdout", "choice 10"), lacks("stdout", `"US"`), lacks("stdout", "question: ")) },
+  { name: "pronouns: past ten, the rest counted", args: ["ask", "#general", "@alice q?", "you ".repeat(12).trim()], fixtures: BASE, check: has("stdout", "    … and 2 more\n") },
+  { name: "pronouns: compounds, code and links are not; nor is the question", args: ["ask", "#general", "@alice can you pick one?", "自我介绍", "我慢して", "`I am you`", "https://x.example/you", ":us: ok", "私立", "隐私", "公僕", "君主", "迷你"], fixtures: BASE, check: all(exits(1), lacks("stdout", "Pronouns")) },
   { name: "pronouns: terminal controls are stripped from the context", args: ["ask", "#general", "@alice q", "\u001b[31m你\u001b[0m 来"], fixtures: BASE, check: has("stdout", "[你]") },
-  { name: "pronouns: --lang en picks the en copy", args: ["ask", "#general", "@alice 我来上线吗？", "--lang", "en"], fixtures: BASE, check: has("stdout", `    question: "我" — … [我]来上线吗？\n`) },
+  { name: "pronouns: --lang en picks the en copy", args: ["ask", "#general", "@alice 上线吗？", "我来上", "--lang", "en"], fixtures: BASE, check: has("stdout", `    choice 1: "我" — [我]来上\n`) },
 ];
 askParity("ask: the pronoun warning", PRONOUNS);
 askParity("ask: arguments", ARGS);
@@ -367,8 +368,9 @@ const EDIT: Case[] = [
   { name: "edit: answered", args: ["ask", "--edit", LINK], fixtures: { ...BASE, ...AT(msg(RESOLVED)) }, check: has("stderr", "already answered (answer: 2. no) — cannot be changed") },
   { name: "edit: not mine, --as-bot", args: ["ask", "--edit", LINK, "--as-bot"], env: { SLACK_BOT_TOKEN: "xoxb-bot" }, fixtures: { ...BASE, ...BOT_AUTH, ...AT(OWN_OPEN) }, check: has("stderr", "not a question posted by you (@bot (U000000B0) — Acme [as bot])") },
   { name: "edit: an unresolved tag", args: ["ask", "--edit", LINK, "@nobody q"], fixtures: { ...BASE, ...AT(OWN_OPEN), "conversations.members": { ok: true, members: [] } }, check: exits(3) },
-  { name: "edit: pronouns in the edited card", args: ["ask", "--edit", LINK, "@alice 我来上线吗？", "--body", "mail me@x.example if you can"], fixtures: { ...BASE, ...AT(OWN_OPEN) }, check: all(exits(1), has("stdout", "--- Pronouns ---------------------------------\n"), has("stdout", `    question: "我" — … [我]来上线吗？\n`), has("stdout", `    body: "you" — …xample if [you] can\n`), lacks("stdout", `"me"`)) },
-  { name: "edit: no pronouns, no section", args: ["ask", "--edit", LINK, "@alice ship it today?"], fixtures: { ...BASE, ...AT(OWN_OPEN) }, check: all(exits(1), lacks("stdout", "Pronouns")) },
+  { name: "edit: pronouns in the new choices", args: ["ask", "--edit", LINK, "@alice 我来上线吗？", "我来上", "mail me@x.example", "--body", "if you can"], fixtures: { ...BASE, ...AT(msg(ASKED, { reply_count: 1 })), "conversations.replies": HISTORY([{ user: ME, ts: "1700000001.000100", text: "mine" }]) }, check: all(exits(1), has("stdout", "--- Pronouns ---------------------------------\n"), has("stdout", `    choice 1: "我" — [我]来上\n`), lacks("stdout", `"me"`), lacks("stdout", `"you"`), lacks("stdout", "question: ")) },
+  { name: "edit: pronouns in the unchanged choices", args: ["ask", "--edit", LINK, "@alice ship it today?"], fixtures: { ...BASE, ...AT(msg(Q("<@U00000001> ship it?", ["I will", "alice will"]), { reactions: [{ name: "one", users: [ME, "U00000002"] }, { name: "heavy_plus_sign", users: [ME] }] })) }, check: all(exits(1), has("stdout", "  Choices: (unchanged)"), has("stdout", `    choice 1: "I" — [I] will\n`)) },
+  { name: "edit: a pronoun in the question only, no section", args: ["ask", "--edit", LINK, "@alice can you ship it today?"], fixtures: { ...BASE, ...AT(OWN_OPEN) }, check: all(exits(1), lacks("stdout", "Pronouns")) },
 ];
 askParity("ask --edit: refusals and the gate", EDIT);
 confirmed("ask --edit", [
@@ -394,8 +396,8 @@ const POLL_GATE: Case[] = [
   { name: "poll: --results and --close", args: ["poll", "--results", LINK, "--close", LINK], fixtures: BASE, check: has("stderr", "Error: pass --results or --close, not both") },
   { name: "poll: --results with a target", args: ["poll", "#general", "--results", LINK], fixtures: BASE, check: has("stderr", "Error: --results/--close reads an existing poll") },
   { name: "poll: --no-notify is not an option", args: ["poll", "--results", LINK, "--no-notify"], fixtures: BASE, check: all(exits(1), has("stderr", "Unknown argument: notify")) },
-  { name: "poll: pronouns, in the language of the text", args: ["poll", "#general", "Which day works for you?", "Mon", "我都行"], fixtures: BASE, check: all(exits(1), has("stdout", "    質問: 「you」 — …works for [you]?\n"), has("stdout", "    選択肢 2: 「我」 — [我]都行\n")) },
-  { name: "poll: pronouns, SLACK_HUB_LANG naming no language falls back to en", args: ["poll", "#general", "Lunch for us?", "a", "b"], env: { SLACK_HUB_LANG: "fr" }, fixtures: BASE, check: has("stdout", `    question: "us" — Lunch for [us]?\n`) },
+  { name: "poll: pronouns in the choices, in the language of the text", args: ["poll", "#general", "Which day works for you?", "Mon", "我都行"], fixtures: BASE, check: all(exits(1), has("stdout", "    選択肢 2: 「我」 — [我]都行\n"), lacks("stdout", "「you」"), lacks("stdout", "質問: ")) },
+  { name: "poll: pronouns, SLACK_HUB_LANG naming no language falls back to en", args: ["poll", "#general", "Lunch?", "for us", "b"], env: { SLACK_HUB_LANG: "fr" }, fixtures: BASE, check: has("stdout", `    choice 1: "us" — for [us]\n`) },
 ];
 askParity("poll: the gate", POLL_GATE);
 confirmed("poll: posting", [
@@ -403,7 +405,7 @@ confirmed("poll: posting", [
   { name: "polled: as the bot", args: ["poll", "#general", "Lunch?", "a", "b", "--as-bot"], env: { SLACK_BOT_TOKEN: "xoxb-bot" }, fixtures: BASE, check: has("stderr", "--as-bot\n") },
   { name: "polled: a pill that will not go on", args: ["poll", "#general", "Lunch?", "a", "b"], fixtures: { ...BASE, "reactions.add": { ok: false, error: "x" } }, check: has("stderr", "(could not add marker ballot_box_with_ballot") },
   { name: "polled: the sent log", args: ["poll", "#general", "Lunch?", "a", "b"], env: { SLACK_HUB_ATTRIBUTION: null }, fixtures: BASE, check: (o) => expect(o.files[".config/slack-cli/sent.sqlite"]).toContain('"kind": "poll"') },
-  { name: "polled: pronouns warn at the gate only", args: ["poll", "#general", "Lunch for us?", "a", "b"], fixtures: BASE, check: all(exits(0), lacks("stdout", "Pronouns"), lacks("stderr", "Pronouns")) },
+  { name: "polled: pronouns warn at the gate only", args: ["poll", "#general", "Lunch?", "for us", "b"], fixtures: BASE, check: all(exits(0), lacks("stdout", "Pronouns"), lacks("stderr", "Pronouns")) },
 ]);
 
 const POLL_TEXT = pollBuildText("Lunch?", "", ["ramen", "soba", "udon"]);

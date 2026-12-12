@@ -236,7 +236,7 @@ function copyOf(lang: AskLang) {
     ...Object.fromEntries(Object.entries(c).filter(([, v]) => typeof v === "string")),
     answeredVia: [c.answeredVia("reaction 1️⃣", "alice"), c.answeredVia("x", "")], howReaction: c.howReaction("2️⃣"), howReplyN: c.howReplyN(12),
     voidStamp: [c.voidStamp("why"), c.voidStamp("")], supersededBy: c.supersededBy("https://x.example"),
-    pronounMatch: c.pronounMatch("question", "you", "can [you] check"), pronounMore: c.pronounMore(3),
-    pronounField: [c.pronounField("question"), c.pronounField("body"), c.pronounField("choice", 2)],
+    pronounMatch: c.pronounMatch("choice 1", "you", "[you] check"), pronounMore: c.pronounMore(3),
+    pronounChoice: c.pronounChoice(2),
   };
 }

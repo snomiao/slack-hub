@@ -1,7 +1,8 @@
-//! ts/pronounHint.ts: the pronoun check on the ask/poll gate. A card is read
-//! out of context, by more than one person, and its answer is kept on
-//! record, so a pronoun names nobody; the gate lists each one (field, word,
-//! context) and asks for a name. Warning only, preview only.
+//! ts/pronounHint.ts: the pronoun check on the ask/poll gate. A choice is
+//! what the answerer clicks, and the answer is kept on record in its words,
+//! so a pronoun in a choice names nobody; the gate lists each one (choice
+//! number, word, context) and asks for a name. Choices only (not the
+//! question or the body); warning only, preview only.
 //!
 //! The pattern strings are the TypeScript's, character for character, run
 //! through jsre: every index, and so every context, is the one JavaScript
@@ -106,14 +107,14 @@ pub fn matches(text: &str) -> Vec<Match> {
     hits
 }
 
-/// pronounLines: the gate's pronoun section, empty when the card names
-/// people throughout; its words from `copy`, the card language's pack.
-pub fn lines(copy: &AskCopy, question: &str, body: &str, choices: &[String]) -> Result<Vec<String>, HandBack> {
-    let mut fields: Vec<(String, &str)> = vec![(copy.pronoun_question().to_string(), question), (copy.pronoun_body().to_string(), body)];
+/// pronounLines: the gate's pronoun section for a card's choices, empty when
+/// they name people throughout; its words from `copy`, the card language's pack.
+pub fn lines(copy: &AskCopy, choices: &[String]) -> Result<Vec<String>, HandBack> {
+    let mut all: Vec<(String, Match)> = Vec::new();
     for (i, c) in choices.iter().enumerate() {
-        fields.push((copy.pronoun_choice(i + 1)?, c));
+        let label = copy.pronoun_choice(i + 1)?;
+        all.extend(matches(c).into_iter().map(|m| (label.clone(), m)));
     }
-    let all: Vec<(&str, Match)> = fields.iter().flat_map(|(label, text)| matches(text).into_iter().map(move |m| (label.as_str(), m))).collect();
     if all.is_empty() {
         return Ok(Vec::new());
     }

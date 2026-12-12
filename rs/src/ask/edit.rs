@@ -136,8 +136,8 @@ pub fn cmd_ask_edit(c: &Ctx, token: &str, a: &EditArgs) -> Result<(), Stop> {
         if lang != old.lang {
             lines.push(format!("  Language: {} → {} (the instructions are rewritten)", old.lang.as_str(), lang.as_str()));
         }
-        // The same pronoun check as the ask gate, on the card as it will read.
-        let pronouns = super::pronoun::lines(c.copies.of(lang), &question, &body, &choices).map_err(|_| Stop::HandBack)?;
+        // The same pronoun check as the ask gate, on the choices as they will read.
+        let pronouns = super::pronoun::lines(c.copies.of(lang), &choices).map_err(|_| Stop::HandBack)?;
         lines.extend(pronouns.iter().map(|l| strip_terminal_controls(l)));
         lines.push("----------------------------------------------".into());
         let clock = gate::clock_line(c.cfg, crate::quiet::now_ms(), None)?;

@@ -1,6 +1,7 @@
-// The pronoun check on the ask/poll gate (ts/pronounHint.ts). The CLI side —
-// the warning in the preview, the --code run unchanged — is in ask.test.ts;
-// rs/src/ask/pronoun.rs runs the same patterns and has the same cases.
+// The pronoun check on the ask/poll gate (ts/pronounHint.ts), on the choices
+// only. The CLI side — the warning in the preview, the --code run unchanged —
+// is in ask.test.ts; rs/src/ask/pronoun.rs runs the same patterns and has the
+// same cases.
 import { describe, expect, test } from "./harness.ts";
 import { PRONOUN_MAX_LINES, PRONOUN_SECTION, pronounLines, pronounMatches } from "../ts/pronounHint.ts";
 
@@ -68,27 +69,26 @@ describe("pronoun check: context", () => {
   });
 });
 
-describe("pronoun check: the gate's section", () => {
-  test("nothing for a card that names people", () => {
-    expect(pronounLines("en", "<@U00000001> alice or deploybot?", "", ["alice", "deploybot"])).toEqual([]);
+describe("pronoun check: the gate's section (choices only)", () => {
+  test("nothing for choices that name people", () => {
+    expect(pronounLines("en", ["alice", "deploybot"])).toEqual([]);
   });
-  test("en: field, word and context for each match, choices numbered from 1", () => {
-    const l = pronounLines("en", "Should I ship it?", "", ["alice", "you take it"]);
+  test("en: choice number, word and context for each match, numbered from 1", () => {
+    const l = pronounLines("en", ["alice", "you take it"]);
     expect(l[0]).toBe(PRONOUN_SECTION);
     expect(l[1]).toContain("write who acts by name");
-    expect(l.slice(2)).toEqual([`    question: "I" — Should [I] ship it?`, `    choice 2: "you" — [you] take it`]);
+    expect(l.slice(2)).toEqual([`    choice 2: "you" — [you] take it`]);
   });
   test("ja copy from the ja pack", () => {
-    const l = pronounLines("ja", "这次由我来上线吗？", "背景: 你看一下", ["我来上"]);
+    const l = pronounLines("ja", ["我来上", "bob 来上", "你们看"]);
     expect(l[1]).toContain("名前");
     expect(l.slice(2)).toEqual([
-      "    質問: 「我」 — 这次由[我]来上线吗？",
-      "    本文: 「你」 — 背景: [你]看一下",
       "    選択肢 1: 「我」 — [我]来上",
+      "    選択肢 3: 「你们」 — [你们]看",
     ]);
   });
   test(`at most ${PRONOUN_MAX_LINES} matches listed, the rest counted`, () => {
-    const l = pronounLines("en", Array.from({ length: PRONOUN_MAX_LINES + 3 }, () => "you").join(" "), "", []);
+    const l = pronounLines("en", Array.from({ length: PRONOUN_MAX_LINES + 3 }, () => "you"));
     expect(l.length).toBe(2 + PRONOUN_MAX_LINES + 1);
     expect(l.at(-1)).toBe("    … and 3 more");
   });
