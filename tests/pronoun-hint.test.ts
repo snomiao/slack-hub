@@ -20,6 +20,10 @@ describe("pronoun check: matches in each language", () => {
     expect(words("私達で対応")).toEqual(["私"]);
     expect(words("それで君はどう？")).toEqual(["君"]);
   });
+  test("an @tag is skipped, the words around it are not", () => {
+    expect(words("ping @me, I mean you")).toEqual(["I", "you"]);
+    expect(words("请@bob 看，我来")).toEqual(["我"]);
+  });
   test("several, in order of appearance", () => {
     expect(words("你和我？ or you and me")).toEqual(["你", "我", "you", "me"]);
   });
@@ -44,6 +48,11 @@ describe("pronoun check: no match", () => {
     "run `echo I am you` first?",
     "ping @me and <@U00000001>",
     ":us: flag",
+    // Japanese business text: 怪我 is an injury, Myページ and タイプI are
+    // Japanese compounds, and an email address is not a pronoun.
+    "怪我はありませんでした", "怪我人なし",
+    "Myページからログインしてください", "タイプIの件", "Iターン採用",
+    "mail me@example.com", "you@example.com or us@example.com",
   ]) test(t, () => expect(words(t)).toEqual([]));
 });
 

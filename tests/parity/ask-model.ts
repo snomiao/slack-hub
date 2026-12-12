@@ -94,7 +94,7 @@ const PRONOUN_INPUTS = [
   "这次由我来上线吗？", "我们", "你们看", "咱们", "您好", "迷你版", "自我介绍", "来自我们", "来自我的", "我慢して", "我慢慢来",
   "私が", "私立", "隐私。", "私達", "私自身", "公僕", "僕ら", "俺", "あなた方", "君は", "それで君が", "山田君", "タロウ君", "Taro君", "君主", "君達", "我々",
   "Should I?", "I'm", "iOS", "IPv4", "I/O", "US", "Us too", "us-east-1", "my.cnf", "me@x.example", "yours", "your call", "'you'",
-  "`you`", "```\nyou\n```", "<@U00000001|you>", "<https://x.example/our|our doc>", "https://x.example/you", ":us:", "@me", "Phase I.",
+  "you@x.example", "请@bob 看，我来", "怪我人", "Myページ", "タイプI", "`you`", "```\nyou\n```", "<@U00000001|you>", "<https://x.example/our|our doc>", "https://x.example/you", ":us:", "@me", "Phase I.",
   "𠀋𠀋𠀋𠀋𠀋𠀋\n我来", "a\u001b[31myou", "line one\n\n  you\tthere", "you you you you you you you you you you you you",
 ];
 const MATCH_CHOICES: string[][] = [["yes", "no"], ["中止", "続行"], ["(Release)", "Hold"], CHOICE_SETS[3]!, ["0", "1", "2"], ["yes", "yes"], ["", "x"]];

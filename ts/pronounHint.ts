@@ -1,4 +1,4 @@
-// The pronoun check on the ask/poll gate.
+// The pronoun check on the ask, ask --edit and poll gates.
 //
 // A card is read out of context, by more than one person, and its answer is
 // kept on record. A choice that says 「我来上」 or "I'll take it" names nobody
@@ -14,13 +14,15 @@
 //
 // Known limits (README and SKILL.md say the same). A heuristic, not a parser:
 // - CJK has no word boundaries. A short list of compounds is skipped (自我,
-//   我慢, 忘我, 无我, 唯我, 迷你; 私/僕/君 followed by another kanji, as in
-//   私立 私信 隐私 公僕 君主; 君 after a name, as in 山田君), so a rarer
-//   compound can still warn, and a pronoun written straight before a kanji
-//   (私見) can be missed; 私達, 私自身, 僕等 and 君達 are kept.
+//   我慢, 忘我, 无我, 唯我, 怪我, 迷你; 私/僕/君 followed by another kanji, as
+//   in 私立 私信 隐私 公僕 君主; 君 after a name, as in 山田君), so a rarer
+//   compound can still warn (我儘, 我慢強い), a pronoun written straight
+//   before a kanji (私見) can be missed, and so can Chinese 怪我 ("blame me");
+//   私達, 私自身, 僕等 and 君達 are kept.
 // - English: whole words only; `I` only as a capital; all-caps words (US, ME)
-//   are taken for acronyms; joined tokens (I/O, us-east-1, my.cnf) are not
-//   words. A roman numeral I (Phase I) still warns.
+//   are taken for acronyms; joined tokens (I/O, us-east-1, my.cnf, an email
+//   address, a word run into katakana as in Myページ) are not words. A roman
+//   numeral (Phase I) or an initial (Iさん) still warns.
 // - Not checked: third person, kana spellings (わたし, ぼく, きみ),
 //   possessives and reflexives (yours, myself), company words (弊社, 当社).
 // - Code spans, URLs, Slack <…> tokens, :emoji: and @names are skipped.
@@ -32,32 +34,36 @@ import { ASK_COPY, type AskLang } from "./ask.ts";
 
 /** What cannot be prose, blanked to spaces of the same length (so every index
  *  still points into the original): code, Slack's <…> tokens, URLs, :emoji:,
- *  @names. Applied in this order. */
+ *  @names. Applied in this order. An @ inside a word is an email address, not
+ *  a tag (the same lookbehind as the mention encoder in ts/format.ts): it is
+ *  left for PRONOUN_EN, which does not take `me` in me@example.com. */
 export const PRONOUN_MASKS: readonly (readonly [string, string])[] = [
   ["```[\\s\\S]*?```", "g"],
   ["`[^`\\n]*`", "g"],
   ["<(?:[@#!]|https?:|mailto:)[^>\\n]*>", "g"],
   ["https?:\\/\\/\\S+", "g"],
   [":[a-z0-9_+-]+:", "g"],
-  ["@[\\p{L}\\p{N}._-]+", "gu"],
+  ["(?<![A-Za-z0-9._@<\\-])@[\\p{L}\\p{N}._-]+", "gu"],
 ];
 
 /** zh and ja. Longest first; each single character carries its own guard
  *  against the compounds it hides in (see the limits above). */
 export const PRONOUN_CJK =
   "我们|你们|咱们|我々|あなた|俺|(?<!迷)你|您" +
-  "|(?<![忘无無唯])(?:(?<=[来來出源发發各独獨]自)|(?<!自))我(?!慢(?!\\p{Script=Han}))" +
+  "|(?<![忘无無唯怪])(?:(?<=[来來出源发發各独獨]自)|(?<!自))我(?!慢(?!\\p{Script=Han}))" +
   "|(?<![公自隐隱无無走徇营營偏家])私(?:(?=[達达共宛]|自身|個人)|(?!\\p{Script=Han}))" +
   "|(?<![公奴下家老臣童僮義义忠])僕(?:(?=[達达等]|自身)|(?!\\p{Script=Han}))" +
   "|(?<![\\p{Script=Han}\\p{Script=Katakana}\\p{Script=Latin}\\p{N}ー])君(?:(?=[達达等]|自身)|(?!\\p{Script=Han}))";
 
-/** en: whole words. Not after a letter, digit or a joining character (paths,
- *  options, handles), not before a letter or digit, and not before a joining
- *  character that continues the token (I/O, us-east-1, my.cnf). */
+/** en: whole words. Not after a letter, digit, katakana or a joining
+ *  character (paths, options, handles), not before a letter, digit or katakana
+ *  (Myページ, タイプI: a Japanese compound, not English), and not before a
+ *  joining character that continues the token (I/O, us-east-1, my.cnf,
+ *  me@example.com). */
 export const PRONOUN_EN =
-  "(?<![\\p{Script=Latin}\\p{N}_\\-/.@#\\\\~+=&%$])" +
+  "(?<![\\p{Script=Latin}\\p{N}\\p{Script=Katakana}ー_\\-/.@#\\\\~+=&%$])" +
   "(?:I|[Mm][EeYy]|[Ww][Ee]|[Uu][Ss]|[Oo][Uu][Rr]|[Yy][Oo][Uu][Rr]?)" +
-  "(?![\\p{Script=Latin}\\p{N}_])(?![\\-/.@\\\\][\\p{Script=Latin}\\p{N}])";
+  "(?![\\p{Script=Latin}\\p{N}\\p{Script=Katakana}ー_])(?![\\-/.@\\\\][\\p{Script=Latin}\\p{N}])";
 
 /** Code units of context kept on each side of a match. */
 const CONTEXT = 10;

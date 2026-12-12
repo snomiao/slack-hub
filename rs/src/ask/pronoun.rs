@@ -12,20 +12,21 @@ use crate::config::HandBack;
 use crate::jsre::{self, Re};
 
 /// PRONOUN_MASKS: what cannot be prose, blanked to spaces of the same
-/// UTF-16 length, in this order.
+/// UTF-16 length, in this order. An @ inside a word (an email address) is
+/// not a tag: it is left to EN.
 const MASKS: [(&str, &str); 6] = [
     (r"```[\s\S]*?```", "g"),
     (r"`[^`\n]*`", "g"),
     (r"<(?:[@#!]|https?:|mailto:)[^>\n]*>", "g"),
     (r"https?:\/\/\S+", "g"),
     (r":[a-z0-9_+-]+:", "g"),
-    (r"@[\p{L}\p{N}._-]+", "gu"),
+    (r"(?<![A-Za-z0-9._@<\-])@[\p{L}\p{N}._-]+", "gu"),
 ];
 
 /// PRONOUN_CJK.
 const CJK: &str = concat!(
     r"我们|你们|咱们|我々|あなた|俺|(?<!迷)你|您",
-    r"|(?<![忘无無唯])(?:(?<=[来來出源发發各独獨]自)|(?<!自))我(?!慢(?!\p{Script=Han}))",
+    r"|(?<![忘无無唯怪])(?:(?<=[来來出源发發各独獨]自)|(?<!自))我(?!慢(?!\p{Script=Han}))",
     r"|(?<![公自隐隱无無走徇营營偏家])私(?:(?=[達达共宛]|自身|個人)|(?!\p{Script=Han}))",
     r"|(?<![公奴下家老臣童僮義义忠])僕(?:(?=[達达等]|自身)|(?!\p{Script=Han}))",
     r"|(?<![\p{Script=Han}\p{Script=Katakana}\p{Script=Latin}\p{N}ー])君(?:(?=[達达等]|自身)|(?!\p{Script=Han}))",
@@ -33,9 +34,9 @@ const CJK: &str = concat!(
 
 /// PRONOUN_EN.
 const EN: &str = concat!(
-    r"(?<![\p{Script=Latin}\p{N}_\-/.@#\\~+=&%$])",
+    r"(?<![\p{Script=Latin}\p{N}\p{Script=Katakana}ー_\-/.@#\\~+=&%$])",
     r"(?:I|[Mm][EeYy]|[Ww][Ee]|[Uu][Ss]|[Oo][Uu][Rr]|[Yy][Oo][Uu][Rr]?)",
-    r"(?![\p{Script=Latin}\p{N}_])(?![\-/.@\\][\p{Script=Latin}\p{N}])",
+    r"(?![\p{Script=Latin}\p{N}\p{Script=Katakana}ー_])(?![\-/.@\\][\p{Script=Latin}\p{N}])",
 );
 
 /// CONTEXT: code units kept on each side of a match.
@@ -172,6 +173,7 @@ mod tests {
         for t in [
             "自我介绍", "我慢してください", "iOS build ok?", "IPv4 only", "US region", "I/O bound", "us-east-1", "my.cnf", "私立大学", "隐私政策", "私信一下", "公僕",
             "君主", "山田君はOK？", "迷你版", "see https://example.com/you/me", "run `echo I am you`", "<@U00000001> ok", ":us: flag", "@me ping", "yours", "myself",
+            "怪我はありません", "怪我人なし", "mail me@example.com", "you@example.com", "Myページから", "タイプIの件", "Iターン",
         ] {
             assert_eq!(words(t), Vec::<String>::new(), "{t}");
         }
