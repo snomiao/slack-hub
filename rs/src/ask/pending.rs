@@ -249,6 +249,8 @@ pub fn cmd_ask_pending(c: &Ctx, tokens: &Tokens, ids: &[(String, Identity)], opt
                     return Ok(Seen::Counted);
                 }
                 AskParsed::Other => return Ok(Seen::Problem(format!("{link}: cannot be read as a `slack ask` question — {}", ask_explain_reject(&q.text)))),
+                // Collecting a multi-select answer is not ported yet.
+                AskParsed::Open(p) if p.multi => return Err(Fail::HandBack),
                 AskParsed::Open(p) => p,
             };
             if q.audience.is_empty() && !q.broadcast {

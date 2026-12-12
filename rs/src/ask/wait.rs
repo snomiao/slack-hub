@@ -941,6 +941,10 @@ pub fn cmd_ask_wait_for(c: &Ctx, token: &str, a: &WaitForArgs) -> Result<(), Sto
             out::err(&format!("✓ Answered: {}", strip_terminal_controls(question)));
             let edited_ts = gate::string(js::get(Some(&msg), "edited"), "ts").map(str::to_string);
             let how = ask_resolved_how(&q.text);
+            if how.ns.is_some() {
+                // A multi-select reply: matching it is the TypeScript's job.
+                return Err(Stop::HandBack);
+            }
             let mut skipped = false;
             let n_re = match how.n {
                 Some(n) if n > 1000.0 => return Err(Stop::HandBack),
@@ -998,6 +1002,10 @@ pub fn cmd_ask_wait_for(c: &Ctx, token: &str, a: &WaitForArgs) -> Result<(), Sto
             Ok(())
         }
         AskParsed::Open(p) => {
+            if p.multi {
+                // Collecting a multi-select answer is not ported yet.
+                return Err(Stop::HandBack);
+            }
             if q.audience.is_empty() && !q.broadcast {
                 die(&format!("Error: this question is addressed to nobody, so valid answerers cannot be determined: {}", strip_terminal_controls(&a.link)), EXIT_ERROR);
             }

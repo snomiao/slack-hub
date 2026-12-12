@@ -43,10 +43,17 @@ fn opt_str(v: &Value) -> Option<&str> {
 
 fn parsed(p: &AskParsed) -> Value {
     match p {
-        AskParsed::Open(o) => json!({
-            "kind": "open", "question": o.question, "body": o.body, "reactable": o.reactable, "overflow": o.overflow,
-            "threadOnly": o.thread_only, "lang": o.lang.as_str(), "explain": o.explain,
-        }),
+        AskParsed::Open(o) => {
+            let mut v = json!({
+                "kind": "open", "question": o.question, "body": o.body, "reactable": o.reactable, "overflow": o.overflow,
+                "threadOnly": o.thread_only, "lang": o.lang.as_str(), "explain": o.explain,
+            });
+            // Only when true, as the TypeScript writes it.
+            if o.multi {
+                v["multi"] = json!(true);
+            }
+            v
+        }
         AskParsed::Resolved { question, answer } => json!({ "kind": "resolved", "question": question, "answer": answer }),
         AskParsed::Void { question, reason, superseded_by } => {
             let mut o = json!({ "kind": "void", "question": question, "reason": reason });
@@ -94,7 +101,8 @@ fn tallies_of(v: &Value) -> Vec<PollTally> {
 fn copy_json(c: &AskCopy) -> Value {
     json!({
         "instructionReactionThread": c.instruction_reaction_thread, "instructionReactionHere": c.instruction_reaction_here,
-        "instructionTextThread": c.instruction_text_thread, "instructionTextHere": c.instruction_text_here, "overflowNote": c.overflow_note,
+        "instructionTextThread": c.instruction_text_thread, "instructionTextHere": c.instruction_text_here,
+        "instructionMultiThread": c.instruction_multi_thread, "instructionMultiHere": c.instruction_multi_here, "overflowNote": c.overflow_note,
         "otherThread": c.other_thread, "otherHere": c.other_here, "explainLine": c.explain_line, "explainNote": c.explain_note,
         "invalidPrefix": c.invalid_prefix, "howReply": c.how_reply,
         "answeredVia": [c.answered_via("reaction 1️⃣", "alice").unwrap(), c.answered_via("x", "").unwrap()],
@@ -150,7 +158,8 @@ fn run(c: &Copies, f: &str, input: &Value) -> Value {
             &strings(&input["overflow"]),
             input["threadOnly"] == json!(true),
             lang(&input["lang"]),
-            input["explain"] == json!(true)
+            input["explain"] == json!(true),
+            input["multi"] == json!(true)
         )),
         "askResolvedKeep" => keep_json(ask_resolved_keep(c, s(&input["text"]), input["choice"].as_u64().map(|n| n as usize)).as_ref()),
         "askBuildResolvedText" => {
@@ -165,6 +174,9 @@ fn run(c: &Copies, f: &str, input: &Value) -> Value {
             let mut how_j = json!({ "byReply": how.by_reply });
             if let Some(n) = how.n {
                 how_j["n"] = num(n);
+            }
+            if let Some(ns) = &how.ns {
+                how_j["ns"] = json!(ns.iter().map(|n| num(*n)).collect::<Vec<_>>());
             }
             let clear = apply_invalid_notice(c, t, &[], Lang::Ja);
             let apply = apply_invalid_notice(c, t, &["U00000005".to_string()], Lang::En);

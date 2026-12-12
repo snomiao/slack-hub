@@ -2,7 +2,7 @@
 //! askApplyVoid (the 🚫 text, our pills off, 🚫 on) and cmdAskVoid (several
 //! links behind one confirm code); `--reask` uses the first two.
 
-use super::model::{ask_build_void_text, ask_detect_lang, ask_explain_reject, ask_parse_message, ask_salvage_unreadable, ask_seed_marker, AskParsed, Lang, Open, ASK_EXPLAIN_MARKER, ASK_KEYCAPS, ASK_MARKER, ASK_OTHER_MARKER, ASK_VOID_MARKER};
+use super::model::{ask_build_void_text, ask_detect_lang, ask_explain_reject, ask_parse_message, ask_salvage_unreadable, ask_seed_marker, AskParsed, Lang, Open, ASK_EXPLAIN_MARKER, ASK_KEYCAPS, ASK_MARKER, ASK_OTHER_MARKER, ASK_SUBMIT_MARKER, ASK_VOID_MARKER};
 use super::wait::{fetch_at, locate};
 use super::{die, keycap_names, slack, Ctx, EXIT_ERROR};
 use crate::api::Fail;
@@ -95,6 +95,9 @@ pub fn apply_void(c: &Ctx, token: &str, t: &VoidTarget, reason: &str, superseded
     names.push(&t.seed_marker);
     if p.explain {
         names.push(ASK_EXPLAIN_MARKER);
+    }
+    if p.multi {
+        names.push(ASK_SUBMIT_MARKER);
     }
     for name in names {
         let _ = slack::reaction_remove(c.api, token, &t.channel_id, &ts, name, cookie);
@@ -200,7 +203,7 @@ pub fn cmd_ask_void(c: &Ctx, token: &str, a: &VoidArgs) -> Result<i32, Stop> {
                 let n = seeded.iter().max().map_or(0, |m| m + 1);
                 let explain = rs.iter().any(|r| js::get(Some(r), "name") == Some(&json!(ASK_EXPLAIN_MARKER)) && has_user(r, &self_user));
                 let lang = ask_detect_lang(&text).unwrap_or(Lang::Ja);
-                (Open { question, body, reactable: vec![String::new(); n], overflow: Vec::new(), thread_only: true, lang, explain }, true)
+                (Open { question, body, reactable: vec![String::new(); n], overflow: Vec::new(), thread_only: true, lang, explain, multi: false }, true)
             }
         };
         let seed_marker = if unreadable {

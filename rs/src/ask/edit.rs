@@ -54,6 +54,10 @@ pub fn cmd_ask_edit(c: &Ctx, token: &str, a: &EditArgs) -> Result<(), Stop> {
         Loaded::Refused => out::exit(EXIT_ERROR),
     };
     let old = &t.target.parsed;
+    if old.multi {
+        // Editing a multi-select question (its ☑️ pill) is not ported yet.
+        return Err(Stop::HandBack);
+    }
     let channel_id = t.target.channel_id.as_str();
     let encode = |raw: &str| -> Result<String, Stop> {
         let (text, _) = encode_broadcasts(&escapes::unescape_arg(raw));
@@ -100,7 +104,7 @@ pub fn cmd_ask_edit(c: &Ctx, token: &str, a: &EditArgs) -> Result<(), Stop> {
     let reactable: Vec<String> = choices.iter().take(ASK_MAX_REACTION_CHOICES).cloned().collect();
     let overflow: Vec<String> = choices.iter().skip(ASK_MAX_REACTION_CHOICES).cloned().collect();
     let old_text = gate::string(Some(&t.msg), "text").unwrap_or("").to_string();
-    let mut next = ask_build_text(c.copies, &question, &body, &reactable, &overflow, old.thread_only, lang, old.explain);
+    let mut next = ask_build_text(c.copies, &question, &body, &reactable, &overflow, old.thread_only, lang, old.explain, old.multi);
     let invalid = read_invalid_notice(c.copies, &old_text);
     if !invalid.is_empty() {
         next = apply_invalid_notice(c.copies, &next, &invalid, lang);

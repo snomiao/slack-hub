@@ -276,10 +276,10 @@ pub static LEVELS: &[Level] = &[
     // slack ask
     Level {
         key: "ask",
-        keys: &["version", "workspace", "w", "as-user", "help", "target", "question", "choices", "code", "allow-url-adjacent", "body", "lang", "wait", "waitFor", "after", "void", "reask", "edit", "ls", "pending", "push", "undelivered", "watch", "interval", "since", "stale", "state", "channel", "limit", "reason", "superseded-by", "explain", "explain-exit", "json", "timeout", "channel-id", "user-id", "as-bot"],
+        keys: &["version", "workspace", "w", "as-user", "help", "target", "question", "choices", "code", "allow-url-adjacent", "body", "lang", "wait", "waitFor", "after", "void", "reask", "edit", "ls", "pending", "push", "undelivered", "watch", "interval", "since", "stale", "state", "channel", "limit", "reason", "superseded-by", "multi", "explain", "explain-exit", "json", "timeout", "channel-id", "user-id", "as-bot"],
         alias: &[("workspace", &["w"]), ("help", &["h"]), ("target", &[]), ("question", &[]), ("choices", &[])],
         array: &["choices", "void"],
-        boolean: &["version", "as-user", "help", "allow-url-adjacent", "wait", "reask", "ls", "pending", "push", "undelivered", "watch", "explain", "explain-exit", "json", "as-bot"],
+        boolean: &["version", "as-user", "help", "allow-url-adjacent", "wait", "reask", "ls", "pending", "push", "undelivered", "watch", "multi", "explain", "explain-exit", "json", "as-bot"],
         string: &["workspace", "w", "target", "question", "choices", "code", "body", "lang", "waitFor", "after", "void", "edit", "since", "stale", "state", "channel", "reason", "superseded-by", "timeout", "channel-id", "user-id"],
         number: &["interval", "limit"],
         defaults: &[("choices", Lit::EmptyArray), ("allow-url-adjacent", Lit::Bool(false)), ("wait", Lit::Bool(false)), ("reask", Lit::Bool(false)), ("ls", Lit::Bool(false)), ("pending", Lit::Bool(false)), ("push", Lit::Bool(false)), ("undelivered", Lit::Bool(false)), ("watch", Lit::Bool(false)), ("interval", Lit::Num(10.0)), ("since", Lit::Str("7d")), ("state", Lit::Str("open")), ("limit", Lit::Num(50.0)), ("explain-exit", Lit::Bool(false)), ("json", Lit::Bool(false)), ("timeout", Lit::Str("3600")), ("as-bot", Lit::Bool(false))],
@@ -2825,6 +2825,14 @@ Options:
                             message)                                    [string]
       --superseded-by       With --void: permalink of the question that replaces
                             it                                          [string]
+      --multi               Let the answerer pick SEVERAL choices: they press
+                            every pill that applies, then ☑️ (seeded after the
+                            pills) to submit — pills alone never settle it — or
+                            reply with the numbers ("1 3", "1,3"). The answer is
+                            every chosen choice, one per line on stdout; --json
+                            adds `answers` and `choices` (1-based). Several
+                            submitters must pick the same set. Needs at least
+                            two choices. A re-ask or edit keeps it.    [boolean]
       --explain             Also offer an ℹ️ 'explain' pill (seeded after ➕):
                             pressing it asks YOU to explain the question in its
                             thread and is never an answer — the question stays
