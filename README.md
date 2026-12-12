@@ -422,6 +422,30 @@ slack tail "#general" --me          # only messages that mention you
 slack tail "@bob" --exit-on-message --timeout 30m   # wait for a reply, then exit
 ```
 
+### ask --multi — several choices, submitted with ☑️
+
+`slack ask --multi` lets the answerer pick more than one choice. They press every pill
+that applies, then ☑️ to submit; a reply that names the numbers (`1 3`, `1,3`, `1、3`,
+`2️⃣ 4️⃣`) answers too. Reactions can be taken back at any time, so nothing is collected
+before ☑️: the choices pressed when ☑️ is seen are the answer, the card turns ✅ and keeps
+every chosen line, and a reaction added or removed after that changes nothing.
+
+<img src="docs/ask-multi.svg" alt="slack ask --multi: bob presses 1️⃣ and 2️⃣, takes 2️⃣ back, presses 3️⃣ and then ☑️; the card turns ✅ with 1 and 3, and a later reaction changes nothing" width="760">
+
+```sh
+slack ask "@bob" "Which of these can you take this week?" "Review the PR" "Write the docs" "Fix CI" --multi
+# --wait prints the chosen choices, one per line:
+#   Review the PR
+#   Fix CI
+# --json adds "answers": ["Review the PR", "Fix CI"] and "choices": [1, 3] (1-based).
+```
+
+- Needs at least two choices; ➕ (other) and `--explain` work as without `--multi`.
+- When several people may answer, every ☑️ must agree on the same set; until they do,
+  `--wait` keeps waiting and says why on stderr.
+- `--waitFor`, `--pending`, `--edit`, `--reask` and `--void` read `--multi` back from the
+  card itself.
+
 ### --async — send in the background
 
 Add `--async` to any command to queue it and return at once with a job id. A worker runs it in the background with the same `@who` identity and, for `-`, the same piped stdin. A write still needs its `--code`: get it from a run without `--async` first.
