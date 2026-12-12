@@ -77,7 +77,13 @@ fn keep_of(v: &Value) -> Option<Keep> {
 
 fn poll_parsed(p: &PollParsed) -> Value {
     match p {
-        PollParsed::Open(o) => json!({ "kind": "open", "question": o.question, "choices": o.choices, "multi": o.multi, "deadline": o.deadline, "invalid": o.invalid }),
+        PollParsed::Open(o) => {
+            let mut v = json!({ "kind": "open", "question": o.question, "choices": o.choices, "multi": o.multi, "deadline": o.deadline, "invalid": o.invalid });
+            if o.submit {
+                v["submit"] = json!(true);
+            }
+            v
+        }
         PollParsed::Closed { question, tallies } => json!({ "kind": "closed", "question": question, "tallies": tallies_json(tallies) }),
         PollParsed::Other => json!({ "kind": "other" }),
     }
@@ -204,17 +210,24 @@ fn run(c: &Copies, f: &str, input: &Value) -> Value {
         }
         "askNextPollDelay" => num(ask_next_poll_delay(input[0].as_f64().unwrap(), input[1].as_f64().unwrap())),
         "askFlatten" => json!(ask_flatten(s(input))),
-        "pollBuildText" => match poll_build_text(c, s(&input["question"]), s(&input["body"]), &strings(&input["choices"]), input["multi"] == json!(true), s(&input["deadline"]), &strings(&input["invalid"])) {
+        "pollBuildText" => match poll_build_text(c, s(&input["question"]), s(&input["body"]), &strings(&input["choices"]), input["multi"] == json!(true), input["submit"] == json!(true), s(&input["deadline"]), &strings(&input["invalid"])) {
             Ok(t) => json!(t),
             Err(e) => json!({ "thrown": e }),
         },
-        "pollBuildClosedText" => json!(poll_build_closed_text(s(&input["question"]), &tallies_of(&input["tallies"]))),
+        "pollBuildClosedText" => {
+            let voters: Option<Vec<Vec<String>>> = input.get("voters").and_then(Value::as_array).map(|a| a.iter().map(strings).collect());
+            json!(poll_build_closed_text(s(&input["question"]), &tallies_of(&input["tallies"]), voters.as_deref()))
+        }
         "pollFormatTallies" => json!(poll_format_tallies(&tallies_of(input))),
         "pollParseMessage" => poll_parsed(&poll_parse_message(c, s(input))),
         "pollTally" => {
             let reactions: Vec<Reaction> = input["reactions"].as_array().unwrap().iter().map(|r| Reaction { name: s(&r["name"]).into(), users: strings(&r["users"]) }).collect();
-            let r = poll_tally(&strings(&input["choices"]), &reactions, &strings(&input["exclude"]), input["multi"] == json!(true));
-            json!({ "tallies": tallies_json(&r.tallies), "voters": r.voters, "ambiguous": r.ambiguous })
+            let r = poll_tally(&strings(&input["choices"]), &reactions, &strings(&input["exclude"]), input["multi"] == json!(true), input["submit"] == json!(true));
+            let mut v = json!({ "tallies": tallies_json(&r.tallies), "voters": r.voters, "ambiguous": r.ambiguous });
+            if let Some(u) = r.unsubmitted {
+                v["unsubmitted"] = json!(u);
+            }
+            v
         }
         "tickText" => tick_json(&tick_text(s(&input["text"]), input["n"].as_f64())),
         "keepLanePrefix" => json!(keep_lane_prefix(s(&input["original"]), s(&input["next"]), opt_str(&input["lanePrefix"]))),

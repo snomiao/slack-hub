@@ -37,6 +37,11 @@ const POLL_INSTRUCTION_SINGLE =
   "_下のリアクションで投票してください (1 人 1 票、押し直しで変更できます)。_";
 const POLL_INSTRUCTION_MULTI =
   "_下のリアクションで投票してください (当てはまるものを *いくつでも* 押せます)。_";
+/** `--multi` with a submit pill (what `slack poll --multi` posts now): a voter's
+ *  pills count only once they have also pressed ☑️, so a half-made selection
+ *  is never counted. Polls posted with the line above count as they always did. */
+const POLL_INSTRUCTION_MULTI_SUBMIT =
+  "_当てはまるものを *すべて* 押してから :ballot_box_with_check: を押すと投票になります (:ballot_box_with_check: のない票は数えません。締切まで押し直せます)。_";
 const POLL_DEADLINE_PREFIX = "_締切: ";
 const POLL_DEADLINE_SUFFIX = "_";
 
@@ -44,6 +49,12 @@ const POLL_DEADLINE_SUFFIX = "_";
  *  already closed, report the recorded tally rather than re-counting" off it. */
 export const POLL_CLOSED_MARKER = "bar_chart";
 export const POLL_CLOSED_PREFIX = `:${POLL_CLOSED_MARKER}: `;
+
+/** The submit pill of a `--multi` poll: ☑️, seeded after the choices. */
+export const POLL_SUBMIT_MARKER = "ballot_box_with_check";
+
+/** The heading of the per-voter record `--close` writes under the tally. */
+const POLL_RECORD_HEADING = "_投票の内訳:_";
 
 /** How a keycap is WRITTEN into the body. The shortcode, not the glyph: Slack
  *  normalises a unicode emoji to `:one:` in the stored `text`, so building with
@@ -82,6 +93,8 @@ export type PollTally = { choice: string; count: number };
  *  `pollParseMessage` is its inverse — keep the two in step. */
 export type PollOpts = {
   multi?: boolean;
+  /** With `multi`: votes count only with ☑️ pressed (the submit pill). */
+  submit?: boolean;
   /** Display only — a deadline in the body does not close anything. */
   deadline?: string;
   /** User IDs whose ballot could not be counted (single mode, several pills). */
@@ -104,7 +117,7 @@ export function pollBuildText(question: string, body: string, choices: string[],
   // instruction stays the last line — that trailing line is what identifies a
   // poll at all, and an optional line after it would break the anchor.
   if (deadline) lines.push(`${POLL_DEADLINE_PREFIX}${pollFlatten(deadline)}${POLL_DEADLINE_SUFFIX}`);
-  lines.push(multi ? POLL_INSTRUCTION_MULTI : POLL_INSTRUCTION_SINGLE);
+  lines.push(multi ? (opts.submit ? POLL_INSTRUCTION_MULTI_SUBMIT : POLL_INSTRUCTION_MULTI) : POLL_INSTRUCTION_SINGLE);
   // Never in multi mode: there is no such thing as too many pills there.
   return applyInvalidNotice(lines.join("\n"), multi ? [] : invalid);
 }
@@ -112,15 +125,34 @@ export function pollBuildText(question: string, body: string, choices: string[],
 /** Closed-poll body. The count goes BEFORE the label: a trailing `×3` could not
  *  be told apart from a choice whose text happens to end that way, and the
  *  tally is the one thing a closed poll exists to report. */
-export function pollBuildClosedText(question: string, tallies: PollTally[]): string {
+export function pollBuildClosedText(question: string, tallies: PollTally[], voters?: string[][]): string {
   const total = tallies.reduce((n, t) => n + t.count, 0);
   const lines: string[] = [`${POLL_CLOSED_PREFIX}*${question}*`, `_投票終了 (計 ${total} 票)_`, ""];
   lines.push(...tallies.map((t, i) => `${pollPill(i)} ×${t.count}  ${pollFlatten(t.choice)}`));
+  const record = voters ? pollRecordLines(voters) : [];
+  if (record.length) lines.push("", POLL_RECORD_HEADING, ...record);
   return lines.join("\n");
 }
 
+/** Who voted for what, one line per voter in the order they first appear
+ *  (choice by choice): `<@U…> :one: :three:`. The record `--close` writes, so
+ *  the result says who chose what even after reactions are taken back. No
+ *  line starts with a keycap, so the closed tally still parses. */
+export function pollRecordLines(voters: string[][]): string[] {
+  const order: string[] = [];
+  const picks = new Map<string, number[]>();
+  voters.forEach((users, i) => {
+    for (const u of users) {
+      if (!picks.has(u)) { picks.set(u, []); order.push(u); }
+      const mine = picks.get(u)!;
+      if (!mine.includes(i)) mine.push(i);
+    }
+  });
+  return order.map((u) => `<@${u}> ${picks.get(u)!.map(pollPill).join(" ")}`);
+}
+
 export type PollParsed =
-  | { kind: "open"; question: string; choices: string[]; multi: boolean; deadline: string; invalid: string[] }
+  | { kind: "open"; question: string; choices: string[]; multi: boolean; deadline: string; invalid: string[]; submit?: true }
   | { kind: "closed"; question: string; tallies: PollTally[] }
   | { kind: "other" };
 
@@ -148,8 +180,10 @@ export function pollParseMessage(text: string): PollParsed {
 
   const last = lines[lines.length - 1] ?? "";
   let multi: boolean;
+  let submit = false;
   if (last === POLL_INSTRUCTION_SINGLE) multi = false;
   else if (last === POLL_INSTRUCTION_MULTI) multi = true;
+  else if (last === POLL_INSTRUCTION_MULTI_SUBMIT) multi = submit = true;
   else return { kind: "other" };
 
   // The question is the leading bold run, taken up to the first line that closes
@@ -197,7 +231,7 @@ export function pollParseMessage(text: string): PollParsed {
   if (lines[i] !== "") return { kind: "other" };
   if (i < end + 1) return { kind: "other" };
 
-  return { kind: "open", question, choices, multi, deadline, invalid };
+  return { kind: "open", question, choices, multi, deadline, invalid, ...(submit ? { submit: true as const } : {}) };
 }
 
 export type PollCount = {
@@ -209,6 +243,9 @@ export type PollCount = {
    *  anywhere — so there is no "latest vote" to fall back on. Guessing one
    *  would be inventing a ballot; these are reported instead. */
   ambiguous: string[];
+  /** Submit polls only: voters holding pills without ☑️, counted for nothing
+   *  yet — their selection is not finished until they press it. */
+  unsubmitted?: string[];
 };
 
 /** Count a ballot. The message author is excluded by the caller and always:
@@ -221,11 +258,20 @@ export function pollTally(
   reactions: { name: string; users: string[] }[],
   exclude: Set<string>,
   multi: boolean,
+  submit = false,
 ): PollCount {
   const byName = new Map(reactions.map((r) => [r.name, r.users]));
-  const picked = choices.map((_, i) =>
+  let picked = choices.map((_, i) =>
     (byName.get(POLL_KEYCAPS[i]!.name) ?? []).filter((u) => !exclude.has(u)),
   );
+  // A submit poll counts a voter only once they have pressed ☑️; what they
+  // hold without it is reported, not counted.
+  const unsubmitted: string[] = [];
+  if (submit) {
+    const submitted = new Set(byName.get(POLL_SUBMIT_MARKER) ?? []);
+    for (const users of picked) for (const u of users) if (!submitted.has(u) && !unsubmitted.includes(u)) unsubmitted.push(u);
+    picked = picked.map((users) => users.filter((u) => submitted.has(u)));
+  }
 
   const ambiguous: string[] = [];
   if (!multi) {
@@ -240,5 +286,6 @@ export function pollTally(
     tallies: choices.map((choice, i) => ({ choice, count: voters[i]!.length })),
     voters,
     ambiguous,
+    ...(submit ? { unsubmitted } : {}),
   };
 }

@@ -74,6 +74,7 @@ import {
   POLL_MARKER,
   POLL_CLOSED_MARKER,
   POLL_MAX_CHOICES,
+  POLL_SUBMIT_MARKER,
   pollBuildText,
   pollBuildClosedText,
   pollFlatten,
@@ -5114,7 +5115,8 @@ async function cmdPoll(token: string, args: PollArgs): Promise<void> {
   const choices = args.choices.map(unescapeArg);
   const multi = !!args.multi;
   const until = args.until ?? "";
-  const message = pollBuildText(question, body, choices, { multi, deadline: until });
+  // A --multi poll gets the ☑️ submit pill: a voter's pills count once they press it.
+  const message = pollBuildText(question, body, choices, { multi, submit: multi, deadline: until });
   guardUrlBoundaries(message, args.allowUrlAdjacent);
 
   // Preview the destination's last message, exactly as `send`/`ask` do. Fail-soft.
@@ -5148,7 +5150,7 @@ async function cmdPoll(token: string, args: PollArgs): Promise<void> {
       fromLine(self, { asBot: args.asBot }),
       `  → ${dest}${threadTs ? " — THREAD REPLY" : " — NEW top-level message"}`,
       `  Question: ${question}`,
-      `  Rule:     ${multi ? "any number of votes per person (--multi)" : "one vote per person"}${until ? ` — closes ${until}` : ""}`,
+      `  Rule:     ${multi ? "any number of votes per person (--multi), counted once they press ☑️" : "one vote per person"}${until ? ` — closes ${until}` : ""}`,
       // Said out loud at the gate: this is the surprising half of the command.
       `  Note:     your own votes are not counted (the pills are seeds you added, so they can't be told apart)`,
       `--------------------------------────────────`,
@@ -5168,7 +5170,7 @@ async function cmdPoll(token: string, args: PollArgs): Promise<void> {
   // Marker first, then 1,2,3 — and spaced out, for the reason `ask` documents
   // at its own seeding call and ts/reactionSeed.ts documents in full.
   await seedReactionsInOrder(
-    [POLL_MARKER, ...choices.map((_, i) => POLL_KEYCAPS[i]!.name)],
+    [POLL_MARKER, ...choices.map((_, i) => POLL_KEYCAPS[i]!.name), ...(multi ? [POLL_SUBMIT_MARKER] : [])],
     (name) => reactionAdd(token, channelId, ts, name, cookie),
     (name, e) => {
       const why = e instanceof Error ? e.message : String(e);
@@ -5246,7 +5248,7 @@ function pollFormatTallies(tallies: { choice: string; count: number }[]): string
 /** `slack poll --results <permalink>` — count the pills. READ-ONLY: it posts
  *  nothing and edits nothing, so it is safe to run on a schedule, and it is the
  *  main path (`--close` is the one-time end of a poll, not how you check it). */
-async function cmdPollResults(token: string, args: { link: string; close?: boolean; cookie?: string; names?: boolean; writeToken?: string; writeCookie?: string; noNotify?: boolean }): Promise<void> {
+async function cmdPollResults(token: string, args: { link: string; close?: boolean; cookie?: string; names?: boolean; writeToken?: string; writeCookie?: string; noNotify?: boolean; noRecord?: boolean }): Promise<void> {
   const { channelId, ts, msg } = await pollFetch(token, args.link, args.cookie);
   const text = typeof msg.text === "string" ? msg.text : "";
   const parsed = pollParseMessage(text);
@@ -5271,7 +5273,7 @@ async function cmdPollResults(token: string, args: { link: string; close?: boole
   const exclude = new Set<string>();
   if (typeof msg.user === "string" && msg.user) exclude.add(msg.user);
   const reactions = await reactionsGet(token, channelId, ts, args.cookie);
-  const counted = pollTally(parsed.choices, reactions, exclude, parsed.multi);
+  const counted = pollTally(parsed.choices, reactions, exclude, parsed.multi, !!parsed.submit);
 
   console.error(`${stripTerminalControls(parsed.question)}${parsed.deadline ? ` (closes ${parsed.deadline})` : ""}`);
   for (const line of pollFormatTallies(counted.tallies)) console.log(line);
@@ -5306,6 +5308,11 @@ async function cmdPollResults(token: string, args: { link: string; close?: boole
     const names = await Promise.all(counted.ambiguous.map((u) => userName(token, u, args.cookie)));
     console.error(`⚠ One vote per person, but some people pressed several (invalid votes): ${names.map((n) => `@${stripTerminalControls(n)}`).join(", ")}`);
   }
+  if (counted.unsubmitted?.length) {
+    // Not counted until they press ☑️: the selection may still be half-made.
+    const names = await Promise.all(counted.unsubmitted.map((u) => userName(token, u, args.cookie)));
+    console.error(`⚠ Pressed choices but not ☑️ yet (not counted): ${names.map((n) => `@${stripTerminalControls(n)}`).join(", ")}`);
+  }
 
   if (!args.close) return;
 
@@ -5314,10 +5321,13 @@ async function cmdPollResults(token: string, args: { link: string; close?: boole
   // Counting and closing can need DIFFERENT tokens: `reactions.get` lives on
   // the user token, but only the poster may rewrite the message — and for a
   // `--as-bot` poll the poster is the bot. Same split as `ask`'s mention token.
-  await editMessage(args.writeToken ?? token, channelId, ts, pollBuildClosedText(parsed.question, counted.tallies), args.writeToken ? args.writeCookie : args.cookie, true);
+  // Who voted for what goes into the closed poll too (--no-record leaves it
+  // out): reactions can be taken back later, the record cannot.
+  await editMessage(args.writeToken ?? token, channelId, ts, pollBuildClosedText(parsed.question, counted.tallies, args.noRecord ? undefined : counted.voters), args.writeToken ? args.writeCookie : args.cookie, true);
   try {
     await reactionAdd(args.writeToken ?? token, channelId, ts, POLL_CLOSED_MARKER, args.writeToken ? args.writeCookie : args.cookie);
     await reactionRemove(args.writeToken ?? token, channelId, ts, POLL_MARKER, args.writeToken ? args.writeCookie : args.cookie);
+    if (parsed.submit) await reactionRemove(args.writeToken ?? token, channelId, ts, POLL_SUBMIT_MARKER, args.writeToken ? args.writeCookie : args.cookie);
   } catch {
     // Cosmetic: the 📊 body is what makes it closed.
   }
@@ -7733,12 +7743,13 @@ async function main(): Promise<void> {
         .positional("target", { type: "string", describe: "#chan, @user, #chan:thread_ts, or permalink (omit with --results/--close)" })
         .positional("question", { type: "string", describe: "The question. @tags are optional here — unlike `ask`, a poll needs no addressee: anyone who can see it may vote." })
         .positional("choices", { type: "string", array: true, describe: "2..10 choices, seeded as 1️⃣..🔟 reactions for voters to click" })
-        .option("multi", { type: "boolean", default: false, describe: "Let one person pick several choices (default: one vote per person)" })
+        .option("multi", { type: "boolean", default: false, describe: "Let one person pick several choices (default: one vote per person). A ☑️ pill is seeded after the choices: a voter's picks count once they press it, so a half-made selection is never counted." })
         .option("until", { type: "string", describe: "Deadline shown in the message (display only — closing is still `--close`)" })
         .option("results", { type: "string", describe: "Count an existing poll: pass its permalink. Posts nothing; only edit is the invalid-ballot notice in the poll itself (--no-notify to suppress)." })
         .option("close", { type: "string", describe: "Count an existing poll AND freeze the tally into the message. Only the poster can do this." })
         .option("names", { type: "boolean", default: false, describe: "Also list who voted for what (stderr)" })
         .option("no-notify", { type: "boolean", default: false, describe: "With --results: do not write the invalid-ballot notice back into the message (keeps it strictly read-only)" })
+        .option("no-record", { type: "boolean", default: false, describe: "With --close: do not write who voted for what into the closed poll (by default it lists each voter's choices under the tally)" })
         .option("code", { type: "string", describe: "Safety hash to confirm the post" })
         .option("body", { type: "string", describe: "Extra context shown under the question" })
         .option("allow-url-adjacent", { type: "boolean", default: false, describe: "Warn instead of refusing ambiguous bare URL boundaries" })
@@ -7774,10 +7785,11 @@ async function main(): Promise<void> {
           const readToken = tok(argv as W);
           const readCookie = ck(argv as W);
           try {
-            const a: { link: string; close?: boolean; cookie?: string; names?: boolean; writeToken?: string; writeCookie?: string; noNotify?: boolean } = { link: readLink };
+            const a: { link: string; close?: boolean; cookie?: string; names?: boolean; writeToken?: string; writeCookie?: string; noNotify?: boolean; noRecord?: boolean } = { link: readLink };
             if (argv.close) a.close = true;
             if (argv.names) a.names = true;
             if (argv["no-notify"]) a.noNotify = true;
+            if (argv["no-record"]) a.noRecord = true;
             if (readCookie) a.cookie = readCookie;
             // The tally is READ with the user token but WRITTEN by the poster —
             // for a `--as-bot` poll those are two different identities.
