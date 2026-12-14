@@ -18,7 +18,7 @@ type Call = { url: string; auth?: string; form: Record<string, string> };
 
 /** A fake Slack: tooling.tokens.rotate accepts only the newest refresh token
  *  and hands out the next pair, as the real one does. */
-function fakeSlack(opts: { exp?: (n: number) => number; manifest?: unknown; fail?: Record<string, unknown> } = {}) {
+function fakeSlack(opts: { exp?: (n: number) => number; manifest?: unknown; fail?: Record<string, unknown>; noTeam?: boolean } = {}) {
   let n = 0;
   let live = "xoxe-1-refresh-0";
   const calls: Call[] = [];
@@ -33,7 +33,7 @@ function fakeSlack(opts: { exp?: (n: number) => number; manifest?: unknown; fail
       if (form.refresh_token !== live) return json({ ok: false, error: "invalid_refresh_token" });
       n++;
       live = `xoxe-1-refresh-${n}`;
-      return json({ ok: true, token: `xoxe.xoxp-1-access-${n}`, refresh_token: live, team_id: "T00000001", user_id: "U00000001", iat: 1_000_000, exp: opts.exp?.(n) ?? 1_000_000 + 43_200 });
+      return json({ ok: true, token: `xoxe.xoxp-1-access-${n}`, refresh_token: live, ...(opts.noTeam ? {} : { team_id: "T00000001" }), user_id: "U00000001", iat: 1_000_000, exp: opts.exp?.(n) ?? 1_000_000 + 43_200 });
     }
     if (method === "apps.manifest.export") return json({ ok: true, manifest: opts.manifest ?? { display_information: { name: "demo" } } });
     if (method === "apps.manifest.validate" || method === "apps.manifest.update") return json({ ok: true, permissions_updated: false });
@@ -59,6 +59,12 @@ describe("app configuration token store", () => {
     expect(loadStore(path).default).toBe("T00000001");
     // No temp or lock file is left behind.
     expect(readdirSync(dirname(path))).toEqual(["app-config-tokens.json"]);
+  });
+
+  test("set keeps the new pair even when Slack does not name the workspace", async () => {
+    const s = fakeSlack({ noTeam: true });
+    await expect(addRefreshToken("xoxe-1-refresh-0", { path, fetchImpl: s.fetchImpl })).rejects.toThrow(/did not name the workspace/);
+    expect(loadStore(path).teams.unknown!.refreshToken).toBe("xoxe-1-refresh-1");
   });
 
   test("set refuses anything that is not a refresh token", async () => {

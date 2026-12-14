@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync, chmodSync } from "node:fs";
 import type { Argv } from "yargs";
 import {
   addRefreshToken, configAccessToken, describeStore, ENV_ACCESS, ENV_REFRESH, loadStore, manifestCreate, manifestExport,
-  manifestUpdate, manifestValidate, parseManifest, removeTeam, storePath,
+  manifestUpdate, manifestValidate, parseManifest, removeTeam,
 } from "./appConfig.ts";
 
 async function readInput(file: string | undefined): Promise<string> {
@@ -36,7 +36,7 @@ export function appCommands(y: Argv): Argv {
   return y
     .command(
       "token",
-      `App configuration tokens (one per workspace; stored 0600 in ${storePath().replace(process.env.HOME ?? "\0", "~")})`,
+      "App configuration tokens (one per workspace; stored 0600 in ~/.config/slack-cli/app-config-tokens.json)",
       (t) => t
         .command(
           "set",

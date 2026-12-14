@@ -34,6 +34,9 @@ export const ENV_REFRESH = "SLACK_APP_CONFIG_REFRESH_TOKEN";
 export const ENV_ACCESS = "SLACK_APP_CONFIG_TOKEN";
 export const ENV_STORE = "SLACK_APP_CONFIG_FILE";
 
+/** Store key for a pair whose workspace Slack did not name. */
+export const UNKNOWN_TEAM = "unknown";
+
 /** Rotate when the access token has less than this many seconds left. */
 const REFRESH_MARGIN_SEC = 5 * 60;
 
@@ -99,7 +102,7 @@ export async function withStoreLock<T>(path: string, fn: () => Promise<T>, timeo
 }
 
 export function isRefreshToken(t: string): boolean {
-  return /^xoxe-\d+-/.test(t);
+  return t.startsWith("xoxe-");
 }
 export function isAccessToken(t: string): boolean {
   return /^xoxe\.xox[pb]-/.test(t);
@@ -158,11 +161,14 @@ export async function addRefreshToken(refreshToken: string, opts: { path?: strin
   const path = opts.path ?? storePath();
   return withStoreLock(path, async () => {
     const entry = await rotateRefreshToken(refreshToken, opts.fetchImpl);
-    if (!entry.teamId) throw new Error("tooling.tokens.rotate did not say which workspace the token belongs to");
+    // The old refresh token is dead now: store the new pair before anything
+    // can fail, under a placeholder key if Slack did not name the workspace.
+    const key = entry.teamId || UNKNOWN_TEAM;
     const store = loadStore(path);
-    store.teams[entry.teamId] = entry;
-    if (opts.makeDefault || !store.default) store.default = entry.teamId;
+    store.teams[key] = { ...entry, teamId: key };
+    if (opts.makeDefault || !store.default) store.default = key;
     saveStore(store, path);
+    if (!entry.teamId) throw new Error(`tooling.tokens.rotate did not name the workspace; the new pair is stored as team ${UNKNOWN_TEAM}`);
     return entry;
   });
 }
