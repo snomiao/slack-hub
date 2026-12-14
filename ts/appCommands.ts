@@ -71,8 +71,8 @@ export function appCommands(y: Argv): Argv {
           ["rm <team>", "remove <team>"],
           "Forget a workspace's config token locally (revoke it at api.slack.com/apps too)",
           (a) => a.positional("team", { type: "string", demandOption: true }),
-          (argv) => {
-            if (!removeTeam(argv.team as string)) { console.error(`No config token for team ${argv.team}`); process.exit(1); }
+          async (argv) => {
+            if (!(await removeTeam(argv.team as string))) { console.error(`No config token for team ${argv.team}`); process.exit(1); }
             console.log(`Removed the config token for team ${argv.team}.`);
           },
         )

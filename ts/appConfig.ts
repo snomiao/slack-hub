@@ -224,16 +224,18 @@ export function describeStore(store: ConfigTokenStore, now = Math.floor(Date.now
   });
 }
 
-export function removeTeam(team: string, path = storePath()): boolean {
-  const store = loadStore(path);
-  if (!store.teams[team]) return false;
-  delete store.teams[team];
-  if (store.default === team) {
-    const rest = Object.keys(store.teams);
-    if (rest.length) store.default = rest[0]!; else delete store.default;
-  }
-  saveStore(store, path);
-  return true;
+export async function removeTeam(team: string, path = storePath()): Promise<boolean> {
+  return withStoreLock(path, async () => {
+    const store = loadStore(path);
+    if (!store.teams[team]) return false;
+    delete store.teams[team];
+    if (store.default === team) {
+      const rest = Object.keys(store.teams);
+      if (rest.length) store.default = rest[0]!; else delete store.default;
+    }
+    saveStore(store, path);
+    return true;
+  });
 }
 
 // --- apps.manifest.* ------------------------------------------------------

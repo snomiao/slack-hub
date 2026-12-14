@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   addRefreshToken, configAccessToken, describeStore, loadStore, manifestExport, manifestUpdate, manifestValidate,
-  parseManifest, removeTeam, saveStore,
+  parseManifest, removeTeam, saveStore, withStoreLock,
 } from "../ts/appConfig.ts";
 
 type Call = { url: string; auth?: string; form: Record<string, string> };
@@ -120,9 +120,20 @@ describe("app configuration token store", () => {
     saveStore({ teams: { T00000001: { teamId: "T00000001", refreshToken: "xoxe-1-a" }, T00000002: { teamId: "T00000002", refreshToken: "xoxe-1-b" } } }, path);
     await expect(configAccessToken({ path, env: {} })).rejects.toThrow(/--team/);
     saveStore({ ...loadStore(path), default: "T00000001" }, path);
-    expect(removeTeam("T00000001", path)).toBe(true);
+    expect(await removeTeam("T00000001", path)).toBe(true);
     // Removing the default passes it to a remaining workspace.
     expect(loadStore(path).default).toBe("T00000002");
+  });
+
+  test("removal waits for the current writer and reads its committed store", async () => {
+    let removal!: Promise<boolean>;
+    await withStoreLock(path, async () => {
+      removal = removeTeam("T00000001", path);
+      saveStore({ teams: { T00000001: { teamId: "T00000001", refreshToken: "xoxe-1-a" } } }, path);
+    });
+    expect(await removal).toBe(true);
+    expect(loadStore(path).teams).toEqual({});
+    expect(await removeTeam("T00000001", path)).toBe(false);
   });
 
   test("status shows no secrets", () => {
