@@ -834,6 +834,40 @@ export { default, Relay } from "slack-hub/worker/cloudflare";
 Endpoints, privacy and protocol: [worker/README.md](worker/README.md), which also
 covers deploying straight from a clone of this repo (for contributors).
 
+### app — manage a workspace's apps with a configuration token
+
+An app configuration token manages every app in one workspace through
+`apps.manifest.*`. Create one at <https://api.slack.com/apps> → "Your App
+Configuration Tokens" → Generate Token, and give slack-hub the **refresh
+token** (`xoxe-…`), on stdin or in `SLACK_APP_CONFIG_REFRESH_TOKEN`, never as
+an argument:
+
+```sh
+slack app token set < refresh-token.txt   # rotates it once and stores the new pair
+slack app token status                    # team, default, access-token expiry (no secrets)
+slack app manifest export A00000001 > manifest.json
+slack app manifest validate manifest.json
+slack app manifest update A00000001 manifest.json --dry-run   # validate only
+slack app manifest update A00000001 manifest.json
+slack app manifest create new-app.json --credentials-file new-app.credentials.json
+```
+
+- The access token lives 12 hours. Before it expires, slack-hub calls
+  `tooling.tokens.rotate`, which returns a new access token **and a new refresh
+  token** — the old refresh token stops working at that moment. The new pair is
+  written to `~/.config/slack-cli/app-config-tokens.json` (0600; a temp file is
+  fsynced and renamed over, under a lock so concurrent commands rotate once)
+  before it is used. Once a refresh token is stored, mint no copies elsewhere:
+  whichever side rotates first leaves the other holding a dead token.
+- One entry per workspace; `--team <T…>` picks one, `slack app token rm <T…>`
+  forgets it (revoke it on the apps page too). `SLACK_APP_CONFIG_FILE` moves the
+  store; `SLACK_APP_CONFIG_TOKEN` supplies an access token directly (used as
+  is, not rotated).
+- `manifest create` never prints the new app's client and signing secrets; pass
+  `--credentials-file` to keep them (written 0600).
+- Related: [#121](https://github.com/snomiao/slack-hub/issues/121) (opt-in
+  rotation for per-app bot and user tokens).
+
 ## Configuration
 
 Requires a Slack user token (`xoxp-...`) with the following scopes:
