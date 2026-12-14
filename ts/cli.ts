@@ -21,6 +21,7 @@ import { relayNotice, relaySubscriber, relayTransport, UPDATE_CLI } from "./rela
 import { acquirePushLock, askPushMessage, askPushTag, laneAgent, liveAgents, notifyAgent } from "./askPush.ts";
 import { DEFAULT_DIR, initRelay, initReport, relayHealth } from "./relayInit.ts";
 import { agentCommands } from "./agent.ts";
+import { appCommands } from "./appCommands.ts";
 import { hubEnv, namedDir, renameNotice } from "./brand.ts";
 import pkgJson from "../package.json" with { type: "json" };
 // The update check and `slack upgrade` (README "Updates"). The file sits at the
@@ -6440,7 +6441,7 @@ async function main(): Promise<void> {
       // `sent` reads only the local log — no token, no network. `relay` writes
       // local files (init) or talks to the user's own relay (health): no Slack token.
       // `upgrade` talks to the npm registry only.
-      if (!cmd || ["auth", "login", "agent", "sent", "relay", "jobs", "_post-worker", "upgrade"].includes(cmd)) return;
+      if (!cmd || ["auth", "login", "agent", "sent", "relay", "app", "jobs", "_post-worker", "upgrade"].includes(cmd)) return;
       try {
         const active = resolveToken((argv as W).workspace);
         const bot = resolveBotToken();
@@ -9038,6 +9039,12 @@ async function main(): Promise<void> {
           },
         )
         .command("$0", false as unknown as string, () => {}, () => { y.showHelp(); process.exit(0); }),
+    )
+    .command(
+      "app",
+      "Manage the workspace's Slack apps with an app configuration token (apps.manifest.*)",
+      (y) => appCommands(y),
+      () => {},
     )
     .command(
       "relay",
