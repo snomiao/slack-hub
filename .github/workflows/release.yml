@@ -106,6 +106,13 @@ jobs:
         [native] slack news --help => slack news
         [native] slack auth ls => No workspaces configured
         [native] slack sent => No sent messages match
+      # On a machine with node and no bun (the launcher starts with
+      # `#!/usr/bin/env node`): the binary answers these itself. What it hands
+      # back to ts/cli.ts, which is TypeScript and runs on bun only, says so.
+      smoke-node-only: |
+        slack --version
+        [native] slack --help => slack <command>
+        [native] slack sent => No sent messages match
 
   release:
     needs: [plan, build]
@@ -195,3 +202,10 @@ jobs:
         [native] slack --version => (rust, release)
         slack --help => slack <command>
         slack-hub watch --help => slack watch <target>
+      # On a machine with node and no bun (the launcher starts with
+      # `#!/usr/bin/env node`): the binary answers these itself. What it hands
+      # back to ts/cli.ts, which is TypeScript and runs on bun only, says so.
+      smoke-node-only: |
+        slack --version
+        [native] slack --help => slack <command>
+        [native] slack sent => No sent messages match
