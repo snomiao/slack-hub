@@ -9,6 +9,8 @@
     "instructionReactionHere": "_Press one of the reactions below to answer. If none fits, reply to this message._",
     "instructionTextThread": "_Reply in this message's *thread* — your reply is the answer (ordinary channel posts are not picked up as answers)._",
     "instructionTextHere": "_Reply to this message — your reply is the answer._",
+    "instructionMultiThread (WIRE)": "_Press *every* reaction below that applies, then press :ballot_box_with_check: to answer (or reply with the numbers, e.g. \"1 3\"). If none fits, reply in this message's *thread* (ordinary channel posts are not picked up as answers)._",
+    "instructionMultiHere (WIRE)": "_Press *every* reaction below that applies, then press :ballot_box_with_check: to answer (or reply with the numbers, e.g. \"1 3\"). If none fits, reply to this message._",
     "overflowNote": "_Choices 11 and up have no reaction — answer them with a reply._",
     "otherThread": "Other — reply in the thread",
     "otherHere": "Other — reply to this message",
