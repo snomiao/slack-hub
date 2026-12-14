@@ -168,6 +168,8 @@ const TAIL_CASES: Case[] = [
     check: all(exits(0), has("stdout", "@U00000009:  mine"), has("stdout", "@carol:  theirs")),
   },
   { name: "tail: --timeout, one poll", args: [...TAIL, ...ONCE], fixtures: { ...GENERAL, ...history(SEED, [msg("1700000000.000200", "U00000001", "x", { thread_ts: "1700000000.000100" }), msg("1700000000.000150", "U00000001", "y", { subtype: "message_changed" })]) }, check: all(exits(0), has("stdout", "↳ @alice:  x")) },
+  { name: "tail --health-line: says the tail is live", args: [...TAIL, ...ONCE, "--health-line"], fixtures: { ...GENERAL, ...history(SEED, []) }, check: all(exits(0), has("stdout", "[tail] live via poll")) },
+  { name: "tail: without --health-line the tail says nothing about being alive", args: [...TAIL, ...ONCE], fixtures: { ...GENERAL, ...history(SEED, []) }, check: (o) => expect(o.stdout).not.toContain("[tail]") },
   { name: "tail: an empty channel starts from now", args: [...TAIL, ...ONCE], fixtures: { ...GENERAL, ...history([], []) }, nowTs: [0], check: (o) => expect(o.requests.at(-1)?.params.oldest).toBe("<now>") },
   { name: "tail --since: from that long ago, nothing there", args: [...TAIL, ...ONCE, "--since", "2h"], fixtures: { ...GENERAL, ...history([]) }, nowTs: [7200], check: all(exits(0), has("stdout", "(no messages in the last 2h — watching for new)")) },
   { name: "tail --since: what came since", args: [...TAIL, ...ONCE, "--since", "90m"], fixtures: { ...GENERAL, ...history([msg("1700000000.000200", "U00000004", "a"), msg("1700000000.000100", "U00000007", "b", { username: "x" })]) }, nowTs: [5400] },

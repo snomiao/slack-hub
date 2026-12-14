@@ -27,47 +27,48 @@ pub static LEVELS: &[Level] = &[
         hidden: &[],
         commands: &[
             Command { key: "agent", aliases: &[], level: 2, demanded: &[], optional: &[] },
-            Command { key: "read", aliases: &["msgs"], level: 77, demanded: &[], optional: &[Positional { names: &["target"], variadic: false }] },
-            Command { key: "thread", aliases: &[], level: 91, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["ts"], variadic: false }], optional: &[] },
-            Command { key: "channel", aliases: &["channels", "ch"], level: 28, demanded: &[], optional: &[] },
-            Command { key: "user", aliases: &["usr"], level: 106, demanded: &[], optional: &[] },
-            Command { key: "news", aliases: &[], level: 63, demanded: &[], optional: &[] },
-            Command { key: "search", aliases: &[], level: 86, demanded: &[Positional { names: &["query"], variadic: false }], optional: &[] },
-            Command { key: "send", aliases: &[], level: 87, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["message"], variadic: false }], optional: &[] },
-            Command { key: "jobs", aliases: &[], level: 53, demanded: &[], optional: &[Positional { names: &["jobId"], variadic: false }] },
+            Command { key: "read", aliases: &["msgs"], level: 88, demanded: &[], optional: &[Positional { names: &["target"], variadic: false }] },
+            Command { key: "thread", aliases: &[], level: 102, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["ts"], variadic: false }], optional: &[] },
+            Command { key: "channel", aliases: &["channels", "ch"], level: 39, demanded: &[], optional: &[] },
+            Command { key: "user", aliases: &["usr"], level: 117, demanded: &[], optional: &[] },
+            Command { key: "news", aliases: &[], level: 74, demanded: &[], optional: &[] },
+            Command { key: "search", aliases: &[], level: 97, demanded: &[Positional { names: &["query"], variadic: false }], optional: &[] },
+            Command { key: "send", aliases: &[], level: 98, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["message"], variadic: false }], optional: &[] },
+            Command { key: "jobs", aliases: &[], level: 64, demanded: &[], optional: &[Positional { names: &["jobId"], variadic: false }] },
             Command { key: "_post-worker", aliases: &[], level: 1, demanded: &[Positional { names: &["jobFile"], variadic: false }], optional: &[] },
-            Command { key: "init", aliases: &[], level: 52, demanded: &[], optional: &[Positional { names: &["dir"], variadic: false }] },
+            Command { key: "init", aliases: &[], level: 63, demanded: &[], optional: &[Positional { names: &["dir"], variadic: false }] },
             Command { key: "alias", aliases: &[], level: 5, demanded: &[], optional: &[] },
-            Command { key: "reply", aliases: &[], level: 81, demanded: &[], optional: &[Positional { names: &["dest"], variadic: false }, Positional { names: &["message"], variadic: false }] },
-            Command { key: "inbox", aliases: &[], level: 48, demanded: &[], optional: &[] },
-            Command { key: "done", aliases: &[], level: 36, demanded: &[Positional { names: &["ref"], variadic: true }], optional: &[] },
-            Command { key: "outbox", aliases: &[], level: 64, demanded: &[], optional: &[] },
-            Command { key: "ask", aliases: &[], level: 11, demanded: &[], optional: &[Positional { names: &["target"], variadic: false }, Positional { names: &["question"], variadic: false }, Positional { names: &["choices"], variadic: true }] },
-            Command { key: "poll", aliases: &["vote"], level: 75, demanded: &[], optional: &[Positional { names: &["target"], variadic: false }, Positional { names: &["question"], variadic: false }, Positional { names: &["choices"], variadic: true }] },
-            Command { key: "sent", aliases: &[], level: 88, demanded: &[], optional: &[Positional { names: &["query"], variadic: false }] },
-            Command { key: "doctor", aliases: &[], level: 35, demanded: &[], optional: &[] },
-            Command { key: "schedule", aliases: &[], level: 82, demanded: &[], optional: &[] },
-            Command { key: "edit", aliases: &[], level: 45, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["newText"], variadic: false }], optional: &[] },
-            Command { key: "tick", aliases: &[], level: 92, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[Positional { names: &["n"], variadic: false }] },
-            Command { key: "delete", aliases: &[], level: 34, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
-            Command { key: "pinlog", aliases: &[], level: 68, demanded: &[], optional: &[] },
-            Command { key: "react", aliases: &[], level: 76, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["emoji"], variadic: false }], optional: &[] },
-            Command { key: "todo", aliases: &[], level: 93, demanded: &[], optional: &[] },
-            Command { key: "mytodo", aliases: &[], level: 61, demanded: &[], optional: &[] },
-            Command { key: "upload", aliases: &[], level: 105, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["file"], variadic: true }], optional: &[] },
-            Command { key: "files", aliases: &[], level: 46, demanded: &[], optional: &[] },
-            Command { key: "lists", aliases: &[], level: 54, demanded: &[], optional: &[] },
-            Command { key: "download", aliases: &[], level: 37, demanded: &[Positional { names: &["ref"], variadic: false }], optional: &[Positional { names: &["dest"], variadic: false }] },
-            Command { key: "dump", aliases: &[], level: 44, demanded: &[], optional: &[] },
-            Command { key: "todos", aliases: &[], level: 98, demanded: &[], optional: &[] },
-            Command { key: "drafts", aliases: &[], level: 38, demanded: &[], optional: &[] },
-            Command { key: "auth", aliases: &[], level: 12, demanded: &[], optional: &[] },
-            Command { key: "relay", aliases: &[], level: 78, demanded: &[], optional: &[] },
-            Command { key: "watch", aliases: &[], level: 109, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
-            Command { key: "stream", aliases: &[], level: 89, demanded: &[], optional: &[] },
-            Command { key: "tail", aliases: &[], level: 90, demanded: &[], optional: &[Positional { names: &["target"], variadic: false }] },
-            Command { key: "upgrade", aliases: &[], level: 104, demanded: &[], optional: &[] },
-            Command { key: "login", aliases: &[], level: 60, demanded: &[], optional: &[] },
+            Command { key: "reply", aliases: &[], level: 92, demanded: &[], optional: &[Positional { names: &["dest"], variadic: false }, Positional { names: &["message"], variadic: false }] },
+            Command { key: "inbox", aliases: &[], level: 59, demanded: &[], optional: &[] },
+            Command { key: "done", aliases: &[], level: 47, demanded: &[Positional { names: &["ref"], variadic: true }], optional: &[] },
+            Command { key: "outbox", aliases: &[], level: 75, demanded: &[], optional: &[] },
+            Command { key: "ask", aliases: &[], level: 22, demanded: &[], optional: &[Positional { names: &["target"], variadic: false }, Positional { names: &["question"], variadic: false }, Positional { names: &["choices"], variadic: true }] },
+            Command { key: "poll", aliases: &["vote"], level: 86, demanded: &[], optional: &[Positional { names: &["target"], variadic: false }, Positional { names: &["question"], variadic: false }, Positional { names: &["choices"], variadic: true }] },
+            Command { key: "sent", aliases: &[], level: 99, demanded: &[], optional: &[Positional { names: &["query"], variadic: false }] },
+            Command { key: "doctor", aliases: &[], level: 46, demanded: &[], optional: &[] },
+            Command { key: "schedule", aliases: &[], level: 93, demanded: &[], optional: &[] },
+            Command { key: "edit", aliases: &[], level: 56, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["newText"], variadic: false }], optional: &[] },
+            Command { key: "tick", aliases: &[], level: 103, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[Positional { names: &["n"], variadic: false }] },
+            Command { key: "delete", aliases: &[], level: 45, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
+            Command { key: "pinlog", aliases: &[], level: 79, demanded: &[], optional: &[] },
+            Command { key: "react", aliases: &[], level: 87, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["emoji"], variadic: false }], optional: &[] },
+            Command { key: "todo", aliases: &[], level: 104, demanded: &[], optional: &[] },
+            Command { key: "mytodo", aliases: &[], level: 72, demanded: &[], optional: &[] },
+            Command { key: "upload", aliases: &[], level: 116, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["file"], variadic: true }], optional: &[] },
+            Command { key: "files", aliases: &[], level: 57, demanded: &[], optional: &[] },
+            Command { key: "lists", aliases: &[], level: 65, demanded: &[], optional: &[] },
+            Command { key: "download", aliases: &[], level: 48, demanded: &[Positional { names: &["ref"], variadic: false }], optional: &[Positional { names: &["dest"], variadic: false }] },
+            Command { key: "dump", aliases: &[], level: 55, demanded: &[], optional: &[] },
+            Command { key: "todos", aliases: &[], level: 109, demanded: &[], optional: &[] },
+            Command { key: "drafts", aliases: &[], level: 49, demanded: &[], optional: &[] },
+            Command { key: "auth", aliases: &[], level: 23, demanded: &[], optional: &[] },
+            Command { key: "app", aliases: &[], level: 11, demanded: &[], optional: &[] },
+            Command { key: "relay", aliases: &[], level: 89, demanded: &[], optional: &[] },
+            Command { key: "watch", aliases: &[], level: 120, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
+            Command { key: "stream", aliases: &[], level: 100, demanded: &[], optional: &[] },
+            Command { key: "tail", aliases: &[], level: 101, demanded: &[], optional: &[Positional { names: &["target"], variadic: false }] },
+            Command { key: "upgrade", aliases: &[], level: 115, demanded: &[], optional: &[] },
+            Command { key: "login", aliases: &[], level: 71, demanded: &[], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some("Specify a command. Run with --help for usage."), max_msg: None }),
@@ -273,13 +274,235 @@ pub static LEVELS: &[Level] = &[
         conflicts: &[],
         populate_double_dash: false,
     },
+    // slack app
+    Level {
+        key: "app",
+        keys: &["version", "workspace", "w", "as-user", "help"],
+        alias: &[("workspace", &["w"]), ("help", &["h"])],
+        array: &[],
+        boolean: &["version", "as-user", "help"],
+        string: &["workspace", "w"],
+        number: &[],
+        defaults: &[],
+        choices: &[],
+        demanded: &[],
+        hidden: &[],
+        commands: &[
+            Command { key: "token", aliases: &[], level: 17, demanded: &[], optional: &[] },
+            Command { key: "manifest", aliases: &[], level: 12, demanded: &[], optional: &[] },
+        ],
+        default_command: None,
+        demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some("Specify an app subcommand (token, manifest)"), max_msg: None }),
+        conflicts: &[],
+        populate_double_dash: false,
+    },
+    // slack app manifest
+    Level {
+        key: "app manifest",
+        keys: &["version", "workspace", "w", "as-user", "help"],
+        alias: &[("workspace", &["w"]), ("help", &["h"])],
+        array: &[],
+        boolean: &["version", "as-user", "help"],
+        string: &["workspace", "w"],
+        number: &[],
+        defaults: &[],
+        choices: &[],
+        demanded: &[],
+        hidden: &[],
+        commands: &[
+            Command { key: "export", aliases: &[], level: 14, demanded: &[Positional { names: &["app_id"], variadic: false }], optional: &[] },
+            Command { key: "validate", aliases: &[], level: 16, demanded: &[], optional: &[Positional { names: &["file"], variadic: false }] },
+            Command { key: "update", aliases: &[], level: 15, demanded: &[Positional { names: &["app_id"], variadic: false }], optional: &[Positional { names: &["file"], variadic: false }] },
+            Command { key: "create", aliases: &[], level: 13, demanded: &[], optional: &[Positional { names: &["file"], variadic: false }] },
+        ],
+        default_command: None,
+        demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some("Specify a manifest subcommand (export, validate, update, create)"), max_msg: None }),
+        conflicts: &[],
+        populate_double_dash: false,
+    },
+    // slack app manifest create
+    Level {
+        key: "app manifest create",
+        keys: &["version", "workspace", "w", "as-user", "help", "file", "credentials-file", "team"],
+        alias: &[("workspace", &["w"]), ("help", &["h"]), ("file", &[])],
+        array: &[],
+        boolean: &["version", "as-user", "help"],
+        string: &["workspace", "w", "file", "credentials-file", "team"],
+        number: &[],
+        defaults: &[],
+        choices: &[],
+        demanded: &[],
+        hidden: &[],
+        commands: &[],
+        default_command: None,
+        demand_command: None,
+        conflicts: &[],
+        populate_double_dash: false,
+    },
+    // slack app manifest export
+    Level {
+        key: "app manifest export",
+        keys: &["version", "workspace", "w", "as-user", "help", "app_id", "team"],
+        alias: &[("workspace", &["w"]), ("help", &["h"]), ("app_id", &[])],
+        array: &[],
+        boolean: &["version", "as-user", "help"],
+        string: &["workspace", "w", "app_id", "team"],
+        number: &[],
+        defaults: &[],
+        choices: &[],
+        demanded: &[("app_id", None)],
+        hidden: &[],
+        commands: &[],
+        default_command: None,
+        demand_command: None,
+        conflicts: &[],
+        populate_double_dash: false,
+    },
+    // slack app manifest update
+    Level {
+        key: "app manifest update",
+        keys: &["version", "workspace", "w", "as-user", "help", "app_id", "file", "dry-run", "team"],
+        alias: &[("workspace", &["w"]), ("help", &["h"]), ("app_id", &[]), ("file", &[])],
+        array: &[],
+        boolean: &["version", "as-user", "help", "dry-run"],
+        string: &["workspace", "w", "app_id", "file", "team"],
+        number: &[],
+        defaults: &[("dry-run", Lit::Bool(false))],
+        choices: &[],
+        demanded: &[("app_id", None)],
+        hidden: &[],
+        commands: &[],
+        default_command: None,
+        demand_command: None,
+        conflicts: &[],
+        populate_double_dash: false,
+    },
+    // slack app manifest validate
+    Level {
+        key: "app manifest validate",
+        keys: &["version", "workspace", "w", "as-user", "help", "file", "app", "team"],
+        alias: &[("workspace", &["w"]), ("help", &["h"]), ("file", &[])],
+        array: &[],
+        boolean: &["version", "as-user", "help"],
+        string: &["workspace", "w", "file", "app", "team"],
+        number: &[],
+        defaults: &[],
+        choices: &[],
+        demanded: &[],
+        hidden: &[],
+        commands: &[],
+        default_command: None,
+        demand_command: None,
+        conflicts: &[],
+        populate_double_dash: false,
+    },
+    // slack app token
+    Level {
+        key: "app token",
+        keys: &["version", "workspace", "w", "as-user", "help"],
+        alias: &[("workspace", &["w"]), ("help", &["h"])],
+        array: &[],
+        boolean: &["version", "as-user", "help"],
+        string: &["workspace", "w"],
+        number: &[],
+        defaults: &[],
+        choices: &[],
+        demanded: &[],
+        hidden: &[],
+        commands: &[
+            Command { key: "set", aliases: &[], level: 20, demanded: &[], optional: &[] },
+            Command { key: "status", aliases: &["ls"], level: 21, demanded: &[], optional: &[] },
+            Command { key: "rotate", aliases: &[], level: 19, demanded: &[], optional: &[] },
+            Command { key: "rm", aliases: &["remove"], level: 18, demanded: &[Positional { names: &["team"], variadic: false }], optional: &[] },
+        ],
+        default_command: None,
+        demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some("Specify a token subcommand (set, status, rotate, rm)"), max_msg: None }),
+        conflicts: &[],
+        populate_double_dash: false,
+    },
+    // slack app token rm
+    Level {
+        key: "app token rm",
+        keys: &["version", "workspace", "w", "as-user", "help", "team"],
+        alias: &[("workspace", &["w"]), ("help", &["h"]), ("team", &[])],
+        array: &[],
+        boolean: &["version", "as-user", "help"],
+        string: &["workspace", "w", "team"],
+        number: &[],
+        defaults: &[],
+        choices: &[],
+        demanded: &[("team", None)],
+        hidden: &[],
+        commands: &[],
+        default_command: None,
+        demand_command: None,
+        conflicts: &[],
+        populate_double_dash: false,
+    },
+    // slack app token rotate
+    Level {
+        key: "app token rotate",
+        keys: &["version", "workspace", "w", "as-user", "help", "team"],
+        alias: &[("workspace", &["w"]), ("help", &["h"])],
+        array: &[],
+        boolean: &["version", "as-user", "help"],
+        string: &["workspace", "w", "team"],
+        number: &[],
+        defaults: &[],
+        choices: &[],
+        demanded: &[],
+        hidden: &[],
+        commands: &[],
+        default_command: None,
+        demand_command: None,
+        conflicts: &[],
+        populate_double_dash: false,
+    },
+    // slack app token set
+    Level {
+        key: "app token set",
+        keys: &["version", "workspace", "w", "as-user", "help", "default"],
+        alias: &[("workspace", &["w"]), ("help", &["h"])],
+        array: &[],
+        boolean: &["version", "as-user", "help", "default"],
+        string: &["workspace", "w"],
+        number: &[],
+        defaults: &[],
+        choices: &[],
+        demanded: &[],
+        hidden: &[],
+        commands: &[],
+        default_command: None,
+        demand_command: None,
+        conflicts: &[],
+        populate_double_dash: false,
+    },
+    // slack app token status
+    Level {
+        key: "app token status",
+        keys: &["version", "workspace", "w", "as-user", "help"],
+        alias: &[("workspace", &["w"]), ("help", &["h"])],
+        array: &[],
+        boolean: &["version", "as-user", "help"],
+        string: &["workspace", "w"],
+        number: &[],
+        defaults: &[],
+        choices: &[],
+        demanded: &[],
+        hidden: &[],
+        commands: &[],
+        default_command: None,
+        demand_command: None,
+        conflicts: &[],
+        populate_double_dash: false,
+    },
     // slack ask
     Level {
         key: "ask",
-        keys: &["version", "workspace", "w", "as-user", "help", "target", "question", "choices", "code", "allow-url-adjacent", "body", "lang", "wait", "waitFor", "after", "void", "reask", "edit", "ls", "pending", "push", "undelivered", "watch", "interval", "since", "stale", "state", "channel", "limit", "reason", "superseded-by", "explain", "explain-exit", "json", "timeout", "channel-id", "user-id", "as-bot"],
+        keys: &["version", "workspace", "w", "as-user", "help", "target", "question", "choices", "code", "allow-url-adjacent", "body", "lang", "wait", "waitFor", "after", "void", "reask", "edit", "ls", "pending", "push", "undelivered", "watch", "interval", "since", "stale", "state", "channel", "limit", "reason", "superseded-by", "multi", "explain", "explain-exit", "json", "timeout", "channel-id", "user-id", "as-bot"],
         alias: &[("workspace", &["w"]), ("help", &["h"]), ("target", &[]), ("question", &[]), ("choices", &[])],
         array: &["choices", "void"],
-        boolean: &["version", "as-user", "help", "allow-url-adjacent", "wait", "reask", "ls", "pending", "push", "undelivered", "watch", "explain", "explain-exit", "json", "as-bot"],
+        boolean: &["version", "as-user", "help", "allow-url-adjacent", "wait", "reask", "ls", "pending", "push", "undelivered", "watch", "multi", "explain", "explain-exit", "json", "as-bot"],
         string: &["workspace", "w", "target", "question", "choices", "code", "body", "lang", "waitFor", "after", "void", "edit", "since", "stale", "state", "channel", "reason", "superseded-by", "timeout", "channel-id", "user-id"],
         number: &["interval", "limit"],
         defaults: &[("choices", Lit::EmptyArray), ("allow-url-adjacent", Lit::Bool(false)), ("wait", Lit::Bool(false)), ("reask", Lit::Bool(false)), ("ls", Lit::Bool(false)), ("pending", Lit::Bool(false)), ("push", Lit::Bool(false)), ("undelivered", Lit::Bool(false)), ("watch", Lit::Bool(false)), ("interval", Lit::Num(10.0)), ("since", Lit::Str("7d")), ("state", Lit::Str("open")), ("limit", Lit::Num(50.0)), ("explain-exit", Lit::Bool(false)), ("json", Lit::Bool(false)), ("timeout", Lit::Str("3600")), ("as-bot", Lit::Bool(false))],
@@ -306,18 +529,18 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "token", aliases: &[], level: 25, demanded: &[], optional: &[] },
-            Command { key: "env", aliases: &[], level: 16, demanded: &[], optional: &[] },
-            Command { key: "app", aliases: &[], level: 14, demanded: &[], optional: &[] },
-            Command { key: "login", aliases: &[], level: 18, demanded: &[], optional: &[] },
-            Command { key: "tokens", aliases: &[], level: 26, demanded: &[], optional: &[] },
-            Command { key: "save", aliases: &[], level: 24, demanded: &[], optional: &[] },
-            Command { key: "ls", aliases: &["status"], level: 23, demanded: &[], optional: &[] },
-            Command { key: "use", aliases: &[], level: 27, demanded: &[Positional { names: &["name"], variadic: false }], optional: &[] },
-            Command { key: "logout", aliases: &["rm", "remove"], level: 22, demanded: &[Positional { names: &["name"], variadic: false }], optional: &[] },
-            Command { key: "cookie", aliases: &["chrome"], level: 15, demanded: &[], optional: &[] },
-            Command { key: "firefox", aliases: &[], level: 17, demanded: &[], optional: &[] },
-            Command { key: "$0", aliases: &[], level: 13, demanded: &[], optional: &[] },
+            Command { key: "token", aliases: &[], level: 36, demanded: &[], optional: &[] },
+            Command { key: "env", aliases: &[], level: 27, demanded: &[], optional: &[] },
+            Command { key: "app", aliases: &[], level: 25, demanded: &[], optional: &[] },
+            Command { key: "login", aliases: &[], level: 29, demanded: &[], optional: &[] },
+            Command { key: "tokens", aliases: &[], level: 37, demanded: &[], optional: &[] },
+            Command { key: "save", aliases: &[], level: 35, demanded: &[], optional: &[] },
+            Command { key: "ls", aliases: &["status"], level: 34, demanded: &[], optional: &[] },
+            Command { key: "use", aliases: &[], level: 38, demanded: &[Positional { names: &["name"], variadic: false }], optional: &[] },
+            Command { key: "logout", aliases: &["rm", "remove"], level: 33, demanded: &[Positional { names: &["name"], variadic: false }], optional: &[] },
+            Command { key: "cookie", aliases: &["chrome"], level: 26, demanded: &[], optional: &[] },
+            Command { key: "firefox", aliases: &[], level: 28, demanded: &[], optional: &[] },
+            Command { key: "$0", aliases: &[], level: 24, demanded: &[], optional: &[] },
         ],
         default_command: Some(11),
         demand_command: None,
@@ -433,9 +656,9 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "chrome", aliases: &[], level: 20, demanded: &[], optional: &[] },
-            Command { key: "firefox", aliases: &[], level: 21, demanded: &[], optional: &[] },
-            Command { key: "$0", aliases: &[], level: 19, demanded: &[], optional: &[] },
+            Command { key: "chrome", aliases: &[], level: 31, demanded: &[], optional: &[] },
+            Command { key: "firefox", aliases: &[], level: 32, demanded: &[], optional: &[] },
+            Command { key: "$0", aliases: &[], level: 30, demanded: &[], optional: &[] },
         ],
         default_command: Some(2),
         demand_command: None,
@@ -627,11 +850,11 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "ls", aliases: &["list"], level: 32, demanded: &[], optional: &[] },
-            Command { key: "get", aliases: &[], level: 30, demanded: &[Positional { names: &["channel"], variadic: false }], optional: &[] },
-            Command { key: "invite", aliases: &[], level: 31, demanded: &[Positional { names: &["channel"], variadic: false }, Positional { names: &["users"], variadic: true }], optional: &[] },
-            Command { key: "create", aliases: &["new"], level: 29, demanded: &[Positional { names: &["name"], variadic: false }], optional: &[] },
-            Command { key: "rename", aliases: &["mv"], level: 33, demanded: &[Positional { names: &["channel"], variadic: false }, Positional { names: &["new-name"], variadic: false }], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 43, demanded: &[], optional: &[] },
+            Command { key: "get", aliases: &[], level: 41, demanded: &[Positional { names: &["channel"], variadic: false }], optional: &[] },
+            Command { key: "invite", aliases: &[], level: 42, demanded: &[Positional { names: &["channel"], variadic: false }, Positional { names: &["users"], variadic: true }], optional: &[] },
+            Command { key: "create", aliases: &["new"], level: 40, demanded: &[Positional { names: &["name"], variadic: false }], optional: &[] },
+            Command { key: "rename", aliases: &["mv"], level: 44, demanded: &[Positional { names: &["channel"], variadic: false }, Positional { names: &["new-name"], variadic: false }], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some(""), max_msg: None }),
@@ -823,11 +1046,11 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "ls", aliases: &["list"], level: 42, demanded: &[], optional: &[] },
-            Command { key: "new", aliases: &["save"], level: 43, demanded: &[Positional { names: &["channel"], variadic: false }], optional: &[Positional { names: &["text"], variadic: true }] },
-            Command { key: "get", aliases: &[], level: 41, demanded: &[Positional { names: &["id"], variadic: false }], optional: &[] },
-            Command { key: "edit", aliases: &["update"], level: 40, demanded: &[Positional { names: &["id"], variadic: false }], optional: &[Positional { names: &["text"], variadic: true }] },
-            Command { key: "delete", aliases: &["rm"], level: 39, demanded: &[Positional { names: &["id"], variadic: false }], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 53, demanded: &[], optional: &[] },
+            Command { key: "new", aliases: &["save"], level: 54, demanded: &[Positional { names: &["channel"], variadic: false }], optional: &[Positional { names: &["text"], variadic: true }] },
+            Command { key: "get", aliases: &[], level: 52, demanded: &[Positional { names: &["id"], variadic: false }], optional: &[] },
+            Command { key: "edit", aliases: &["update"], level: 51, demanded: &[Positional { names: &["id"], variadic: false }], optional: &[Positional { names: &["text"], variadic: true }] },
+            Command { key: "delete", aliases: &["rm"], level: 50, demanded: &[Positional { names: &["id"], variadic: false }], optional: &[] },
         ],
         default_command: Some(0),
         demand_command: None,
@@ -981,7 +1204,7 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "ls", aliases: &["list"], level: 47, demanded: &[], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 58, demanded: &[], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some(""), max_msg: None }),
@@ -1021,9 +1244,9 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "ls", aliases: &["list"], level: 50, demanded: &[], optional: &[] },
-            Command { key: "listen", aliases: &[], level: 49, demanded: &[], optional: &[] },
-            Command { key: "nudge", aliases: &[], level: 51, demanded: &[], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 61, demanded: &[], optional: &[] },
+            Command { key: "listen", aliases: &[], level: 60, demanded: &[], optional: &[] },
+            Command { key: "nudge", aliases: &[], level: 62, demanded: &[], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some("inbox needs a subcommand: ls, listen, nudge"), max_msg: None }),
@@ -1139,11 +1362,11 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "create", aliases: &[], level: 57, demanded: &[Positional { names: &["name"], variadic: false }], optional: &[] },
-            Command { key: "add", aliases: &[], level: 56, demanded: &[Positional { names: &["list"], variadic: false }, Positional { names: &["text"], variadic: false }], optional: &[] },
-            Command { key: "set", aliases: &[], level: 58, demanded: &[Positional { names: &["list"], variadic: false }, Positional { names: &["row"], variadic: false }], optional: &[] },
-            Command { key: "share", aliases: &[], level: 59, demanded: &[Positional { names: &["list"], variadic: false }], optional: &[] },
-            Command { key: "$0", aliases: &[], level: 55, demanded: &[Positional { names: &["ref"], variadic: false }], optional: &[] },
+            Command { key: "create", aliases: &[], level: 68, demanded: &[Positional { names: &["name"], variadic: false }], optional: &[] },
+            Command { key: "add", aliases: &[], level: 67, demanded: &[Positional { names: &["list"], variadic: false }, Positional { names: &["text"], variadic: false }], optional: &[] },
+            Command { key: "set", aliases: &[], level: 69, demanded: &[Positional { names: &["list"], variadic: false }, Positional { names: &["row"], variadic: false }], optional: &[] },
+            Command { key: "share", aliases: &[], level: 70, demanded: &[Positional { names: &["list"], variadic: false }], optional: &[] },
+            Command { key: "$0", aliases: &[], level: 66, demanded: &[Positional { names: &["ref"], variadic: false }], optional: &[] },
         ],
         default_command: Some(4),
         demand_command: None,
@@ -1278,7 +1501,7 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "ls", aliases: &["list"], level: 62, demanded: &[], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 73, demanded: &[], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some("Specify a mytodo subcommand (ls)"), max_msg: None }),
@@ -1337,9 +1560,9 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "add", aliases: &[], level: 65, demanded: &[Positional { names: &["dest"], variadic: false }, Positional { names: &["message"], variadic: false }], optional: &[] },
-            Command { key: "ls", aliases: &["list"], level: 67, demanded: &[], optional: &[] },
-            Command { key: "flush", aliases: &[], level: 66, demanded: &[], optional: &[] },
+            Command { key: "add", aliases: &[], level: 76, demanded: &[Positional { names: &["dest"], variadic: false }, Positional { names: &["message"], variadic: false }], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 78, demanded: &[], optional: &[] },
+            Command { key: "flush", aliases: &[], level: 77, demanded: &[], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some("outbox needs a subcommand: add, ls, flush"), max_msg: None }),
@@ -1417,12 +1640,12 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "new", aliases: &[], level: 71, demanded: &[Positional { names: &["channel"], variadic: false }], optional: &[Positional { names: &["state"], variadic: false }, Positional { names: &["reason"], variadic: false }] },
-            Command { key: "set", aliases: &[], level: 74, demanded: &[Positional { names: &["board"], variadic: false }], optional: &[Positional { names: &["state"], variadic: false }, Positional { names: &["reason"], variadic: false }] },
-            Command { key: "note", aliases: &[], level: 72, demanded: &[Positional { names: &["board"], variadic: false }, Positional { names: &["reason"], variadic: false }], optional: &[] },
-            Command { key: "get", aliases: &["show"], level: 69, demanded: &[Positional { names: &["board"], variadic: false }], optional: &[] },
-            Command { key: "ls", aliases: &["list"], level: 70, demanded: &[Positional { names: &["channel"], variadic: false }], optional: &[] },
-            Command { key: "pin", aliases: &[], level: 73, demanded: &[Positional { names: &["board"], variadic: false }], optional: &[] },
+            Command { key: "new", aliases: &[], level: 82, demanded: &[Positional { names: &["channel"], variadic: false }], optional: &[Positional { names: &["state"], variadic: false }, Positional { names: &["reason"], variadic: false }] },
+            Command { key: "set", aliases: &[], level: 85, demanded: &[Positional { names: &["board"], variadic: false }], optional: &[Positional { names: &["state"], variadic: false }, Positional { names: &["reason"], variadic: false }] },
+            Command { key: "note", aliases: &[], level: 83, demanded: &[Positional { names: &["board"], variadic: false }, Positional { names: &["reason"], variadic: false }], optional: &[] },
+            Command { key: "get", aliases: &["show"], level: 80, demanded: &[Positional { names: &["board"], variadic: false }], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 81, demanded: &[Positional { names: &["channel"], variadic: false }], optional: &[] },
+            Command { key: "pin", aliases: &[], level: 84, demanded: &[Positional { names: &["board"], variadic: false }], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some("Pick one: ls | get | new | set | note"), max_msg: None }),
@@ -1546,13 +1769,13 @@ pub static LEVELS: &[Level] = &[
     // slack poll
     Level {
         key: "poll",
-        keys: &["version", "workspace", "w", "as-user", "help", "target", "question", "choices", "multi", "until", "results", "close", "names", "no-notify", "code", "body", "allow-url-adjacent", "channel-id", "user-id", "as-bot"],
+        keys: &["version", "workspace", "w", "as-user", "help", "target", "question", "choices", "multi", "until", "results", "close", "names", "no-notify", "record-voters", "code", "body", "allow-url-adjacent", "channel-id", "user-id", "as-bot"],
         alias: &[("workspace", &["w"]), ("help", &["h"]), ("target", &[]), ("question", &[]), ("choices", &[])],
         array: &["choices"],
-        boolean: &["version", "as-user", "help", "multi", "names", "no-notify", "allow-url-adjacent", "as-bot"],
+        boolean: &["version", "as-user", "help", "multi", "names", "no-notify", "record-voters", "allow-url-adjacent", "as-bot"],
         string: &["workspace", "w", "target", "question", "choices", "until", "results", "close", "code", "body", "channel-id", "user-id"],
         number: &[],
-        defaults: &[("choices", Lit::EmptyArray), ("multi", Lit::Bool(false)), ("names", Lit::Bool(false)), ("no-notify", Lit::Bool(false)), ("allow-url-adjacent", Lit::Bool(false)), ("as-bot", Lit::Bool(false))],
+        defaults: &[("choices", Lit::EmptyArray), ("multi", Lit::Bool(false)), ("names", Lit::Bool(false)), ("no-notify", Lit::Bool(false)), ("record-voters", Lit::Bool(false)), ("allow-url-adjacent", Lit::Bool(false)), ("as-bot", Lit::Bool(false))],
         choices: &[],
         demanded: &[],
         hidden: &[],
@@ -1614,8 +1837,8 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "init", aliases: &[], level: 80, demanded: &[], optional: &[Positional { names: &["dir"], variadic: false }] },
-            Command { key: "health", aliases: &[], level: 79, demanded: &[], optional: &[] },
+            Command { key: "init", aliases: &[], level: 91, demanded: &[], optional: &[Positional { names: &["dir"], variadic: false }] },
+            Command { key: "health", aliases: &[], level: 90, demanded: &[], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some("Specify a relay subcommand (init, health)"), max_msg: None }),
@@ -1693,9 +1916,9 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "send", aliases: &[], level: 85, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["message"], variadic: false }], optional: &[] },
-            Command { key: "ls", aliases: &["list"], level: 83, demanded: &[], optional: &[] },
-            Command { key: "rm", aliases: &[], level: 84, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["id"], variadic: false }], optional: &[] },
+            Command { key: "send", aliases: &[], level: 96, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["message"], variadic: false }], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 94, demanded: &[], optional: &[] },
+            Command { key: "rm", aliases: &[], level: 95, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["id"], variadic: false }], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some(""), max_msg: None }),
@@ -1838,13 +2061,13 @@ pub static LEVELS: &[Level] = &[
     // slack tail
     Level {
         key: "tail",
-        keys: &["version", "workspace", "w", "as-user", "help", "target", "since", "thread", "watch-thread", "me", "interval", "timeout", "exit-on-message", "rtm"],
+        keys: &["version", "workspace", "w", "as-user", "help", "target", "since", "thread", "watch-thread", "me", "interval", "timeout", "exit-on-message", "rtm", "health-line"],
         alias: &[("workspace", &["w"]), ("help", &["h"]), ("target", &[])],
         array: &[],
-        boolean: &["version", "as-user", "help", "me", "exit-on-message", "rtm"],
+        boolean: &["version", "as-user", "help", "me", "exit-on-message", "rtm", "health-line"],
         string: &["workspace", "w", "target", "since", "thread", "watch-thread", "timeout"],
         number: &["interval"],
-        defaults: &[("me", Lit::Bool(false)), ("interval", Lit::Num(60000.0)), ("exit-on-message", Lit::Bool(false)), ("rtm", Lit::Bool(true))],
+        defaults: &[("me", Lit::Bool(false)), ("interval", Lit::Num(60000.0)), ("exit-on-message", Lit::Bool(false)), ("rtm", Lit::Bool(true)), ("health-line", Lit::Bool(false))],
         choices: &[],
         demanded: &[],
         hidden: &[],
@@ -1906,10 +2129,10 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "ls", aliases: &["list"], level: 96, demanded: &[], optional: &[] },
-            Command { key: "set", aliases: &[], level: 97, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["state"], variadic: false }], optional: &[] },
-            Command { key: "flag", aliases: &[], level: 95, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["flag"], variadic: false }], optional: &[] },
-            Command { key: "doctor", aliases: &[], level: 94, demanded: &[], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 107, demanded: &[], optional: &[] },
+            Command { key: "set", aliases: &[], level: 108, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["state"], variadic: false }], optional: &[] },
+            Command { key: "flag", aliases: &[], level: 106, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["flag"], variadic: false }], optional: &[] },
+            Command { key: "doctor", aliases: &[], level: 105, demanded: &[], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some("Specify a todo subcommand (ls, set, flag, doctor)"), max_msg: None }),
@@ -2006,11 +2229,11 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "ls", aliases: &["list"], level: 102, demanded: &[], optional: &[] },
-            Command { key: "add", aliases: &[], level: 99, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
-            Command { key: "done", aliases: &["complete"], level: 100, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
-            Command { key: "edit", aliases: &[], level: 101, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
-            Command { key: "rm", aliases: &["remove", "delete"], level: 103, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 113, demanded: &[], optional: &[] },
+            Command { key: "add", aliases: &[], level: 110, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
+            Command { key: "done", aliases: &["complete"], level: 111, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
+            Command { key: "edit", aliases: &[], level: 112, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
+            Command { key: "rm", aliases: &["remove", "delete"], level: 114, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
         ],
         default_command: Some(0),
         demand_command: None,
@@ -2164,8 +2387,8 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "ls", aliases: &["list"], level: 108, demanded: &[], optional: &[] },
-            Command { key: "get", aliases: &[], level: 107, demanded: &[Positional { names: &["user"], variadic: false }], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 119, demanded: &[], optional: &[] },
+            Command { key: "get", aliases: &[], level: 118, demanded: &[Positional { names: &["user"], variadic: false }], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some(""), max_msg: None }),
@@ -2246,153 +2469,166 @@ pub const HELP: &[(&str, u16)] = &[
     ("alias set", 9),
     ("alias unset", 8),
     ("alias who", 10),
-    ("ask", 11),
-    ("auth", 12),
-    ("auth $0", 13),
-    ("auth app", 14),
-    ("auth chrome", 15),
-    ("auth cookie", 15),
-    ("auth env", 16),
-    ("auth firefox", 17),
-    ("auth login", 18),
-    ("auth login $0", 19),
-    ("auth login chrome", 20),
-    ("auth login firefox", 21),
-    ("auth logout", 22),
-    ("auth ls", 23),
-    ("auth remove", 22),
-    ("auth rm", 22),
-    ("auth save", 24),
-    ("auth status", 23),
-    ("auth token", 25),
-    ("auth tokens", 26),
-    ("auth use", 27),
-    ("ch", 28),
-    ("ch create", 29),
-    ("ch get", 30),
-    ("ch invite", 31),
-    ("ch list", 32),
-    ("ch ls", 32),
-    ("ch mv", 33),
-    ("ch new", 29),
-    ("ch rename", 33),
-    ("channel", 34),
-    ("channel create", 35),
-    ("channel get", 36),
-    ("channel invite", 37),
-    ("channel list", 38),
-    ("channel ls", 38),
-    ("channel mv", 39),
-    ("channel new", 35),
-    ("channel rename", 39),
-    ("channels", 40),
-    ("channels create", 41),
-    ("channels get", 42),
-    ("channels invite", 43),
-    ("channels list", 44),
-    ("channels ls", 44),
-    ("channels mv", 45),
-    ("channels new", 41),
-    ("channels rename", 45),
-    ("delete", 46),
-    ("doctor", 47),
-    ("done", 48),
-    ("download", 49),
-    ("drafts", 50),
-    ("drafts delete", 51),
-    ("drafts edit", 52),
-    ("drafts get", 53),
-    ("drafts list", 54),
-    ("drafts ls", 54),
-    ("drafts new", 55),
-    ("drafts rm", 51),
-    ("drafts save", 55),
-    ("drafts update", 52),
-    ("dump", 56),
-    ("edit", 57),
-    ("files", 58),
-    ("files list", 59),
-    ("files ls", 59),
-    ("inbox", 60),
-    ("inbox list", 61),
-    ("inbox listen", 62),
-    ("inbox ls", 61),
-    ("inbox nudge", 63),
-    ("init", 64),
-    ("jobs", 65),
-    ("lists", 66),
-    ("lists $0", 67),
-    ("lists add", 68),
-    ("lists create", 69),
-    ("lists set", 70),
-    ("lists share", 71),
-    ("login", 72),
-    ("msgs", 73),
-    ("mytodo", 74),
-    ("mytodo list", 75),
-    ("mytodo ls", 75),
-    ("news", 76),
-    ("outbox", 77),
-    ("outbox add", 78),
-    ("outbox flush", 79),
-    ("outbox list", 80),
-    ("outbox ls", 80),
-    ("pinlog", 81),
-    ("pinlog get", 82),
-    ("pinlog list", 83),
-    ("pinlog ls", 83),
-    ("pinlog new", 84),
-    ("pinlog note", 85),
-    ("pinlog pin", 86),
-    ("pinlog set", 87),
-    ("pinlog show", 82),
-    ("poll", 88),
-    ("react", 89),
-    ("read", 73),
-    ("relay", 90),
-    ("relay health", 91),
-    ("relay init", 92),
-    ("reply", 93),
-    ("schedule", 94),
-    ("schedule list", 95),
-    ("schedule ls", 95),
-    ("schedule rm", 96),
-    ("schedule send", 97),
-    ("search", 98),
-    ("send", 99),
-    ("sent", 100),
-    ("stream", 101),
-    ("tail", 102),
-    ("thread", 103),
-    ("tick", 104),
-    ("todo", 105),
-    ("todo doctor", 106),
-    ("todo flag", 107),
-    ("todo list", 108),
-    ("todo ls", 108),
-    ("todo set", 109),
-    ("todos", 110),
-    ("todos add", 111),
-    ("todos complete", 112),
-    ("todos delete", 113),
-    ("todos done", 112),
-    ("todos edit", 114),
-    ("todos list", 115),
-    ("todos ls", 115),
-    ("todos remove", 113),
-    ("todos rm", 113),
-    ("upgrade", 116),
-    ("upload", 117),
-    ("user", 118),
-    ("user get", 119),
-    ("user list", 120),
-    ("user ls", 120),
-    ("usr", 121),
-    ("usr get", 122),
-    ("usr list", 123),
-    ("usr ls", 123),
-    ("vote", 88),
-    ("watch", 124),
+    ("app", 11),
+    ("app manifest", 12),
+    ("app manifest create", 13),
+    ("app manifest export", 14),
+    ("app manifest update", 15),
+    ("app manifest validate", 16),
+    ("app token", 17),
+    ("app token ls", 18),
+    ("app token remove", 19),
+    ("app token rm", 19),
+    ("app token rotate", 20),
+    ("app token set", 21),
+    ("app token status", 18),
+    ("ask", 22),
+    ("auth", 23),
+    ("auth $0", 24),
+    ("auth app", 25),
+    ("auth chrome", 26),
+    ("auth cookie", 26),
+    ("auth env", 27),
+    ("auth firefox", 28),
+    ("auth login", 29),
+    ("auth login $0", 30),
+    ("auth login chrome", 31),
+    ("auth login firefox", 32),
+    ("auth logout", 33),
+    ("auth ls", 34),
+    ("auth remove", 33),
+    ("auth rm", 33),
+    ("auth save", 35),
+    ("auth status", 34),
+    ("auth token", 36),
+    ("auth tokens", 37),
+    ("auth use", 38),
+    ("ch", 39),
+    ("ch create", 40),
+    ("ch get", 41),
+    ("ch invite", 42),
+    ("ch list", 43),
+    ("ch ls", 43),
+    ("ch mv", 44),
+    ("ch new", 40),
+    ("ch rename", 44),
+    ("channel", 45),
+    ("channel create", 46),
+    ("channel get", 47),
+    ("channel invite", 48),
+    ("channel list", 49),
+    ("channel ls", 49),
+    ("channel mv", 50),
+    ("channel new", 46),
+    ("channel rename", 50),
+    ("channels", 51),
+    ("channels create", 52),
+    ("channels get", 53),
+    ("channels invite", 54),
+    ("channels list", 55),
+    ("channels ls", 55),
+    ("channels mv", 56),
+    ("channels new", 52),
+    ("channels rename", 56),
+    ("delete", 57),
+    ("doctor", 58),
+    ("done", 59),
+    ("download", 60),
+    ("drafts", 61),
+    ("drafts delete", 62),
+    ("drafts edit", 63),
+    ("drafts get", 64),
+    ("drafts list", 65),
+    ("drafts ls", 65),
+    ("drafts new", 66),
+    ("drafts rm", 62),
+    ("drafts save", 66),
+    ("drafts update", 63),
+    ("dump", 67),
+    ("edit", 68),
+    ("files", 69),
+    ("files list", 70),
+    ("files ls", 70),
+    ("inbox", 71),
+    ("inbox list", 72),
+    ("inbox listen", 73),
+    ("inbox ls", 72),
+    ("inbox nudge", 74),
+    ("init", 75),
+    ("jobs", 76),
+    ("lists", 77),
+    ("lists $0", 78),
+    ("lists add", 79),
+    ("lists create", 80),
+    ("lists set", 81),
+    ("lists share", 82),
+    ("login", 83),
+    ("msgs", 84),
+    ("mytodo", 85),
+    ("mytodo list", 86),
+    ("mytodo ls", 86),
+    ("news", 87),
+    ("outbox", 88),
+    ("outbox add", 89),
+    ("outbox flush", 90),
+    ("outbox list", 91),
+    ("outbox ls", 91),
+    ("pinlog", 92),
+    ("pinlog get", 93),
+    ("pinlog list", 94),
+    ("pinlog ls", 94),
+    ("pinlog new", 95),
+    ("pinlog note", 96),
+    ("pinlog pin", 97),
+    ("pinlog set", 98),
+    ("pinlog show", 93),
+    ("poll", 99),
+    ("react", 100),
+    ("read", 84),
+    ("relay", 101),
+    ("relay health", 102),
+    ("relay init", 103),
+    ("reply", 104),
+    ("schedule", 105),
+    ("schedule list", 106),
+    ("schedule ls", 106),
+    ("schedule rm", 107),
+    ("schedule send", 108),
+    ("search", 109),
+    ("send", 110),
+    ("sent", 111),
+    ("stream", 112),
+    ("tail", 113),
+    ("thread", 114),
+    ("tick", 115),
+    ("todo", 116),
+    ("todo doctor", 117),
+    ("todo flag", 118),
+    ("todo list", 119),
+    ("todo ls", 119),
+    ("todo set", 120),
+    ("todos", 121),
+    ("todos add", 122),
+    ("todos complete", 123),
+    ("todos delete", 124),
+    ("todos done", 123),
+    ("todos edit", 125),
+    ("todos list", 126),
+    ("todos ls", 126),
+    ("todos remove", 124),
+    ("todos rm", 124),
+    ("upgrade", 127),
+    ("upload", 128),
+    ("user", 129),
+    ("user get", 130),
+    ("user list", 131),
+    ("user ls", 131),
+    ("usr", 132),
+    ("usr get", 133),
+    ("usr list", 134),
+    ("usr ls", 134),
+    ("vote", 99),
+    ("watch", 135),
 ];
 
 pub const HELP_TEXTS: &[&str] = &[
@@ -2489,6 +2725,9 @@ Commands:
                                             desktop token)
   slack auth                                Authentication and workspace
                                             management
+  slack app                                 Manage the workspace's Slack apps
+                                            with an app configuration token
+                                            (apps.manifest.*)
   slack relay                               Set up / check the real-time relay
                                             for `slack stream` (a Cloudflare
                                             Worker)
@@ -2705,6 +2944,199 @@ Options:
   -h, --help       Show help                                           [boolean]
       --json                                          [boolean] [default: false]"#,
     // 11
+    r#"slack app
+
+Manage the workspace's Slack apps with an app configuration token
+(apps.manifest.*)
+
+Commands:
+  slack app token     App configuration tokens (one per workspace; stored 0600
+                      in ~/.config/slack-cli/app-config-tokens.json)
+  slack app manifest  Read or change an app's manifest
+                      (apps.manifest.export/validate/update/create)
+
+Options:
+      --version    Show version number                                 [boolean]
+  -w, --workspace  Workspace name                                       [string]
+      --as-user    Act as the user session on purpose (not accepted for writes
+                   from inside an agent: name the person with slack @<who>)
+                                                                       [boolean]
+  -h, --help       Show help                                           [boolean]"#,
+    // 12
+    r#"slack app manifest
+
+Read or change an app's manifest (apps.manifest.export/validate/update/create)
+
+Commands:
+  slack app manifest export <app_id>        Print an app's manifest as JSON
+  slack app manifest validate [file]        Validate a manifest (JSON file, or -
+                                            / stdin)
+  slack app manifest update <app_id>        Replace an app's manifest (JSON
+  [file]                                    file, or - / stdin); validates first
+  slack app manifest create [file]          Create an app from a manifest (JSON
+                                            file, or - / stdin)
+
+Options:
+      --version    Show version number                                 [boolean]
+  -w, --workspace  Workspace name                                       [string]
+      --as-user    Act as the user session on purpose (not accepted for writes
+                   from inside an agent: name the person with slack @<who>)
+                                                                       [boolean]
+  -h, --help       Show help                                           [boolean]"#,
+    // 13
+    r#"slack app manifest create [file]
+
+Create an app from a manifest (JSON file, or - / stdin)
+
+Positionals:
+  file                                                                  [string]
+
+Options:
+      --version           Show version number                          [boolean]
+  -w, --workspace         Workspace name                                [string]
+      --as-user           Act as the user session on purpose (not accepted for
+                          writes from inside an agent: name the person with
+                          slack @<who>)                                [boolean]
+  -h, --help              Show help                                    [boolean]
+      --credentials-file  Write the new app's credentials (client secret,
+                          signing secret…) to this file, mode 0600; otherwise
+                          they are not shown                            [string]
+      --team              Workspace (team ID) whose config token to use
+                          (default: the default one)                    [string]"#,
+    // 14
+    r#"slack app manifest export <app_id>
+
+Print an app's manifest as JSON
+
+Positionals:
+  app_id                                                     [string] [required]
+
+Options:
+      --version    Show version number                                 [boolean]
+  -w, --workspace  Workspace name                                       [string]
+      --as-user    Act as the user session on purpose (not accepted for writes
+                   from inside an agent: name the person with slack @<who>)
+                                                                       [boolean]
+  -h, --help       Show help                                           [boolean]
+      --team       Workspace (team ID) whose config token to use (default: the
+                   default one)                                         [string]"#,
+    // 15
+    r#"slack app manifest update <app_id> [file]
+
+Replace an app's manifest (JSON file, or - / stdin); validates first
+
+Positionals:
+  app_id                                                     [string] [required]
+  file                                                                  [string]
+
+Options:
+      --version    Show version number                                 [boolean]
+  -w, --workspace  Workspace name                                       [string]
+      --as-user    Act as the user session on purpose (not accepted for writes
+                   from inside an agent: name the person with slack @<who>)
+                                                                       [boolean]
+  -h, --help       Show help                                           [boolean]
+      --dry-run    Validate only; change nothing      [boolean] [default: false]
+      --team       Workspace (team ID) whose config token to use (default: the
+                   default one)                                         [string]"#,
+    // 16
+    r#"slack app manifest validate [file]
+
+Validate a manifest (JSON file, or - / stdin)
+
+Positionals:
+  file                                                                  [string]
+
+Options:
+      --version    Show version number                                 [boolean]
+  -w, --workspace  Workspace name                                       [string]
+      --as-user    Act as the user session on purpose (not accepted for writes
+                   from inside an agent: name the person with slack @<who>)
+                                                                       [boolean]
+  -h, --help       Show help                                           [boolean]
+      --app        Validate as an update of this app ID                 [string]
+      --team       Workspace (team ID) whose config token to use (default: the
+                   default one)                                         [string]"#,
+    // 17
+    r#"slack app token
+
+App configuration tokens (one per workspace; stored 0600 in
+~/.config/slack-cli/app-config-tokens.json)
+
+Commands:
+  slack app token set        Store a refresh token (xoxe-…) read from stdin or
+                             $SLACK_APP_CONFIG_REFRESH_TOKEN; rotates it at once
+                             and keeps the new pair
+  slack app token status     Show stored config tokens: team, default,
+                             access-token expiry (no secrets)      [aliases: ls]
+  slack app token rotate     Rotate now (tooling.tokens.rotate) and store the
+                             new pair
+  slack app token rm <team>  Forget a workspace's config token locally (revoke
+                             it at api.slack.com/apps too)     [aliases: remove]
+
+Options:
+      --version    Show version number                                 [boolean]
+  -w, --workspace  Workspace name                                       [string]
+      --as-user    Act as the user session on purpose (not accepted for writes
+                   from inside an agent: name the person with slack @<who>)
+                                                                       [boolean]
+  -h, --help       Show help                                           [boolean]"#,
+    // 18
+    r#"slack app token status
+
+Show stored config tokens: team, default, access-token expiry (no secrets)
+
+Options:
+      --version    Show version number                                 [boolean]
+  -w, --workspace  Workspace name                                       [string]
+      --as-user    Act as the user session on purpose (not accepted for writes
+                   from inside an agent: name the person with slack @<who>)
+                                                                       [boolean]
+  -h, --help       Show help                                           [boolean]"#,
+    // 19
+    r#"slack app token rm <team>
+
+Forget a workspace's config token locally (revoke it at api.slack.com/apps too)
+
+Positionals:
+  team                                                       [string] [required]
+
+Options:
+      --version    Show version number                                 [boolean]
+  -w, --workspace  Workspace name                                       [string]
+      --as-user    Act as the user session on purpose (not accepted for writes
+                   from inside an agent: name the person with slack @<who>)
+                                                                       [boolean]
+  -h, --help       Show help                                           [boolean]"#,
+    // 20
+    r#"slack app token rotate
+
+Rotate now (tooling.tokens.rotate) and store the new pair
+
+Options:
+      --version    Show version number                                 [boolean]
+  -w, --workspace  Workspace name                                       [string]
+      --as-user    Act as the user session on purpose (not accepted for writes
+                   from inside an agent: name the person with slack @<who>)
+                                                                       [boolean]
+  -h, --help       Show help                                           [boolean]
+      --team       Workspace (team ID) whose config token to use (default: the
+                   default one)                                         [string]"#,
+    // 21
+    r#"slack app token set
+
+Store a refresh token (xoxe-…) read from stdin or
+$SLACK_APP_CONFIG_REFRESH_TOKEN; rotates it at once and keeps the new pair
+
+Options:
+      --version    Show version number                                 [boolean]
+  -w, --workspace  Workspace name                                       [string]
+      --as-user    Act as the user session on purpose (not accepted for writes
+                   from inside an agent: name the person with slack @<who>)
+                                                                       [boolean]
+  -h, --help       Show help                                           [boolean]
+      --default    Make this workspace the default                     [boolean]"#,
+    // 22
     r#"slack ask [target] [question] [choices..]
 
 Ask a question with its choices pre-seeded as 1️⃣..🔟 reactions (confirm-hash
@@ -2825,6 +3257,14 @@ Options:
                             message)                                    [string]
       --superseded-by       With --void: permalink of the question that replaces
                             it                                          [string]
+      --multi               Let the answerer pick SEVERAL choices: they press
+                            every pill that applies, then ☑️ (seeded after the
+                            pills) to submit — pills alone never settle it — or
+                            reply with the numbers ("1 3", "1,3"). The answer is
+                            every chosen choice, one per line on stdout; --json
+                            adds `answers` and `choices` (1-based). Several
+                            submitters must pick the same set. Needs at least
+                            two choices. A re-ask or edit keeps it.    [boolean]
       --explain             Also offer an ℹ️ 'explain' pill (seeded after ➕):
                             pressing it asks YOU to explain the question in its
                             thread and is never an answer — the question stays
@@ -2857,7 +3297,7 @@ Options:
                             DM notifies the recipient. @tags and an @user target
                             then resolve with the bot token too (needs
                             users:read).              [boolean] [default: false]"#,
-    // 12
+    // 23
     r#"slack auth
 
 Authentication and workspace management
@@ -2888,7 +3328,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 13
+    // 24
     r#"slack auth
 
 Options:
@@ -2898,7 +3338,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 14
+    // 25
     r#"slack auth app
 
 Create a new Slack app and obtain a token (guided wizard)
@@ -2911,7 +3351,7 @@ Options:
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]
       --bot        Create a bot token (xoxb-) instead of user (xoxp-)  [boolean]"#,
-    // 15
+    // 26
     r#"slack auth cookie
 
 Attach a Chrome xoxd cookie to a workspace (macOS/Linux/Windows). To import
@@ -2928,7 +3368,7 @@ Options:
                        session)                                         [string]
       --yes            Allow reading browser profiles without a confirmation
                        prompt                         [boolean] [default: false]"#,
-    // 16
+    // 27
     r#"slack auth env
 
 Print active workspace credentials in dotenv format
@@ -2940,7 +3380,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 17
+    // 28
     r#"slack auth firefox
 
 Attach Firefox browser xoxd cookie to a workspace (all platforms)
@@ -2954,7 +3394,7 @@ Options:
   -h, --help           Show help                                       [boolean]
       --yes            Allow reading browser profiles without a confirmation
                        prompt                         [boolean] [default: false]"#,
-    // 18
+    // 29
     r#"slack auth login
 
 Log in: interactive wizard, or a source (chrome, firefox)
@@ -2983,7 +3423,7 @@ Options:
                                                       [boolean] [default: false]
       --from-all      Import the desktop token and scan Chrome and Firefox
                                                       [boolean] [default: false]"#,
-    // 19
+    // 30
     r#"slack auth login
 
 Options:
@@ -3005,7 +3445,7 @@ Options:
                                                       [boolean] [default: false]
       --from-all      Import the desktop token and scan Chrome and Firefox
                                                       [boolean] [default: false]"#,
-    // 20
+    // 31
     r#"slack auth login chrome
 
 Import workspaces from Chrome, grouped by account (all platforms)
@@ -3031,7 +3471,7 @@ Options:
                                                       [boolean] [default: false]
   -p, --profile       Chrome profile email or dir (e.g. "you@example.com" or
                       "Profile 3")                                      [string]"#,
-    // 21
+    // 32
     r#"slack auth login firefox
 
 Import the xoxd cookie from Firefox into a workspace
@@ -3055,7 +3495,7 @@ Options:
                                                       [boolean] [default: false]
       --from-all       Import the desktop token and scan Chrome and Firefox
                                                       [boolean] [default: false]"#,
-    // 22
+    // 33
     r#"slack auth logout <name>
 
 Remove a workspace
@@ -3070,7 +3510,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 23
+    // 34
     r#"slack auth ls
 
 Show auth status
@@ -3082,7 +3522,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 24
+    // 35
     r#"slack auth save
 
 Save the active profile token and cookie to an env file
@@ -3096,7 +3536,7 @@ Options:
   -h, --help           Show help                                       [boolean]
       --envfile        Destination env file (e.g. ./.env.local)
                                                              [string] [required]"#,
-    // 25
+    // 36
     r#"slack auth token
 
 Print the active token (or save one with --token)
@@ -3110,7 +3550,7 @@ Options:
   -h, --help       Show help                                           [boolean]
       --token      Token to save directly (non-interactive)             [string]
       --name       Workspace name (used with --token)                   [string]"#,
-    // 26
+    // 37
     r#"slack auth tokens
 
 Print the selected credentials as dotenv assignments
@@ -3122,7 +3562,7 @@ Options:
                        writes from inside an agent: name the person with slack
                        @<who>)                                         [boolean]
   -h, --help           Show help                                       [boolean]"#,
-    // 27
+    // 38
     r#"slack auth use <name>
 
 Switch active workspace
@@ -3139,7 +3579,7 @@ Options:
   -h, --help       Show help                                           [boolean]
   -g               Write global lockfile (~/.slack-cli/workspace)
                                                       [boolean] [default: false]"#,
-    // 28
+    // 39
     r#"slack channel
 
 Channel commands
@@ -3163,7 +3603,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 29
+    // 40
     r#"slack ch create <name>
 
 Create a channel (confirm-hash safety gate)
@@ -3184,7 +3624,7 @@ Options:
       --code       Safety hash to confirm create                        [string]
       --as-bot     Create and invite via the bot token, without a user-session
                    cookie                             [boolean] [default: false]"#,
-    // 30
+    // 41
     r#"slack ch get <channel>
 
 Show channel details
@@ -3199,7 +3639,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 31
+    // 42
     r#"slack ch invite <channel> <users..>
 
 Invite people to a channel (conversations.invite; confirm-hash gate). Acts as
@@ -3219,7 +3659,7 @@ Options:
       --code       Safety hash to confirm                               [string]
       --as-bot     Invite via the bot token, without a user-session cookie
                                                       [boolean] [default: false]"#,
-    // 32
+    // 43
     r#"slack ch ls
 
 List channels
@@ -3236,7 +3676,7 @@ Options:
       --all                                           [boolean] [default: false]
       --format             [string] [choices: "text", "jsonl"] [default: "text"]
       --json       Alias for --format=jsonl           [boolean] [default: false]"#,
-    // 33
+    // 44
     r#"slack ch rename <channel> <new-name>
 
 Rename a channel (confirm-hash safety gate)
@@ -3255,7 +3695,7 @@ Options:
       --dry-run    Resolve the channel and print old -> new without renaming
                                                       [boolean] [default: false]
       --code       Safety hash to confirm rename                        [string]"#,
-    // 34
+    // 45
     r#"slack channel
 
 Channel commands
@@ -3279,7 +3719,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 35
+    // 46
     r#"slack channel create <name>
 
 Create a channel (confirm-hash safety gate)
@@ -3300,7 +3740,7 @@ Options:
       --code       Safety hash to confirm create                        [string]
       --as-bot     Create and invite via the bot token, without a user-session
                    cookie                             [boolean] [default: false]"#,
-    // 36
+    // 47
     r#"slack channel get <channel>
 
 Show channel details
@@ -3315,7 +3755,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 37
+    // 48
     r#"slack channel invite <channel> <users..>
 
 Invite people to a channel (conversations.invite; confirm-hash gate). Acts as
@@ -3335,7 +3775,7 @@ Options:
       --code       Safety hash to confirm                               [string]
       --as-bot     Invite via the bot token, without a user-session cookie
                                                       [boolean] [default: false]"#,
-    // 38
+    // 49
     r#"slack channel ls
 
 List channels
@@ -3352,7 +3792,7 @@ Options:
       --all                                           [boolean] [default: false]
       --format             [string] [choices: "text", "jsonl"] [default: "text"]
       --json       Alias for --format=jsonl           [boolean] [default: false]"#,
-    // 39
+    // 50
     r#"slack channel rename <channel> <new-name>
 
 Rename a channel (confirm-hash safety gate)
@@ -3371,7 +3811,7 @@ Options:
       --dry-run    Resolve the channel and print old -> new without renaming
                                                       [boolean] [default: false]
       --code       Safety hash to confirm rename                        [string]"#,
-    // 40
+    // 51
     r#"slack channel
 
 Channel commands
@@ -3395,7 +3835,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 41
+    // 52
     r#"slack channels create <name>
 
 Create a channel (confirm-hash safety gate)
@@ -3416,7 +3856,7 @@ Options:
       --code       Safety hash to confirm create                        [string]
       --as-bot     Create and invite via the bot token, without a user-session
                    cookie                             [boolean] [default: false]"#,
-    // 42
+    // 53
     r#"slack channels get <channel>
 
 Show channel details
@@ -3431,7 +3871,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 43
+    // 54
     r#"slack channels invite <channel> <users..>
 
 Invite people to a channel (conversations.invite; confirm-hash gate). Acts as
@@ -3451,7 +3891,7 @@ Options:
       --code       Safety hash to confirm                               [string]
       --as-bot     Invite via the bot token, without a user-session cookie
                                                       [boolean] [default: false]"#,
-    // 44
+    // 55
     r#"slack channels ls
 
 List channels
@@ -3468,7 +3908,7 @@ Options:
       --all                                           [boolean] [default: false]
       --format             [string] [choices: "text", "jsonl"] [default: "text"]
       --json       Alias for --format=jsonl           [boolean] [default: false]"#,
-    // 45
+    // 56
     r#"slack channels rename <channel> <new-name>
 
 Rename a channel (confirm-hash safety gate)
@@ -3487,7 +3927,7 @@ Options:
       --dry-run    Resolve the channel and print old -> new without renaming
                                                       [boolean] [default: false]
       --code       Safety hash to confirm rename                        [string]"#,
-    // 46
+    // 57
     r#"slack delete <target>
 
 Delete a sent message (confirm-hash safety gate)
@@ -3508,7 +3948,7 @@ Options:
                     message the bot posted: chat.delete refuses another token's
                     message exactly as chat.update does.
                                                       [boolean] [default: false]"#,
-    // 47
+    // 58
     r#"slack doctor
 
 Check the bot token (xoxb) can carry a two-way DM (scopes + Messages Tab)
@@ -3520,7 +3960,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 48
+    // 59
     r#"slack done <ref..>
 
 Mark inbox messages handled (moved to archived/) without replying: a file name,
@@ -3536,7 +3976,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 49
+    // 60
     r#"slack download <ref> [dest]
 
 Download a file attachment (by file ID or file permalink) to disk
@@ -3552,7 +3992,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 50
+    // 61
     r#"slack drafts
 
 Manage message drafts (requires xoxc desktop token)
@@ -3573,7 +4013,7 @@ Options:
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]
   -a, --all        Include sent drafts                [boolean] [default: false]"#,
-    // 51
+    // 62
     r#"slack drafts delete <id>
 
 Delete a draft
@@ -3589,7 +4029,7 @@ Options:
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]
       --code                                                            [string]"#,
-    // 52
+    // 63
     r#"slack drafts edit <id> [text..]
 
 Edit a draft
@@ -3609,7 +4049,7 @@ Options:
       --allow-url-adjacent  Warn instead of refusing a bare URL that runs into
                             non-ASCII text (it would link only up to that point)
                                                       [boolean] [default: false]"#,
-    // 53
+    // 64
     r#"slack drafts get <id>
 
 Show a draft
@@ -3624,7 +4064,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 54
+    // 65
     r#"slack drafts ls
 
 List pending drafts
@@ -3637,7 +4077,7 @@ Options:
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]
   -a, --all        Include sent drafts                [boolean] [default: false]"#,
-    // 55
+    // 66
     r#"slack drafts new <channel> [text..]
 
 Create a draft
@@ -3656,7 +4096,7 @@ Options:
       --allow-url-adjacent  Warn instead of refusing a bare URL that runs into
                             non-ASCII text (it would link only up to that point)
                                                       [boolean] [default: false]"#,
-    // 56
+    // 67
     r#"slack dump
 
 Bulk export channel history as markdown
@@ -3671,7 +4111,7 @@ Options:
   -d, --days       Days of history                         [number] [default: 7]
   -l, --limit                                            [number] [default: 200]
   -f, --filter     Filter channel names                                 [string]"#,
-    // 57
+    // 68
     r#"slack edit <target> <newText>
 
 Edit a sent message
@@ -3715,7 +4155,7 @@ Options:
                             resolves against the BOT's DM list, which is where a
                             bot-authored DM actually lives.
                                                       [boolean] [default: false]"#,
-    // 58
+    // 69
     r#"slack files
 
 File commands
@@ -3730,7 +4170,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 59
+    // 70
     r#"slack files ls
 
 List files visible to you (files.list)
@@ -3750,7 +4190,7 @@ Options:
   -u, --user       Only files from this raw user ID                     [string]
       --format             [string] [choices: "text", "jsonl"] [default: "text"]
       --json       Alias for --format=jsonl           [boolean] [default: false]"#,
-    // 60
+    // 71
     r#"slack inbox
 
 This directory's .slack-hub/inbox/: messages routed here by `slack stream
@@ -3772,7 +4212,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 61
+    // 72
     r#"slack inbox ls
 
 Pending messages: ts, from, alias, text (redacted)
@@ -3785,7 +4225,7 @@ Options:
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]
       --json                                          [boolean] [default: false]"#,
-    // 62
+    // 73
     r#"slack inbox listen
 
 Print each message as it arrives in inbox/ (one JSON line each); pending ones
@@ -3803,7 +4243,7 @@ Options:
       --thread     Only messages in this thread (its root ts)           [string]
       --alias      Only messages routed by this alias                   [string]
       --from       Only messages from these user ids; repeatable         [array]"#,
-    // 63
+    // 74
     r#"slack inbox nudge
 
 Pending messages older than settings' nudge_after_min (default 30): exit 1 when
@@ -3820,7 +4260,7 @@ Options:
       --eyes       React 👀 on each overdue message (once per message: recorded
                    as nudged_at)                      [boolean] [default: false]
       --as-bot     React via the bot token (default: settings' as_bot) [boolean]"#,
-    // 64
+    // 75
     r#"slack init [dir]
 
 Create .slack-hub/ in a directory: aliases, settings, inbox/outbox (never
@@ -3839,7 +4279,7 @@ Options:
       --prefix     Put in front of every `slack reply`, e.g. "[design]" [string]
       --channel    Default channel (id)                                 [string]
       --as-bot     Reply as the bot by default                         [boolean]"#,
-    // 65
+    // 76
     r#"slack jobs [jobId]
 
 Background `--async` sends: list recent jobs, or show one (status, permalink,
@@ -3857,7 +4297,7 @@ Options:
   -h, --help       Show help                                           [boolean]
       --limit      Jobs to list                           [number] [default: 20]
       --json                                          [boolean] [default: false]"#,
-    // 66
+    // 77
     r#"slack lists
 
 Slack Lists — read rows (lists <ref>), or create / add / set (gated, as the bot)
@@ -3891,7 +4331,7 @@ Options:
       --as-bot     Read with the bot token (SLACK_BOT_TOKEN, lists:read) via the
                    public API instead of the user session
                                                       [boolean] [default: false]"#,
-    // 67
+    // 78
     r#"slack lists <ref>
 
 Read a Slack List's rows (by list URL or F-id) — read-only
@@ -3913,7 +4353,7 @@ Options:
       --as-bot     Read with the bot token (SLACK_BOT_TOKEN, lists:read) via the
                    public API instead of the user session
                                                       [boolean] [default: false]"#,
-    // 68
+    // 79
     r#"slack lists add <list> <text>
 
 Add a row to a Slack List (confirm-hash safety gate; bot token)
@@ -3931,7 +4371,7 @@ Options:
   -h, --help       Show help                                           [boolean]
       --set        Other cells: column=value (repeatable)  [array] [default: []]
       --code       Safety hash to confirm add                           [string]"#,
-    // 69
+    // 80
     r#"slack lists create <name>
 
 Create a Slack List (confirm-hash safety gate; bot token, lists:write)
@@ -3953,7 +4393,7 @@ Options:
       --todo       Todo mode: adds Completed / Assignee / Due date columns
                                                       [boolean] [default: false]
       --code       Safety hash to confirm create                        [string]"#,
-    // 70
+    // 81
     r#"slack lists set <list> <row>
 
 Update cells of a Slack List row; --done checks it off (confirm-hash safety
@@ -3974,7 +4414,7 @@ Options:
       --done       Check the row off (--no-done to uncheck); needs a todo-mode
                    list                                                [boolean]
       --code       Safety hash to confirm update                        [string]"#,
-    // 71
+    // 82
     r#"slack lists share <list>
 
 Grant users or channels access to a Slack List (confirm-hash safety gate; bot
@@ -3994,7 +4434,7 @@ Options:
       --channel    Channel ID (C…), repeatable             [array] [default: []]
       --level    [string] [choices: "read", "write", "owner"] [default: "write"]
       --code       Safety hash to confirm share                         [string]"#,
-    // 72
+    // 83
     r#"slack login
 
 Options:
@@ -4011,7 +4451,7 @@ Options:
       --from-chrome                                   [boolean] [default: false]
       --from-firefox                                  [boolean] [default: false]
       --from-all                                      [boolean] [default: false]"#,
-    // 73
+    // 84
     r#"slack read [target]
 
 Browse messages
@@ -4032,7 +4472,7 @@ Options:
       --json       Alias for --format=jsonl           [boolean] [default: false]
       --unreplied  Only messages whose last word (incl. thread replies) is not
                    yours — i.e. awaiting your answer  [boolean] [default: false]"#,
-    // 74
+    // 85
     r#"slack mytodo
 
 Tasks carrying YOUR reactions (hasmy:) — the my-only half of `todo`
@@ -4050,7 +4490,7 @@ Options:
   -h, --help       Show help                                           [boolean]
       --cache      Use ~/.config/slack-cli/cache.json for channel/user lookups
                    (--no-cache to bypass)              [boolean] [default: true]"#,
-    // 75
+    // 86
     r#"slack mytodo ls
 
 List tasks you have reacted to (hasmy: — read-only, one search per run)
@@ -4074,7 +4514,7 @@ Options:
                    task is waiting on                                   [string]
   -n, --count      Max results                            [number] [default: 50]
       --json                                          [boolean] [default: false]"#,
-    // 76
+    // 87
     r#"slack news
 
 Activity feed (mentions to you)
@@ -4087,7 +4527,7 @@ Options:
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]
   -l, --limit                                             [number] [default: 20]"#,
-    // 77
+    // 88
     r#"slack outbox
 
 This directory's .slack-hub/outbox/: replies queued as files, sent by `outbox
@@ -4109,7 +4549,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 78
+    // 89
     r#"slack outbox add <dest> <message>
 
 Queue a reply (text redacted before it is written; - reads stdin)
@@ -4127,7 +4567,7 @@ Options:
   -h, --help         Show help                                         [boolean]
       --in-reply-to  ts of the inbox message this answers: archived once sent
                                                                         [string]"#,
-    // 79
+    // 90
     r#"slack outbox flush
 
 Send every queued reply (prefix, thread and restrict checks as `reply`); a
@@ -4142,7 +4582,7 @@ Options:
   -h, --help       Show help                                           [boolean]
       --code       Safety hash to confirm the batch                     [string]
       --as-bot     Send via the bot token (default: settings' as_bot)  [boolean]"#,
-    // 80
+    // 91
     r#"slack outbox ls
 
 Queued replies: file, dest, attempts, error
@@ -4154,7 +4594,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 81
+    // 92
     r#"slack pinlog
 
 Pinned status board: the pinned top-level message is the current state (edited
@@ -4184,7 +4624,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 82
+    // 93
     r#"slack pinlog get <board>
 
 Show a board's state and its log (read-only)
@@ -4204,7 +4644,7 @@ Options:
       --as-bot     Act via the bot token (xoxb / SLACK_BOT_TOKEN). A board the
                    bot created can only be updated --as-bot: Slack lets a token
                    edit only its own messages.        [boolean] [default: false]"#,
-    // 83
+    // 94
     r#"slack pinlog ls <channel>
 
 List the boards in a channel, found by their footer (read-only)
@@ -4224,7 +4664,7 @@ Options:
       --as-bot     Act via the bot token (xoxb / SLACK_BOT_TOKEN). A board the
                    bot created can only be updated --as-bot: Slack lets a token
                    edit only its own messages.        [boolean] [default: false]"#,
-    // 84
+    // 95
     r##"slack pinlog new <channel> [state] [reason]
 
 Post a NEW board in a channel and pin it — the state is the top-level message;
@@ -4257,7 +4697,7 @@ Options:
 Examples:
   slack pinlog new "#gtm"                   preview, then rerun with --code
   "販売ブロッカー\n1. 見積テンプレ — 未""##,
-    // 85
+    // 96
     r#"slack pinlog note <board> <reason>
 
 Post only a reason in a board's thread (notifies); the state stays as is
@@ -4282,7 +4722,7 @@ Options:
                             board the bot created can only be updated --as-bot:
                             Slack lets a token edit only its own messages.
                                                       [boolean] [default: false]"#,
-    // 86
+    // 97
     r#"slack pinlog pin <board>
 
 Positionals:
@@ -4298,7 +4738,7 @@ Options:
       --as-bot     Act via the bot token (xoxb / SLACK_BOT_TOKEN). A board the
                    bot created can only be updated --as-bot: Slack lets a token
                    edit only its own messages.        [boolean] [default: false]"#,
-    // 87
+    // 98
     r#"slack pinlog set <board> [state] [reason]
 
 Change a board: replace its state (silent edit) AND post the reason in its
@@ -4335,7 +4775,7 @@ Examples:
   "見積テンプレ: 未 → 済"
   slack pinlog set <board-link> --file      state from a file
   board.md "見積テンプレ: 未 → 済""#,
-    // 88
+    // 99
     r#"slack poll [target] [question] [choices..]
 
 Post a poll with its choices pre-seeded as 1️⃣..🔟 reactions, then count them
@@ -4357,7 +4797,10 @@ Options:
                             slack @<who>)                              [boolean]
   -h, --help                Show help                                  [boolean]
       --multi               Let one person pick several choices (default: one
-                            vote per person)          [boolean] [default: false]
+                            vote per person). A ☑️ pill is seeded after the
+                            choices: a voter's picks count once they press it,
+                            so a half-made selection is never counted.
+                                                      [boolean] [default: false]
       --until               Deadline shown in the message (display only —
                             closing is still `--close`)                 [string]
       --results             Count an existing poll: pass its permalink. Posts
@@ -4370,6 +4813,8 @@ Options:
       --no-notify           With --results: do not write the invalid-ballot
                             notice back into the message (keeps it strictly
                             read-only)                [boolean] [default: false]
+      --record-voters       With --close, publish each voter’s choices under the
+                            tally                     [boolean] [default: false]
       --code                Safety hash to confirm the post             [string]
       --body                Extra context shown under the question      [string]
       --allow-url-adjacent  Warn instead of refusing ambiguous bare URL
@@ -4381,7 +4826,7 @@ Options:
                             counts, since the seeds are then the bot's. @tags
                             and an @user target then resolve with the bot token
                             too (needs users:read).   [boolean] [default: false]"#,
-    // 89
+    // 100
     r#"slack react <target> <emoji>
 
 Add (or --remove) an emoji reaction — a lightweight ack that doesn't grow the
@@ -4402,7 +4847,7 @@ Options:
       --remove      Remove the reaction instead of adding it
                                                       [boolean] [default: false]
       --channel-id  Raw channel ID                                      [string]"#,
-    // 90
+    // 101
     r#"slack relay
 
 Set up / check the real-time relay for `slack stream` (a Cloudflare Worker)
@@ -4420,7 +4865,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 91
+    // 102
     r#"slack relay health
 
 GET /health on the relay (SLACK_RELAY_URL / SLACK_RELAY_TOKEN); exit 0 = ok
@@ -4434,7 +4879,7 @@ Options:
   -h, --help       Show help                                           [boolean]
       --url        Relay URL (default: $SLACK_RELAY_URL)                [string]
       --token      Relay token (default: $SLACK_RELAY_TOKEN)            [string]"#,
-    // 92
+    // 103
     r#"slack relay init [dir]
 
 Scaffold a deployable relay Worker folder (local files only; prints a fresh
@@ -4454,7 +4899,7 @@ Options:
       --force      Overwrite files that already exist [boolean] [default: false]
       --slack-hub  slack-hub dependency spec (default: this CLI's version), e.g.
                    latest or file:../slack-hub                          [string]"#,
-    // 93
+    // 104
     r#"slack reply [dest] [message]
 
 Reply in a thread — an alias, a permalink or #chan:<ts> — with the directory's
@@ -4493,7 +4938,7 @@ Options:
       --mentions            Convert @handle tokens to real mentions
                             (--no-mentions for literal text)
                                                        [boolean] [default: true]"#,
-    // 94
+    // 105
     r#"slack schedule
 
 Manage scheduled messages
@@ -4511,7 +4956,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 95
+    // 106
     r#"slack schedule ls
 
 List pending scheduled messages
@@ -4531,7 +4976,7 @@ Options:
                     send --as-bot` belongs to the app, so the user token's
                     listing does not contain it — and an invisible pending
                     message cannot be cancelled.      [boolean] [default: false]"#,
-    // 96
+    // 107
     r#"slack schedule rm <target> <id>
 
 Delete a scheduled message
@@ -4552,7 +4997,7 @@ Options:
       --as-bot      Cancel a message scheduled with `schedule send --as-bot`. It
                     belongs to the bot token, so the user token cannot delete
                     it.                               [boolean] [default: false]"#,
-    // 97
+    // 108
     r#"slack schedule send <target> <message>
 
 Schedule a message for later delivery
@@ -4581,7 +5026,7 @@ Options:
                             scheduled DM to yourself is posted by you, and Slack
                             never notifies you of your own message — it fires
                             into silence.             [boolean] [default: false]"#,
-    // 98
+    // 109
     r#"slack search <query>
 
 Full-text search
@@ -4598,7 +5043,7 @@ Options:
   -h, --help       Show help                                           [boolean]
   -n, --count                                            [number] [default: 100]
       --json       Output raw JSON                    [boolean] [default: false]"#,
-    // 99
+    // 110
     r#"slack send <target> <message>
 
 Send a message (confirm-hash safety gate); - as the message reads stdin
@@ -4644,7 +5089,7 @@ Options:
                             thread_ts?, permalink?}   [boolean] [default: false]
       --any-thread          With --to: send even when the message is in another
                             thread                    [boolean] [default: false]"#,
-    // 100
+    // 111
     r#"slack sent [query]
 
 Search what THIS machine posted/edited (send, ask, poll, edit) and who sent it —
@@ -4670,7 +5115,7 @@ Options:
       --json       One JSON object per line (every recorded field)
                                                       [boolean] [default: false]
   -n, --count      Max rows (newest first)                [number] [default: 50]"#,
-    // 101
+    // 112
     r#"slack stream
 
 Print every new message matching --grep, across all channels the identity is in
@@ -4722,7 +5167,7 @@ Options:
       --reactions      Relay only: also print reaction_added bells as {type:
                        "reaction", channel, ts, user} (the emoji: reactions.get)
                                                       [boolean] [default: false]"#,
-    // 102
+    // 113
     r#"slack tail [target]
 
 Stream new messages in real time (like tail -f)
@@ -4750,8 +5195,11 @@ Options:
       --exit-on-message  Stop as soon as the first new message from someone else
                          arrives (wait-for-reply)     [boolean] [default: false]
       --rtm              Use RTM WebSocket when available (xoxc + cookie); pass
-                         --no-rtm to force polling     [boolean] [default: true]"#,
-    // 103
+                         --no-rtm to force polling     [boolean] [default: true]
+      --health-line      Print '[tail] live via <rtm|poll>' when the tail is up,
+                         and '[tail] alive' every 60s, so a watcher can tell
+                         'quiet' from 'dead'          [boolean] [default: false]"#,
+    // 114
     r#"slack thread <target> <ts>
 
 Show thread messages
@@ -4774,7 +5222,7 @@ Options:
                     [string] [choices: "text", "jsonl", "tsv"] [default: "text"]
       --json       Alias for --format=jsonl           [boolean] [default: false]
       --since      Only messages after this ts (reads every page)       [string]"#,
-    // 104
+    // 115
     r#"slack tick <target> [n]
 
 Tick item n of a posted checklist (⬜ n. → ✅ n.), nothing else changed; without
@@ -4795,7 +5243,7 @@ Options:
       --channel-id  Raw channel ID                                      [string]
       --as-bot      Edit as the bot (needed for a message the bot posted)
                                                       [boolean] [default: false]"#,
-    // 105
+    // 116
     r#"slack todo
 
 Reaction-backed task tracking (:pushpin: marks a task, progress lives in a
@@ -4821,7 +5269,7 @@ Options:
   -h, --help       Show help                                           [boolean]
       --cache      Use ~/.config/slack-cli/cache.json for channel/user lookups
                    (--no-cache to bypass)              [boolean] [default: true]"#,
-    // 106
+    // 117
     r#"slack todo doctor
 
 Find messages carrying two or more progress reactions (--fix repairs them)
@@ -4840,7 +5288,7 @@ Options:
                                                       [boolean] [default: false]
       --limit       Max messages to scan                [number] [default: 1000]
       --channel-id  Raw channel ID                                      [string]"#,
-    // 107
+    // 118
     r#"slack todo flag <target> <flag>
 
 Add (or --remove) a reason flag (alert | needs-discussion | waiting | blocked) —
@@ -4865,7 +5313,7 @@ Options:
       --remove      Remove the flag instead of adding it
                                                       [boolean] [default: false]
       --channel-id  Raw channel ID                                      [string]"#,
-    // 108
+    // 119
     r#"slack todo ls
 
 List everyone's tasks (has: — read-only, one search per run)
@@ -4891,7 +5339,7 @@ Options:
       --json                                          [boolean] [default: false]
       --mine       Only your own reactions (hasmy:) — same as `slack mytodo ls`
                                                       [boolean] [default: false]"#,
-    // 109
+    // 120
     r#"slack todo set <target> <state>
 
 Move a task to a progress state (adds the new reaction before removing the old
@@ -4911,7 +5359,7 @@ Options:
       --cache       Use ~/.config/slack-cli/cache.json for channel/user lookups
                     (--no-cache to bypass)             [boolean] [default: true]
       --channel-id  Raw channel ID                                      [string]"#,
-    // 110
+    // 121
     r#"slack todos
 
 Slack's To-dos tab — your personal to-dos (requires xoxc desktop token). Not
@@ -4942,7 +5390,7 @@ Options:
   -n, --limit      At most this many items                [number] [default: 50]
       --json       One JSON object per item (raw fields + permalink + message
                    text)                              [boolean] [default: false]"#,
-    // 111
+    // 122
     r#"slack todos add <target>
 
 Add a message to your To-dos (two-step: preview, then --code)
@@ -4961,7 +5409,7 @@ Options:
       --saved      Save it without a checkbox instead of as a to-do
                                                       [boolean] [default: false]
       --code       Confirmation code from the preview                   [string]"#,
-    // 112
+    // 123
     r#"slack todos done <target>
 
 Check a to-do off (--undo reopens it)
@@ -4978,7 +5426,7 @@ Options:
   -h, --help       Show help                                           [boolean]
       --undo       Mark it not done again             [boolean] [default: false]
       --code       Confirmation code from the preview                   [string]"#,
-    // 113
+    // 124
     r#"slack todos rm <target>
 
 Remove a message from your To-dos (the message stays)
@@ -4994,7 +5442,7 @@ Options:
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]
       --code       Confirmation code from the preview                   [string]"#,
-    // 114
+    // 125
     r#"slack todos edit <target>
 
 Change a to-do's due date, or switch it between to-do and saved item
@@ -5014,7 +5462,7 @@ Options:
       --todo       Make it a to-do (with a checkbox)                   [boolean]
       --saved      Make it a plain saved item (no checkbox)            [boolean]
       --code       Confirmation code from the preview                   [string]"#,
-    // 115
+    // 126
     r#"slack todos ls
 
 List your To-dos, soonest due first
@@ -5032,7 +5480,7 @@ Options:
   -n, --limit      At most this many items                [number] [default: 50]
       --json       One JSON object per item (raw fields + permalink + message
                    text)                              [boolean] [default: false]"#,
-    // 116
+    // 127
     r#"slack upgrade
 
 Update slack-hub with the package manager that installed it
@@ -5046,7 +5494,7 @@ Options:
   -h, --help       Show help                                           [boolean]
       --check      Report only; install nothing       [boolean] [default: false]
       --to         A version or dist-tag to install, e.g. 1.2.3         [string]"#,
-    // 117
+    // 128
     r#"slack upload <target> <file..>
 
 Upload one or more files to a channel or DM
@@ -5073,7 +5521,7 @@ Options:
       --as-bot              Upload via the bot token (xoxb / SLACK_BOT_TOKEN);
                             `slack @bot upload …` does this too
                                                       [boolean] [default: false]"#,
-    // 118
+    // 129
     r#"slack user
 
 User commands
@@ -5089,7 +5537,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 119
+    // 130
     r#"slack user get <user>
 
 Show user details
@@ -5104,7 +5552,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 120
+    // 131
     r#"slack user ls
 
 List workspace members
@@ -5124,7 +5572,7 @@ Options:
                    shared channels — they are in ANOTHER workspace, so
                    users.list never returns them (costs one API call per shared
                    channel)                           [boolean] [default: false]"#,
-    // 121
+    // 132
     r#"slack user
 
 User commands
@@ -5140,7 +5588,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 122
+    // 133
     r#"slack usr get <user>
 
 Show user details
@@ -5155,7 +5603,7 @@ Options:
                    from inside an agent: name the person with slack @<who>)
                                                                        [boolean]
   -h, --help       Show help                                           [boolean]"#,
-    // 123
+    // 134
     r#"slack usr ls
 
 List workspace members
@@ -5175,7 +5623,7 @@ Options:
                    shared channels — they are in ANOTHER workspace, so
                    users.list never returns them (costs one API call per shared
                    channel)                           [boolean] [default: false]"#,
-    // 124
+    // 135
     r#"slack watch <target>
 
 Watch new messages in one Slack thread or existing DM

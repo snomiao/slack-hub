@@ -911,7 +911,7 @@ describe("cmdTail", () => {
     // Track call via local variable — mockRestore() clears mock.calls so we can't read it after.
     let rtmCallCount = 0;
     const origTailRTM = _internals.tailRTM;
-    _internals.tailRTM = async () => { rtmCallCount++; };
+    _internals.tailRTM = async () => { rtmCallCount++; return { connected: false, attempts: 1 }; };
     const ac = new AbortController();
     const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => { ac.abort(); return true; });
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -930,7 +930,7 @@ describe("cmdTail", () => {
   test("RTM path: skips RTM when noRtm is true, goes straight to polling", async () => {
     let rtmCallCount = 0;
     const origTailRTM = _internals.tailRTM;
-    _internals.tailRTM = async () => { rtmCallCount++; };
+    _internals.tailRTM = async () => { rtmCallCount++; return { connected: false, attempts: 1 }; };
     const ac = new AbortController();
     const output: string[] = [];
     const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
@@ -953,7 +953,7 @@ describe("cmdTail", () => {
   test("RTM path: skips RTM when token is not xoxc-", async () => {
     let rtmCallCount = 0;
     const origTailRTM = _internals.tailRTM;
-    _internals.tailRTM = async () => { rtmCallCount++; };
+    _internals.tailRTM = async () => { rtmCallCount++; return { connected: false, attempts: 1 }; };
     const ac = new AbortController();
     const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => { ac.abort(); return true; });
     try {
@@ -971,7 +971,7 @@ describe("cmdTail", () => {
     const nowSpy = vi.spyOn(_internals, "now").mockReturnValue(1700000600000);
     let rtmCallCount = 0;
     const origTailRTM = _internals.tailRTM;
-    _internals.tailRTM = async () => { rtmCallCount++; };
+    _internals.tailRTM = async () => { rtmCallCount++; return { connected: false, attempts: 1 }; };
     const mockSince = await startMock({
       inline: {
         ...fixtures,
@@ -1003,7 +1003,7 @@ describe("cmdTail", () => {
     const errMsgs: string[] = [];
     let rtmCallCount = 0;
     const origTailRTM = _internals.tailRTM;
-    _internals.tailRTM = async () => { rtmCallCount++; };
+    _internals.tailRTM = async () => { rtmCallCount++; return { connected: false, attempts: 1 }; };
     const ac = new AbortController();
     const output: string[] = [];
     const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
@@ -1025,6 +1025,93 @@ describe("cmdTail", () => {
     expect(rtmCallCount).toBe(1);
     expect(errMsgs.join(" ")).toContain("RTM unavailable");
     expect(output.join("")).toContain("new message");
+  });
+
+  test("RTM path: says the connection was LOST when RTM had been up", async () => {
+    const errMsgs: string[] = [];
+    const origTailRTM = _internals.tailRTM;
+    _internals.tailRTM = async () => ({ connected: true, attempts: 1, error: "the connection closed" });
+    const ac = new AbortController();
+    const output: string[] = [];
+    const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      output.push(String(chunk));
+      ac.abort();
+      return true;
+    });
+    const errSpy = vi.spyOn(console, "error").mockImplementation((msg) => errMsgs.push(String(msg)));
+    try {
+      await cmdTail("xoxc-fake", "#channel-01", { cookie: "xoxd-fake", interval: 0 }, ac.signal);
+    } catch {
+      // ignore abort
+    } finally {
+      _internals.tailRTM = origTailRTM;
+      writeSpy.mockRestore();
+      errSpy.mockRestore();
+    }
+    // A dropped connection is a different problem from one that never came up.
+    expect(errMsgs.join(" ")).toContain("RTM connection lost");
+    expect(errMsgs.join(" ")).not.toContain("RTM unavailable");
+  });
+
+  test("--health-line: the polling path says the tail is live", async () => {
+    const ac = new AbortController();
+    const output: string[] = [];
+    const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      output.push(String(chunk));
+      ac.abort();
+      return true;
+    });
+    const clear = vi.spyOn(globalThis, "clearInterval");
+    try {
+      await cmdTail("xoxp-fake", "#channel-01", { interval: 0, healthLine: true }, ac.signal);
+      expect(clear).toHaveBeenCalled();
+    } finally {
+      clear.mockRestore();
+      writeSpy.mockRestore();
+    }
+    expect(output.join("")).toContain("[tail] live via poll");
+  });
+
+  test("--health-line: the RTM path says the tail is live", async () => {
+    const origTailRTM = _internals.tailRTM;
+    _internals.tailRTM = async (_t, _c, _ch, opts) => {
+      opts.onLive?.();
+      return { connected: true, attempts: 1 };
+    };
+    const ac = new AbortController();
+    const output: string[] = [];
+    const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      output.push(String(chunk));
+      ac.abort();
+      return true;
+    });
+    try {
+      await cmdTail("xoxc-fake", "#channel-01", { cookie: "xoxd-fake", interval: 0, healthLine: true }, ac.signal);
+    } catch {
+      // ignore abort
+    } finally {
+      _internals.tailRTM = origTailRTM;
+      writeSpy.mockRestore();
+    }
+    expect(output.join("")).toContain("[tail] live via rtm");
+  });
+
+  test("without --health-line: the tail says nothing about being alive", async () => {
+    const ac = new AbortController();
+    const output: string[] = [];
+    const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      output.push(String(chunk));
+      ac.abort();
+      return true;
+    });
+    try {
+      await cmdTail("xoxp-fake", "#channel-01", { interval: 0 }, ac.signal);
+    } catch {
+      // ignore abort
+    } finally {
+      writeSpy.mockRestore();
+    }
+    expect(output.join("")).not.toContain("[tail]");
   });
 
   test("preflight: warns about archived channel but continues", async () => {

@@ -36,7 +36,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  AUTH, DEPLOY, DEPLOY_MATCHES, ENABLED, ONE, PAGED, PROFILES_FILE, RAW_JSON, RS_IMPL, SELF, TS_IMPL, USERS, WIN,
+  AUTH, DEPLOY, DEPLOY_MATCHES, ENABLED, ONE, PAGED, PROFILES_FILE, RAW_JSON, RS_IMPL, SELF, TS_IMPL, USERS,
   all, ch, exits, handedBack, has, nativeWithRoot, onATerminal, page, paged, parity, pkg, pm, run, user,
   type Case, type Impl, type InlineFixtures, type Outcome, type Route,
 } from "./parity/runner.ts";
@@ -411,16 +411,9 @@ describe.skipIf(!ENABLED || SELF)("parity: without bun", () => {
     try {
       writeFileSync(join(path, "node"), '#!/bin/sh\necho "node was given $1" >&2\nexit 9\n', { mode: 0o755 });
       const out = await run(RS_IMPL, { args: ["stream", "-e", "("] }, { SLACK_HUB_PACKAGE_ROOT: root, PATH: path });
-      const script = join(root, "ts", "cli.ts");
-      // Windows: in the words and exit code of the command prompt's shim
-      // (rs/src/js_fallback.rs missing_runtime).
-      expect({ stdout: out.stdout, stderr: out.stderr, exit: out.exit }).toEqual(WIN ? {
+      expect({ stdout: out.stdout, stderr: out.stderr, exit: out.exit }).toEqual({
         stdout: "",
-        stderr: `cannot run ${script}: it needs bun; bun was not found in PATH. See https://bun.sh\n`,
-        exit: 1,
-      } : {
-        stdout: "",
-        stderr: `cannot run ${script}: it needs bun, which could not be started (No such file or directory (os error 2)). See https://bun.sh\n`,
+        stderr: "slack needs bun for stream: https://bun.sh\n",
         exit: 127,
       });
     } finally {

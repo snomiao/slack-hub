@@ -4,7 +4,7 @@
 // every in-flight poll uncountable.
 
 import { describe, test, expect } from "./harness.ts";
-import { pollBuildText, pollBuildClosedText, pollParseMessage, pollTally, applyInvalidNotice, readInvalidNotice, POLL_MARKER, POLL_MAX_CHOICES } from "../ts/poll.ts";
+import { pollBuildText, pollBuildClosedText, pollParseMessage, pollTally, pollRecordLines, POLL_SUBMIT_MARKER, applyInvalidNotice, readInvalidNotice, POLL_MARKER, POLL_MAX_CHOICES } from "../ts/poll.ts";
 import { askParseMessage, askBuildText } from "../ts/ask.ts";
 
 describe("poll body round-trips", () => {
@@ -250,5 +250,52 @@ describe("poll identity is language-independent", () => {
 describe("marker names are real Slack emoji", () => {
   test("poll uses ballot_box_with_ballot, not the non-existent ballot_box", () => {
     expect(POLL_MARKER).toBe("ballot_box_with_ballot");
+  });
+});
+
+// `--multi` with the ☑️ submit pill: a voter counts once they press it, so a
+// half-made selection is never counted; and the record `--close` writes.
+describe("submit pill (--multi)", () => {
+  const R = (name: string, users: string[]) => ({ name, users });
+
+  test("round-trips, and a plain --multi poll still reads as before", () => {
+    const parsed = pollParseMessage(pollBuildText("q", "", ["A", "B"], { multi: true, submit: true }));
+    expect(parsed.kind).toBe("open");
+    if (parsed.kind !== "open") return;
+    expect(parsed.multi).toBe(true);
+    expect(parsed.submit).toBe(true);
+    const old = pollParseMessage(pollBuildText("q", "", ["A", "B"], { multi: true }));
+    expect(old.kind === "open" && old.submit).toBeFalsy();
+  });
+
+  test("the instruction names ☑️ by its shortcode", () => {
+    expect(pollBuildText("q", "", ["A", "B"], { multi: true, submit: true })).toContain(":ballot_box_with_check:");
+  });
+
+  test("only voters who pressed ☑️ are counted; the rest are reported", () => {
+    const c = pollTally(["A", "B"], [R("one", ["U1", "U2", "U9"]), R("two", ["U2"]), R(POLL_SUBMIT_MARKER, ["U2", "U9"])], new Set(["U9"]), true, true);
+    expect(c.tallies).toEqual([{ choice: "A", count: 1 }, { choice: "B", count: 1 }]);
+    expect(c.voters).toEqual([["U2"], ["U2"]]);
+    expect(c.unsubmitted).toEqual(["U1"]);
+  });
+
+  test("without submit nothing changes and there is no unsubmitted list", () => {
+    const c = pollTally(["A"], [R("one", ["U1"])], new Set(), true);
+    expect(c.tallies).toEqual([{ choice: "A", count: 1 }]);
+    expect("unsubmitted" in c).toBe(false);
+  });
+});
+
+describe("the per-voter record --close writes", () => {
+  test("one line per voter, in the order they first appear", () => {
+    expect(pollRecordLines([["U2", "U1"], ["U1"], []])).toEqual(["<@U2> :one:", "<@U1> :one: :two:"]);
+  });
+
+  test("the closed poll still parses, and the record is left out when there is nobody", () => {
+    const tallies = [{ choice: "A", count: 1 }, { choice: "B", count: 0 }];
+    const text = pollBuildClosedText("q", tallies, [["U1"], []]);
+    expect(text).toContain("\n\n_投票の内訳:_\n<@U1> :one:");
+    expect(pollParseMessage(text)).toEqual({ kind: "closed", question: "q", tallies });
+    expect(pollBuildClosedText("q", tallies, [[], []])).toBe(pollBuildClosedText("q", tallies));
   });
 });

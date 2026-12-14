@@ -43,10 +43,17 @@ fn opt_str(v: &Value) -> Option<&str> {
 
 fn parsed(p: &AskParsed) -> Value {
     match p {
-        AskParsed::Open(o) => json!({
-            "kind": "open", "question": o.question, "body": o.body, "reactable": o.reactable, "overflow": o.overflow,
-            "threadOnly": o.thread_only, "lang": o.lang.as_str(), "explain": o.explain,
-        }),
+        AskParsed::Open(o) => {
+            let mut v = json!({
+                "kind": "open", "question": o.question, "body": o.body, "reactable": o.reactable, "overflow": o.overflow,
+                "threadOnly": o.thread_only, "lang": o.lang.as_str(), "explain": o.explain,
+            });
+            // Only when true, as the TypeScript writes it.
+            if o.multi {
+                v["multi"] = json!(true);
+            }
+            v
+        }
         AskParsed::Resolved { question, answer } => json!({ "kind": "resolved", "question": question, "answer": answer }),
         AskParsed::Void { question, reason, superseded_by } => {
             let mut o = json!({ "kind": "void", "question": question, "reason": reason });
@@ -77,7 +84,13 @@ fn keep_of(v: &Value) -> Option<Keep> {
 
 fn poll_parsed(p: &PollParsed) -> Value {
     match p {
-        PollParsed::Open(o) => json!({ "kind": "open", "question": o.question, "choices": o.choices, "multi": o.multi, "deadline": o.deadline, "invalid": o.invalid }),
+        PollParsed::Open(o) => {
+            let mut v = json!({ "kind": "open", "question": o.question, "choices": o.choices, "multi": o.multi, "deadline": o.deadline, "invalid": o.invalid });
+            if o.submit {
+                v["submit"] = json!(true);
+            }
+            v
+        }
         PollParsed::Closed { question, tallies } => json!({ "kind": "closed", "question": question, "tallies": tallies_json(tallies) }),
         PollParsed::Other => json!({ "kind": "other" }),
     }
@@ -94,12 +107,16 @@ fn tallies_of(v: &Value) -> Vec<PollTally> {
 fn copy_json(c: &AskCopy) -> Value {
     json!({
         "instructionReactionThread": c.instruction_reaction_thread, "instructionReactionHere": c.instruction_reaction_here,
-        "instructionTextThread": c.instruction_text_thread, "instructionTextHere": c.instruction_text_here, "overflowNote": c.overflow_note,
+        "instructionTextThread": c.instruction_text_thread, "instructionTextHere": c.instruction_text_here,
+        "instructionMultiThread": c.instruction_multi_thread, "instructionMultiHere": c.instruction_multi_here, "overflowNote": c.overflow_note,
         "otherThread": c.other_thread, "otherHere": c.other_here, "explainLine": c.explain_line, "explainNote": c.explain_note,
         "invalidPrefix": c.invalid_prefix, "howReply": c.how_reply,
         "answeredVia": [c.answered_via("reaction 1️⃣", "alice").unwrap(), c.answered_via("x", "").unwrap()],
         "howReaction": c.how_reaction("2️⃣").unwrap(), "howReplyN": c.how_reply_n(12).unwrap(),
         "voidStamp": [c.void_stamp("why").unwrap(), c.void_stamp("").unwrap()], "supersededBy": c.superseded_by("https://x.example").unwrap(),
+        "pronounHeader": c.pronoun_header,
+        "pronounMatch": c.pronoun_match("choice 1", "you", "[you] check").unwrap(), "pronounMore": c.pronoun_more(3).unwrap(),
+        "pronounChoice": c.pronoun_choice(2).unwrap(),
     })
 }
 
@@ -150,7 +167,8 @@ fn run(c: &Copies, f: &str, input: &Value) -> Value {
             &strings(&input["overflow"]),
             input["threadOnly"] == json!(true),
             lang(&input["lang"]),
-            input["explain"] == json!(true)
+            input["explain"] == json!(true),
+            input["multi"] == json!(true)
         )),
         "askResolvedKeep" => keep_json(ask_resolved_keep(c, s(&input["text"]), input["choice"].as_u64().map(|n| n as usize)).as_ref()),
         "askBuildResolvedText" => {
@@ -165,6 +183,9 @@ fn run(c: &Copies, f: &str, input: &Value) -> Value {
             let mut how_j = json!({ "byReply": how.by_reply });
             if let Some(n) = how.n {
                 how_j["n"] = num(n);
+            }
+            if let Some(ns) = &how.ns {
+                how_j["ns"] = json!(ns.iter().map(|n| num(*n)).collect::<Vec<_>>());
             }
             let clear = apply_invalid_notice(c, t, &[], Lang::Ja);
             let apply = apply_invalid_notice(c, t, &["U00000005".to_string()], Lang::En);
@@ -204,17 +225,25 @@ fn run(c: &Copies, f: &str, input: &Value) -> Value {
         }
         "askNextPollDelay" => num(ask_next_poll_delay(input[0].as_f64().unwrap(), input[1].as_f64().unwrap())),
         "askFlatten" => json!(ask_flatten(s(input))),
-        "pollBuildText" => match poll_build_text(c, s(&input["question"]), s(&input["body"]), &strings(&input["choices"]), input["multi"] == json!(true), s(&input["deadline"]), &strings(&input["invalid"])) {
+        "pronounMatches" => json!(super::pronoun::matches(s(input)).iter().map(|m| json!({ "word": m.word, "index": m.index, "context": m.context })).collect::<Vec<_>>()),
+        "pollBuildText" => match poll_build_text(c, s(&input["question"]), s(&input["body"]), &strings(&input["choices"]), input["multi"] == json!(true), input["submit"] == json!(true), s(&input["deadline"]), &strings(&input["invalid"])) {
             Ok(t) => json!(t),
             Err(e) => json!({ "thrown": e }),
         },
-        "pollBuildClosedText" => json!(poll_build_closed_text(s(&input["question"]), &tallies_of(&input["tallies"]))),
+        "pollBuildClosedText" => {
+            let voters: Option<Vec<Vec<String>>> = input.get("voters").and_then(Value::as_array).map(|a| a.iter().map(strings).collect());
+            json!(poll_build_closed_text(s(&input["question"]), &tallies_of(&input["tallies"]), voters.as_deref()))
+        }
         "pollFormatTallies" => json!(poll_format_tallies(&tallies_of(input))),
         "pollParseMessage" => poll_parsed(&poll_parse_message(c, s(input))),
         "pollTally" => {
             let reactions: Vec<Reaction> = input["reactions"].as_array().unwrap().iter().map(|r| Reaction { name: s(&r["name"]).into(), users: strings(&r["users"]) }).collect();
-            let r = poll_tally(&strings(&input["choices"]), &reactions, &strings(&input["exclude"]), input["multi"] == json!(true));
-            json!({ "tallies": tallies_json(&r.tallies), "voters": r.voters, "ambiguous": r.ambiguous })
+            let r = poll_tally(&strings(&input["choices"]), &reactions, &strings(&input["exclude"]), input["multi"] == json!(true), input["submit"] == json!(true));
+            let mut v = json!({ "tallies": tallies_json(&r.tallies), "voters": r.voters, "ambiguous": r.ambiguous });
+            if let Some(u) = r.unsubmitted {
+                v["unsubmitted"] = json!(u);
+            }
+            v
         }
         "tickText" => tick_json(&tick_text(s(&input["text"]), input["n"].as_f64())),
         "keepLanePrefix" => json!(keep_lane_prefix(s(&input["original"]), s(&input["next"]), opt_str(&input["lanePrefix"]))),
