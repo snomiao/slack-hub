@@ -36,6 +36,7 @@ export default defineConfig({
       "tests/read-shares.test.ts",
       "tests/bot-intent-cli.test.ts",
       "tests/relay-init-cli.test.ts",
+      "tests/app-config-cli.test.ts",
       "tests/upload.test.ts",
       "tests/todo-cli.test.ts",
       "tests/agent.test.ts", // command/signal lifecycle is exercised in subprocesses by bun test

@@ -32,7 +32,7 @@ function fmtExpiry(exp?: number): string {
 
 export function appCommands(y: Argv): Argv {
   const team = { type: "string", describe: "Workspace (team ID) whose config token to use (default: the default one)" } as const;
-  const access = (argv: { team?: string }) => configAccessToken({ ...(argv.team ? { team: argv.team } : {}) });
+  const access = (argv: { team?: string | undefined }) => configAccessToken({ ...(argv.team ? { team: argv.team } : {}) });
   return y
     .command(
       "token",

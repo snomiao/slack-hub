@@ -230,7 +230,7 @@ export function removeTeam(team: string, path = storePath()): boolean {
   delete store.teams[team];
   if (store.default === team) {
     const rest = Object.keys(store.teams);
-    if (rest.length) store.default = rest[0]; else delete store.default;
+    if (rest.length) store.default = rest[0]!; else delete store.default;
   }
   saveStore(store, path);
   return true;
