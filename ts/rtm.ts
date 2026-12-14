@@ -1,12 +1,47 @@
 import { type Json, userInfoPair, clientBoot as clientBootImpl } from "./slack.ts";
 import { resolveDateMarkup, resolveMentions } from "./format.ts";
+import { phiDelay } from "./stream.ts";
 
 export type RtmPollOpts = {
   thread?: string;
   watchThread?: string;
   me?: boolean;
   myUserId?: string;
+  /** Called once the socket is open and the stream is live. */
+  onLive?: () => void;
 };
+
+/**
+ * What became of the RTM stream.
+ *
+ * The caller needs this to say WHY a tail went quiet: an RTM that never came
+ * up and an RTM that came up and then dropped are different problems, and
+ * neither of them is "no messages arrived". A watcher that cannot tell those
+ * apart trusts a silence it should not.
+ */
+export type RtmOutcome = {
+  /** Did the socket open at any point? */
+  connected: boolean;
+  /** How many attempts were made. */
+  attempts: number;
+  /** Why the last attempt ended. Absent only when the tail was aborted. */
+  error?: string;
+};
+
+/** How a stream ended: `error` is set when it ended badly. */
+type StreamEnd = { connected: boolean; error?: string };
+
+/**
+ * Why a socket failed, in words the Rust runtime can say too.
+ *
+ * The two runtimes must agree on the line byte for byte (the parity suite
+ * compares them), and the detail each one has is its own — bun names the URL
+ * it could not reach, the Rust runtime knows the handshake. So the reason is
+ * a shared vocabulary, and the detail that IS the same on both sides (what
+ * Slack answered) is passed through untouched.
+ */
+const SOCKET_WOULD_NOT_OPEN = "the socket could not be opened";
+const CONNECTION_CLOSED = "the connection closed";
 
 // A message is a thread reply (not a root/broadcast) when it carries a
 // thread_ts that differs from its own ts.
@@ -75,24 +110,48 @@ async function connectAndStream(
   seen: Set<string>,
   cache: Map<string, string>,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<StreamEnd> {
   // If already aborted before we even create the WS, resolve immediately.
-  if (signal?.aborted) return;
-  return new Promise<void>((resolve) => {
+  if (signal?.aborted) return { connected: false };
+  return new Promise<StreamEnd>((resolve) => {
+    // The first of open/close/error decides how the attempt ended: an error
+    // event is usually followed by a close, and only the first one is the
+    // reason the stream stopped.
+    let opened = false;
+    let settled = false;
+    const finish = (end: StreamEnd): void => {
+      if (settled) return;
+      settled = true;
+      resolve(end);
+    };
     const ws = new WS(wsUrl);
 
     signal?.addEventListener("abort", () => {
+      finish({ connected: opened });
       ws.close();
-      resolve();
     }, { once: true } as AddEventListenerOptions);
 
     ws.addEventListener("open", () => {
+      opened = true;
       process.stderr.write("Connected via RTM (experimental).\n");
+      opts.onLive?.();
     });
 
-    ws.addEventListener("close", () => resolve());
+    ws.addEventListener("close", () => {
+      if (opened) {
+        // The stream was up and then ended. The connect itself was fine.
+        finish({ connected: true, error: CONNECTION_CLOSED });
+        return;
+      }
+      finish({ connected: false, error: SOCKET_WOULD_NOT_OPEN });
+    });
 
-    ws.addEventListener("error", () => resolve());
+    ws.addEventListener("error", () => {
+      finish({
+        connected: opened,
+        error: opened ? CONNECTION_CLOSED : SOCKET_WOULD_NOT_OPEN,
+      });
+    });
 
     ws.addEventListener("message", (event: unknown) => {
       void (async () => {
@@ -156,7 +215,10 @@ async function connectAndStream(
 }
 
 const MAX_RETRIES = 3;
-const RETRY_DELAY_MS = 2000;
+/** The first retry waits this long; every later one grows by φ (ts/stream.ts phiDelay). */
+const RETRY_BASE_MS = 2000;
+/** The backoff never waits longer than this. */
+const RETRY_CAP_MS = 30_000;
 
 export const _internals = {
   sleep: (ms: number): Promise<void> => new Promise((res) => setTimeout(res, ms)),
@@ -175,23 +237,48 @@ export async function tailRTMImpl(
   seen: Set<string>,
   cache: Map<string, string>,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<RtmOutcome> {
   const WS = _internals.getWebSocket();
-  if (!WS) return;
+  if (!WS) {
+    // Say so. A runtime without WebSocket support is a reason, not a silence.
+    const error = "this runtime has no WebSocket support";
+    process.stderr.write(`RTM unavailable: ${error}\n`);
+    return { connected: false, attempts: 0, error };
+  }
+
+  let connected = false;
+  let lastError: string | undefined;
+  let attempts = 0;
 
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
-    if (signal?.aborted) return;
+    if (signal?.aborted) break;
+    attempts++;
 
+    let reason: string;
     try {
       const { wsUrl } = await _internals.clientBoot(token, cookie);
-      await connectAndStream(WS, token, wsUrl, channelId, opts, seen, cache, signal);
-    } catch {
-      // boot or connection error — retry
+      const end = await connectAndStream(WS, token, wsUrl, channelId, opts, seen, cache, signal);
+      if (end.connected) connected = true;
+      // A stream that opened and then closed is a dropped connection, not a
+      // clean end: reconnect, but say what happened.
+      reason = end.error ?? CONNECTION_CLOSED;
+    } catch (e: unknown) {
+      reason = e instanceof Error ? e.message : String(e);
     }
 
-    if (signal?.aborted) return;
-    if (attempt < MAX_RETRIES - 1) {
-      await _internals.sleep(RETRY_DELAY_MS);
-    }
+    if (signal?.aborted) break;
+    lastError = reason;
+
+    const more = attempt < MAX_RETRIES - 1;
+    const wait = more ? phiDelay(attempt + 1, RETRY_BASE_MS, RETRY_CAP_MS) : 0;
+    process.stderr.write(
+      `RTM attempt ${attempt + 1}/${MAX_RETRIES} failed: ${reason}` +
+      (more ? ` — retrying in ${(wait / 1000).toFixed(1)}s` : "") +
+      "\n",
+    );
+    if (!more) break;
+    await _internals.sleep(wait);
   }
+
+  return { connected, attempts, ...(lastError !== undefined ? { error: lastError } : {}) };
 }

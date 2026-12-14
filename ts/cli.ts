@@ -9329,7 +9329,8 @@ async function main(): Promise<void> {
         .option("interval", { type: "number", default: 60000, describe: "Poll interval in ms (default 60s; use --interval=3000 for near-real-time)" })
         .option("timeout", { type: "string", describe: "Auto-stop after this long (e.g. 30m, 2h). Exit code 0 even if nothing arrived." })
         .option("exit-on-message", { type: "boolean", default: false, describe: "Stop as soon as the first new message from someone else arrives (wait-for-reply)" })
-        .option("rtm", { type: "boolean", default: true, describe: "Use RTM WebSocket when available (xoxc + cookie); pass --no-rtm to force polling" }),
+        .option("rtm", { type: "boolean", default: true, describe: "Use RTM WebSocket when available (xoxc + cookie); pass --no-rtm to force polling" })
+        .option("health-line", { type: "boolean", default: false, describe: "Print '[tail] live via <rtm|poll>' when the tail is up, and '[tail] alive' every 60s, so a watcher can tell 'quiet' from 'dead'" }),
       async (argv) => {
         const token = tok(argv as W);
         const cookie = ck(argv as W);
@@ -9343,6 +9344,7 @@ async function main(): Promise<void> {
           interval: argv.interval,
           ...(argv.timeout !== undefined ? { timeout: argv.timeout } : {}),
           ...(argv["exit-on-message"] === true ? { exitOnMessage: true } : {}),
+          ...(argv["health-line"] === true ? { healthLine: true } : {}),
           ...(cookie !== undefined ? { cookie } : {}),
           ...(argv.rtm === false ? { noRtm: true } : {}),
         }, signal.signal);
