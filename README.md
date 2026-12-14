@@ -315,6 +315,9 @@ slack react "<permalink>" eyes --remove   # take a reaction back
 # stays open. --wait/--waitFor say so on stderr and may post ONE thread note (once per
 # question) saying an explanation is coming; --explain-exit makes that exit 7.
 # --pending only reports a ℹ️ press — it posts nothing.
+# --multi lets the answerer pick several choices: they press every pill that applies,
+# then ☑️ to submit (or reply with the numbers, "1 3"). Nothing is collected before ☑️,
+# so a half-made selection is never taken; the ✅ card lists every chosen choice.
 # The instructions are posted in ja or en: --lang / SLACK_HUB_LANG, else the
 # answerers' Slack locale, else the question's own language, else $LANG, else ja.
 slack ask "@bob" "本番に出してよい?" "出してよい" "待って"
@@ -329,6 +332,12 @@ ANS=$(slack ask "@bob" "本番に出してよい?" "出してよい" "待って"
 slack ask "#eng" "@alice この PR 出してよい?" "出す" "待つ"     # only alice's answer counts
 slack ask "#eng" "@here 誰か見れる?" "見る" "あとで"            # anyone in #eng; real broadcast
 # (In a 1:1 DM the other party counts automatically — no tag needed.)
+# Choices name who acts, not a pronoun: "alice 来上", not "我来上". A choice is what the
+# answerer clicks, and the answer is kept on record in its words: 「我」 names nobody once
+# someone else clicks it. The ask, ask --edit and poll gates list each pronoun in the choices
+# (zh 我 我们 你 你们 您 咱们, ja 私 僕 俺 あなた 君 我々, en I me my we us our you your) with
+# its choice number and context, under "--- Pronouns ---". The question and --body are not
+# checked. Warning only; the --code run is unchanged. Limits (CJK compounds, acronyms): see SKILL.md.
 # A tag that resolves to no one (no match, ambiguous, or the user list could not be read)
 # refuses the ask rather than dropping that answerer. With --as-bot, @tags and an
 # @user destination resolve with the bot token (it needs users:read).
@@ -418,6 +427,54 @@ slack tail "#general" --thread=<ts> # follow a single thread
 slack tail "#general" --me          # only messages that mention you
 slack tail "@bob" --exit-on-message --timeout 30m   # wait for a reply, then exit
 ```
+
+### ask --multi — several choices, submitted with ☑️
+
+`slack ask --multi` lets the answerer pick more than one choice. They press every pill
+that applies, then ☑️ to submit; a reply that names the numbers (`1 3`, `1,3`, `1、3`,
+`2️⃣ 4️⃣`) answers too. Reactions can be taken back at any time, so nothing is collected
+before ☑️: the choices pressed when ☑️ is seen are the answer, the card turns ✅ and keeps
+every chosen line, and a reaction added or removed after that changes nothing.
+
+<img src="docs/ask-multi.svg" alt="slack ask --multi: bob presses 1️⃣ and 2️⃣, takes 2️⃣ back, presses 3️⃣ and then ☑️; the card turns ✅ with 1 and 3, and a later reaction changes nothing" width="760">
+
+```sh
+slack ask "@bob" "Which of these can you take this week?" "Review the PR" "Write the docs" "Fix CI" --multi
+# --wait prints the chosen choices, one per line:
+#   Review the PR
+#   Fix CI
+# --json adds "answers": ["Review the PR", "Fix CI"] and "choices": [1, 3] (1-based).
+```
+
+- Needs at least two choices; ➕ (other) and `--explain` work as without `--multi`.
+- When several people may answer, every ☑️ must agree on the same set; until they do,
+  `--wait` keeps waiting and says why on stderr.
+- `--waitFor`, `--pending`, `--edit`, `--reask` and `--void` read `--multi` back from the
+  card itself.
+
+### poll --multi — several votes each, cast with ☑️
+
+`slack poll` seeds the choices as 1️⃣..🔟 reactions. With `--multi` a voter may
+press several, and a ☑️ pill is seeded after them: **a voter's picks count only
+once they press ☑️**. A half-made selection is never counted, and anyone can still
+change their picks until the poll closes.
+
+![slack poll --multi: press your choices, then ☑️ to cast the vote](docs/poll-multi.svg)
+
+```bash
+slack poll "#lunch" "Lunch on Friday?" Ramen Sushi Curry --multi --code=<hash>
+slack poll --results "<permalink>"   # read-only count; names who pressed choices but not ☑️
+slack poll --close "<permalink>"     # freeze the tally
+slack poll --close "<permalink>" --record-voters   # include named votes
+```
+
+- **Results:** `--results` counts only voters who pressed ☑️ and lists the rest
+  on stderr (`⚠ Pressed choices but not ☑️ yet (not counted): …`).
+- By default, closing a poll publishes only the tally. Add `--record-voters`
+  to include each voter's choices in the message. This record remains after
+  reactions are removed.
+- **Older polls:** a `--multi` poll posted before ☑️ existed has no ☑️ in its
+  instruction line, so it is still counted the old way, every pressed choice.
 
 ### --async — send in the background
 
@@ -666,7 +723,10 @@ into a second board.
 
 - **Transport: RTM WebSocket** (default) when the token is a desktop session
   (`xoxc-` + cookie) and none of `--since`, `--timeout`, `--exit-on-message` is
-  given. If RTM can't connect it says `RTM unavailable — switching to polling.`
+  given. If RTM can't connect it says why — every attempt reports the reason
+  it ended (`RTM attempt 1/3 failed: …`) and retries with a growing φ backoff,
+  then says `RTM unavailable — switching to polling.` A stream that *was* up and
+  then dropped says `RTM connection lost — switching to polling.` instead.
 - **Fallback: polling** every `--interval` ms (default `60000` = 60 s; e.g.
   `--interval=3000` for near-real-time at the cost of more API calls). Used for
   other tokens, with any of the three flags above, or with `--no-rtm`.
@@ -685,6 +745,15 @@ make a "wait for a reply, then act" primitive that won't hang:
 
 ```sh
 slack tail "@alice" --exit-on-message --timeout 30m --interval 15000
+```
+
+A tail that prints nothing is a tail a watcher cannot trust: silence has to
+mean "quiet", not "dead". `--health-line` says which transport is carrying the
+tail (`[tail] live via rtm` / `[tail] live via poll`) and then repeats
+`[tail] alive` every 60 s while it stays up:
+
+```sh
+slack tail "@alice" --exit-on-message --timeout 30m --health-line
 ```
 
 **Note:** Cross-channel mention streaming (`--me` without a target) is not yet
@@ -833,6 +902,40 @@ export { default, Relay } from "slack-hub/worker/cloudflare";
 
 Endpoints, privacy and protocol: [worker/README.md](worker/README.md), which also
 covers deploying straight from a clone of this repo (for contributors).
+
+### app — manage a workspace's apps with a configuration token
+
+An app configuration token manages every app in one workspace through
+`apps.manifest.*`. Create one at <https://api.slack.com/apps> → "Your App
+Configuration Tokens" → Generate Token, and give slack-hub the **refresh
+token** (`xoxe-…`), on stdin or in `SLACK_APP_CONFIG_REFRESH_TOKEN`, never as
+an argument:
+
+```sh
+slack app token set < refresh-token.txt   # rotates it once and stores the new pair
+slack app token status                    # team, default, access-token expiry (no secrets)
+slack app manifest export A00000001 > manifest.json
+slack app manifest validate manifest.json
+slack app manifest update A00000001 manifest.json --dry-run   # validate only
+slack app manifest update A00000001 manifest.json
+slack app manifest create new-app.json --credentials-file new-app.credentials.json
+```
+
+- The access token lives 12 hours. Before it expires, slack-hub calls
+  `tooling.tokens.rotate`, which returns a new access token **and a new refresh
+  token** — the old refresh token stops working at that moment. The new pair is
+  written to `~/.config/slack-cli/app-config-tokens.json` (0600; a temp file is
+  fsynced and renamed over, under a lock so concurrent commands rotate once)
+  before it is used. Once a refresh token is stored, mint no copies elsewhere:
+  whichever side rotates first leaves the other holding a dead token.
+- One entry per workspace; `--team <T…>` picks one, `slack app token rm <T…>`
+  forgets it (revoke it on the apps page too). `SLACK_APP_CONFIG_FILE` moves the
+  store; `SLACK_APP_CONFIG_TOKEN` supplies an access token directly (used as
+  is, not rotated).
+- `manifest create` never prints the new app's client and signing secrets; pass
+  `--credentials-file` to keep them (written 0600).
+- Related: [#121](https://github.com/snomiao/slack-hub/issues/121) (opt-in
+  rotation for per-app bot and user tokens).
 
 ## Configuration
 

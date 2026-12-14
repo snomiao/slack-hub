@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeAll, afterAll, vi } from "./harness.ts";
+import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "./harness.ts";
 import { tailRTMImpl, _internals } from "../ts/rtm.ts";
 import { startMock, type MockHandle } from "./mock.ts";
 
@@ -647,5 +647,186 @@ describe("tailRTMImpl", () => {
     errSpy.mockRestore();
 
     expect(errMessages.some((m) => m.includes("RTM message error"))).toBe(true);
+  });
+});
+
+// ──────────────────────────────────────────────────────────
+// Why the stream failed, and how long the retries wait.
+//
+// A tail that dies says nothing, and a watcher cannot tell "no messages" from
+// "the connection is gone" — that silence is what this covers.
+// ──────────────────────────────────────────────────────────
+
+describe("tailRTMImpl — failures are visible", () => {
+  let mock: MockHandle;
+  let errMessages: string[];
+
+  beforeAll(async () => {
+    mock = await startMock({ inline: {} });
+    process.env.SLACK_API_BASE = `${mock.baseUrl}/api`;
+  });
+
+  afterAll(async () => {
+    await mock.stop();
+    delete process.env.SLACK_API_BASE;
+    vi.restoreAllMocks();
+  });
+
+  beforeEach(() => {
+    errMessages = [];
+    vi.spyOn(process.stderr, "write").mockImplementation((s) => {
+      errMessages.push(String(s));
+      return true;
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test("a failing boot is reported, not swallowed", async () => {
+    const [WS] = makeWsClass();
+    vi.spyOn(_internals, "getWebSocket").mockReturnValue(WS as never);
+    vi.spyOn(_internals, "clientBoot").mockRejectedValue(new Error("invalid_auth"));
+    vi.spyOn(_internals, "sleep").mockResolvedValue(undefined);
+
+    const outcome = await tailRTMImpl("xoxc-fake", "xoxd-cookie", "C00000001", {}, new Set(), new Map());
+
+    const said = errMessages.join("");
+    expect(said).toContain("RTM attempt 1/3 failed: invalid_auth");
+    expect(said).toContain("retrying in");
+    expect(outcome.connected).toBe(false);
+    expect(outcome.error).toBe("invalid_auth");
+    expect(outcome.attempts).toBe(3);
+  });
+
+  test("the retries wait longer each time (phi backoff), not a flat delay", async () => {
+    const [WS] = makeWsClass();
+    vi.spyOn(_internals, "getWebSocket").mockReturnValue(WS as never);
+    vi.spyOn(_internals, "clientBoot").mockRejectedValue(new Error("boom"));
+    const sleepSpy = vi.spyOn(_internals, "sleep").mockResolvedValue(undefined);
+    sleepSpy.mockClear();
+
+    await tailRTMImpl("xoxc-fake", "xoxd-cookie", "C00000001", {}, new Set(), new Map());
+
+    // Two waits between three attempts, and each one longer than the last.
+    const waits = sleepSpy.mock.calls.map((c) => c[0] as number);
+    expect(waits).toEqual([2000, 3236]);
+  });
+
+  test("a socket that errors says so", async () => {
+    const [WS, getInstance] = makeWsClass();
+    vi.spyOn(_internals, "getWebSocket").mockReturnValue(WS as never);
+    vi.spyOn(_internals, "clientBoot").mockResolvedValue({ wsUrl: "ws://err", selfId: "" });
+    vi.spyOn(_internals, "sleep").mockResolvedValue(undefined);
+
+    const rtmPromise = tailRTMImpl("xoxc-fake", "xoxd-cookie", "C00000001", {}, new Set(), new Map());
+    // Every attempt opens a socket of its own, so each one has to fail for the
+    // loop to come to an end.
+    for (let i = 0; i < 3; i++) {
+      await waitForWs(getInstance);
+      getInstance()!.simulateError();
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    await rtmPromise;
+
+    // The socket was up when it errored, so it is a dropped connection.
+    expect(errMessages.join("")).toContain("the connection closed");
+  });
+
+  test("a socket that never opens says the socket could not be opened", async () => {
+    // A socket that fails before it ever connects: no "open" at all.
+    const made: NeverOpens[] = [];
+    class NeverOpens {
+      private readonly _handlers = new Map<string, Array<(event: unknown) => void>>();
+      constructor(_url: string) { made.push(this); }
+      addEventListener(type: string, handler: (event: unknown) => void): void {
+        const arr = this._handlers.get(type) ?? [];
+        arr.push(handler);
+        this._handlers.set(type, arr);
+      }
+      send(): void {}
+      close(): void {}
+      simulateError(): void {
+        for (const h of this._handlers.get("error") ?? []) h(new Error("ws error"));
+      }
+    }
+    vi.spyOn(_internals, "getWebSocket").mockReturnValue(NeverOpens as never);
+    vi.spyOn(_internals, "clientBoot").mockResolvedValue({ wsUrl: "ws://never", selfId: "" });
+    vi.spyOn(_internals, "sleep").mockResolvedValue(undefined);
+
+    const rtmPromise = tailRTMImpl("xoxc-fake", "xoxd-cookie", "C00000001", {}, new Set(), new Map());
+    // Every attempt makes a socket of its own; each one has to fail.
+    for (let i = 0; i < 3; i++) {
+      await waitUntil(() => made.length > i);
+      made[i]!.simulateError();
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    await rtmPromise;
+
+    expect(errMessages.join("")).toContain("the socket could not be opened");
+  });
+
+  test("a stream that opened and then dropped is reported as a dropped connection", async () => {
+    const [WS, getInstance] = makeWsClass();
+    vi.spyOn(_internals, "getWebSocket").mockReturnValue(WS as never);
+    vi.spyOn(_internals, "clientBoot").mockResolvedValue({ wsUrl: "ws://drop", selfId: "" });
+    vi.spyOn(_internals, "sleep").mockResolvedValue(undefined);
+
+    const rtmPromise = tailRTMImpl("xoxc-fake", "xoxd-cookie", "C00000001", {}, new Set(), new Map());
+    for (let i = 0; i < 3; i++) {
+      await waitForWs(getInstance);
+      getInstance()!.close();
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    await rtmPromise;
+
+    const said = errMessages.join("");
+    expect(said).toContain("RTM attempt 1/3 failed: the connection closed");
+  });
+
+  test("no WebSocket support is a reason, not a silence", async () => {
+    vi.spyOn(_internals, "getWebSocket").mockReturnValue(undefined);
+    const bootSpy = vi.spyOn(_internals, "clientBoot");
+
+    const outcome = await tailRTMImpl("xoxc-fake", "xoxd-cookie", "C00000001", {}, new Set(), new Map());
+
+    expect(errMessages.join("")).toContain("no WebSocket support");
+    expect(bootSpy).not.toHaveBeenCalled();
+    expect(outcome.connected).toBe(false);
+    expect(outcome.error).toContain("WebSocket");
+  });
+
+  test("onLive fires once the socket is open", async () => {
+    const [WS, getInstance] = makeWsClass();
+    vi.spyOn(_internals, "getWebSocket").mockReturnValue(WS as never);
+    vi.spyOn(_internals, "clientBoot").mockResolvedValue({ wsUrl: "ws://live", selfId: "" });
+    vi.spyOn(_internals, "sleep").mockResolvedValue(undefined);
+    let live = 0;
+
+    const rtmPromise = tailRTMImpl(
+      "xoxc-fake", "xoxd-cookie", "C00000001",
+      { onLive: () => { live++; } },
+      new Set(), new Map(),
+    );
+    await waitForWs(getInstance);
+    expect(live).toBe(1);
+    // Every attempt opens a socket of its own; close them all so the loop ends.
+    for (let i = 0; i < 3; i++) {
+      getInstance()!.close();
+      await new Promise((r) => setTimeout(r, 0));
+      await waitForWs(getInstance);
+    }
+    await rtmPromise;
+  });
+});
+
+describe("rtmBackoffMs", () => {
+  test("the retries wait longer each time (φ backoff), not a flat delay", async () => {
+    const { phiDelay } = await import("../ts/stream.ts");
+    // The first wait is the flat 2 s the RTM used before; the next one grows.
+    expect(phiDelay(1, 2000, 30_000)).toBe(2000);
+    expect(phiDelay(2, 2000, 30_000)).toBe(3236);
+    expect(phiDelay(30, 2000, 30_000)).toBe(30_000);
   });
 });

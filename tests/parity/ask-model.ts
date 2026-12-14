@@ -17,6 +17,7 @@ import {
 } from "../../ts/ask.ts";
 import { pollBuildClosedText, pollBuildText, pollParseMessage, pollTally } from "../../ts/poll.ts";
 import { keepLanePrefix, tickText } from "../../ts/tick.ts";
+import { pronounMatches } from "../../ts/pronounHint.ts";
 import { ROOT } from "./runner.ts";
 
 /** pollFormatTallies from ts/cli.ts's source (cli.ts runs main() when imported). */
@@ -87,6 +88,15 @@ const REPLIES = [
   "yes no", "  ", "", "*yes*", "1 yes", "2 yes", "Yes.", "no?", "11", "11. opt 11", "12 opt 12", "⑦", "Ⅻ", "０", "0", "1 . yes", "1：yes", "1、 no",
   "`no`", "~~yes~~", "『続行』", "（中止）", "[hold]", "1] yes", "opt 3", "OPT  3", "opt 3", "3\nopt 3", "﻿yes﻿",
 ];
+/** The gate's pronoun check: each language, the compounds and tokens it
+ *  must leave alone, the masks, and the context cut around surrogate pairs. */
+const PRONOUN_INPUTS = [
+  "这次由我来上线吗？", "我们", "你们看", "咱们", "您好", "迷你版", "自我介绍", "来自我们", "来自我的", "我慢して", "我慢慢来",
+  "私が", "私立", "隐私。", "私達", "私自身", "公僕", "僕ら", "俺", "あなた方", "君は", "それで君が", "山田君", "タロウ君", "Taro君", "君主", "君達", "我々",
+  "Should I?", "I'm", "iOS", "IPv4", "I/O", "US", "Us too", "us-east-1", "my.cnf", "me@x.example", "yours", "your call", "'you'",
+  "you@x.example", "请@bob 看，我来", "怪我人", "Myページ", "タイプI", "`you`", "```\nyou\n```", "<@U00000001|you>", "<https://x.example/our|our doc>", "https://x.example/you", ":us:", "@me", "Phase I.",
+  "𠀋𠀋𠀋𠀋𠀋𠀋\n我来", "a\u001b[31myou", "line one\n\n  you\tthere", "you you you you you you you you you you you you",
+];
 const MATCH_CHOICES: string[][] = [["yes", "no"], ["中止", "続行"], ["(Release)", "Hold"], CHOICE_SETS[3]!, ["0", "1", "2"], ["yes", "yes"], ["", "x"]];
 
 export function bunGives(): Record_[] {
@@ -144,6 +154,24 @@ export function bunGives(): Record_[] {
         }
       }
     }
+    // Multi-select questions (`--multi`): the instruction line carries it.
+    for (const choices of CHOICE_SETS.filter((c) => c.length >= 2)) {
+      for (const threadOnly of [true, false]) {
+        for (const lang of ["ja", "en"] as AskLang[]) {
+          for (const explain of [false, true]) {
+            const question = QUESTIONS[k % QUESTIONS.length]!;
+            const body = BODIES[k % BODIES.length]!;
+            k++;
+            const input = { question, body, reactable: choices.slice(0, 10), overflow: choices.slice(10), threadOnly, lang, explain, multi: true };
+            rec("askBuildText", input, () => askBuildText(question, body, input.reactable, input.overflow, threadOnly, lang, explain, true));
+            const t = askBuildText(question, body, input.reactable, input.overflow, threadOnly, lang, explain, true);
+            texts.push(...(k % 4 === 1 ? variants(t, lang) : [t, t.replace(/\n/g, " ")]));
+            const found = { answer: choices.slice(0, 2).join("\n"), how: ASK_COPY[lang].howReplyN("1, 2"), who: "U1", choices: [1, 2] };
+            texts.push(askBuildResolvedText(question, found, "alice", lang));
+          }
+        }
+      }
+    }
     // One record per text: everything that reads a message, on it.
     for (const t of [...new Set(texts)]) {
       const apply = applyInvalidNotice(t, ["U00000005"], "en");
@@ -195,6 +223,7 @@ export function bunGives(): Record_[] {
     pollTexts.push(":bar_chart: *q*\n_投票終了_\n\n:one: ×2  a\n:three: ×1  c", ":bar_chart: *q*\n\n:one: × 2 a", ":bar_chart: *q*", ":bar_chart: *q*\n1️⃣ ×007  a\r");
     for (const t of pollTexts) rec("pollParseMessage", t, () => pollParseMessage(t));
     for (const t of ["a\n b", "a \t\n\n  b\nc", "x\u2028\ny", "no break  here", "\n", " \ufeff\n\u00a0"]) rec("askFlatten", t, () => askFlatten(t));
+    for (const t of PRONOUN_INPUTS) rec("pronounMatches", t, () => pronounMatches(t));
     const REACTIONS = [
       { name: "one", users: ["U1", "U2", "U9"] }, { name: "two", users: ["U2", "U3"] }, { name: "three", users: ["U4"] }, { name: "one", users: ["U5"] }, { name: "eyes", users: ["U6"] },
     ];
@@ -202,6 +231,27 @@ export function bunGives(): Record_[] {
       for (const choices of [["a", "b"], ["a", "b", "c"], ["a", "b", "c", "d"]]) rec("pollTally", { choices, reactions: REACTIONS, exclude: ["U9"], multi }, () => pollTally(choices, REACTIONS, new Set(["U9"]), multi));
     }
     rec("pollTally", { choices: ["a", "b"], reactions: [{ name: "one", users: ["U1", "U1"] }, { name: "two", users: ["U2"] }], exclude: [], multi: false }, () => pollTally(["a", "b"], [{ name: "one", users: ["U1", "U1"] }, { name: "two", users: ["U2"] }], new Set(), false));
+    // --multi with the ☑️ submit pill, and the per-voter record --close writes.
+    for (const p of [
+      { question: "Days?", body: "", choices: ["mon", "tue", "wed"], multi: true, submit: true, deadline: "", invalid: [] },
+      { question: "q", body: "b", choices: ["a", "b"], multi: true, submit: true, deadline: "Fri", invalid: ["U00000002"] },
+      { question: "q", body: "", choices: ["a", "b"], multi: false, submit: true, deadline: "", invalid: [] },
+    ]) {
+      rec("pollBuildText", p, () => pollBuildText(p.question, p.body, p.choices, { multi: p.multi, submit: p.submit, deadline: p.deadline, invalid: p.invalid }));
+      const t = pollBuildText(p.question, p.body, p.choices, { multi: p.multi, submit: p.submit, deadline: p.deadline, invalid: p.invalid });
+      for (const v of [t, t.replace(/:one:/g, "1️⃣"), t.replace(/\n\n:one:/, "\n:one:")]) rec("pollParseMessage", v, () => pollParseMessage(v));
+    }
+    const SUBMIT = [...REACTIONS, { name: "ballot_box_with_check", users: ["U2", "U4", "U9", "U7"] }];
+    for (const choices of [["a", "b"], ["a", "b", "c"]]) {
+      rec("pollTally", { choices, reactions: SUBMIT, exclude: ["U9"], multi: true, submit: true }, () => pollTally(choices, SUBMIT, new Set(["U9"]), true, true));
+      rec("pollTally", { choices, reactions: REACTIONS, exclude: ["U9"], multi: true, submit: true }, () => pollTally(choices, REACTIONS, new Set(["U9"]), true, true));
+    }
+    for (const voters of [[["U1", "U2"], ["U2"], []], [[], [], []], [["U3"], ["U1", "U3"], ["U3", "U3"]]]) {
+      const t = [{ choice: "ramen", count: voters[0]!.length }, { choice: "soba", count: voters[1]!.length }, { choice: "udon", count: voters[2]!.length }];
+      rec("pollBuildClosedText", { question: "Lunch?", tallies: t, voters }, () => pollBuildClosedText("Lunch?", t, voters));
+      const closed = pollBuildClosedText("Lunch?", t, voters);
+      rec("pollParseMessage", closed, () => pollParseMessage(closed));
+    }
     const TICKS = [
       "⬜ 1. a\n⬜ 2. b", "⬜️1. a\n✅ 2. b", ":white_large_square: 3. x", "✅ 1. done\n:white_check_mark:2. done", "nothing", "⬜ 01. a\n⬜ 1. b", "⬜ 1. a\n⬜  1. again",
       "⬜\t7.", "⬜ 1.5. odd", "⬜ 99999999999999999999. big",
@@ -225,5 +275,7 @@ function copyOf(lang: AskLang) {
     ...Object.fromEntries(Object.entries(c).filter(([, v]) => typeof v === "string")),
     answeredVia: [c.answeredVia("reaction 1️⃣", "alice"), c.answeredVia("x", "")], howReaction: c.howReaction("2️⃣"), howReplyN: c.howReplyN(12),
     voidStamp: [c.voidStamp("why"), c.voidStamp("")], supersededBy: c.supersededBy("https://x.example"),
+    pronounMatch: c.pronounMatch("choice 1", "you", "[you] check"), pronounMore: c.pronounMore(3),
+    pronounChoice: c.pronounChoice(2),
   };
 }

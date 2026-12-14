@@ -202,7 +202,17 @@ export type TailOpts = {
   exitOnMessage?: boolean;
   cookie?: string;
   noRtm?: boolean;
+  /** Print a liveness line when the tail is up, and a heartbeat while it stays up. */
+  healthLine?: boolean;
 };
+
+/**
+ * How often the health line repeats while the tail is up.
+ *
+ * A tail that prints nothing is a tail a watcher cannot trust: silence has to
+ * mean "quiet", not "dead". The heartbeat says which one it is.
+ */
+export const HEALTH_INTERVAL_MS = 60_000;
 
 // Normalize a --watch-thread argument into a Slack ts ("1700000000.000000").
 // Accepts a raw dotted ts, a compact 16-digit ts (no dot), or a permalink.
@@ -312,73 +322,106 @@ export async function cmdTail(
     ...(opts.cookie !== undefined ? { cookie: opts.cookie } : {}),
   };
 
-  // RTM path: xoxc token + cookie + no backfill requested. Skipped when a
-  // deadline or exit-on-message is set so that logic stays in the poll loop.
-  if (
-    token.startsWith("xoxc-") && opts.cookie !== undefined && opts.noRtm !== true &&
-    opts.since === undefined && opts.timeout === undefined && opts.exitOnMessage !== true
-  ) {
-    await _internals.tailRTM(token, opts.cookie, channelId, pollOpts, seen, cache, signal);
-    if (signal?.aborted) return;
-    console.error("RTM unavailable — switching to polling.");
-  }
+  // The liveness line: a tail that prints nothing is a tail a watcher cannot
+  // trust, because silence has to mean "quiet" and not "dead". It says which
+  // transport carries the tail, and then repeats while the tail stays up.
+  const healthLine = opts.healthLine === true;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  const announce = (transport: "rtm" | "poll"): void => {
+    if (!healthLine) return;
+    process.stdout.write(`[tail] live via ${transport}\n`);
+    if (heartbeat !== undefined) return;
+    heartbeat = setInterval(() => {
+      process.stdout.write("[tail] alive\n");
+    }, HEALTH_INTERVAL_MS);
+    // The tail itself keeps the process up (the socket, or the poll loop's
+    // sleep); the timer must not keep it up on its own.
+    (heartbeat as unknown as { unref?: () => void }).unref?.();
+  };
 
-  let isFirstPoll = true;
-  let lastPollEndTime = _internals.now();
-
-  while (!signal?.aborted) {
-    if (_internals.now() >= deadline) return; // --timeout reached
-
-    let sawOther = false;
-    try {
-      const now = _internals.now();
-      const elapsed = now - lastPollEndTime;
-      // If we woke after an unexpectedly long gap (e.g. laptop sleep), paginate to
-      // avoid missing messages beyond the single-page limit.
-      const shouldPaginate = interval > 0 && elapsed > interval * 5;
-
-      let pageCursor: string | undefined;
-      let isFirstPage = true;
-
-      do {
-        const { newCursor, lines, nextPageCursor, emittedOther } = await pollCycle(
-          token,
-          channelId,
-          cursor,
-          pollOpts,
-          seen,
-          cache,
-          pageCursor,
-        );
-        cursor = newCursor;
-
-        if (isFirstPoll && isFirstPage && opts.since && lines.length === 0) {
-          process.stdout.write(`(no messages in the last ${opts.since} — watching for new)\n`);
-        }
-        isFirstPage = false;
-
-        for (const line of lines) process.stdout.write(line + "\n");
-        if (emittedOther) sawOther = true;
-        pageCursor = shouldPaginate ? nextPageCursor : undefined;
-      } while (pageCursor);
-
-      isFirstPoll = false;
-    } catch (e: unknown) {
-      if (e instanceof RateLimitError) {
-        console.error(`Warning: Slack rate limit hit — backing off for ${e.retryAfter}s`);
-        await _internals.sleep(e.retryAfter * 1000);
-        continue;
-      }
-      throw e;
+  try {
+    // RTM path: xoxc token + cookie + no backfill requested. Skipped when a
+    // deadline or exit-on-message is set so that logic stays in the poll loop.
+    if (
+      token.startsWith("xoxc-") && opts.cookie !== undefined && opts.noRtm !== true &&
+      opts.since === undefined && opts.timeout === undefined && opts.exitOnMessage !== true
+    ) {
+      const outcome = await _internals.tailRTM(
+        token, opts.cookie, channelId,
+        { ...pollOpts, onLive: () => announce("rtm") },
+        seen, cache, signal,
+      );
+      if (signal?.aborted) return;
+      // Say which of the two it was: an RTM that never came up and one that came
+      // up and then dropped are different problems.
+      console.error(
+        outcome.connected
+          ? "RTM connection lost — switching to polling."
+          : "RTM unavailable — switching to polling.",
+      );
     }
 
-    // Stop as soon as a reply from someone else arrives.
-    if (opts.exitOnMessage && sawOther) return;
+    announce("poll");
 
-    lastPollEndTime = _internals.now();
-    // Sleep the poll interval, but never past the deadline.
-    const remaining = deadline - _internals.now();
-    if (remaining <= 0) return;
-    await _internals.sleep(Math.min(interval, remaining));
+    let isFirstPoll = true;
+    let lastPollEndTime = _internals.now();
+
+    while (!signal?.aborted) {
+      if (_internals.now() >= deadline) return; // --timeout reached
+
+      let sawOther = false;
+      try {
+        const now = _internals.now();
+        const elapsed = now - lastPollEndTime;
+        // If we woke after an unexpectedly long gap (e.g. laptop sleep), paginate to
+        // avoid missing messages beyond the single-page limit.
+        const shouldPaginate = interval > 0 && elapsed > interval * 5;
+
+        let pageCursor: string | undefined;
+        let isFirstPage = true;
+
+        do {
+          const { newCursor, lines, nextPageCursor, emittedOther } = await pollCycle(
+            token,
+            channelId,
+            cursor,
+            pollOpts,
+            seen,
+            cache,
+            pageCursor,
+          );
+          cursor = newCursor;
+
+          if (isFirstPoll && isFirstPage && opts.since && lines.length === 0) {
+            process.stdout.write(`(no messages in the last ${opts.since} — watching for new)\n`);
+          }
+          isFirstPage = false;
+
+          for (const line of lines) process.stdout.write(line + "\n");
+          if (emittedOther) sawOther = true;
+          pageCursor = shouldPaginate ? nextPageCursor : undefined;
+        } while (pageCursor);
+
+        isFirstPoll = false;
+      } catch (e: unknown) {
+        if (e instanceof RateLimitError) {
+          console.error(`Warning: Slack rate limit hit — backing off for ${e.retryAfter}s`);
+          await _internals.sleep(e.retryAfter * 1000);
+          continue;
+        }
+        throw e;
+      }
+
+      // Stop as soon as a reply from someone else arrives.
+      if (opts.exitOnMessage && sawOther) return;
+
+      lastPollEndTime = _internals.now();
+      // Sleep the poll interval, but never past the deadline.
+      const remaining = deadline - _internals.now();
+      if (remaining <= 0) return;
+      await _internals.sleep(Math.min(interval, remaining));
+    }
+  } finally {
+    if (heartbeat !== undefined) clearInterval(heartbeat);
   }
 }
