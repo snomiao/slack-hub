@@ -223,7 +223,7 @@ pub fn cmd_ask(c: &Ctx, token: &str, a: &AskArgs) -> Result<(), Stop> {
         );
     };
     let explain = a.explain.unwrap_or_else(|| explain_default(c));
-    let message = ask_build_text(c.copies, &question, &body, &reactable, &overflow, thread_only, lang, explain);
+    let message = ask_build_text(c.copies, &question, &body, &reactable, &overflow, thread_only, lang, explain, false);
     let mut warn = |m: &str| out::err(m);
     urlguard::guard_url_boundaries(&message, a.allow_url_adjacent, &mut warn, &urlguard::ALL_SIDES, true).map_err(Stop::Error)?;
 
@@ -262,6 +262,9 @@ pub fn cmd_ask(c: &Ctx, token: &str, a: &AskArgs) -> Result<(), Stop> {
             lines.push(format!("  Then void: {} (reason: {}) — replaced by this question", strip_terminal_controls(&v.target.link), strip_terminal_controls(reason)));
         }
         lines.push(format!("  Language: {} ({}; override with --lang)", lang.as_str(), source.label()));
+        // Choices only; preview only: the code hashes the posted text, so the --code run is unchanged.
+        let pronouns = super::pronoun::lines(c.copies.of(lang), &esc).map_err(|_| Stop::HandBack)?;
+        lines.extend(pronouns.iter().map(|l| strip_terminal_controls(l)));
         lines.push("--------------------------------────────────".into());
         let clock = gate::clock_line(c.cfg, crate::quiet::now_ms(), recipient_tz.as_deref())?;
         gate::require_code(a.code.as_ref().map(|c| c.text.as_str()), &code, &lines, clock.as_deref());

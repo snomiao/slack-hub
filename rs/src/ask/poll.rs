@@ -2,13 +2,13 @@
 //! pills seeded in order) and cmdPollResults (`--results` counts it,
 //! `--close` freezes the tally into the message).
 
-use super::model::{apply_invalid_notice, Copies, Lang, ASK_KEYCAPS};
+use super::model::{apply_invalid_notice, ask_resolve_lang, Copies, Lang, ASK_KEYCAPS};
 use super::poll_model::{poll_build_closed_text, poll_build_text, poll_flatten, poll_format_tallies, poll_parse_message, poll_tally, PollParsed, POLL_CLOSED_MARKER, POLL_MARKER, POLL_MAX_CHOICES};
 use super::post::{last_line, last_message};
 use super::wait::locate;
 use super::{code_matches, code_of, die, encode_broadcasts, hand_back_on, keycap_names, seed_reactions_in_order, slack, text_of, truthy_text, Ctx, SelfLookup};
 use crate::api::{Api, Fail};
-use crate::attribution::{attribution_enabled, attribution_metadata, capture_attribution};
+use crate::attribution::{attribution_enabled, attribution_metadata, capture_attribution, hub_env};
 use crate::cache::{Cache, Lookups};
 use crate::gate::{self, strip_terminal_controls};
 use crate::locales::Packs;
@@ -113,6 +113,13 @@ fn cmd_poll(c: &Ctx, token: &str, a: &PollArgs) -> Result<(), Stop> {
         let closes = if until.is_empty() { String::new() } else { format!(" — closes {until}") };
         lines.push(format!("  Rule:     {rule}{closes}"));
         lines.push("  Note:     your own votes are not counted (the pills are seeds you added, so they can't be told apart)".into());
+        // As on the ask gate (choices only), in the language the card's text is written in.
+        let mut content: Vec<&str> = vec![&question, &body];
+        content.extend(choices.iter().map(String::as_str));
+        let sys = super::post::system_locale(c);
+        let lang = ask_resolve_lang(None, hub_env(c.cfg, "LANG"), &[], &content, sys.as_deref()).map_or(Lang::En, |(l, _)| l);
+        let pronouns = super::pronoun::lines(c.copies.of(lang), &choices).map_err(|_| Stop::HandBack)?;
+        lines.extend(pronouns.iter().map(|l| strip_terminal_controls(l)));
         lines.push("--------------------------------────────────".into());
         let clock = gate::clock_line(c.cfg, crate::quiet::now_ms(), recipient_tz.as_deref())?;
         gate::require_code(a.code.as_ref().map(|c| c.text.as_str()), &code, &lines, clock.as_deref());

@@ -315,6 +315,9 @@ slack react "<permalink>" eyes --remove   # take a reaction back
 # stays open. --wait/--waitFor say so on stderr and may post ONE thread note (once per
 # question) saying an explanation is coming; --explain-exit makes that exit 7.
 # --pending only reports a ℹ️ press — it posts nothing.
+# --multi lets the answerer pick several choices: they press every pill that applies,
+# then ☑️ to submit (or reply with the numbers, "1 3"). Nothing is collected before ☑️,
+# so a half-made selection is never taken; the ✅ card lists every chosen choice.
 # The instructions are posted in ja or en: --lang / SLACK_HUB_LANG, else the
 # answerers' Slack locale, else the question's own language, else $LANG, else ja.
 slack ask "@bob" "本番に出してよい?" "出してよい" "待って"
@@ -329,6 +332,12 @@ ANS=$(slack ask "@bob" "本番に出してよい?" "出してよい" "待って"
 slack ask "#eng" "@alice この PR 出してよい?" "出す" "待つ"     # only alice's answer counts
 slack ask "#eng" "@here 誰か見れる?" "見る" "あとで"            # anyone in #eng; real broadcast
 # (In a 1:1 DM the other party counts automatically — no tag needed.)
+# Choices name who acts, not a pronoun: "alice 来上", not "我来上". A choice is what the
+# answerer clicks, and the answer is kept on record in its words: 「我」 names nobody once
+# someone else clicks it. The ask, ask --edit and poll gates list each pronoun in the choices
+# (zh 我 我们 你 你们 您 咱们, ja 私 僕 俺 あなた 君 我々, en I me my we us our you your) with
+# its choice number and context, under "--- Pronouns ---". The question and --body are not
+# checked. Warning only; the --code run is unchanged. Limits (CJK compounds, acronyms): see SKILL.md.
 # A tag that resolves to no one (no match, ambiguous, or the user list could not be read)
 # refuses the ask rather than dropping that answerer. With --as-bot, @tags and an
 # @user destination resolve with the bot token (it needs users:read).
@@ -418,6 +427,30 @@ slack tail "#general" --thread=<ts> # follow a single thread
 slack tail "#general" --me          # only messages that mention you
 slack tail "@bob" --exit-on-message --timeout 30m   # wait for a reply, then exit
 ```
+
+### ask --multi — several choices, submitted with ☑️
+
+`slack ask --multi` lets the answerer pick more than one choice. They press every pill
+that applies, then ☑️ to submit; a reply that names the numbers (`1 3`, `1,3`, `1、3`,
+`2️⃣ 4️⃣`) answers too. Reactions can be taken back at any time, so nothing is collected
+before ☑️: the choices pressed when ☑️ is seen are the answer, the card turns ✅ and keeps
+every chosen line, and a reaction added or removed after that changes nothing.
+
+<img src="docs/ask-multi.svg" alt="slack ask --multi: bob presses 1️⃣ and 2️⃣, takes 2️⃣ back, presses 3️⃣ and then ☑️; the card turns ✅ with 1 and 3, and a later reaction changes nothing" width="760">
+
+```sh
+slack ask "@bob" "Which of these can you take this week?" "Review the PR" "Write the docs" "Fix CI" --multi
+# --wait prints the chosen choices, one per line:
+#   Review the PR
+#   Fix CI
+# --json adds "answers": ["Review the PR", "Fix CI"] and "choices": [1, 3] (1-based).
+```
+
+- Needs at least two choices; ➕ (other) and `--explain` work as without `--multi`.
+- When several people may answer, every ☑️ must agree on the same set; until they do,
+  `--wait` keeps waiting and says why on stderr.
+- `--waitFor`, `--pending`, `--edit`, `--reask` and `--void` read `--multi` back from the
+  card itself.
 
 ### --async — send in the background
 
