@@ -27,7 +27,15 @@ export const ASK_MAX_REACTION_CHOICES = ASK_KEYCAPS.length;
  *  or a reply naming it) — the one option line the ✅ body keeps.
  *  `ts` is set when the answer is a REPLY — so that reply is not delivered again
  *  as a thread note alongside the answer it already is. */
-export type AskFound = { answer: string; how: string; who?: string; ts?: string; choice?: number };
+export type AskFound = { answer: string; how: string; who?: string; ts?: string; choice?: number; choices?: number[] };
+
+/** The submit pill of a `--multi` question: an answerer presses every choice
+ *  that applies, then this. Pressing pills alone never settles a multi
+ *  question — without an explicit "done" there is no telling a finished
+ *  selection from one still being made. ☑️, not ✅: ✅ is the resolved
+ *  marker, and a press of it would read as "already answered" in search. */
+export const ASK_SUBMIT_MARKER = "ballot_box_with_check";
+export const ASK_SUBMIT_GLYPH = "☑️";
 
 /** The marker that says "this message is an `ask`". A shortcode, so it is the
  *  SAME token in every language — that is the whole point of it.
@@ -150,6 +158,10 @@ interface AskCopy {
   instructionReactionHere: string;
   instructionTextThread: string;
   instructionTextHere: string;
+  /** WIRE FORMAT — never reword. The instruction a `--multi` question ends
+   *  with; matching it is what makes a body read back as multi. */
+  instructionMultiThread: string;
+  instructionMultiHere: string;
   overflowNote: string;
   otherThread: string;
   otherHere: string;
@@ -165,7 +177,7 @@ interface AskCopy {
   answeredVia: (how: string, who: string) => string;
   howReaction: (glyph: string) => string;
   howReply: string;
-  howReplyN: (n: number) => string;
+  howReplyN: (n: number | string) => string;
   voidStamp: (reason: string) => string;
   supersededBy: (link: string) => string;
 }
@@ -194,6 +206,8 @@ function askCopyOf(lang: AskLang): AskCopy {
     instructionReactionHere: s("instructionReactionHere"),
     instructionTextThread: s("instructionTextThread"),
     instructionTextHere: s("instructionTextHere"),
+    instructionMultiThread: s("instructionMultiThread"),
+    instructionMultiHere: s("instructionMultiHere"),
     overflowNote: s("overflowNote"),
     otherThread: `${ASK_OTHER_PREFIX}${s("otherThread")}`,
     otherHere: `${ASK_OTHER_PREFIX}${s("otherHere")}`,
@@ -357,7 +371,10 @@ export function askFlatten(s: string): string {
 /** Question body: the prompt, the numbered choices matching the seeded pills,
  *  and an instruction naming the answer paths this command actually reads.
  *  `askParseMessage` is its inverse — keep the two in step. */
-export function askBuildText(question: string, body: string, reactable: string[], overflow: string[], threadOnly: boolean, lang: AskLang = "ja", explain = false): string {
+/** `multi` (`--multi`): any number of choices may be picked, settled by the
+ *  ☑️ submit pill or a reply naming the numbers. Carried by the instruction
+ *  line alone, so a multi question reads back as one with nothing on disk. */
+export function askBuildText(question: string, body: string, reactable: string[], overflow: string[], threadOnly: boolean, lang: AskLang = "ja", explain = false, multi = false): string {
   const c = ASK_COPY[lang];
   const lines: string[] = [`${ASK_MARKER_PREFIX}*${question}*`];
   if (body) lines.push("", body);
@@ -384,7 +401,8 @@ export function askBuildText(question: string, body: string, reactable: string[]
     // The instruction must name the exact path the poller reads. Where only
     // thread replies are picked up, telling people to "reply to this message"
     // would get in-channel answers silently ignored.
-    lines.push(threadOnly ? c.instructionReactionThread : c.instructionReactionHere);
+    if (multi) lines.push(threadOnly ? c.instructionMultiThread : c.instructionMultiHere);
+    else lines.push(threadOnly ? c.instructionReactionThread : c.instructionReactionHere);
   } else {
     lines.push("");
     if (explain) lines.push(c.explainLine, "");
@@ -424,17 +442,21 @@ export function askBuildResolvedText(
  *  Read from the message itself, so it is whatever is posted now — including
  *  an edit made in the Slack UI after asking. Undefined when the text is not an
  *  open ask, or there is nothing to keep (the bare form, as before). */
-export function askResolvedKeep(openText: string, choice?: number): { body?: string; chosenLine?: string } | undefined {
+export function askResolvedKeep(openText: string, choice?: number | number[]): { body?: string; chosenLine?: string } | undefined {
   const p = askParseMessage(openText);
   if (p.kind !== "open") return undefined;
   const keep: { body?: string; chosenLine?: string } = {};
   if (p.body) keep.body = p.body;
-  if (choice !== undefined && choice >= 1) {
-    if (choice <= p.reactable.length) keep.chosenLine = `${askPill(choice - 1)} ${askFlatten(p.reactable[choice - 1]!)}`;
-    else if (choice - ASK_MAX_REACTION_CHOICES <= p.overflow.length && choice > ASK_MAX_REACTION_CHOICES) {
-      keep.chosenLine = `(${choice}) ${askFlatten(p.overflow[choice - ASK_MAX_REACTION_CHOICES - 1]!)}`;
+  // A multi answer keeps every chosen line, in the order the body lists them.
+  const chosen: string[] = [];
+  for (const n of choice === undefined ? [] : Array.isArray(choice) ? [...new Set(choice)].sort((a, b) => a - b) : [choice]) {
+    if (n < 1) continue;
+    if (n <= p.reactable.length) chosen.push(`${askPill(n - 1)} ${askFlatten(p.reactable[n - 1]!)}`);
+    else if (n - ASK_MAX_REACTION_CHOICES <= p.overflow.length && n > ASK_MAX_REACTION_CHOICES) {
+      chosen.push(`(${n}) ${askFlatten(p.overflow[n - ASK_MAX_REACTION_CHOICES - 1]!)}`);
     }
   }
+  if (chosen.length) keep.chosenLine = chosen.join("\n");
   return keep.body || keep.chosenLine ? keep : undefined;
 }
 
@@ -469,10 +491,10 @@ export function askSalvageUnreadable(text: string): { question: string; body: st
   let wasAsk = false;
   for (const l of ASK_LANGS) {
     const c = ASK_COPY[l];
-    for (const instr of [c.instructionReactionThread, c.instructionReactionHere, c.instructionTextThread, c.instructionTextHere]) {
+    for (const instr of [c.instructionReactionThread, c.instructionReactionHere, c.instructionTextThread, c.instructionTextHere, c.instructionMultiThread, c.instructionMultiHere]) {
       if (body.includes(instr)) wasAsk = true;
     }
-    for (const fixed of [c.instructionReactionThread, c.instructionReactionHere, c.instructionTextThread, c.instructionTextHere, c.overflowNote, c.otherThread, c.otherHere, ...ASK_LEGACY_OTHER_LINES, c.explainLine]) {
+    for (const fixed of [c.instructionReactionThread, c.instructionReactionHere, c.instructionTextThread, c.instructionTextHere, c.instructionMultiThread, c.instructionMultiHere, c.overflowNote, c.otherThread, c.otherHere, ...ASK_LEGACY_OTHER_LINES, c.explainLine]) {
       body = body.split(fixed).join(" ");
     }
     const at = body.indexOf(c.invalidPrefix);
@@ -505,12 +527,15 @@ function askResolvedStampIndex(lines: string[]): number {
  *  whether by a reply, and if the reply picked a numbered choice, which number.
  *  `--waitFor` uses it to recognise the reply that IS the answer, so that reply
  *  is not handed back again as a thread note. Both languages' stamps are read. */
-export function askResolvedHow(text: string): { byReply: boolean; n?: number } {
+/** `ns`: a `--multi` answer given by a reply naming several numbers
+ *  (`返信 (1, 3)`) — present only then, so a single answer reads as before. */
+export function askResolvedHow(text: string): { byReply: boolean; n?: number; ns?: number[] } {
   const lines = text.split("\n");
   const at = askResolvedStampIndex(lines);
   const stamp = (at > 0 ? lines[at] : lines[1]) ?? "";
-  const m = stamp.match(/^_(?:返信|Answered by reply)(?: \((\d+)\))?/);
+  const m = stamp.match(/^_(?:返信|Answered by reply)(?: \((\d+)((?:, \d+)+)?\))?/);
   if (!m) return { byReply: false };
+  if (m[2]) return { byReply: true, ns: [m[1]!, ...m[2].split(", ").filter(Boolean)].map(Number) };
   return m[1] ? { byReply: true, n: Number(m[1]) } : { byReply: true };
 }
 
@@ -522,7 +547,9 @@ function askDecodeEntities(s: string): string {
 
 export type AskParsed =
   /** `explain`: the body offers the ℹ️ explain pill (`--explain`). */
-  | { kind: "open"; question: string; body: string; reactable: string[]; overflow: string[]; threadOnly: boolean; lang: AskLang; explain: boolean }
+  /** `multi`: the question takes several choices (`--multi`). Present only
+   *  when true, so every single-choice parse keeps its exact shape. */
+  | { kind: "open"; question: string; body: string; reactable: string[]; overflow: string[]; threadOnly: boolean; lang: AskLang; explain: boolean; multi?: true }
   | { kind: "resolved"; question: string; answer: string }
   /** Voided (無効化). `reason` is the stamp line as written; `supersededBy` the
    *  replacement's link when one was given. */
@@ -635,12 +662,14 @@ export function askParseMessage(text: string): AskParsed {
   const lang = ASK_LANGS.find((l) => [
     ASK_COPY[l].instructionReactionThread, ASK_COPY[l].instructionReactionHere,
     ASK_COPY[l].instructionTextThread, ASK_COPY[l].instructionTextHere,
+    ASK_COPY[l].instructionMultiThread, ASK_COPY[l].instructionMultiHere,
   ].includes(last));
   if (!lang) return { kind: "other" };
   const c = ASK_COPY[lang];
-  // `last` is one of this language's four instruction lines (checked above).
-  threadOnly = last === c.instructionReactionThread || last === c.instructionTextThread;
-  hasChoices = last === c.instructionReactionThread || last === c.instructionReactionHere;
+  // `last` is one of this language's six instruction lines (checked above).
+  const multi = last === c.instructionMultiThread || last === c.instructionMultiHere;
+  threadOnly = last === c.instructionReactionThread || last === c.instructionTextThread || last === c.instructionMultiThread;
+  hasChoices = multi || last === c.instructionReactionThread || last === c.instructionReactionHere;
 
   // The question is the leading bold run. Taking it up to the first line that
   // closes the `*` keeps a multi-line question intact instead of truncating it
@@ -713,7 +742,7 @@ export function askParseMessage(text: string): AskParsed {
   }
 
   const body = lines.slice(end + 1, bodyEnd).join("\n").replace(/^\n+|\n+$/g, "");
-  return { kind: "open", question, body, reactable, overflow, threadOnly, lang, explain };
+  return { kind: "open", question, body, reactable, overflow, threadOnly, lang, explain, ...(multi ? { multi: true as const } : {}) };
 }
 
 /** The marker reaction `ask` seeded on an open question: ➕ when its other line
@@ -852,6 +881,44 @@ export function askMatchChoice(reply: string, choices: string[]): AskChoiceMatch
   // cause, and picking the lower index would answer with a coin flip.
   if (indexes.length > 1) return { kind: "ambiguous", indexes };
   return { kind: "chosen", index: indexes[0]! };
+}
+
+/** What a reply to a `--multi` question picked. */
+export type AskMultiMatch =
+  | { kind: "chosen"; indexes: number[] }    // 1-based, ascending, no repeats
+  | { kind: "none" }
+  | { kind: "ambiguous"; indexes: number[] };
+
+/** One token of a multi reply as a 1-based choice number, or 0 when it is not
+ *  one: `3`, `3.` / `3)`, full-width `３`, the keycap glyph, or the `:three:`
+ *  shortcode Slack stores a typed keycap as. */
+function askMultiToken(tok: string, total: number): number {
+  const t = tok.normalize("NFKC").replace(/^[(（[]+/, "").replace(/[.)）\]。．:：]+$/, "");
+  let n = 0;
+  if (/^\d{1,2}$/.test(t)) n = Number(t);
+  else {
+    const k = ASK_KEYCAPS.findIndex((c) => tok === c.glyph || tok === `:${c.name}:`);
+    if (k >= 0) n = k + 1;
+  }
+  return n >= 1 && n <= total ? n : 0;
+}
+
+/** A reply to a `--multi` question. Everything `askMatchChoice` takes picks
+ *  that one choice; beyond that, a list of numbers — `1 3`, `1,3`, `1、3`,
+ *  `1 and 3`, `2️⃣ 4️⃣` — picks each of them. Every token has to be a choice
+ *  number: one that is not (`1 3 maybe`, `1-3`, `12` of 4) makes the whole
+ *  reply no pick at all, the cheap side of the error, exactly as a number
+ *  followed by prose is no pick in `askMatchChoice`. */
+export function askMatchChoices(reply: string, choices: string[]): AskMultiMatch {
+  const single = askMatchChoice(reply, choices);
+  if (single.kind === "chosen") return { kind: "chosen", indexes: [single.index] };
+  const body = reply.replace(/&amp;/g, "&").normalize("NFKC").replace(/[*_`~]/g, "").trim().replace(/[。．.!！]+$/, "");
+  const tokens = body.split(/\s*(?:[,，、/／;；・+＆&]|and|と|和|及)\s*|\s+/i).filter(Boolean);
+  if (tokens.length >= 2) {
+    const picked = tokens.map((t) => askMultiToken(t, choices.length));
+    if (picked.every((n) => n > 0)) return { kind: "chosen", indexes: [...new Set(picked)].sort((a, b) => a - b) };
+  }
+  return single.kind === "ambiguous" ? { kind: "ambiguous", indexes: single.indexes } : { kind: "none" };
 }
 
 /** `--waitFor` polls `conversations.replies` (or history) on a φ-growing

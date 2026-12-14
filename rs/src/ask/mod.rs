@@ -326,6 +326,10 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     if flag("ls") || flag("pending") {
         lists(ready, argv)
     }
+    // --multi (the multi-select question) is not ported yet.
+    if flag("multi") {
+        out::hand_back()
+    }
     let cfg = &ready.cfg;
     let Ok(api) = Api::new(cfg) else { out::hand_back() };
     let packs = hand_back_on(Packs::new(cfg));
@@ -416,6 +420,10 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
             Err(e) => yargs_fail(e),
         };
         let p = &t.target.parsed;
+        if p.multi {
+            // Asking a multi-select question again is not ported yet.
+            out::hand_back()
+        }
         target = Some(match &t.thread_ts {
             Some(tt) => format!("{}:{tt}", t.target.channel_id),
             None => t.target.channel_id.clone(),

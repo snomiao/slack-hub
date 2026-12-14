@@ -144,6 +144,24 @@ export function bunGives(): Record_[] {
         }
       }
     }
+    // Multi-select questions (`--multi`): the instruction line carries it.
+    for (const choices of CHOICE_SETS.filter((c) => c.length >= 2)) {
+      for (const threadOnly of [true, false]) {
+        for (const lang of ["ja", "en"] as AskLang[]) {
+          for (const explain of [false, true]) {
+            const question = QUESTIONS[k % QUESTIONS.length]!;
+            const body = BODIES[k % BODIES.length]!;
+            k++;
+            const input = { question, body, reactable: choices.slice(0, 10), overflow: choices.slice(10), threadOnly, lang, explain, multi: true };
+            rec("askBuildText", input, () => askBuildText(question, body, input.reactable, input.overflow, threadOnly, lang, explain, true));
+            const t = askBuildText(question, body, input.reactable, input.overflow, threadOnly, lang, explain, true);
+            texts.push(...(k % 4 === 1 ? variants(t, lang) : [t, t.replace(/\n/g, " ")]));
+            const found = { answer: choices.slice(0, 2).join("\n"), how: ASK_COPY[lang].howReplyN("1, 2"), who: "U1", choices: [1, 2] };
+            texts.push(askBuildResolvedText(question, found, "alice", lang));
+          }
+        }
+      }
+    }
     // One record per text: everything that reads a message, on it.
     for (const t of [...new Set(texts)]) {
       const apply = applyInvalidNotice(t, ["U00000005"], "en");
