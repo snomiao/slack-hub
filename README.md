@@ -452,6 +452,30 @@ slack ask "@bob" "Which of these can you take this week?" "Review the PR" "Write
 - `--waitFor`, `--pending`, `--edit`, `--reask` and `--void` read `--multi` back from the
   card itself.
 
+### poll --multi — several votes each, cast with ☑️
+
+`slack poll` seeds the choices as 1️⃣..🔟 reactions. With `--multi` a voter may
+press several, and a ☑️ pill is seeded after them: **a voter's picks count only
+once they press ☑️**. A half-made selection is never counted, and anyone can still
+change their picks until the poll closes.
+
+![slack poll --multi: press your choices, then ☑️ to cast the vote](docs/poll-multi.svg)
+
+```bash
+slack poll "#lunch" "Lunch on Friday?" Ramen Sushi Curry --multi --code=<hash>
+slack poll --results "<permalink>"   # read-only count; names who pressed choices but not ☑️
+slack poll --close "<permalink>"     # freeze the tally
+slack poll --close "<permalink>" --record-voters   # include named votes
+```
+
+- **Results:** `--results` counts only voters who pressed ☑️ and lists the rest
+  on stderr (`⚠ Pressed choices but not ☑️ yet (not counted): …`).
+- By default, closing a poll publishes only the tally. Add `--record-voters`
+  to include each voter's choices in the message. This record remains after
+  reactions are removed.
+- **Older polls:** a `--multi` poll posted before ☑️ existed has no ☑️ in its
+  instruction line, so it is still counted the old way, every pressed choice.
+
 ### --async — send in the background
 
 Add `--async` to any command to queue it and return at once with a job id. A worker runs it in the background with the same `@who` identity and, for `-`, the same piped stdin. A write still needs its `--code`: get it from a run without `--async` first.
