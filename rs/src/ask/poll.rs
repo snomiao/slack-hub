@@ -3,7 +3,7 @@
 //! `--close` freezes the tally into the message).
 
 use super::model::{apply_invalid_notice, Copies, Lang, ASK_KEYCAPS};
-use super::poll_model::{poll_build_closed_text, poll_build_text, poll_flatten, poll_format_tallies, poll_parse_message, poll_tally, PollParsed, POLL_CLOSED_MARKER, POLL_MARKER, POLL_MAX_CHOICES};
+use super::poll_model::{poll_build_closed_text, poll_build_text, poll_flatten, poll_format_tallies, poll_parse_message, poll_tally, PollParsed, POLL_CLOSED_MARKER, POLL_MARKER, POLL_MAX_CHOICES, POLL_SUBMIT_MARKER};
 use super::post::{last_line, last_message};
 use super::wait::locate;
 use super::{code_matches, code_of, die, encode_broadcasts, hand_back_on, keycap_names, seed_reactions_in_order, slack, text_of, truthy_text, Ctx, SelfLookup};
@@ -90,7 +90,7 @@ fn cmd_poll(c: &Ctx, token: &str, a: &PollArgs) -> Result<(), Stop> {
 
     let choices: Vec<String> = a.choices.iter().map(|x| escapes::unescape_arg(x)).collect();
     let until = a.until.clone().unwrap_or_default();
-    let message = poll_build_text(c.copies, &question, &body, &choices, a.multi, &until, &[]).map_err(Stop::Error)?;
+    let message = poll_build_text(c.copies, &question, &body, &choices, a.multi, a.multi, &until, &[]).map_err(Stop::Error)?;
     let mut warn = |m: &str| out::err(m);
     urlguard::guard_url_boundaries(&message, a.allow_url_adjacent, &mut warn, &urlguard::ALL_SIDES, true).map_err(Stop::Error)?;
 
@@ -109,7 +109,7 @@ fn cmd_poll(c: &Ctx, token: &str, a: &PollArgs) -> Result<(), Stop> {
         lines.push(gate::from_line(s.as_ref(), a.as_bot, None));
         lines.push(format!("  → {dest}{}", if thread_ts.is_some() { " — THREAD REPLY" } else { " — NEW top-level message" }));
         lines.push(format!("  Question: {question}"));
-        let rule = if a.multi { "any number of votes per person (--multi)" } else { "one vote per person" };
+        let rule = if a.multi { "any number of votes per person (--multi), counted once they press ☑️" } else { "one vote per person" };
         let closes = if until.is_empty() { String::new() } else { format!(" — closes {until}") };
         lines.push(format!("  Rule:     {rule}{closes}"));
         lines.push("  Note:     your own votes are not counted (the pills are seeds you added, so they can't be told apart)".into());
@@ -124,6 +124,9 @@ fn cmd_poll(c: &Ctx, token: &str, a: &PollArgs) -> Result<(), Stop> {
     let ts = js::to_string(Some(&ts_v));
     let mut names = vec![POLL_MARKER];
     names.extend(keycap_names(choices.len()));
+    if a.multi {
+        names.push(POLL_SUBMIT_MARKER);
+    }
     seed_reactions_in_order(
         c.cfg,
         &names,
@@ -175,6 +178,7 @@ struct ResultsArgs {
     /// `--noNotify` (yargs refuses `--no-notify` itself: it reads as the
     /// negation of an unknown `--notify`).
     no_notify: bool,
+    no_record: bool,
     write_token: Option<String>,
 }
 
@@ -201,7 +205,7 @@ fn cmd_poll_results(c: &Ctx, token: &str, a: &ResultsArgs) -> Result<(), Stop> {
     };
     let exclude: Vec<String> = gate::string(Some(&msg), "user").filter(|u| !u.is_empty()).map(str::to_string).into_iter().collect();
     let reactions = slack::reactions_get(c.api, token, &channel_id, &ts, cookie)?;
-    let counted = poll_tally(&parsed.choices, &reactions, &exclude, parsed.multi);
+    let counted = poll_tally(&parsed.choices, &reactions, &exclude, parsed.multi, parsed.submit);
     let closes = if parsed.deadline.is_empty() { String::new() } else { format!(" (closes {})", parsed.deadline) };
     out::err(&format!("{}{closes}", strip_terminal_controls(&parsed.question)));
     for line in poll_format_tallies(&counted.tallies) {
@@ -237,12 +241,19 @@ fn cmd_poll_results(c: &Ctx, token: &str, a: &ResultsArgs) -> Result<(), Stop> {
         let names: Vec<String> = counted.ambiguous.iter().map(|u| format!("@{}", strip_terminal_controls(&gate::user_name(c.api, token, u, cookie)))).collect();
         out::err(&format!("⚠ One vote per person, but some people pressed several (invalid votes): {}", names.join(", ")));
     }
+    if let Some(unsubmitted) = counted.unsubmitted.as_ref().filter(|u| !u.is_empty()) {
+        let names: Vec<String> = unsubmitted.iter().map(|u| format!("@{}", strip_terminal_controls(&gate::user_name(c.api, token, u, cookie)))).collect();
+        out::err(&format!("⚠ Pressed choices but not ☑️ yet (not counted): {}", names.join(", ")));
+    }
     if !a.close {
         return Ok(());
     }
-    slack::edit_plain(c.api, write_token, &channel_id, &ts_v, &poll_build_closed_text(&parsed.question, &counted.tallies), write_cookie)?;
-    if slack::reaction_add(c.api, write_token, &channel_id, &ts_v, POLL_CLOSED_MARKER, write_cookie).is_ok() {
-        let _ = slack::reaction_remove(c.api, write_token, &channel_id, &ts_v, POLL_MARKER, write_cookie);
+    slack::edit_plain(c.api, write_token, &channel_id, &ts_v, &poll_build_closed_text(&parsed.question, &counted.tallies, (!a.no_record).then_some(counted.voters.as_slice())), write_cookie)?;
+    if slack::reaction_add(c.api, write_token, &channel_id, &ts_v, POLL_CLOSED_MARKER, write_cookie).is_ok()
+        && slack::reaction_remove(c.api, write_token, &channel_id, &ts_v, POLL_MARKER, write_cookie).is_ok()
+        && parsed.submit
+    {
+        let _ = slack::reaction_remove(c.api, write_token, &channel_id, &ts_v, POLL_SUBMIT_MARKER, write_cookie);
     }
     out::err(&format!("✓ Closed the poll: {}", strip_terminal_controls(&a.link)));
     Ok(())
@@ -289,6 +300,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
             cookie: user_cookie.clone(),
             names: flag("names"),
             no_notify: flag("no-notify"),
+            no_record: flag("no-record"),
             write_token: flag("as-bot").then(bot_or_exit),
         };
         match cmd_poll_results(&c, &user_token, &a) {

@@ -21,6 +21,12 @@ pub const POLL_CLOSED_PREFIX: &str = ":bar_chart: ";
 
 const POLL_INSTRUCTION_SINGLE: &str = "_下のリアクションで投票してください (1 人 1 票、押し直しで変更できます)。_";
 const POLL_INSTRUCTION_MULTI: &str = "_下のリアクションで投票してください (当てはまるものを *いくつでも* 押せます)。_";
+/// `--multi` with the ☑️ submit pill: a voter's pills count once they press it.
+const POLL_INSTRUCTION_MULTI_SUBMIT: &str = "_当てはまるものを *すべて* 押してから :ballot_box_with_check: を押すと投票になります (:ballot_box_with_check: のない票は数えません。締切まで押し直せます)。_";
+/// The submit pill of a `--multi` poll (☑️).
+pub const POLL_SUBMIT_MARKER: &str = "ballot_box_with_check";
+/// The heading of the per-voter record `--close` writes under the tally.
+const POLL_RECORD_HEADING: &str = "_投票の内訳:_";
 const POLL_DEADLINE_PREFIX: &str = "_締切: ";
 const POLL_DEADLINE_SUFFIX: &str = "_";
 
@@ -59,7 +65,8 @@ pub struct PollTally {
 
 /// pollBuildText: the open poll. `Err` is the Error it throws for a choice
 /// count outside 1..10.
-pub fn poll_build_text(copies: &Copies, question: &str, body: &str, choices: &[String], multi: bool, deadline: &str, invalid: &[String]) -> Result<String, String> {
+#[allow(clippy::too_many_arguments)]
+pub fn poll_build_text(copies: &Copies, question: &str, body: &str, choices: &[String], multi: bool, submit: bool, deadline: &str, invalid: &[String]) -> Result<String, String> {
     if choices.is_empty() || choices.len() > POLL_MAX_CHOICES {
         return Err(format!("poll needs 1..{POLL_MAX_CHOICES} choices, got {}", choices.len()));
     }
@@ -74,16 +81,50 @@ pub fn poll_build_text(copies: &Copies, question: &str, body: &str, choices: &[S
     if !deadline.is_empty() {
         lines.push(format!("{POLL_DEADLINE_PREFIX}{}{POLL_DEADLINE_SUFFIX}", poll_flatten(deadline)));
     }
-    lines.push(if multi { POLL_INSTRUCTION_MULTI } else { POLL_INSTRUCTION_SINGLE }.to_string());
+    lines.push(
+        match (multi, submit) {
+            (false, _) => POLL_INSTRUCTION_SINGLE,
+            (true, false) => POLL_INSTRUCTION_MULTI,
+            (true, true) => POLL_INSTRUCTION_MULTI_SUBMIT,
+        }
+        .to_string(),
+    );
     Ok(apply_invalid_notice(copies, &lines.join("\n"), if multi { &[] } else { invalid }, Lang::Ja))
 }
 
 /// pollBuildClosedText: the closed poll, its counts before the labels.
-pub fn poll_build_closed_text(question: &str, tallies: &[PollTally]) -> String {
+pub fn poll_build_closed_text(question: &str, tallies: &[PollTally], voters: Option<&[Vec<String>]>) -> String {
     let total: f64 = tallies.iter().map(|t| t.count).sum();
     let mut lines: Vec<String> = vec![format!("{POLL_CLOSED_PREFIX}*{question}*"), format!("_投票終了 (計 {} 票)_", js::num_to_string(total)), String::new()];
     lines.extend(tallies.iter().enumerate().map(|(i, t)| format!("{} ×{}  {}", poll_pill(i), js::num_to_string(t.count), poll_flatten(&t.choice))));
+    let record = voters.map(poll_record_lines).unwrap_or_default();
+    if !record.is_empty() {
+        lines.push(String::new());
+        lines.push(POLL_RECORD_HEADING.to_string());
+        lines.extend(record);
+    }
     lines.join("\n")
+}
+
+/// pollRecordLines: who voted for what, one line per voter in the order
+/// they first appear (choice by choice): `<@U…> :one: :three:`.
+pub fn poll_record_lines(voters: &[Vec<String>]) -> Vec<String> {
+    let mut picks: Vec<(String, Vec<usize>)> = Vec::new();
+    for (i, users) in voters.iter().enumerate() {
+        for u in users {
+            let at = match picks.iter().position(|(v, _)| v == u) {
+                Some(at) => at,
+                None => {
+                    picks.push((u.clone(), Vec::new()));
+                    picks.len() - 1
+                }
+            };
+            if !picks[at].1.contains(&i) {
+                picks[at].1.push(i);
+            }
+        }
+    }
+    picks.into_iter().map(|(u, is)| format!("<@{u}> {}", is.into_iter().map(poll_pill).collect::<Vec<_>>().join(" "))).collect()
 }
 
 /// The open poll as read back.
@@ -94,6 +135,8 @@ pub struct OpenPoll {
     pub multi: bool,
     pub deadline: String,
     pub invalid: Vec<String>,
+    /// With `multi`: votes count only with ☑️ pressed.
+    pub submit: bool,
 }
 
 /// PollParsed.
@@ -139,10 +182,12 @@ pub fn poll_parse_message(copies: &Copies, text: &str) -> PollParsed {
     }
 
     let last = lines.last().copied().unwrap_or("");
-    let multi = if last == POLL_INSTRUCTION_SINGLE {
-        false
+    let (multi, submit) = if last == POLL_INSTRUCTION_SINGLE {
+        (false, false)
     } else if last == POLL_INSTRUCTION_MULTI {
-        true
+        (true, false)
+    } else if last == POLL_INSTRUCTION_MULTI_SUBMIT {
+        (true, true)
     } else {
         return PollParsed::Other;
     };
@@ -205,7 +250,7 @@ pub fn poll_parse_message(copies: &Copies, text: &str) -> PollParsed {
     if i < end as isize + 1 {
         return PollParsed::Other;
     }
-    PollParsed::Open(OpenPoll { question, choices, multi, deadline, invalid })
+    PollParsed::Open(OpenPoll { question, choices, multi, deadline, invalid, submit })
 }
 
 /// One reaction as reactionsGet gives it: `String(name ?? "")` and its users.
@@ -248,14 +293,28 @@ pub struct PollCount {
     pub tallies: Vec<PollTally>,
     pub voters: Vec<Vec<String>>,
     pub ambiguous: Vec<String>,
+    /// Submit polls only: voters holding pills without ☑️, not counted yet.
+    pub unsubmitted: Option<Vec<String>>,
 }
 
 /// pollTally: count a ballot, the `exclude`d (the poster) never counted;
 /// in single mode a voter on several pills counts for nothing.
-pub fn poll_tally(choices: &[String], reactions: &[Reaction], exclude: &[String], multi: bool) -> PollCount {
+pub fn poll_tally(choices: &[String], reactions: &[Reaction], exclude: &[String], multi: bool, submit: bool) -> PollCount {
     // new Map(…): a later entry of the same name wins.
     let users_of = |name: &str| reactions.iter().rev().find(|r| r.name == name).map(|r| r.users.clone()).unwrap_or_default();
-    let picked: Vec<Vec<String>> = (0..choices.len()).map(|i| users_of(ASK_KEYCAPS[i].0).into_iter().filter(|u| !exclude.contains(u)).collect()).collect();
+    let mut picked: Vec<Vec<String>> = (0..choices.len()).map(|i| users_of(ASK_KEYCAPS[i].0).into_iter().filter(|u| !exclude.contains(u)).collect()).collect();
+    let mut unsubmitted: Vec<String> = Vec::new();
+    if submit {
+        let submitted = users_of(POLL_SUBMIT_MARKER);
+        for users in &picked {
+            for u in users {
+                if !submitted.contains(u) && !unsubmitted.contains(u) {
+                    unsubmitted.push(u.clone());
+                }
+            }
+        }
+        picked = picked.into_iter().map(|users| users.into_iter().filter(|u| submitted.contains(u)).collect()).collect();
+    }
     let mut ambiguous: Vec<String> = Vec::new();
     if !multi {
         let mut seen: Vec<(String, usize)> = Vec::new();
@@ -271,7 +330,7 @@ pub fn poll_tally(choices: &[String], reactions: &[Reaction], exclude: &[String]
     }
     let voters: Vec<Vec<String>> = picked.iter().map(|users| users.iter().filter(|u| !ambiguous.contains(u)).cloned().collect()).collect();
     let tallies = choices.iter().zip(&voters).map(|(choice, v)| PollTally { choice: choice.clone(), count: v.len() as f64 }).collect();
-    PollCount { tallies, voters, ambiguous }
+    PollCount { tallies, voters, ambiguous, unsubmitted: submit.then_some(unsubmitted) }
 }
 
 /// pollFormatTallies: the tally as printed, bars proportional to the leader.

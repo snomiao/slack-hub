@@ -365,7 +365,7 @@ confirmed("ask --edit", [
 
 const POLL_GATE: Case[] = [
   { name: "poll: the gate", args: ["poll", "#general", "Lunch?", "ramen", "soba"], fixtures: BASE, check: all(exits(1), has("stdout", "--- Ballot (seeded as reactions) -------------\n  1️⃣ ramen\n  2️⃣ soba\n"), has("stdout", "  Rule:     one vote per person\n")) },
-  { name: "poll: --multi --until", args: ["vote", "#general", "Days? @alice", "mon\\nday", "tue", "--multi", "--until", "Friday"], fixtures: BASE, check: has("stdout", "  Rule:     any number of votes per person (--multi) — closes Friday") },
+  { name: "poll: --multi --until", args: ["vote", "#general", "Days? @alice", "mon\\nday", "tue", "--multi", "--until", "Friday"], fixtures: BASE, check: has("stdout", "  Rule:     any number of votes per person (--multi), counted once they press ☑️ — closes Friday") },
   { name: "poll: an unresolved tag is only a warning", args: ["poll", "#general", "@nobody lunch?", "a", "b"], fixtures: { ...BASE, "conversations.members": { ok: true, members: [] } }, check: all(exits(1), has("stderr", "⚠ @nobody matched no one")) },
   { name: "poll: one choice", args: ["poll", "#general", "q", "a", " "], fixtures: BASE, check: all(exits(3), has("stderr", "Error: poll needs 2..10 choices (got 1)."), noRequests) },
   { name: "poll: eleven choices", args: ["poll", "#general", "q", ..."abcdefghijk".split("")], fixtures: BASE, check: exits(3) },
@@ -381,6 +381,7 @@ const POLL_GATE: Case[] = [
 askParity("poll: the gate", POLL_GATE);
 confirmed("poll: posting", [
   { name: "polled: marker first, then the pills", args: ["poll", "#general", "Lunch?", "ramen", "soba"], fixtures: BASE, check: all(exits(0), reacted("reactions.add", ["ballot_box_with_ballot", "one", "two"]), has("stdout", `slack poll --results='${LINK}'\n`), has("stderr", `  To close:  slack poll --close='${LINK}'\n`)) },
+  { name: "polled: --multi seeds ☑️ after the pills", args: ["poll", "#general", "Days?", "mon", "tue", "--multi"], fixtures: BASE, check: all(exits(0), reacted("reactions.add", ["ballot_box_with_ballot", "one", "two", "ballot_box_with_check"])) },
   { name: "polled: as the bot", args: ["poll", "#general", "Lunch?", "a", "b", "--as-bot"], env: { SLACK_BOT_TOKEN: "xoxb-bot" }, fixtures: BASE, check: has("stderr", "--as-bot\n") },
   { name: "polled: a pill that will not go on", args: ["poll", "#general", "Lunch?", "a", "b"], fixtures: { ...BASE, "reactions.add": { ok: false, error: "x" } }, check: has("stderr", "(could not add marker ballot_box_with_ballot") },
   { name: "polled: the sent log", args: ["poll", "#general", "Lunch?", "a", "b"], env: { SLACK_HUB_ATTRIBUTION: null }, fixtures: BASE, check: (o) => expect(o.files[".config/slack-cli/sent.sqlite"]).toContain('"kind": "poll"') },
@@ -388,7 +389,14 @@ confirmed("poll: posting", [
 
 const POLL_TEXT = pollBuildText("Lunch?", "", ["ramen", "soba", "udon"]);
 const VOTES = { ok: true, message: { reactions: [{ name: "ballot_box_with_ballot", users: [ME] }, { name: "one", users: [ME, "U00000001", "U00000002"] }, { name: "two", users: [ME, "U00000002"] }, { name: "three", users: [ME, "U00000003"] }] } };
+const SUBMIT_TEXT = pollBuildText("Days?", "", ["mon", "tue", "wed"], { multi: true, submit: true });
+const SUBMIT_VOTES = { ok: true, message: { reactions: [...VOTES.message.reactions, { name: "ballot_box_with_check", users: [ME, "U00000002", "U00000003"] }] } };
 const RESULTS: Case[] = [
+  { name: "results: submit poll, a voter without ☑️ not counted", args: ["poll", "--results", LINK], fixtures: { ...BASE, ...AT(msg(SUBMIT_TEXT)), "reactions.get": SUBMIT_VOTES }, check: all(exits(0), has("stdout", "1️⃣   1  ████████████████████ mon\n2️⃣   1  ████████████████████ tue\n3️⃣   1  ████████████████████ wed\n"), has("stderr", "⚠ Pressed choices but not ☑️ yet (not counted): @Alice"), (o) => expect(calls("chat.update")(o)).toEqual([])) },
+  { name: "close: submit poll, each voter's picks recorded", args: ["poll", "--close", LINK], fixtures: { ...BASE, ...AT(msg(SUBMIT_TEXT)), "reactions.get": SUBMIT_VOTES }, check: all(updated("_投票終了 (計 3 票)_"), updated("\n\n_投票の内訳:_\n<@U00000002> :one: :two:\n<@U00000003> :three:"), reacted("reactions.remove", ["ballot_box_with_ballot", "ballot_box_with_check"])) },
+  { name: "close: the record by default", args: ["poll", "--close", LINK], fixtures: { ...BASE, ...AT(msg(POLL_TEXT)), "reactions.get": VOTES }, check: updated("\n\n_投票の内訳:_\n<@U00000001> :one:\n<@U00000003> :three:") },
+  { name: "close: --no-record", args: ["poll", "--close", LINK, "--no-record"], fixtures: { ...BASE, ...AT(msg(POLL_TEXT)), "reactions.get": VOTES }, check: (o) => expect(calls("chat.update")(o).map((b) => b.text).join("\n")).not.toContain("内訳") },
+  { name: "close: a closed poll with a record reads back", args: ["poll", "--results", LINK], fixtures: { ...BASE, ...AT(msg(pollBuildClosedText("Lunch?", [{ choice: "ramen", count: 1 }, { choice: "soba", count: 1 }], [["U00000001"], ["U00000001"]]))) }, check: all(has("stderr", "✓ Poll closed: Lunch?"), has("stdout", "1️⃣   1  ████████████████████ ramen\n2️⃣   1  ████████████████████ soba\n")) },
   { name: "results: counted, the poster left out, a double vote", args: ["poll", "--results", LINK], fixtures: { ...BASE, ...AT(msg(POLL_TEXT)), "reactions.get": VOTES }, check: all(exits(0), has("stdout", "1️⃣   1  ████████████████████ ramen\n2️⃣   0  soba\n3️⃣   1  ████████████████████ udon\n"), has("stderr", "⚠ One vote per person, but some people pressed several (invalid votes): @Bob Example"), updated("残してください: <@U00000002>_")) },
   { name: "results: --names", args: ["poll", "--results", LINK, "--names"], fixtures: { ...BASE, ...AT(msg(POLL_TEXT)), "reactions.get": VOTES }, check: has("stderr", "  1️⃣ @Alice\n") },
   { name: "results: --noNotify leaves the poll alone", args: ["poll", "--results", LINK, "--noNotify"], fixtures: { ...BASE, ...AT(msg(POLL_TEXT)), "reactions.get": VOTES }, check: (o) => expect(calls("chat.update")(o)).toEqual([]) },
