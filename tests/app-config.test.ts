@@ -18,7 +18,7 @@ type Call = { url: string; auth?: string; form: Record<string, string> };
 
 /** A fake Slack: tooling.tokens.rotate accepts only the newest refresh token
  *  and hands out the next pair, as the real one does. */
-function fakeSlack(opts: { exp?: number; manifest?: unknown; fail?: Record<string, unknown> } = {}) {
+function fakeSlack(opts: { exp?: (n: number) => number; manifest?: unknown; fail?: Record<string, unknown> } = {}) {
   let n = 0;
   let live = "xoxe-1-refresh-0";
   const calls: Call[] = [];
@@ -33,7 +33,7 @@ function fakeSlack(opts: { exp?: number; manifest?: unknown; fail?: Record<strin
       if (form.refresh_token !== live) return json({ ok: false, error: "invalid_refresh_token" });
       n++;
       live = `xoxe-1-refresh-${n}`;
-      return json({ ok: true, token: `xoxe.xoxp-1-access-${n}`, refresh_token: live, team_id: "T00000001", user_id: "U00000001", iat: 1_000_000, exp: opts.exp ?? 1_000_000 + 43_200 });
+      return json({ ok: true, token: `xoxe.xoxp-1-access-${n}`, refresh_token: live, team_id: "T00000001", user_id: "U00000001", iat: 1_000_000, exp: opts.exp?.(n) ?? 1_000_000 + 43_200 });
     }
     if (method === "apps.manifest.export") return json({ ok: true, manifest: opts.manifest ?? { display_information: { name: "demo" } } });
     if (method === "apps.manifest.validate" || method === "apps.manifest.update") return json({ ok: true, permissions_updated: false });
@@ -86,7 +86,8 @@ describe("app configuration token store", () => {
   });
 
   test("concurrent callers with an expired token rotate once", async () => {
-    const s = fakeSlack();
+    // The first pair (from set) is long expired at `later`; the next one is not.
+    const s = fakeSlack({ exp: (n) => (n === 1 ? 1_043_200 : 3_000_000) });
     await addRefreshToken("xoxe-1-refresh-0", { path, fetchImpl: s.fetchImpl });
     const later = () => 2_000_000;
     const results = await Promise.all([1, 2, 3, 4].map(() => configAccessToken({ path, fetchImpl: s.fetchImpl, now: later, env: {} })));
@@ -115,7 +116,9 @@ describe("app configuration token store", () => {
     await expect(configAccessToken({ path, env: {} })).rejects.toThrow(/slack app token set/);
     saveStore({ teams: { T00000001: { teamId: "T00000001", refreshToken: "xoxe-1-a" }, T00000002: { teamId: "T00000002", refreshToken: "xoxe-1-b" } } }, path);
     await expect(configAccessToken({ path, env: {} })).rejects.toThrow(/--team/);
+    saveStore({ ...loadStore(path), default: "T00000001" }, path);
     expect(removeTeam("T00000001", path)).toBe(true);
+    // Removing the default passes it to a remaining workspace.
     expect(loadStore(path).default).toBe("T00000002");
   });
 
