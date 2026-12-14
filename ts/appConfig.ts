@@ -72,7 +72,7 @@ export function saveStore(store: ConfigTokenStore, path = storePath()): void {
 
 /** Serialize rotations across processes: two concurrent rotations with the
  *  same refresh token would leave one of them holding a dead token. */
-export async function withStoreLock<T>(path: string, fn: () => Promise<T>, timeoutMs = 30_000): Promise<T> {
+export async function withStoreLock<T>(path: string, fn: () => Promise<T>, timeoutMs = 180_000, staleMs = 600_000): Promise<T> {
   const lock = `${path}.lock`;
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const start = Date.now();
@@ -82,9 +82,10 @@ export async function withStoreLock<T>(path: string, fn: () => Promise<T>, timeo
       break;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      // A lock older than the timeout belongs to a process that died.
+      // A lock this old belongs to a process that died (a rotation, rate-limit
+      // waits included, takes far less).
       try {
-        if (Date.now() - statSync(lock).mtimeMs > timeoutMs) { rmSync(lock, { force: true }); continue; }
+        if (Date.now() - statSync(lock).mtimeMs > staleMs) { rmSync(lock, { force: true }); continue; }
       } catch { continue; }
       if (Date.now() - start > timeoutMs) throw new Error(`Timed out waiting for ${lock}`);
       await new Promise((r) => setTimeout(r, 100));
