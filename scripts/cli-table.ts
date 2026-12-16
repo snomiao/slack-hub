@@ -358,6 +358,7 @@ function corpusArgs(levels: Map<string, Js>, typedPaths: { typed: string[]; key:
     ["lists", "create"], ["lists", "$0", "x"], ["todos"], ["todos", "--help"], ["todos", "ls"], ["todos", "list", "--zz"], ["todos", "--zz"],
     ["todos", "edit", "x", "--todo", "--saved"], ["todos", "edit", "x", "--todo", "a", "--saved", "b"], ["drafts"], ["drafts", "new", "#c", "a", "b"],
     ["auth"], ["auth", "--help"], ["auth", "bogus"], ["auth", "login"], ["auth", "login", "--help"], ["auth", "login", "x"], ["auth", "ls"],
+    ["auth", "list"], ["auth", "status"], ["auth", "list", "x"],
     ["login"], ["login", "--help"], ["sent"], ["sent", "--bogus"], ["sent", "a", "b"], ["relay"], ["relay", "init"], ["relay", "bogus"],
     ["agent"], ["agent", "run"], ["agent", "run", "x", "--", "sleep", "5"], ["agent", "run", "x", "--", "--help"], ["agent", "status", "x", "bad"],
     ["agent", "status", "x", "active"], ["alias", "import", "x"], ["alias", "import", "x", "--channel", "c"], ["stream"], ["stream", "-e", "x"],

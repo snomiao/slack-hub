@@ -8881,11 +8881,11 @@ async function main(): Promise<void> {
             ...(argv.workspace !== undefined ? { workspace: argv.workspace } : {}),
           }),
         )
-        .command(["ls", "status"], "Show auth status", () => {}, () => {
+        .command(["ls", "list", "status"], "Show auth status", () => {}, () => {
           const profiles = listProfiles();
           if (profiles.length === 0) { console.log("No workspaces configured. Run: slack auth login"); return; }
           for (const { name, profile, current } of profiles)
-            console.log(`${current ? "* " : "  "}${name}  ${profile.team}  (${profile.user})  ${profile.url ?? ""}`);
+            console.log(`${current ? "* " : "  "}${name}  ${profile.team}${profile.user ? `  (${profile.user})` : ""}  ${profile.url ?? ""}`);
         })
         .command(
           "use <name>",

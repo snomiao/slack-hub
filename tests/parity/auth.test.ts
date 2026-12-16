@@ -81,6 +81,12 @@ const READS: Case[] = [
   { name: "auth ls: the local lockfile marks the current one", args: ["auth", "ls"], files: { ...PROFILES_FILE, "work/.slack-cli/workspace": "other" }, check: has("stdout", "* other") },
   { name: "auth status: the global lockfile", args: ["auth", "status"], files: { ...PROFILES_FILE, ".slack-cli/workspace": " acme-bot \n" } },
   { name: "auth ls: fields of any type, names in JavaScript's order", args: ["auth", "ls"], files: { [PROFILES_JSON]: RAW_PROFILES } },
+  { name: "auth list: an alias of ls", args: ["auth", "list"], files: PROFILES_FILE, check: all(exits(0), has("stdout", "  other  Other  (alice)  https://other.slack.com/")) },
+  {
+    name: "auth ls: no user name, no empty parentheses", args: ["auth", "ls"],
+    files: { [PROFILES_JSON]: JSON.stringify({ profiles: { acme: { token: "xoxp-a", team: "Acme", user: "", url: "https://acme.slack.com/" } } }) },
+    check: has("stdout", "  acme  Acme  https://acme.slack.com/"),
+  },
 ];
 
 // ─────────────────────────────── saving a token ───────────────────────────────
@@ -278,7 +284,7 @@ parity("parity: relay init and health", RELAY.map(relayOnWindows));
 // Help, usage errors and what yargs answers itself, read by rs/src/yargs.rs
 // (tests/parity/cli.test.ts has the rest).
 const YARGS: Case[] = [
-  ...[["--help"], ["token", "--help"], ["-h"], ["use"], ["use", "a", "b"], ["logout"], ["save"], ["ls", "x"], ["env", "--json"], ["tokens", "-w"]]
+  ...[["--help"], ["token", "--help"], ["-h"], ["use"], ["use", "a", "b"], ["logout"], ["save"], ["ls", "x"], ["list", "x"], ["list", "--help"], ["env", "--json"], ["tokens", "-w"]]
     .map((args) => ({ name: `auth ${args.join(" ")}`, args: ["auth", ...args] })),
   ...[[], ["--help"], ["init", "--help"], ["init", "a", "b"], ["health", "x"], ["health", "--url", ""], ["status"]].map((args) => ({ name: `relay ${args.join(" ")}`, args: ["relay", ...args] })),
 ];

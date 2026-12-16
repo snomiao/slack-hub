@@ -60,7 +60,7 @@ slack auth token [--token … --name …]   # print active token, or save one
 slack auth env                           # dotenv of active creds
 slack auth app [--bot]                   # guided new-app wizard
 slack auth login [--token … --name …]    # wizard: 1 desktop / 2 existing / 3 new-user / 4 new-bot
-slack auth ls | status
+slack auth ls | list | status
 slack auth use <name> [-g]
 slack auth logout | rm | remove <name>
 slack auth chrome | cookie [-w <ws>]     # attach xoxd cookie (macOS only, interactive)
