@@ -141,7 +141,7 @@ pub fn save(ready: &Ready, argv: &Argv) -> ! {
     serve(|| cmd_save(&ready.cfg, save_opts(argv)?))
 }
 
-/// `auth ls` (`status`).
+/// `auth ls` (`list`, `status`).
 pub fn ls(ready: &Ready, argv: &Argv) -> ! {
     serve(|| cmd_ls(&ready.cfg, workspace_opts(argv)?))
 }
@@ -355,7 +355,7 @@ fn cmd_tokens(cfg: &Config, o: WorkspaceOpts) -> Result<i32, HandBack> {
     Ok(0)
 }
 
-/// `auth ls` (`status`).
+/// `auth ls` (`list`, `status`).
 fn cmd_ls(cfg: &Config, o: WorkspaceOpts) -> Result<i32, HandBack> {
     cfg.check_workspace(o.workspace.as_deref())?;
     let profiles = listed(cfg)?;
@@ -365,7 +365,8 @@ fn cmd_ls(cfg: &Config, o: WorkspaceOpts) -> Result<i32, HandBack> {
     }
     for Listed { name, profile, current } in &profiles {
         let url = js::coalesce(profile.get("url"), None).map(|u| js::to_string(Some(u))).unwrap_or_default();
-        out::out(&format!("{}{name}  {}  ({})  {url}", if *current { "* " } else { "  " }, field(profile, "team"), field(profile, "user")));
+        let user = if js::truthy(profile.get("user")) { format!("  ({})", field(profile, "user")) } else { String::new() };
+        out::out(&format!("{}{name}  {}{user}  {url}", if *current { "* " } else { "  " }, field(profile, "team")));
     }
     Ok(0)
 }

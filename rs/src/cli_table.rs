@@ -312,7 +312,7 @@ pub static LEVELS: &[Level] = &[
             Command { key: "login", aliases: &[], level: 18, demanded: &[], optional: &[] },
             Command { key: "tokens", aliases: &[], level: 26, demanded: &[], optional: &[] },
             Command { key: "save", aliases: &[], level: 24, demanded: &[], optional: &[] },
-            Command { key: "ls", aliases: &["status"], level: 23, demanded: &[], optional: &[] },
+            Command { key: "ls", aliases: &["list", "status"], level: 23, demanded: &[], optional: &[] },
             Command { key: "use", aliases: &[], level: 27, demanded: &[Positional { names: &["name"], variadic: false }], optional: &[] },
             Command { key: "logout", aliases: &["rm", "remove"], level: 22, demanded: &[Positional { names: &["name"], variadic: false }], optional: &[] },
             Command { key: "cookie", aliases: &["chrome"], level: 15, demanded: &[], optional: &[] },
@@ -2254,16 +2254,17 @@ pub const HELP: &[(&str, u16)] = &[
     ("auth cookie", 15),
     ("auth env", 16),
     ("auth firefox", 17),
-    ("auth login", 18),
-    ("auth login $0", 19),
-    ("auth login chrome", 20),
-    ("auth login firefox", 21),
-    ("auth logout", 22),
-    ("auth ls", 23),
-    ("auth remove", 22),
-    ("auth rm", 22),
+    ("auth list", 18),
+    ("auth login", 19),
+    ("auth login $0", 20),
+    ("auth login chrome", 21),
+    ("auth login firefox", 22),
+    ("auth logout", 23),
+    ("auth ls", 18),
+    ("auth remove", 23),
+    ("auth rm", 23),
     ("auth save", 24),
-    ("auth status", 23),
+    ("auth status", 18),
     ("auth token", 25),
     ("auth tokens", 26),
     ("auth use", 27),
@@ -2872,7 +2873,7 @@ Commands:
   slack auth tokens         Print the selected credentials as dotenv assignments
   slack auth save           Save the active profile token and cookie to an env
                             file
-  slack auth ls             Show auth status                   [aliases: status]
+  slack auth ls             Show auth status             [aliases: list, status]
   slack auth use <name>     Switch active workspace
   slack auth logout <name>  Remove a workspace             [aliases: rm, remove]
   slack auth cookie         Attach a Chrome xoxd cookie to a workspace
@@ -2955,6 +2956,18 @@ Options:
       --yes            Allow reading browser profiles without a confirmation
                        prompt                         [boolean] [default: false]"#,
     // 18
+    r#"slack auth ls
+
+Show auth status
+
+Options:
+      --version    Show version number                                 [boolean]
+  -w, --workspace  Workspace name                                       [string]
+      --as-user    Act as the user session on purpose (not accepted for writes
+                   from inside an agent: name the person with slack @<who>)
+                                                                       [boolean]
+  -h, --help       Show help                                           [boolean]"#,
+    // 19
     r#"slack auth login
 
 Log in: interactive wizard, or a source (chrome, firefox)
@@ -2983,7 +2996,7 @@ Options:
                                                       [boolean] [default: false]
       --from-all      Import the desktop token and scan Chrome and Firefox
                                                       [boolean] [default: false]"#,
-    // 19
+    // 20
     r#"slack auth login
 
 Options:
@@ -3005,7 +3018,7 @@ Options:
                                                       [boolean] [default: false]
       --from-all      Import the desktop token and scan Chrome and Firefox
                                                       [boolean] [default: false]"#,
-    // 20
+    // 21
     r#"slack auth login chrome
 
 Import workspaces from Chrome, grouped by account (all platforms)
@@ -3031,7 +3044,7 @@ Options:
                                                       [boolean] [default: false]
   -p, --profile       Chrome profile email or dir (e.g. "you@example.com" or
                       "Profile 3")                                      [string]"#,
-    // 21
+    // 22
     r#"slack auth login firefox
 
 Import the xoxd cookie from Firefox into a workspace
@@ -3055,25 +3068,13 @@ Options:
                                                       [boolean] [default: false]
       --from-all       Import the desktop token and scan Chrome and Firefox
                                                       [boolean] [default: false]"#,
-    // 22
+    // 23
     r#"slack auth logout <name>
 
 Remove a workspace
 
 Positionals:
   name                                                       [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
-    // 23
-    r#"slack auth ls
-
-Show auth status
 
 Options:
       --version    Show version number                                 [boolean]
