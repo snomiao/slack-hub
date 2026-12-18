@@ -120,6 +120,35 @@ fn inbox_dir(cfg: &Config) -> String {
     settings::join(&base, "slack-hub/ask-inbox")
 }
 
+/// `mkdirSync(path, { recursive: true, mode })` as Node (and bun) make it:
+/// the path itself first, its parent only when that is missing, so the
+/// error and the path it names are theirs (a file in the way is ENOTDIR on
+/// Linux and macOS, ENOENT for the whole path on Windows).
+fn mkdir_p(path: &str, mode: u32) -> Result<(), (std::io::Error, String)> {
+    let one = |p: &str| {
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, mode);
+        #[cfg(not(unix))]
+        let _ = mode;
+        match b.create(p) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && std::path::Path::new(p).is_dir() => Ok(()),
+            r => r,
+        }
+    };
+    match one(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let parent = crate::scope::dirname(path);
+            if parent == path || std::fs::symlink_metadata(&parent).is_ok() {
+                return Err((e, path.to_string()));
+            }
+            mkdir_p(&parent, mode)?;
+            one(path).map_err(|e| (e, path.to_string()))
+        }
+        r => r.map_err(|e| (e, path.to_string())),
+    }
+}
+
 /// `mkdtempSync(prefix)`: a new directory `prefix` + six random letters and
 /// digits, private (0700).
 fn mkdtemp(prefix: &str) -> std::io::Result<String> {
@@ -164,12 +193,8 @@ fn delivery(cfg: &Config, msg: &str) -> Result<Option<String>, String> {
         return Ok(Some(msg.to_string()));
     }
     let dir = inbox_dir(cfg);
-    let mut b = std::fs::DirBuilder::new();
-    b.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
     let err = |e: std::io::Error, syscall: &str, path: &str| fs_message(&e, syscall, Some(std::path::Path::new(path)));
-    b.create(&dir).map_err(|e| err(e, "mkdir", &dir))?;
+    mkdir_p(&dir, 0o700).map_err(|(e, at)| err(e, "mkdir", &at))?;
     #[cfg(unix)]
     std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).map_err(|e| err(e, "chmod", &dir))?;
     let prefix = settings::join(&dir, "answer-");
@@ -274,7 +299,7 @@ pub fn prepare_lock(cfg: &Config) -> Result<String, Stop> {
     let dir = if !std::path::Path::new(&named).exists() && std::path::Path::new(&legacy).exists() { legacy } else { named };
     let path = settings::join(&dir, "ask-push.lock");
     let dir = crate::scope::dirname(&path);
-    std::fs::create_dir_all(&dir).map_err(|e| Stop::Error(fs_message(&e, "mkdir", Some(std::path::Path::new(&dir)))))?;
+    mkdir_p(&dir, 0o777).map_err(|(e, at)| Stop::Error(fs_message(&e, "mkdir", Some(std::path::Path::new(&at)))))?;
     Ok(path)
 }
 
