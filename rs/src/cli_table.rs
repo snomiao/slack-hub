@@ -2,13 +2,928 @@
 // Regenerate with `bun scripts/cli-table.ts`; tests/parity/cli.test.ts fails while it is stale.
 //
 // The command levels of `slack` as yargs holds them once each command's
-// builder has run (rs/src/yargs.rs reads them), and the --help text of every
-// command path as typed, at 80 columns in English.
+// builder has run (rs/src/yargs.rs reads them); the --help of every command
+// path as typed, as the rows yargs gives cliui (yargs.rs lays them out at
+// the terminal's width, U+E000…U+E001 marking what y18n translates); and
+// y18n's strings for every locale yargs ships.
 
-use crate::yargs::{Command, DemandCommand, Level, Lit, Positional};
+use crate::yargs::{Arg, Col, Command, DemandCommand, Level, Lit, Locale, Positional, Row, Tr};
 
-/// The locales yargs ships (node_modules/yargs/locales).
-pub const YARGS_LOCALES: &[&str] = &["be", "cs", "de", "en", "es", "fi", "fr", "he", "hi", "hu", "id", "it", "ja", "ko", "nb", "nl", "nn", "pirate", "pl", "pt", "pt_BR", "ru", "th", "tr", "uk_UA", "uz", "zh_CN", "zh_TW"];
+/// The locale files yargs ships (node_modules/yargs/locales), sorted.
+pub static LOCALES: &[Locale] = &[
+    Locale { name: "be", strings: &[
+        ("Commands:", Tr::S("Каманды:")),
+        ("Options:", Tr::S("Опцыі:")),
+        ("Examples:", Tr::S("Прыклады:")),
+        ("boolean", Tr::S("булевы тып")),
+        ("count", Tr::S("падлік")),
+        ("string", Tr::S("радковы тып")),
+        ("number", Tr::S("лік")),
+        ("array", Tr::S("масіў")),
+        ("required", Tr::S("неабходна")),
+        ("default", Tr::S("па змаўчанні")),
+        ("default:", Tr::S("па змаўчанні:")),
+        ("choices:", Tr::S("магчымасці:")),
+        ("aliases:", Tr::S("аліасы:")),
+        ("generated-value", Tr::S("згенераванае значэнне")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Недастаткова неапцыйных аргументаў: ёсць %s, трэба як мінімум %s", "Недастаткова неапцыйных аргументаў: ёсць %s, трэба як мінімум %s")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("Занадта шмат неапцыйных аргументаў: ёсць %s, максімум дапушчальна %s", "Занадта шмат неапцыйных аргументаў: ёсць %s, максімум дапушчальна %s")),
+        ("Missing argument value: %s", Tr::N("Не хапае значэння аргументу: %s", "Не хапае значэнняў аргументаў: %s")),
+        ("Missing required argument: %s", Tr::N("Не хапае неабходнага аргументу: %s", "Не хапае неабходных аргументаў: %s")),
+        ("Unknown argument: %s", Tr::N("Невядомы аргумент: %s", "Невядомыя аргументы: %s")),
+        ("Invalid values:", Tr::S("Несапраўдныя значэння:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Аргумент: %s, Дадзенае значэнне: %s, Магчымасці: %s")),
+        ("Argument check failed: %s", Tr::S("Праверка аргументаў не ўдалася: %s")),
+        ("Implications failed:", Tr::S("Дадзены аргумент патрабуе наступны дадатковы аргумент:")),
+        ("Not enough arguments following: %s", Tr::S("Недастаткова наступных аргументаў: %s")),
+        ("Invalid JSON config file: %s", Tr::S("Несапраўдны файл канфігурацыі JSON: %s")),
+        ("Path to JSON config file", Tr::S("Шлях да файла канфігурацыі JSON")),
+        ("Show help", Tr::S("Паказаць дапамогу")),
+        ("Show version number", Tr::S("Паказаць нумар версіі")),
+        ("Did you mean %s?", Tr::S("Вы мелі на ўвазе %s?")),
+    ] },
+    Locale { name: "cs", strings: &[
+        ("Commands:", Tr::S("Příkazy:")),
+        ("Options:", Tr::S("Možnosti:")),
+        ("Examples:", Tr::S("Příklady:")),
+        ("boolean", Tr::S("logická hodnota")),
+        ("count", Tr::S("počet")),
+        ("string", Tr::S("řetězec")),
+        ("number", Tr::S("číslo")),
+        ("array", Tr::S("pole")),
+        ("required", Tr::S("povinné")),
+        ("default", Tr::S("výchozí")),
+        ("default:", Tr::S("výchozí:")),
+        ("choices:", Tr::S("volby:")),
+        ("aliases:", Tr::S("aliasy:")),
+        ("generated-value", Tr::S("generovaná-hodnota")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Nedostatek argumentů: zadáno %s, je potřeba alespoň %s", "Nedostatek argumentů: zadáno %s, je potřeba alespoň %s")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("Příliš mnoho argumentů: zadáno %s, maximálně %s", "Příliš mnoho argumentů: zadáno %s, maximálně %s")),
+        ("Missing argument value: %s", Tr::N("Chybí hodnota argumentu: %s", "Chybí hodnoty argumentů: %s")),
+        ("Missing required argument: %s", Tr::N("Chybí požadovaný argument: %s", "Chybí požadované argumenty: %s")),
+        ("Unknown argument: %s", Tr::N("Neznámý argument: %s", "Neznámé argumenty: %s")),
+        ("Invalid values:", Tr::S("Neplatné hodnoty:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Argument: %s, Zadáno: %s, Možnosti: %s")),
+        ("Argument check failed: %s", Tr::S("Kontrola argumentů se nezdařila: %s")),
+        ("Implications failed:", Tr::S("Chybí závislé argumenty:")),
+        ("Not enough arguments following: %s", Tr::S("Následuje nedostatek argumentů: %s")),
+        ("Invalid JSON config file: %s", Tr::S("Neplatný konfigurační soubor JSON: %s")),
+        ("Path to JSON config file", Tr::S("Cesta ke konfiguračnímu souboru JSON")),
+        ("Show help", Tr::S("Zobrazit nápovědu")),
+        ("Show version number", Tr::S("Zobrazit číslo verze")),
+        ("Did you mean %s?", Tr::S("Měl jste na mysli %s?")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("Argumenty %s a %s se vzájemně vylučují")),
+        ("Positionals:", Tr::S("Poziční:")),
+        ("command", Tr::S("příkaz")),
+        ("deprecated", Tr::S("zastaralé")),
+        ("deprecated: %s", Tr::S("zastaralé: %s")),
+    ] },
+    Locale { name: "de", strings: &[
+        ("Commands:", Tr::S("Kommandos:")),
+        ("Options:", Tr::S("Optionen:")),
+        ("Examples:", Tr::S("Beispiele:")),
+        ("boolean", Tr::S("boolean")),
+        ("count", Tr::S("Zähler")),
+        ("string", Tr::S("string")),
+        ("number", Tr::S("Zahl")),
+        ("array", Tr::S("array")),
+        ("required", Tr::S("erforderlich")),
+        ("default", Tr::S("Standard")),
+        ("default:", Tr::S("Standard:")),
+        ("choices:", Tr::S("Möglichkeiten:")),
+        ("aliases:", Tr::S("Aliase:")),
+        ("generated-value", Tr::S("Generierter-Wert")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Nicht genügend Argumente ohne Optionen: %s vorhanden, mindestens %s benötigt", "Nicht genügend Argumente ohne Optionen: %s vorhanden, mindestens %s benötigt")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("Zu viele Argumente ohne Optionen: %s vorhanden, maximal %s erlaubt", "Zu viele Argumente ohne Optionen: %s vorhanden, maximal %s erlaubt")),
+        ("Missing argument value: %s", Tr::N("Fehlender Argumentwert: %s", "Fehlende Argumentwerte: %s")),
+        ("Missing required argument: %s", Tr::N("Fehlendes Argument: %s", "Fehlende Argumente: %s")),
+        ("Unknown argument: %s", Tr::N("Unbekanntes Argument: %s", "Unbekannte Argumente: %s")),
+        ("Invalid values:", Tr::S("Unzulässige Werte:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Argument: %s, Gegeben: %s, Möglichkeiten: %s")),
+        ("Argument check failed: %s", Tr::S("Argumente-Check fehlgeschlagen: %s")),
+        ("Implications failed:", Tr::S("Fehlende abhängige Argumente:")),
+        ("Not enough arguments following: %s", Tr::S("Nicht genügend Argumente nach: %s")),
+        ("Invalid JSON config file: %s", Tr::S("Fehlerhafte JSON-Config Datei: %s")),
+        ("Path to JSON config file", Tr::S("Pfad zur JSON-Config Datei")),
+        ("Show help", Tr::S("Hilfe anzeigen")),
+        ("Show version number", Tr::S("Version anzeigen")),
+        ("Did you mean %s?", Tr::S("Meintest du %s?")),
+    ] },
+    Locale { name: "en", strings: &[
+        ("Commands:", Tr::S("Commands:")),
+        ("Options:", Tr::S("Options:")),
+        ("Examples:", Tr::S("Examples:")),
+        ("boolean", Tr::S("boolean")),
+        ("count", Tr::S("count")),
+        ("string", Tr::S("string")),
+        ("number", Tr::S("number")),
+        ("array", Tr::S("array")),
+        ("required", Tr::S("required")),
+        ("default", Tr::S("default")),
+        ("default:", Tr::S("default:")),
+        ("choices:", Tr::S("choices:")),
+        ("aliases:", Tr::S("aliases:")),
+        ("generated-value", Tr::S("generated-value")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Not enough non-option arguments: got %s, need at least %s", "Not enough non-option arguments: got %s, need at least %s")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("Too many non-option arguments: got %s, maximum of %s", "Too many non-option arguments: got %s, maximum of %s")),
+        ("Missing argument value: %s", Tr::N("Missing argument value: %s", "Missing argument values: %s")),
+        ("Missing required argument: %s", Tr::N("Missing required argument: %s", "Missing required arguments: %s")),
+        ("Unknown argument: %s", Tr::N("Unknown argument: %s", "Unknown arguments: %s")),
+        ("Unknown command: %s", Tr::N("Unknown command: %s", "Unknown commands: %s")),
+        ("Invalid values:", Tr::S("Invalid values:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Argument: %s, Given: %s, Choices: %s")),
+        ("Argument check failed: %s", Tr::S("Argument check failed: %s")),
+        ("Implications failed:", Tr::S("Missing dependent arguments:")),
+        ("Not enough arguments following: %s", Tr::S("Not enough arguments following: %s")),
+        ("Invalid JSON config file: %s", Tr::S("Invalid JSON config file: %s")),
+        ("Path to JSON config file", Tr::S("Path to JSON config file")),
+        ("Show help", Tr::S("Show help")),
+        ("Show version number", Tr::S("Show version number")),
+        ("Did you mean %s?", Tr::S("Did you mean %s?")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("Arguments %s and %s are mutually exclusive")),
+        ("Positionals:", Tr::S("Positionals:")),
+        ("command", Tr::S("command")),
+        ("deprecated", Tr::S("deprecated")),
+        ("deprecated: %s", Tr::S("deprecated: %s")),
+    ] },
+    Locale { name: "es", strings: &[
+        ("Commands:", Tr::S("Comandos:")),
+        ("Options:", Tr::S("Opciones:")),
+        ("Examples:", Tr::S("Ejemplos:")),
+        ("boolean", Tr::S("booleano")),
+        ("count", Tr::S("cuenta")),
+        ("string", Tr::S("cadena de caracteres")),
+        ("number", Tr::S("número")),
+        ("array", Tr::S("tabla")),
+        ("required", Tr::S("requerido")),
+        ("default", Tr::S("defecto")),
+        ("default:", Tr::S("defecto:")),
+        ("choices:", Tr::S("selección:")),
+        ("aliases:", Tr::S("alias:")),
+        ("generated-value", Tr::S("valor-generado")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Hacen falta argumentos no-opcionales: Número recibido %s, necesita por lo menos %s", "Hacen falta argumentos no-opcionales: Número recibido %s, necesita por lo menos %s")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("Demasiados argumentos no-opcionales: Número recibido %s, máximo es %s", "Demasiados argumentos no-opcionales: Número recibido %s, máximo es %s")),
+        ("Missing argument value: %s", Tr::N("Falta argumento: %s", "Faltan argumentos: %s")),
+        ("Missing required argument: %s", Tr::N("Falta argumento requerido: %s", "Faltan argumentos requeridos: %s")),
+        ("Unknown argument: %s", Tr::N("Argumento desconocido: %s", "Argumentos desconocidos: %s")),
+        ("Invalid values:", Tr::S("Valores inválidos:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Argumento: %s, Recibido: %s, Seleccionados: %s")),
+        ("Argument check failed: %s", Tr::S("Verificación de argumento ha fallado: %s")),
+        ("Implications failed:", Tr::S("Implicaciones fallidas:")),
+        ("Not enough arguments following: %s", Tr::S("No hay suficientes argumentos después de: %s")),
+        ("Invalid JSON config file: %s", Tr::S("Archivo de configuración JSON inválido: %s")),
+        ("Path to JSON config file", Tr::S("Ruta al archivo de configuración JSON")),
+        ("Show help", Tr::S("Muestra ayuda")),
+        ("Show version number", Tr::S("Muestra número de versión")),
+        ("Did you mean %s?", Tr::S("Quisiste decir %s?")),
+    ] },
+    Locale { name: "fi", strings: &[
+        ("Commands:", Tr::S("Komennot:")),
+        ("Options:", Tr::S("Valinnat:")),
+        ("Examples:", Tr::S("Esimerkkejä:")),
+        ("boolean", Tr::S("totuusarvo")),
+        ("count", Tr::S("lukumäärä")),
+        ("string", Tr::S("merkkijono")),
+        ("number", Tr::S("numero")),
+        ("array", Tr::S("taulukko")),
+        ("required", Tr::S("pakollinen")),
+        ("default", Tr::S("oletusarvo")),
+        ("default:", Tr::S("oletusarvo:")),
+        ("choices:", Tr::S("vaihtoehdot:")),
+        ("aliases:", Tr::S("aliakset:")),
+        ("generated-value", Tr::S("generoitu-arvo")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Liian vähän argumentteja, jotka eivät ole valintoja: annettu %s, vaaditaan vähintään %s", "Liian vähän argumentteja, jotka eivät ole valintoja: annettu %s, vaaditaan vähintään %s")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("Liikaa argumentteja, jotka eivät ole valintoja: annettu %s, sallitaan enintään %s", "Liikaa argumentteja, jotka eivät ole valintoja: annettu %s, sallitaan enintään %s")),
+        ("Missing argument value: %s", Tr::N("Argumentin arvo puuttuu: %s", "Argumentin arvot puuttuvat: %s")),
+        ("Missing required argument: %s", Tr::N("Pakollinen argumentti puuttuu: %s", "Pakollisia argumentteja puuttuu: %s")),
+        ("Unknown argument: %s", Tr::N("Tuntematon argumentti: %s", "Tuntemattomia argumentteja: %s")),
+        ("Invalid values:", Tr::S("Virheelliset arvot:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Argumentti: %s, Annettu: %s, Vaihtoehdot: %s")),
+        ("Argument check failed: %s", Tr::S("Argumentin tarkistus epäonnistui: %s")),
+        ("Implications failed:", Tr::S("Riippuvia argumentteja puuttuu:")),
+        ("Not enough arguments following: %s", Tr::S("Argumentin perässä ei ole tarpeeksi argumentteja: %s")),
+        ("Invalid JSON config file: %s", Tr::S("Epävalidi JSON-asetustiedosto: %s")),
+        ("Path to JSON config file", Tr::S("JSON-asetustiedoston polku")),
+        ("Show help", Tr::S("Näytä ohje")),
+        ("Show version number", Tr::S("Näytä versionumero")),
+        ("Did you mean %s?", Tr::S("Tarkoititko %s?")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("Argumentit %s ja %s eivät ole yhteensopivat")),
+        ("Positionals:", Tr::S("Sijaintiparametrit:")),
+        ("command", Tr::S("komento")),
+    ] },
+    Locale { name: "fr", strings: &[
+        ("Commands:", Tr::S("Commandes :")),
+        ("Options:", Tr::S("Options :")),
+        ("Examples:", Tr::S("Exemples :")),
+        ("boolean", Tr::S("booléen")),
+        ("count", Tr::S("compteur")),
+        ("string", Tr::S("chaîne de caractères")),
+        ("number", Tr::S("nombre")),
+        ("array", Tr::S("tableau")),
+        ("required", Tr::S("requis")),
+        ("default", Tr::S("défaut")),
+        ("default:", Tr::S("défaut :")),
+        ("choices:", Tr::S("choix :")),
+        ("aliases:", Tr::S("alias :")),
+        ("generated-value", Tr::S("valeur générée")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Pas assez d'arguments (hors options) : reçu %s, besoin d'au moins %s", "Pas assez d'arguments (hors options) : reçus %s, besoin d'au moins %s")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("Trop d'arguments (hors options) : reçu %s, maximum de %s", "Trop d'arguments (hors options) : reçus %s, maximum de %s")),
+        ("Missing argument value: %s", Tr::N("Argument manquant : %s", "Arguments manquants : %s")),
+        ("Missing required argument: %s", Tr::N("Argument requis manquant : %s", "Arguments requis manquants : %s")),
+        ("Unknown argument: %s", Tr::N("Argument inconnu : %s", "Arguments inconnus : %s")),
+        ("Unknown command: %s", Tr::N("Commande inconnue : %s", "Commandes inconnues : %s")),
+        ("Invalid values:", Tr::S("Valeurs invalides :")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Argument : %s, donné : %s, choix : %s")),
+        ("Argument check failed: %s", Tr::S("Echec de la vérification de l'argument : %s")),
+        ("Implications failed:", Tr::S("Arguments dépendants manquants :")),
+        ("Not enough arguments following: %s", Tr::S("Pas assez d'arguments après : %s")),
+        ("Invalid JSON config file: %s", Tr::S("Fichier de configuration JSON invalide : %s")),
+        ("Path to JSON config file", Tr::S("Chemin du fichier de configuration JSON")),
+        ("Show help", Tr::S("Affiche l'aide")),
+        ("Show version number", Tr::S("Affiche le numéro de version")),
+        ("Did you mean %s?", Tr::S("Vouliez-vous dire %s ?")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("Les arguments %s et %s sont mutuellement exclusifs")),
+        ("Positionals:", Tr::S("Arguments positionnels :")),
+        ("command", Tr::S("commande")),
+    ] },
+    Locale { name: "he", strings: &[
+        ("Commands:", Tr::S("פקודות:")),
+        ("Options:", Tr::S("אופציות:")),
+        ("Examples:", Tr::S("דוגמות:")),
+        ("boolean", Tr::S("בוליאני")),
+        ("count", Tr::S("ספירה")),
+        ("string", Tr::S("מחרוזת")),
+        ("number", Tr::S("מספר")),
+        ("array", Tr::S("מערך")),
+        ("required", Tr::S("דרוש")),
+        ("default", Tr::S("ברירת מחדל")),
+        ("default:", Tr::S("ברירת מחדל:")),
+        ("choices:", Tr::S("בחירות:")),
+        ("aliases:", Tr::S("כינויים:")),
+        ("generated-value", Tr::S("ערך-שנוצר")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("אין מספיק טיעונים שאינם אופציונלים: קיבל %s, צריך לפחות %s", "אין מספיק טיעונים שאינם אופציונלים: קיבל %s, צריך לפחות %s")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("יותר מדי טיעונים שאינם אופציונלים: קיבל %s, מקסימום של %s", "יותר מדי טיעונים שאינם אופציונלים: קיבל %s, מקסימום של %s")),
+        ("Missing argument value: %s", Tr::N("חסר ערך הטענה: %s", "חסרים ערכי הטענה: %s")),
+        ("Missing required argument: %s", Tr::N("חסר טענה דרושה: %s", "חסרות טענות דרושות: %s")),
+        ("Unknown argument: %s", Tr::N("טענה לא ידוע: %s", "טענות לא ידועות: %s")),
+        ("Unknown command: %s", Tr::N("פקודת לא ידועה: %s", "פקודות לא ידועות: %s")),
+        ("Invalid values:", Tr::S("ערכים לא חוקיים:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("טענות: %s, ניתנו: %s, בחירות: %s")),
+        ("Argument check failed: %s", Tr::S("בדיקת הטענה נכשלה: %s")),
+        ("Implications failed:", Tr::S("חסרים טיעונים תלויים:")),
+        ("Not enough arguments following: %s", Tr::S("אין מספיק טיעונים לאחר: %s")),
+        ("Invalid JSON config file: %s", Tr::S("קובץ תצורה לא תקין של JSON: %s")),
+        ("Path to JSON config file", Tr::S("נתיב לקובץ התצורה של JSON")),
+        ("Show help", Tr::S("הצג עזרה")),
+        ("Show version number", Tr::S("הצג מספר גרסה")),
+        ("Did you mean %s?", Tr::S("האם התכוונת ל- %s?")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("טענות %s ו- %s סותרים זה את זה")),
+        ("Positionals:", Tr::S("עמדות:")),
+        ("command", Tr::S("פקודה")),
+        ("deprecated", Tr::S("הוצא משימוש")),
+        ("deprecated: %s", Tr::S("הוצא משימוש: %s")),
+    ] },
+    Locale { name: "hi", strings: &[
+        ("Commands:", Tr::S("आदेश:")),
+        ("Options:", Tr::S("विकल्प:")),
+        ("Examples:", Tr::S("उदाहरण:")),
+        ("boolean", Tr::S("सत्यता")),
+        ("count", Tr::S("संख्या")),
+        ("string", Tr::S("वर्णों का तार ")),
+        ("number", Tr::S("अंक")),
+        ("array", Tr::S("सरणी")),
+        ("required", Tr::S("आवश्यक")),
+        ("default", Tr::S("डिफॉल्ट")),
+        ("default:", Tr::S("डिफॉल्ट:")),
+        ("choices:", Tr::S("विकल्प:")),
+        ("aliases:", Tr::S("उपनाम:")),
+        ("generated-value", Tr::S("उत्पन्न-मूल्य")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("पर्याप्त गैर-विकल्प तर्क प्राप्त नहीं: %s प्राप्त, कम से कम %s की आवश्यकता है", "पर्याप्त गैर-विकल्प तर्क प्राप्त नहीं: %s प्राप्त, कम से कम %s की आवश्यकता है")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("बहुत सारे गैर-विकल्प तर्क: %s प्राप्त, अधिकतम %s मान्य", "बहुत सारे गैर-विकल्प तर्क: %s प्राप्त, अधिकतम %s मान्य")),
+        ("Missing argument value: %s", Tr::N("कुछ तर्को के मूल्य गुम हैं: %s", "कुछ तर्को के मूल्य गुम हैं: %s")),
+        ("Missing required argument: %s", Tr::N("आवश्यक तर्क गुम हैं: %s", "आवश्यक तर्क गुम हैं: %s")),
+        ("Unknown argument: %s", Tr::N("अज्ञात तर्क प्राप्त: %s", "अज्ञात तर्क प्राप्त: %s")),
+        ("Invalid values:", Tr::S("अमान्य मूल्य:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("तर्क: %s, प्राप्त: %s, विकल्प: %s")),
+        ("Argument check failed: %s", Tr::S("तर्क जांच विफल: %s")),
+        ("Implications failed:", Tr::S("दिए गए तर्क के लिए अतिरिक्त तर्क की अपेक्षा है:")),
+        ("Not enough arguments following: %s", Tr::S("निम्नलिखित के बाद पर्याप्त तर्क नहीं प्राप्त: %s")),
+        ("Invalid JSON config file: %s", Tr::S("अमान्य JSON config फाइल: %s")),
+        ("Path to JSON config file", Tr::S("JSON config फाइल का पथ")),
+        ("Show help", Tr::S("सहायता दिखाएँ")),
+        ("Show version number", Tr::S("Version संख्या दिखाएँ")),
+        ("Did you mean %s?", Tr::S("क्या आपका मतलब है %s?")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("तर्क %s और %s परस्पर अनन्य हैं")),
+        ("Positionals:", Tr::S("स्थानीय:")),
+        ("command", Tr::S("आदेश")),
+    ] },
+    Locale { name: "hu", strings: &[
+        ("Commands:", Tr::S("Parancsok:")),
+        ("Options:", Tr::S("Opciók:")),
+        ("Examples:", Tr::S("Példák:")),
+        ("boolean", Tr::S("boolean")),
+        ("count", Tr::S("számláló")),
+        ("string", Tr::S("szöveg")),
+        ("number", Tr::S("szám")),
+        ("array", Tr::S("tömb")),
+        ("required", Tr::S("kötelező")),
+        ("default", Tr::S("alapértelmezett")),
+        ("default:", Tr::S("alapértelmezett:")),
+        ("choices:", Tr::S("lehetőségek:")),
+        ("aliases:", Tr::S("aliaszok:")),
+        ("generated-value", Tr::S("generált-érték")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Nincs elég nem opcionális argumentum: %s van, legalább %s kell", "Nincs elég nem opcionális argumentum: %s van, legalább %s kell")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("Túl sok nem opciánlis argumentum van: %s van, maximum %s lehet", "Túl sok nem opciánlis argumentum van: %s van, maximum %s lehet")),
+        ("Missing argument value: %s", Tr::N("Hiányzó argumentum érték: %s", "Hiányzó argumentum értékek: %s")),
+        ("Missing required argument: %s", Tr::N("Hiányzó kötelező argumentum: %s", "Hiányzó kötelező argumentumok: %s")),
+        ("Unknown argument: %s", Tr::N("Ismeretlen argumentum: %s", "Ismeretlen argumentumok: %s")),
+        ("Invalid values:", Tr::S("Érvénytelen érték:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Argumentum: %s, Megadott: %s, Lehetőségek: %s")),
+        ("Argument check failed: %s", Tr::S("Argumentum ellenőrzés sikertelen: %s")),
+        ("Implications failed:", Tr::S("Implikációk sikertelenek:")),
+        ("Not enough arguments following: %s", Tr::S("Nem elég argumentum követi: %s")),
+        ("Invalid JSON config file: %s", Tr::S("Érvénytelen JSON konfigurációs file: %s")),
+        ("Path to JSON config file", Tr::S("JSON konfigurációs file helye")),
+        ("Show help", Tr::S("Súgo megjelenítése")),
+        ("Show version number", Tr::S("Verziószám megjelenítése")),
+        ("Did you mean %s?", Tr::S("Erre gondoltál %s?")),
+    ] },
+    Locale { name: "id", strings: &[
+        ("Commands:", Tr::S("Perintah:")),
+        ("Options:", Tr::S("Pilihan:")),
+        ("Examples:", Tr::S("Contoh:")),
+        ("boolean", Tr::S("boolean")),
+        ("count", Tr::S("jumlah")),
+        ("number", Tr::S("nomor")),
+        ("string", Tr::S("string")),
+        ("array", Tr::S("larik")),
+        ("required", Tr::S("diperlukan")),
+        ("default", Tr::S("bawaan")),
+        ("default:", Tr::S("bawaan:")),
+        ("aliases:", Tr::S("istilah lain:")),
+        ("choices:", Tr::S("pilihan:")),
+        ("generated-value", Tr::S("nilai-yang-dihasilkan")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Argumen wajib kurang: hanya %s, minimal %s", "Argumen wajib kurang: hanya %s, minimal %s")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("Terlalu banyak argumen wajib: ada %s, maksimal %s", "Terlalu banyak argumen wajib: ada %s, maksimal %s")),
+        ("Missing argument value: %s", Tr::N("Kurang argumen: %s", "Kurang argumen: %s")),
+        ("Missing required argument: %s", Tr::N("Kurang argumen wajib: %s", "Kurang argumen wajib: %s")),
+        ("Unknown argument: %s", Tr::N("Argumen tak diketahui: %s", "Argumen tak diketahui: %s")),
+        ("Invalid values:", Tr::S("Nilai-nilai tidak valid:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Argumen: %s, Diberikan: %s, Pilihan: %s")),
+        ("Argument check failed: %s", Tr::S("Pemeriksaan argument gagal: %s")),
+        ("Implications failed:", Tr::S("Implikasi gagal:")),
+        ("Not enough arguments following: %s", Tr::S("Kurang argumen untuk: %s")),
+        ("Invalid JSON config file: %s", Tr::S("Berkas konfigurasi JSON tidak valid: %s")),
+        ("Path to JSON config file", Tr::S("Alamat berkas konfigurasi JSON")),
+        ("Show help", Tr::S("Lihat bantuan")),
+        ("Show version number", Tr::S("Lihat nomor versi")),
+        ("Did you mean %s?", Tr::S("Maksud Anda: %s?")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("Argumen %s dan %s saling eksklusif")),
+        ("Positionals:", Tr::S("Posisional-posisional:")),
+        ("command", Tr::S("perintah")),
+    ] },
+    Locale { name: "it", strings: &[
+        ("Commands:", Tr::S("Comandi:")),
+        ("Options:", Tr::S("Opzioni:")),
+        ("Examples:", Tr::S("Esempi:")),
+        ("boolean", Tr::S("booleano")),
+        ("count", Tr::S("contatore")),
+        ("string", Tr::S("stringa")),
+        ("number", Tr::S("numero")),
+        ("array", Tr::S("vettore")),
+        ("required", Tr::S("richiesto")),
+        ("default", Tr::S("predefinito")),
+        ("default:", Tr::S("predefinito:")),
+        ("choices:", Tr::S("scelte:")),
+        ("aliases:", Tr::S("alias:")),
+        ("generated-value", Tr::S("valore generato")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Numero insufficiente di argomenti non opzione: inseriti %s, richiesti almeno %s", "Numero insufficiente di argomenti non opzione: inseriti %s, richiesti almeno %s")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("Troppi argomenti non opzione: inseriti %s, massimo possibile %s", "Troppi argomenti non opzione: inseriti %s, massimo possibile %s")),
+        ("Missing argument value: %s", Tr::N("Argomento mancante: %s", "Argomenti mancanti: %s")),
+        ("Missing required argument: %s", Tr::N("Argomento richiesto mancante: %s", "Argomenti richiesti mancanti: %s")),
+        ("Unknown argument: %s", Tr::N("Argomento sconosciuto: %s", "Argomenti sconosciuti: %s")),
+        ("Invalid values:", Tr::S("Valori non validi:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Argomento: %s, Richiesto: %s, Scelte: %s")),
+        ("Argument check failed: %s", Tr::S("Controllo dell'argomento fallito: %s")),
+        ("Implications failed:", Tr::S("Argomenti dipendenti mancanti:")),
+        ("Not enough arguments following: %s", Tr::S("Argomenti insufficienti dopo: %s")),
+        ("Invalid JSON config file: %s", Tr::S("File di configurazione JSON non valido: %s")),
+        ("Path to JSON config file", Tr::S("Percorso del file di configurazione JSON")),
+        ("Show help", Tr::S("Mostra la schermata di aiuto")),
+        ("Show version number", Tr::S("Mostra il numero di versione")),
+        ("Did you mean %s?", Tr::S("Intendi forse %s?")),
+    ] },
+    Locale { name: "ja", strings: &[
+        ("Commands:", Tr::S("コマンド:")),
+        ("Options:", Tr::S("オプション:")),
+        ("Examples:", Tr::S("例:")),
+        ("boolean", Tr::S("真偽")),
+        ("count", Tr::S("カウント")),
+        ("string", Tr::S("文字列")),
+        ("number", Tr::S("数値")),
+        ("array", Tr::S("配列")),
+        ("required", Tr::S("必須")),
+        ("default", Tr::S("デフォルト")),
+        ("default:", Tr::S("デフォルト:")),
+        ("choices:", Tr::S("選択してください:")),
+        ("aliases:", Tr::S("エイリアス:")),
+        ("generated-value", Tr::S("生成された値")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("オプションではない引数が %s 個では不足しています。少なくとも %s 個の引数が必要です:", "オプションではない引数が %s 個では不足しています。少なくとも %s 個の引数が必要です:")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("オプションではない引数が %s 個では多すぎます。最大で %s 個までです:", "オプションではない引数が %s 個では多すぎます。最大で %s 個までです:")),
+        ("Missing argument value: %s", Tr::N("引数の値が見つかりません: %s", "引数の値が見つかりません: %s")),
+        ("Missing required argument: %s", Tr::N("必須の引数が見つかりません: %s", "必須の引数が見つかりません: %s")),
+        ("Unknown argument: %s", Tr::N("未知の引数です: %s", "未知の引数です: %s")),
+        ("Invalid values:", Tr::S("不正な値です:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("引数は %s です。与えられた値: %s, 選択してください: %s")),
+        ("Argument check failed: %s", Tr::S("引数のチェックに失敗しました: %s")),
+        ("Implications failed:", Tr::S("オプションの組み合わせで不正が生じました:")),
+        ("Not enough arguments following: %s", Tr::S("次の引数が不足しています。: %s")),
+        ("Invalid JSON config file: %s", Tr::S("JSONの設定ファイルが不正です: %s")),
+        ("Path to JSON config file", Tr::S("JSONの設定ファイルまでのpath")),
+        ("Show help", Tr::S("ヘルプを表示")),
+        ("Show version number", Tr::S("バージョンを表示")),
+        ("Did you mean %s?", Tr::S("もしかして %s?")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("引数 %s と %s は同時に指定できません")),
+        ("Positionals:", Tr::S("位置:")),
+        ("command", Tr::S("コマンド")),
+        ("deprecated", Tr::S("非推奨")),
+        ("deprecated: %s", Tr::S("非推奨: %s")),
+    ] },
+    Locale { name: "ko", strings: &[
+        ("Commands:", Tr::S("명령:")),
+        ("Options:", Tr::S("옵션:")),
+        ("Examples:", Tr::S("예시:")),
+        ("boolean", Tr::S("불리언")),
+        ("count", Tr::S("개수")),
+        ("string", Tr::S("문자열")),
+        ("number", Tr::S("숫자")),
+        ("array", Tr::S("배열")),
+        ("required", Tr::S("필수")),
+        ("default", Tr::S("기본값")),
+        ("default:", Tr::S("기본값:")),
+        ("choices:", Tr::S("선택지:")),
+        ("aliases:", Tr::S("별칭:")),
+        ("generated-value", Tr::S("생성된 값")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("옵션이 아닌 인수가 충분하지 않습니다: %s개 입력받음, 최소 %s개 입력 필요", "옵션이 아닌 인수가 충분하지 않습니다: %s개 입력받음, 최소 %s개 입력 필요")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("옵션이 아닌 인수가 너무 많습니다: %s개 입력받음, 최대 %s개 입력 가능", "옵션이 아닌 인수가 너무 많습니다: %s개 입력받음, 최대 %s개 입력 가능")),
+        ("Missing argument value: %s", Tr::N("인수가 주어지지 않았습니다: %s", "인수가 주어지지 않았습니다: %s")),
+        ("Missing required argument: %s", Tr::N("필수 인수가 주어지지 않았습니다: %s", "필수 인수가 주어지지 않았습니다: %s")),
+        ("Unknown argument: %s", Tr::N("알 수 없는 인수입니다: %s", "알 수 없는 인수입니다: %s")),
+        ("Invalid values:", Tr::S("유효하지 않은 값:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("인수: %s, 주어진 값: %s, 선택지: %s")),
+        ("Argument check failed: %s", Tr::S("인수 체크에 실패했습니다: %s")),
+        ("Implications failed:", Tr::S("주어진 인수에 필요한 추가 인수가 주어지지 않았습니다:")),
+        ("Not enough arguments following: %s", Tr::S("다음 인수가 주어지지 않았습니다: %s")),
+        ("Invalid JSON config file: %s", Tr::S("유효하지 않은 JSON 설정 파일: %s")),
+        ("Path to JSON config file", Tr::S("JSON 설정 파일 경로")),
+        ("Show help", Tr::S("도움말 표시")),
+        ("Show version number", Tr::S("버전 표시")),
+        ("Did you mean %s?", Tr::S("%s을(를) 찾으시나요?")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("인수 %s과(와) %s은(는) 동시에 지정할 수 없습니다")),
+        ("Positionals:", Tr::S("위치:")),
+        ("command", Tr::S("명령")),
+    ] },
+    Locale { name: "nb", strings: &[
+        ("Commands:", Tr::S("Kommandoer:")),
+        ("Options:", Tr::S("Alternativer:")),
+        ("Examples:", Tr::S("Eksempler:")),
+        ("boolean", Tr::S("boolsk")),
+        ("count", Tr::S("antall")),
+        ("string", Tr::S("streng")),
+        ("number", Tr::S("nummer")),
+        ("array", Tr::S("matrise")),
+        ("required", Tr::S("obligatorisk")),
+        ("default", Tr::S("standard")),
+        ("default:", Tr::S("standard:")),
+        ("choices:", Tr::S("valg:")),
+        ("generated-value", Tr::S("generert-verdi")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Ikke nok ikke-alternativ argumenter: fikk %s, trenger minst %s", "Ikke nok ikke-alternativ argumenter: fikk %s, trenger minst %s")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("For mange ikke-alternativ argumenter: fikk %s, maksimum %s", "For mange ikke-alternativ argumenter: fikk %s, maksimum %s")),
+        ("Missing argument value: %s", Tr::N("Mangler argument verdi: %s", "Mangler argument verdier: %s")),
+        ("Missing required argument: %s", Tr::N("Mangler obligatorisk argument: %s", "Mangler obligatoriske argumenter: %s")),
+        ("Unknown argument: %s", Tr::N("Ukjent argument: %s", "Ukjente argumenter: %s")),
+        ("Invalid values:", Tr::S("Ugyldige verdier:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Argument: %s, Gitt: %s, Valg: %s")),
+        ("Argument check failed: %s", Tr::S("Argumentsjekk mislyktes: %s")),
+        ("Implications failed:", Tr::S("Konsekvensene mislyktes:")),
+        ("Not enough arguments following: %s", Tr::S("Ikke nok følgende argumenter: %s")),
+        ("Invalid JSON config file: %s", Tr::S("Ugyldig JSON konfigurasjonsfil: %s")),
+        ("Path to JSON config file", Tr::S("Bane til JSON konfigurasjonsfil")),
+        ("Show help", Tr::S("Vis hjelp")),
+        ("Show version number", Tr::S("Vis versjonsnummer")),
+    ] },
+    Locale { name: "nl", strings: &[
+        ("Commands:", Tr::S("Commando's:")),
+        ("Options:", Tr::S("Opties:")),
+        ("Examples:", Tr::S("Voorbeelden:")),
+        ("boolean", Tr::S("booleaans")),
+        ("count", Tr::S("aantal")),
+        ("string", Tr::S("string")),
+        ("number", Tr::S("getal")),
+        ("array", Tr::S("lijst")),
+        ("required", Tr::S("verplicht")),
+        ("default", Tr::S("standaard")),
+        ("default:", Tr::S("standaard:")),
+        ("choices:", Tr::S("keuzes:")),
+        ("aliases:", Tr::S("aliassen:")),
+        ("generated-value", Tr::S("gegenereerde waarde")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Niet genoeg niet-optie-argumenten: %s gekregen, minstens %s nodig", "Niet genoeg niet-optie-argumenten: %s gekregen, minstens %s nodig")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("Te veel niet-optie-argumenten: %s gekregen, maximum is %s", "Te veel niet-optie-argumenten: %s gekregen, maximum is %s")),
+        ("Missing argument value: %s", Tr::N("Missende argumentwaarde: %s", "Missende argumentwaarden: %s")),
+        ("Missing required argument: %s", Tr::N("Missend verplicht argument: %s", "Missende verplichte argumenten: %s")),
+        ("Unknown argument: %s", Tr::N("Onbekend argument: %s", "Onbekende argumenten: %s")),
+        ("Invalid values:", Tr::S("Ongeldige waarden:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Argument: %s, Gegeven: %s, Keuzes: %s")),
+        ("Argument check failed: %s", Tr::S("Argumentcontrole mislukt: %s")),
+        ("Implications failed:", Tr::S("Ontbrekende afhankelijke argumenten:")),
+        ("Not enough arguments following: %s", Tr::S("Niet genoeg argumenten na: %s")),
+        ("Invalid JSON config file: %s", Tr::S("Ongeldig JSON-config-bestand: %s")),
+        ("Path to JSON config file", Tr::S("Pad naar JSON-config-bestand")),
+        ("Show help", Tr::S("Toon help")),
+        ("Show version number", Tr::S("Toon versienummer")),
+        ("Did you mean %s?", Tr::S("Bedoelde u misschien %s?")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("Argumenten %s en %s kunnen niet tegelijk gebruikt worden")),
+        ("Positionals:", Tr::S("Positie-afhankelijke argumenten")),
+        ("command", Tr::S("commando")),
+    ] },
+    Locale { name: "nn", strings: &[
+        ("Commands:", Tr::S("Kommandoar:")),
+        ("Options:", Tr::S("Alternativ:")),
+        ("Examples:", Tr::S("Døme:")),
+        ("boolean", Tr::S("boolsk")),
+        ("count", Tr::S("mengd")),
+        ("string", Tr::S("streng")),
+        ("number", Tr::S("nummer")),
+        ("array", Tr::S("matrise")),
+        ("required", Tr::S("obligatorisk")),
+        ("default", Tr::S("standard")),
+        ("default:", Tr::S("standard:")),
+        ("choices:", Tr::S("val:")),
+        ("generated-value", Tr::S("generert-verdi")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Ikkje nok ikkje-alternativ argument: fekk %s, treng minst %s", "Ikkje nok ikkje-alternativ argument: fekk %s, treng minst %s")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("For mange ikkje-alternativ argument: fekk %s, maksimum %s", "For mange ikkje-alternativ argument: fekk %s, maksimum %s")),
+        ("Missing argument value: %s", Tr::N("Manglar argumentverdi: %s", "Manglar argumentverdiar: %s")),
+        ("Missing required argument: %s", Tr::N("Manglar obligatorisk argument: %s", "Manglar obligatoriske argument: %s")),
+        ("Unknown argument: %s", Tr::N("Ukjent argument: %s", "Ukjende argument: %s")),
+        ("Invalid values:", Tr::S("Ugyldige verdiar:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Argument: %s, Gjeve: %s, Val: %s")),
+        ("Argument check failed: %s", Tr::S("Argumentsjekk mislukkast: %s")),
+        ("Implications failed:", Tr::S("Konsekvensane mislukkast:")),
+        ("Not enough arguments following: %s", Tr::S("Ikkje nok fylgjande argument: %s")),
+        ("Invalid JSON config file: %s", Tr::S("Ugyldig JSON konfigurasjonsfil: %s")),
+        ("Path to JSON config file", Tr::S("Bane til JSON konfigurasjonsfil")),
+        ("Show help", Tr::S("Vis hjelp")),
+        ("Show version number", Tr::S("Vis versjonsnummer")),
+    ] },
+    Locale { name: "pirate", strings: &[
+        ("Commands:", Tr::S("Choose yer command:")),
+        ("Options:", Tr::S("Options for me hearties!")),
+        ("Examples:", Tr::S("Ex. marks the spot:")),
+        ("required", Tr::S("requi-yar-ed")),
+        ("Missing required argument: %s", Tr::N("Ye be havin' to set the followin' argument land lubber: %s", "Ye be havin' to set the followin' arguments land lubber: %s")),
+        ("Show help", Tr::S("Parlay this here code of conduct")),
+        ("Show version number", Tr::S("'Tis the version ye be askin' fer")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("Yon scurvy dogs %s and %s be as bad as rum and a prudish wench")),
+    ] },
+    Locale { name: "pl", strings: &[
+        ("Commands:", Tr::S("Polecenia:")),
+        ("Options:", Tr::S("Opcje:")),
+        ("Examples:", Tr::S("Przykłady:")),
+        ("boolean", Tr::S("boolean")),
+        ("count", Tr::S("ilość")),
+        ("string", Tr::S("ciąg znaków")),
+        ("number", Tr::S("liczba")),
+        ("array", Tr::S("tablica")),
+        ("required", Tr::S("wymagany")),
+        ("default", Tr::S("domyślny")),
+        ("default:", Tr::S("domyślny:")),
+        ("choices:", Tr::S("dostępne:")),
+        ("aliases:", Tr::S("aliasy:")),
+        ("generated-value", Tr::S("wygenerowana-wartość")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Niewystarczająca ilość argumentów: otrzymano %s, wymagane co najmniej %s", "Niewystarczająca ilość argumentów: otrzymano %s, wymagane co najmniej %s")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("Zbyt duża ilość argumentów: otrzymano %s, wymagane co najwyżej %s", "Zbyt duża ilość argumentów: otrzymano %s, wymagane co najwyżej %s")),
+        ("Missing argument value: %s", Tr::N("Brak wartości dla argumentu: %s", "Brak wartości dla argumentów: %s")),
+        ("Missing required argument: %s", Tr::N("Brak wymaganego argumentu: %s", "Brak wymaganych argumentów: %s")),
+        ("Unknown argument: %s", Tr::N("Nieznany argument: %s", "Nieznane argumenty: %s")),
+        ("Invalid values:", Tr::S("Nieprawidłowe wartości:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Argument: %s, Otrzymano: %s, Dostępne: %s")),
+        ("Argument check failed: %s", Tr::S("Weryfikacja argumentów nie powiodła się: %s")),
+        ("Implications failed:", Tr::S("Założenia nie zostały spełnione:")),
+        ("Not enough arguments following: %s", Tr::S("Niewystarczająca ilość argumentów następujących po: %s")),
+        ("Invalid JSON config file: %s", Tr::S("Nieprawidłowy plik konfiguracyjny JSON: %s")),
+        ("Path to JSON config file", Tr::S("Ścieżka do pliku konfiguracyjnego JSON")),
+        ("Show help", Tr::S("Pokaż pomoc")),
+        ("Show version number", Tr::S("Pokaż numer wersji")),
+        ("Did you mean %s?", Tr::S("Czy chodziło Ci o %s?")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("Argumenty %s i %s wzajemnie się wykluczają")),
+        ("Positionals:", Tr::S("Pozycyjne:")),
+        ("command", Tr::S("polecenie")),
+    ] },
+    Locale { name: "pt", strings: &[
+        ("Commands:", Tr::S("Comandos:")),
+        ("Options:", Tr::S("Opções:")),
+        ("Examples:", Tr::S("Exemplos:")),
+        ("boolean", Tr::S("boolean")),
+        ("count", Tr::S("contagem")),
+        ("string", Tr::S("cadeia de caracteres")),
+        ("number", Tr::S("número")),
+        ("array", Tr::S("arranjo")),
+        ("required", Tr::S("requerido")),
+        ("default", Tr::S("padrão")),
+        ("default:", Tr::S("padrão:")),
+        ("choices:", Tr::S("escolhas:")),
+        ("generated-value", Tr::S("valor-gerado")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Argumentos insuficientes não opcionais: Argumento %s, necessário pelo menos %s", "Argumentos insuficientes não opcionais: Argumento %s, necessário pelo menos %s")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("Excesso de argumentos não opcionais: recebido %s, máximo de %s", "Excesso de argumentos não opcionais: recebido %s, máximo de %s")),
+        ("Missing argument value: %s", Tr::N("Falta valor de argumento: %s", "Falta valores de argumento: %s")),
+        ("Missing required argument: %s", Tr::N("Falta argumento obrigatório: %s", "Faltando argumentos obrigatórios: %s")),
+        ("Unknown argument: %s", Tr::N("Argumento desconhecido: %s", "Argumentos desconhecidos: %s")),
+        ("Invalid values:", Tr::S("Valores inválidos:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Argumento: %s, Dado: %s, Escolhas: %s")),
+        ("Argument check failed: %s", Tr::S("Verificação de argumento falhou: %s")),
+        ("Implications failed:", Tr::S("Implicações falharam:")),
+        ("Not enough arguments following: %s", Tr::S("Insuficientes argumentos a seguir: %s")),
+        ("Invalid JSON config file: %s", Tr::S("Arquivo de configuração em JSON esta inválido: %s")),
+        ("Path to JSON config file", Tr::S("Caminho para o arquivo de configuração em JSON")),
+        ("Show help", Tr::S("Mostra ajuda")),
+        ("Show version number", Tr::S("Mostra número de versão")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("Argumentos %s e %s são mutualmente exclusivos")),
+    ] },
+    Locale { name: "pt_BR", strings: &[
+        ("Commands:", Tr::S("Comandos:")),
+        ("Options:", Tr::S("Opções:")),
+        ("Examples:", Tr::S("Exemplos:")),
+        ("boolean", Tr::S("booleano")),
+        ("count", Tr::S("contagem")),
+        ("string", Tr::S("string")),
+        ("number", Tr::S("número")),
+        ("array", Tr::S("array")),
+        ("required", Tr::S("obrigatório")),
+        ("default:", Tr::S("padrão:")),
+        ("choices:", Tr::S("opções:")),
+        ("aliases:", Tr::S("sinônimos:")),
+        ("generated-value", Tr::S("valor-gerado")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Argumentos insuficientes: Argumento %s, necessário pelo menos %s", "Argumentos insuficientes: Argumento %s, necessário pelo menos %s")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("Excesso de argumentos: recebido %s, máximo de %s", "Excesso de argumentos: recebido %s, máximo de %s")),
+        ("Missing argument value: %s", Tr::N("Falta valor de argumento: %s", "Falta valores de argumento: %s")),
+        ("Missing required argument: %s", Tr::N("Falta argumento obrigatório: %s", "Faltando argumentos obrigatórios: %s")),
+        ("Unknown argument: %s", Tr::N("Argumento desconhecido: %s", "Argumentos desconhecidos: %s")),
+        ("Invalid values:", Tr::S("Valores inválidos:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Argumento: %s, Dado: %s, Opções: %s")),
+        ("Argument check failed: %s", Tr::S("Verificação de argumento falhou: %s")),
+        ("Implications failed:", Tr::S("Implicações falharam:")),
+        ("Not enough arguments following: %s", Tr::S("Argumentos insuficientes a seguir: %s")),
+        ("Invalid JSON config file: %s", Tr::S("Arquivo JSON de configuração inválido: %s")),
+        ("Path to JSON config file", Tr::S("Caminho para o arquivo JSON de configuração")),
+        ("Show help", Tr::S("Exibe ajuda")),
+        ("Show version number", Tr::S("Exibe a versão")),
+        ("Did you mean %s?", Tr::S("Você quis dizer %s?")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("Argumentos %s e %s são mutualmente exclusivos")),
+        ("Positionals:", Tr::S("Posicionais:")),
+        ("command", Tr::S("comando")),
+    ] },
+    Locale { name: "ru", strings: &[
+        ("Commands:", Tr::S("Команды:")),
+        ("Options:", Tr::S("Опции:")),
+        ("Examples:", Tr::S("Примеры:")),
+        ("boolean", Tr::S("булевый тип")),
+        ("count", Tr::S("подсчет")),
+        ("string", Tr::S("строковой тип")),
+        ("number", Tr::S("число")),
+        ("array", Tr::S("массив")),
+        ("required", Tr::S("необходимо")),
+        ("default", Tr::S("по умолчанию")),
+        ("default:", Tr::S("по умолчанию:")),
+        ("choices:", Tr::S("возможности:")),
+        ("aliases:", Tr::S("алиасы:")),
+        ("generated-value", Tr::S("генерированное значение")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Недостаточно неопционных аргументов: есть %s, нужно как минимум %s", "Недостаточно неопционных аргументов: есть %s, нужно как минимум %s")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("Слишком много неопционных аргументов: есть %s, максимум допустимо %s", "Слишком много неопционных аргументов: есть %s, максимум допустимо %s")),
+        ("Missing argument value: %s", Tr::N("Не хватает значения аргумента: %s", "Не хватает значений аргументов: %s")),
+        ("Missing required argument: %s", Tr::N("Не хватает необходимого аргумента: %s", "Не хватает необходимых аргументов: %s")),
+        ("Unknown argument: %s", Tr::N("Неизвестный аргумент: %s", "Неизвестные аргументы: %s")),
+        ("Invalid values:", Tr::S("Недействительные значения:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Аргумент: %s, Данное значение: %s, Возможности: %s")),
+        ("Argument check failed: %s", Tr::S("Проверка аргументов не удалась: %s")),
+        ("Implications failed:", Tr::S("Данный аргумент требует следующий дополнительный аргумент:")),
+        ("Not enough arguments following: %s", Tr::S("Недостаточно следующих аргументов: %s")),
+        ("Invalid JSON config file: %s", Tr::S("Недействительный файл конфигурации JSON: %s")),
+        ("Path to JSON config file", Tr::S("Путь к файлу конфигурации JSON")),
+        ("Show help", Tr::S("Показать помощь")),
+        ("Show version number", Tr::S("Показать номер версии")),
+        ("Did you mean %s?", Tr::S("Вы имели в виду %s?")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("Аргументы %s и %s являются взаимоисключающими")),
+        ("Positionals:", Tr::S("Позиционные аргументы:")),
+        ("command", Tr::S("команда")),
+        ("deprecated", Tr::S("устар.")),
+        ("deprecated: %s", Tr::S("устар.: %s")),
+    ] },
+    Locale { name: "th", strings: &[
+        ("Commands:", Tr::S("คอมมาน")),
+        ("Options:", Tr::S("ออฟชั่น")),
+        ("Examples:", Tr::S("ตัวอย่าง")),
+        ("boolean", Tr::S("บูลีน")),
+        ("count", Tr::S("นับ")),
+        ("string", Tr::S("สตริง")),
+        ("number", Tr::S("ตัวเลข")),
+        ("array", Tr::S("อาเรย์")),
+        ("required", Tr::S("จำเป็น")),
+        ("default", Tr::S("ค่าเริ่มต้")),
+        ("default:", Tr::S("ค่าเริ่มต้น")),
+        ("choices:", Tr::S("ตัวเลือก")),
+        ("aliases:", Tr::S("เอเลียส")),
+        ("generated-value", Tr::S("ค่าที่ถูกสร้างขึ้น")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("ใส่อาร์กิวเมนต์ไม่ครบตามจำนวนที่กำหนด: ใส่ค่ามาจำนวน %s ค่า, แต่ต้องการอย่างน้อย %s ค่า", "ใส่อาร์กิวเมนต์ไม่ครบตามจำนวนที่กำหนด: ใส่ค่ามาจำนวน %s ค่า, แต่ต้องการอย่างน้อย %s ค่า")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("ใส่อาร์กิวเมนต์เกินจำนวนที่กำหนด: ใส่ค่ามาจำนวน %s ค่า, แต่ต้องการมากที่สุด %s ค่า", "ใส่อาร์กิวเมนต์เกินจำนวนที่กำหนด: ใส่ค่ามาจำนวน %s ค่า, แต่ต้องการมากที่สุด %s ค่า")),
+        ("Missing argument value: %s", Tr::N("ค่าอาร์กิวเมนต์ที่ขาดไป: %s", "ค่าอาร์กิวเมนต์ที่ขาดไป: %s")),
+        ("Missing required argument: %s", Tr::N("อาร์กิวเมนต์จำเป็นที่ขาดไป: %s", "อาร์กิวเมนต์จำเป็นที่ขาดไป: %s")),
+        ("Unknown argument: %s", Tr::N("อาร์กิวเมนต์ที่ไม่รู้จัก: %s", "อาร์กิวเมนต์ที่ไม่รู้จัก: %s")),
+        ("Invalid values:", Tr::S("ค่าไม่ถูกต้อง:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("อาร์กิวเมนต์: %s, ได้รับ: %s, ตัวเลือก: %s")),
+        ("Argument check failed: %s", Tr::S("ตรวจสอบพบอาร์กิวเมนต์ที่ไม่ถูกต้อง: %s")),
+        ("Implications failed:", Tr::S("Implications ไม่สำเร็จ:")),
+        ("Not enough arguments following: %s", Tr::S("ใส่อาร์กิวเมนต์ไม่ครบ: %s")),
+        ("Invalid JSON config file: %s", Tr::S("ไฟล์คอนฟิค JSON ไม่ถูกต้อง: %s")),
+        ("Path to JSON config file", Tr::S("พาทไฟล์คอนฟิค JSON")),
+        ("Show help", Tr::S("ขอความช่วยเหลือ")),
+        ("Show version number", Tr::S("แสดงตัวเลขเวอร์ชั่น")),
+        ("Did you mean %s?", Tr::S("คุณหมายถึง %s?")),
+    ] },
+    Locale { name: "tr", strings: &[
+        ("Commands:", Tr::S("Komutlar:")),
+        ("Options:", Tr::S("Seçenekler:")),
+        ("Examples:", Tr::S("Örnekler:")),
+        ("boolean", Tr::S("boolean")),
+        ("count", Tr::S("sayı")),
+        ("string", Tr::S("string")),
+        ("number", Tr::S("numara")),
+        ("array", Tr::S("array")),
+        ("required", Tr::S("zorunlu")),
+        ("default", Tr::S("varsayılan")),
+        ("default:", Tr::S("varsayılan:")),
+        ("choices:", Tr::S("seçimler:")),
+        ("aliases:", Tr::S("takma adlar:")),
+        ("generated-value", Tr::S("oluşturulan-değer")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Seçenek dışı argümanlar yetersiz: %s bulundu, %s gerekli", "Seçenek dışı argümanlar yetersiz: %s bulundu, %s gerekli")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("Seçenek dışı argümanlar gereğinden fazla: %s bulundu, azami %s", "Seçenek dışı argümanlar gereğinden fazla: %s bulundu, azami %s")),
+        ("Missing argument value: %s", Tr::N("Eksik argüman değeri: %s", "Eksik argüman değerleri: %s")),
+        ("Missing required argument: %s", Tr::N("Eksik zorunlu argüman: %s", "Eksik zorunlu argümanlar: %s")),
+        ("Unknown argument: %s", Tr::N("Bilinmeyen argüman: %s", "Bilinmeyen argümanlar: %s")),
+        ("Invalid values:", Tr::S("Geçersiz değerler:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Argüman: %s, Verilen: %s, Seçimler: %s")),
+        ("Argument check failed: %s", Tr::S("Argüman kontrolü başarısız oldu: %s")),
+        ("Implications failed:", Tr::S("Sonuçlar başarısız oldu:")),
+        ("Not enough arguments following: %s", Tr::S("%s için yeterli argüman bulunamadı")),
+        ("Invalid JSON config file: %s", Tr::S("Geçersiz JSON yapılandırma dosyası: %s")),
+        ("Path to JSON config file", Tr::S("JSON yapılandırma dosya konumu")),
+        ("Show help", Tr::S("Yardım detaylarını göster")),
+        ("Show version number", Tr::S("Versiyon detaylarını göster")),
+        ("Did you mean %s?", Tr::S("Bunu mu demek istediniz: %s?")),
+        ("Positionals:", Tr::S("Sıralılar:")),
+        ("command", Tr::S("komut")),
+    ] },
+    Locale { name: "uk_UA", strings: &[
+        ("Commands:", Tr::S("Команди:")),
+        ("Options:", Tr::S("Опції:")),
+        ("Examples:", Tr::S("Приклади:")),
+        ("boolean", Tr::S("boolean")),
+        ("count", Tr::S("кількість")),
+        ("string", Tr::S("строка")),
+        ("number", Tr::S("число")),
+        ("array", Tr::S("масива")),
+        ("required", Tr::S("обов'язково")),
+        ("default", Tr::S("за замовчуванням")),
+        ("default:", Tr::S("за замовчуванням:")),
+        ("choices:", Tr::S("доступні варіанти:")),
+        ("aliases:", Tr::S("псевдоніми:")),
+        ("generated-value", Tr::S("згенероване значення")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("Недостатньо аргументів: наразі %s, потрібно %s або більше", "Недостатньо аргументів: наразі %s, потрібно %s або більше")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("Забагато аргументів: наразі %s, максимум %s", "Too many non-option arguments: наразі %s, максимум of %s")),
+        ("Missing argument value: %s", Tr::N("Відсутнє значення для аргументу: %s", "Відсутні значення для аргументу: %s")),
+        ("Missing required argument: %s", Tr::N("Відсутній обов'язковий аргумент: %s", "Відсутні обов'язкові аргументи: %s")),
+        ("Unknown argument: %s", Tr::N("Аргумент %s не підтримується", "Аргументи %s не підтримуються")),
+        ("Invalid values:", Tr::S("Некоректні значення:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Аргумент: %s, Введено: %s, Доступні варіанти: %s")),
+        ("Argument check failed: %s", Tr::S("Аргумент не пройшов перевірку: %s")),
+        ("Implications failed:", Tr::S("Відсутні залежні аргументи:")),
+        ("Not enough arguments following: %s", Tr::S("Не достатньо аргументів після: %s")),
+        ("Invalid JSON config file: %s", Tr::S("Некоректний JSON-файл конфігурації: %s")),
+        ("Path to JSON config file", Tr::S("Шлях до JSON-файлу конфігурації")),
+        ("Show help", Tr::S("Показати довідку")),
+        ("Show version number", Tr::S("Показати версію")),
+        ("Did you mean %s?", Tr::S("Можливо, ви мали на увазі %s?")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("Аргументи %s та %s взаємовиключні")),
+        ("Positionals:", Tr::S("Позиційні:")),
+        ("command", Tr::S("команда")),
+        ("deprecated", Tr::S("застарілий")),
+        ("deprecated: %s", Tr::S("застарілий: %s")),
+    ] },
+    Locale { name: "uz", strings: &[
+        ("Commands:", Tr::S("Buyruqlar:")),
+        ("Options:", Tr::S("Imkoniyatlar:")),
+        ("Examples:", Tr::S("Misollar:")),
+        ("boolean", Tr::S("boolean")),
+        ("count", Tr::S("sanoq")),
+        ("string", Tr::S("satr")),
+        ("number", Tr::S("raqam")),
+        ("array", Tr::S("massiv")),
+        ("required", Tr::S("majburiy")),
+        ("default", Tr::S("boshlang'ich")),
+        ("default:", Tr::S("boshlang'ich:")),
+        ("choices:", Tr::S("tanlovlar:")),
+        ("aliases:", Tr::S("taxalluslar:")),
+        ("generated-value", Tr::S("yaratilgan-qiymat")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("No-imkoniyat argumentlar yetarli emas: berilgan %s, minimum %s", "No-imkoniyat argumentlar yetarli emas: berilgan %s, minimum %s")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("No-imkoniyat argumentlar juda ko'p: berilgan %s, maksimum %s", "No-imkoniyat argumentlar juda ko'p: got %s, maksimum %s")),
+        ("Missing argument value: %s", Tr::N("Argument qiymati berilmagan: %s", "Argument qiymatlari berilmagan: %s")),
+        ("Missing required argument: %s", Tr::N("Majburiy argument berilmagan: %s", "Majburiy argumentlar berilmagan: %s")),
+        ("Unknown argument: %s", Tr::N("Noma'lum argument berilmagan: %s", "Noma'lum argumentlar berilmagan: %s")),
+        ("Invalid values:", Tr::S("Nosoz qiymatlar:")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("Argument: %s, Berilgan: %s, Tanlovlar: %s")),
+        ("Argument check failed: %s", Tr::S("Muvaffaqiyatsiz argument tekshiruvi: %s")),
+        ("Implications failed:", Tr::S("Bog'liq argumentlar berilmagan:")),
+        ("Not enough arguments following: %s", Tr::S("Quyidagi argumentlar yetarli emas: %s")),
+        ("Invalid JSON config file: %s", Tr::S("Nosoz JSON konfiguratsiya fayli: %s")),
+        ("Path to JSON config file", Tr::S("JSON konfiguratsiya fayli joylashuvi")),
+        ("Show help", Tr::S("Yordam ko'rsatish")),
+        ("Show version number", Tr::S("Versiyani ko'rsatish")),
+        ("Did you mean %s?", Tr::S("%s ni nazarda tutyapsizmi?")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("%s va %s argumentlari alohida")),
+        ("Positionals:", Tr::S("Positsionallar:")),
+        ("command", Tr::S("buyruq")),
+        ("deprecated", Tr::S("eskirgan")),
+        ("deprecated: %s", Tr::S("eskirgan: %s")),
+    ] },
+    Locale { name: "zh_CN", strings: &[
+        ("Commands:", Tr::S("命令：")),
+        ("Options:", Tr::S("选项：")),
+        ("Examples:", Tr::S("示例：")),
+        ("boolean", Tr::S("布尔")),
+        ("count", Tr::S("计数")),
+        ("string", Tr::S("字符串")),
+        ("number", Tr::S("数字")),
+        ("array", Tr::S("数组")),
+        ("required", Tr::S("必需")),
+        ("default", Tr::S("默认值")),
+        ("default:", Tr::S("默认值:")),
+        ("choices:", Tr::S("可选值:")),
+        ("generated-value", Tr::S("生成的值")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("缺少 non-option 参数：传入了 %s 个, 至少需要 %s 个", "缺少 non-option 参数：传入了 %s 个, 至少需要 %s 个")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("non-option 参数过多：传入了 %s 个, 最大允许 %s 个", "non-option 参数过多：传入了 %s 个, 最大允许 %s 个")),
+        ("Missing argument value: %s", Tr::N("没有给此选项指定值：%s", "没有给这些选项指定值：%s")),
+        ("Missing required argument: %s", Tr::N("缺少必须的选项：%s", "缺少这些必须的选项：%s")),
+        ("Unknown argument: %s", Tr::N("无法识别的选项：%s", "无法识别这些选项：%s")),
+        ("Invalid values:", Tr::S("无效的选项值：")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("选项名称: %s, 传入的值: %s, 可选的值：%s")),
+        ("Argument check failed: %s", Tr::S("选项值验证失败：%s")),
+        ("Implications failed:", Tr::S("缺少依赖的选项：")),
+        ("Not enough arguments following: %s", Tr::S("没有提供足够的值给此选项：%s")),
+        ("Invalid JSON config file: %s", Tr::S("无效的 JSON 配置文件：%s")),
+        ("Path to JSON config file", Tr::S("JSON 配置文件的路径")),
+        ("Show help", Tr::S("显示帮助信息")),
+        ("Show version number", Tr::S("显示版本号")),
+        ("Did you mean %s?", Tr::S("是指 %s?")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("选项 %s 和 %s 是互斥的")),
+        ("Positionals:", Tr::S("位置：")),
+        ("command", Tr::S("命令")),
+    ] },
+    Locale { name: "zh_TW", strings: &[
+        ("Commands:", Tr::S("命令：")),
+        ("Options:", Tr::S("選項：")),
+        ("Examples:", Tr::S("範例：")),
+        ("boolean", Tr::S("布林")),
+        ("count", Tr::S("次數")),
+        ("string", Tr::S("字串")),
+        ("number", Tr::S("數字")),
+        ("array", Tr::S("陣列")),
+        ("required", Tr::S("必填")),
+        ("default", Tr::S("預設值")),
+        ("default:", Tr::S("預設值：")),
+        ("choices:", Tr::S("可選值：")),
+        ("aliases:", Tr::S("別名：")),
+        ("generated-value", Tr::S("生成的值")),
+        ("Not enough non-option arguments: got %s, need at least %s", Tr::N("non-option 引數不足：只傳入了 %s 個, 至少要 %s 個", "non-option 引數不足：只傳入了 %s 個, 至少要 %s 個")),
+        ("Too many non-option arguments: got %s, maximum of %s", Tr::N("non-option 引數過多：傳入了 %s 個, 但最多 %s 個", "non-option 引數過多：傳入了 %s 個, 但最多 %s 個")),
+        ("Missing argument value: %s", Tr::N("此引數無指定值：%s", "這些引數無指定值：%s")),
+        ("Missing required argument: %s", Tr::N("缺少必須的引數：%s", "缺少這些必須的引數：%s")),
+        ("Unknown argument: %s", Tr::N("未知的引數：%s", "未知的引數：%s")),
+        ("Invalid values:", Tr::S("無效的選項值：")),
+        ("Argument: %s, Given: %s, Choices: %s", Tr::S("引數名稱: %s, 傳入的值: %s, 可選的值：%s")),
+        ("Argument check failed: %s", Tr::S("引數驗證失敗：%s")),
+        ("Implications failed:", Tr::S("缺少依賴引數：")),
+        ("Not enough arguments following: %s", Tr::S("沒有提供足夠的值給此引數：%s")),
+        ("Invalid JSON config file: %s", Tr::S("無效的 JSON 設置文件：%s")),
+        ("Path to JSON config file", Tr::S("JSON 設置文件的路徑")),
+        ("Show help", Tr::S("顯示說明")),
+        ("Show version number", Tr::S("顯示版本")),
+        ("Did you mean %s?", Tr::S("您是指 %s 嗎？")),
+        ("Arguments %s and %s are mutually exclusive", Tr::S("引數 %s 和 %s 互斥")),
+        ("Positionals:", Tr::S("位置：")),
+        ("command", Tr::S("命令")),
+        ("deprecated", Tr::S("已淘汰")),
+        ("deprecated: %s", Tr::S("已淘汰：%s")),
+    ] },
+];
 
 /// Every command level; the first is `slack` itself.
 pub static LEVELS: &[Level] = &[
@@ -2231,2970 +3146,1967 @@ pub static LEVELS: &[Level] = &[
     },
 ];
 
-/// Each command path as typed, sorted, and its help text in [`HELP_TEXTS`].
+/// Each command path as typed, sorted, and its page in [`PAGES`].
 pub const HELP: &[(&str, u16)] = &[
     ("", 0),
-    ("_post-worker", 1),
-    ("agent", 2),
+    ("_post-worker", 34),
+    ("agent", 1),
     ("agent run", 3),
-    ("agent status", 4),
-    ("alias", 5),
-    ("alias import", 6),
-    ("alias list", 7),
-    ("alias ls", 7),
-    ("alias rm", 8),
-    ("alias set", 9),
-    ("alias unset", 8),
-    ("alias who", 10),
-    ("ask", 11),
-    ("auth", 12),
-    ("auth $0", 13),
-    ("auth app", 14),
-    ("auth chrome", 15),
-    ("auth cookie", 15),
-    ("auth env", 16),
-    ("auth firefox", 17),
-    ("auth list", 18),
-    ("auth login", 19),
-    ("auth login $0", 20),
-    ("auth login chrome", 21),
-    ("auth login firefox", 22),
-    ("auth logout", 23),
-    ("auth ls", 18),
-    ("auth remove", 23),
-    ("auth rm", 23),
-    ("auth save", 24),
-    ("auth status", 18),
-    ("auth token", 25),
-    ("auth tokens", 26),
-    ("auth use", 27),
-    ("ch", 28),
-    ("ch create", 29),
-    ("ch get", 30),
-    ("ch invite", 31),
-    ("ch list", 32),
-    ("ch ls", 32),
-    ("ch mv", 33),
-    ("ch new", 29),
-    ("ch rename", 33),
-    ("channel", 34),
-    ("channel create", 35),
-    ("channel get", 36),
-    ("channel invite", 37),
-    ("channel list", 38),
-    ("channel ls", 38),
-    ("channel mv", 39),
-    ("channel new", 35),
-    ("channel rename", 39),
-    ("channels", 40),
-    ("channels create", 41),
-    ("channels get", 42),
-    ("channels invite", 43),
-    ("channels list", 44),
-    ("channels ls", 44),
-    ("channels mv", 45),
-    ("channels new", 41),
-    ("channels rename", 45),
-    ("delete", 46),
-    ("doctor", 47),
-    ("done", 48),
-    ("download", 49),
-    ("drafts", 50),
-    ("drafts delete", 51),
-    ("drafts edit", 52),
-    ("drafts get", 53),
-    ("drafts list", 54),
-    ("drafts ls", 54),
-    ("drafts new", 55),
-    ("drafts rm", 51),
-    ("drafts save", 55),
-    ("drafts update", 52),
-    ("dump", 56),
-    ("edit", 57),
-    ("files", 58),
-    ("files list", 59),
-    ("files ls", 59),
-    ("inbox", 60),
-    ("inbox list", 61),
-    ("inbox listen", 62),
-    ("inbox ls", 61),
-    ("inbox nudge", 63),
-    ("init", 64),
-    ("jobs", 65),
-    ("lists", 66),
-    ("lists $0", 67),
-    ("lists add", 68),
-    ("lists create", 69),
-    ("lists set", 70),
-    ("lists share", 71),
-    ("login", 72),
-    ("msgs", 73),
-    ("mytodo", 74),
-    ("mytodo list", 75),
-    ("mytodo ls", 75),
-    ("news", 76),
-    ("outbox", 77),
-    ("outbox add", 78),
-    ("outbox flush", 79),
-    ("outbox list", 80),
-    ("outbox ls", 80),
-    ("pinlog", 81),
-    ("pinlog get", 82),
-    ("pinlog list", 83),
-    ("pinlog ls", 83),
-    ("pinlog new", 84),
-    ("pinlog note", 85),
-    ("pinlog pin", 86),
-    ("pinlog set", 87),
-    ("pinlog show", 82),
-    ("poll", 88),
-    ("react", 89),
-    ("read", 73),
-    ("relay", 90),
-    ("relay health", 91),
-    ("relay init", 92),
-    ("reply", 93),
-    ("schedule", 94),
-    ("schedule list", 95),
-    ("schedule ls", 95),
-    ("schedule rm", 96),
-    ("schedule send", 97),
-    ("search", 98),
-    ("send", 99),
-    ("sent", 100),
-    ("stream", 101),
-    ("tail", 102),
-    ("thread", 103),
-    ("tick", 104),
-    ("todo", 105),
-    ("todo doctor", 106),
-    ("todo flag", 107),
-    ("todo list", 108),
-    ("todo ls", 108),
-    ("todo set", 109),
-    ("todos", 110),
-    ("todos add", 111),
-    ("todos complete", 112),
-    ("todos delete", 113),
-    ("todos done", 112),
-    ("todos edit", 114),
-    ("todos list", 115),
-    ("todos ls", 115),
-    ("todos remove", 113),
-    ("todos rm", 113),
-    ("upgrade", 116),
-    ("upload", 117),
-    ("user", 118),
-    ("user get", 119),
-    ("user list", 120),
-    ("user ls", 120),
-    ("usr", 121),
-    ("usr get", 122),
-    ("usr list", 123),
-    ("usr ls", 123),
-    ("vote", 88),
-    ("watch", 124),
+    ("agent status", 2),
+    ("alias", 36),
+    ("alias import", 41),
+    ("alias list", 37),
+    ("alias ls", 37),
+    ("alias rm", 39),
+    ("alias set", 38),
+    ("alias unset", 39),
+    ("alias who", 40),
+    ("ask", 52),
+    ("auth", 102),
+    ("auth $0", 117),
+    ("auth app", 105),
+    ("auth chrome", 115),
+    ("auth cookie", 115),
+    ("auth env", 104),
+    ("auth firefox", 116),
+    ("auth list", 112),
+    ("auth login", 106),
+    ("auth login $0", 109),
+    ("auth login chrome", 107),
+    ("auth login firefox", 108),
+    ("auth logout", 114),
+    ("auth ls", 112),
+    ("auth remove", 114),
+    ("auth rm", 114),
+    ("auth save", 111),
+    ("auth status", 112),
+    ("auth token", 103),
+    ("auth tokens", 110),
+    ("auth use", 113),
+    ("ch", 18),
+    ("ch create", 22),
+    ("ch get", 20),
+    ("ch invite", 21),
+    ("ch list", 19),
+    ("ch ls", 19),
+    ("ch mv", 23),
+    ("ch new", 22),
+    ("ch rename", 23),
+    ("channel", 6),
+    ("channel create", 10),
+    ("channel get", 8),
+    ("channel invite", 9),
+    ("channel list", 7),
+    ("channel ls", 7),
+    ("channel mv", 11),
+    ("channel new", 10),
+    ("channel rename", 11),
+    ("channels", 12),
+    ("channels create", 16),
+    ("channels get", 14),
+    ("channels invite", 15),
+    ("channels list", 13),
+    ("channels ls", 13),
+    ("channels mv", 17),
+    ("channels new", 16),
+    ("channels rename", 17),
+    ("delete", 62),
+    ("doctor", 55),
+    ("done", 47),
+    ("download", 88),
+    ("drafts", 96),
+    ("drafts delete", 101),
+    ("drafts edit", 100),
+    ("drafts get", 99),
+    ("drafts list", 97),
+    ("drafts ls", 97),
+    ("drafts new", 98),
+    ("drafts rm", 101),
+    ("drafts save", 98),
+    ("drafts update", 100),
+    ("dump", 89),
+    ("edit", 60),
+    ("files", 80),
+    ("files list", 81),
+    ("files ls", 81),
+    ("inbox", 43),
+    ("inbox list", 44),
+    ("inbox listen", 45),
+    ("inbox ls", 44),
+    ("inbox nudge", 46),
+    ("init", 35),
+    ("jobs", 33),
+    ("lists", 82),
+    ("lists $0", 87),
+    ("lists add", 84),
+    ("lists create", 83),
+    ("lists set", 85),
+    ("lists share", 86),
+    ("login", 125),
+    ("msgs", 4),
+    ("mytodo", 77),
+    ("mytodo list", 78),
+    ("mytodo ls", 78),
+    ("news", 30),
+    ("outbox", 48),
+    ("outbox add", 49),
+    ("outbox flush", 51),
+    ("outbox list", 50),
+    ("outbox ls", 50),
+    ("pinlog", 63),
+    ("pinlog get", 67),
+    ("pinlog list", 68),
+    ("pinlog ls", 68),
+    ("pinlog new", 64),
+    ("pinlog note", 66),
+    ("pinlog pin", 69),
+    ("pinlog set", 65),
+    ("pinlog show", 67),
+    ("poll", 53),
+    ("react", 70),
+    ("read", 4),
+    ("relay", 118),
+    ("relay health", 120),
+    ("relay init", 119),
+    ("reply", 42),
+    ("schedule", 56),
+    ("schedule list", 58),
+    ("schedule ls", 58),
+    ("schedule rm", 59),
+    ("schedule send", 57),
+    ("search", 31),
+    ("send", 32),
+    ("sent", 54),
+    ("stream", 122),
+    ("tail", 123),
+    ("thread", 5),
+    ("tick", 61),
+    ("todo", 71),
+    ("todo doctor", 76),
+    ("todo flag", 75),
+    ("todo list", 72),
+    ("todo ls", 72),
+    ("todo set", 74),
+    ("todos", 90),
+    ("todos add", 92),
+    ("todos complete", 93),
+    ("todos delete", 95),
+    ("todos done", 93),
+    ("todos edit", 94),
+    ("todos list", 91),
+    ("todos ls", 91),
+    ("todos remove", 95),
+    ("todos rm", 95),
+    ("upgrade", 124),
+    ("upload", 79),
+    ("user", 24),
+    ("user get", 26),
+    ("user list", 25),
+    ("user ls", 25),
+    ("usr", 27),
+    ("usr get", 29),
+    ("usr list", 28),
+    ("usr ls", 28),
+    ("vote", 53),
+    ("watch", 121),
 ];
 
-pub const HELP_TEXTS: &[&str] = &[
+/// The paths whose page differs with the hidden options shown, and that page.
+pub const HELP_HIDDEN: &[(&str, u16)] = &[
+    ("todo list", 73),
+    ("todo ls", 73),
+];
+
+/// Each page: its rows in [`ROWS`].
+pub static PAGES: &[&[u16]] = &[
     // 0
-    r#"slack <command>
-
-Commands:
-  slack agent                               Bot agent session status and command
-                                            heartbeat
-  slack read [target]                       Browse messages      [aliases: msgs]
-  slack thread <target> <ts>                Show thread messages
-  slack channel                             Channel commands
-                                                         [aliases: channels, ch]
-  slack user                                User commands         [aliases: usr]
-  slack news                                Activity feed (mentions to you)
-  slack search <query>                      Full-text search
-  slack send <target> <message>             Send a message (confirm-hash safety
-                                            gate); - as the message reads stdin
-  slack jobs [jobId]                        Background `--async` sends: list
-                                            recent jobs, or show one (status,
-                                            permalink, error output)
-  slack init [dir]                          Create .slack-hub/ in a directory:
-                                            aliases, settings, inbox/outbox
-                                            (never committed)
-  slack alias                               Name channels and threads for this
-                                            directory (the nearest .slack-hub/)
-  slack reply [dest] [message]              Reply in a thread — an alias, a
-                                            permalink or #chan:<ts> — with the
-                                            directory's prefix (confirm-hash
-                                            gate, like send)
-  slack inbox                               This directory's .slack-hub/inbox/:
-                                            messages routed here by `slack
-                                            stream --inbox`
-  slack done <ref..>                        Mark inbox messages handled (moved
-                                            to archived/) without replying: a
-                                            file name, path or message ts
-  slack outbox                              This directory's .slack-hub/outbox/:
-                                            replies queued as files, sent by
-                                            `outbox flush`
-  slack ask [target] [question]             Ask a question with its choices
-  [choices..]                               pre-seeded as 1️⃣..🔟 reactions
-                                            (confirm-hash safety gate).
-                                            Lifecycle: --waitFor=<link> collect,
-                                            --void=<link> void (verb aliases:
-                                            `ask collect <link>`, `ask void
-                                            <link…>`)
-  slack poll [target] [question]            Post a poll with its choices
-  [choices..]                               pre-seeded as 1️⃣..🔟 reactions, then
-                                            count them (confirm-hash safety
-                                            gate)                [aliases: vote]
-  slack sent [query]                        Search what THIS machine
-                                            posted/edited (send, ask, poll,
-                                            edit) and who sent it — read-only,
-                                            local log
-  slack doctor                              Check the bot token (xoxb) can carry
-                                            a two-way DM (scopes + Messages Tab)
-  slack schedule                            Manage scheduled messages
-  slack edit <target> <newText>             Edit a sent message
-  slack tick <target> [n]                   Tick item n of a posted checklist
-                                            (⬜ n. → ✅ n.), nothing else
-                                            changed; without n, the one open
-                                            item (confirm-hash gate, like edit)
-  slack delete <target>                     Delete a sent message (confirm-hash
-                                            safety gate)
-  slack pinlog                              Pinned status board: the pinned
-                                            top-level message is the current
-                                            state (edited in place, silent);
-                                            each change is one thread reply (the
-                                            log, notifies)
-  slack react <target> <emoji>              Add (or --remove) an emoji reaction
-                                            — a lightweight ack that doesn't
-                                            grow the thread
-  slack todo                                Reaction-backed task tracking
-                                            (:pushpin: marks a task, progress
-                                            lives in a second reaction)
-  slack mytodo                              Tasks carrying YOUR reactions
-                                            (hasmy:) — the my-only half of
-                                            `todo`
-  slack upload <target> <file..>            Upload one or more files to a
-                                            channel or DM
-  slack files                               File commands
-  slack lists                               Slack Lists — read rows (lists
-                                            <ref>), or create / add / set
-                                            (gated, as the bot)
-  slack download <ref> [dest]               Download a file attachment (by file
-                                            ID or file permalink) to disk
-  slack dump                                Bulk export channel history as
-                                            markdown
-  slack todos                               Slack's To-dos tab — your personal
-                                            to-dos (requires xoxc desktop
-                                            token). Not `slack todo` (reaction
-                                            tasks)
-  slack drafts                              Manage message drafts (requires xoxc
-                                            desktop token)
-  slack auth                                Authentication and workspace
-                                            management
-  slack relay                               Set up / check the real-time relay
-                                            for `slack stream` (a Cloudflare
-                                            Worker)
-  slack watch <target>                      Watch new messages in one Slack
-                                            thread or existing DM
-  slack stream                              Print every new message matching
-                                            --grep, across all channels the
-                                            identity is in (threads included);
-                                            resumable
-  slack tail [target]                       Stream new messages in real time
-                                            (like tail -f)
-  slack upgrade                             Update slack-hub with the package
-                                            manager that installed it
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[0,1,2,3,4,5,6,3,7,8,9,10,11,3,12,3,13,3,14,3,15,3,16,3,17,3,18,3,19,3,20,3,21,3,22,23,24,3,25,3,26,3,27,3,28,3,29,3,30,3,31,3,32,3,33,3,34,3,35,3,36,3,37,3,38,3,39,3,40,3,41,3,42,3,43,3,44,3,45,3,46,3,3,47,48,49,50,51,52,49,53,49,3],
     // 1
-    r#"slack _post-worker <jobFile>
-
-Positionals:
-  jobFile                                                    [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[54,55,3,1,56,3,57,3,3,47,48,49,50,51,52,49,53,49,3],
     // 2
-    r#"slack agent
-
-Bot agent session status and command heartbeat
-
-Commands:
-  slack agent status <target> <status>  Set a bot agent session's status
-  slack agent run <target>              Keep a thread working while a command
-                                        runs: run <target> -- <command...>
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[58,59,3,60,61,62,63,64,3,47,65,49,66,51,67,49,68,49,69,51,70,51,3],
     // 3
-    r#"slack agent run <target>
-
-Keep a thread working while a command runs: run <target> -- <command...>
-
-Positionals:
-  target  Thread root: raw channel ID:ts (avoids listing), #channel:ts, or
-          permalink                                          [string] [required]
-
-Options:
-      --version        Show version number                             [boolean]
-  -w, --workspace      Workspace name                                   [string]
-      --as-user        Act as the user session on purpose (not accepted for
-                       writes from inside an agent: name the person with slack
-                       @<who>)                                         [boolean]
-  -h, --help           Show help                                       [boolean]
-      --title          Rename the session (1–200 characters)            [string]
-      --bot-token-env  Environment variable holding an agent-enabled app's xoxb
-                       token (default SLACK_BOT_TOKEN); requires chat:write and
-                       channel membership                               [string]
-      --every          Heartbeat seconds (>0 and <3600); processing expires
-                       after one hour                    [number] [default: 300]
-      --close          Finish with closed instead of active (also on failure or
-                       interrupt)                     [boolean] [default: false]"#,
+    &[71,72,3,60,61,62,3,47,65,49,66,51,67,49,68,49,69,51,70,51,73,74,75,76,3],
     // 4
-    r#"slack agent status <target> <status>
-
-Set a bot agent session's status
-
-Positionals:
-  target  Thread root: raw channel ID:ts (avoids listing), #channel:ts, or
-          permalink                                          [string] [required]
-  status
-    [string] [required] [choices: "processing", "active", "suspended", "closed"]
-
-Options:
-      --version        Show version number                             [boolean]
-  -w, --workspace      Workspace name                                   [string]
-      --as-user        Act as the user session on purpose (not accepted for
-                       writes from inside an agent: name the person with slack
-                       @<who>)                                         [boolean]
-  -h, --help           Show help                                       [boolean]
-      --title          Rename the session (1–200 characters)            [string]
-      --bot-token-env  Environment variable holding an agent-enabled app's xoxb
-                       token (default SLACK_BOT_TOKEN); requires chat:write and
-                       channel membership                               [string]"#,
+    &[77,78,3,60,79,51,3,47,48,49,50,51,52,49,53,49,80,81,82,83,84,76,85,76,3],
     // 5
-    r#"slack alias
-
-Name channels and threads for this directory (the nearest .slack-hub/)
-
-Commands:
-  slack alias ls                   List aliases: name, channel, thread, file
-                                                                 [aliases: list]
-  slack alias set <name> <target>  Name a channel or thread: a permalink (a
-                                   reply's names its thread root), #chan:<ts>,
-                                   or #chan
-  slack alias unset <name>         Remove an alias (from settings.local.yml;
-                                   --shared: also from settings.yml)
-                                                                   [aliases: rm]
-  slack alias who <channel> <ts>   Which registered .slack-hub/ dirs subscribe
-                                   this thread (or message): dir, alias
-  slack alias import <tsv>         One-shot: import a legacy allowlist.tsv
-                                   (<thread_ts> TAB <lane>) into each lane's
-                                   settings.yml
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[86,87,3,60,88,62,89,62,3,47,48,49,50,51,52,49,53,49,90,91,92,93,84,76,94,51,3],
     // 6
-    r#"slack alias import <tsv>
-
-One-shot: import a legacy allowlist.tsv (<thread_ts> TAB <lane>) into each
-lane's settings.yml
-
-Positionals:
-  tsv                                                        [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --channel    The channel every thread is in (for a DM: the DM id)
-                                                             [string] [required]
-      --lane-dir   <lane>=<dir> (a directory holding .slack-hub/, made if
-                   missing); repeatable                       [array] [required]"#,
+    &[95,96,3,1,97,98,99,3,100,3,101,102,103,104,3,47,48,49,50,51,52,49,53,49,3],
     // 7
-    r#"slack alias ls
-
-List aliases: name, channel, thread, file
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --json                                          [boolean] [default: false]"#,
+    &[105,106,3,47,48,49,50,51,52,49,53,49,90,107,108,51,109,76,110,83,84,76,3],
     // 8
-    r#"slack alias unset <name>
-
-Remove an alias (from settings.local.yml; --shared: also from settings.yml)
-
-Positionals:
-  name                                                       [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --shared     Allow removing one defined in settings.yml
-                                                      [boolean] [default: false]
-      --dir        Use the .slack-hub/ above this directory             [string]"#,
+    &[111,112,3,60,113,62,3,47,48,49,50,51,52,49,53,49,3],
     // 9
-    r#"slack alias set <name> <target>
-
-Name a channel or thread: a permalink (a reply's names its thread root),
-#chan:<ts>, or #chan
-
-Positionals:
-  name                                                       [string] [required]
-  target                                                     [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --note       Free text shown by `alias ls`                        [string]
-      --shared     Write settings.yml (the allowlist owner's file) instead of
-                   settings.local.yml                 [boolean] [default: false]
-      --dir        Use the .slack-hub/ above this directory instead of the cwd's
-                   (with --shared: a lane's dir)                        [string]"#,
+    &[114,115,3,60,116,62,117,118,3,47,48,49,50,51,52,49,53,49,119,51,120,76,3],
     // 10
-    r#"slack alias who <channel> <ts>
-
-Which registered .slack-hub/ dirs subscribe this thread (or message): dir, alias
-
-Positionals:
-  channel  Channel id                                        [string] [required]
-  ts       Thread root ts (a reply's own ts is not its thread)
-                                                             [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --json                                          [boolean] [default: false]"#,
+    &[121,122,3,60,123,62,3,47,48,49,50,51,52,49,53,49,124,76,125,126,127,51,128,76,3],
     // 11
-    r#"slack ask [target] [question] [choices..]
-
-Ask a question with its choices pre-seeded as 1️⃣..🔟 reactions (confirm-hash
-safety gate). Lifecycle: --waitFor=<link> collect, --void=<link> void (verb
-aliases: `ask collect <link>`, `ask void <link…>`)
-
-Positionals:
-  target    #chan, @user, #chan:thread_ts, or permalink (omit with --waitFor)
-                                                                        [string]
-  question  The question. Must @tag whoever may answer (@alice), or the whole
-            channel (@here / @channel / @everyone) — only their answer counts.
-            In a 1:1 DM the other party counts automatically.           [string]
-  choices   Up to 10 choices, seeded as 1️⃣..🔟 reactions. Beyond 10 they are
-            listed but answerable only by text. With none, the question asks for
-            a free-text reply. Also accepted as --choices "A|B|C" (split on |).
-                                                           [array] [default: []]
-
-Options:
-      --version             Show version number                        [boolean]
-  -w, --workspace           Workspace name                              [string]
-      --as-user             Act as the user session on purpose (not accepted for
-                            writes from inside an agent: name the person with
-                            slack @<who>)                              [boolean]
-  -h, --help                Show help                                  [boolean]
-      --code                Safety hash to confirm the ask              [string]
-      --allow-url-adjacent  Warn instead of refusing ambiguous bare URL
-                            boundaries                [boolean] [default: false]
-      --body                Extra context shown under the question      [string]
-      --lang                Language of the instructions in the posted body.
-                            Default: $SLACK_HUB_LANG, else the answerers' Slack
-                            locale, else the question's own language, else the
-                            system locale, else ja[string] [choices: "ja", "en"]
-      --wait                Block until answered; print ONLY the answer on
-                            stdout. Exit 0 = answered, 2 = nobody replied, 3 =
-                            transport failure, 4 = a reply matched several
-                            choices (stdout empty), 5 = a free-text reply that
-                            picked none of the choices (the reply is on stdout;
-                            NOT a decision — the question stays open), 6 = the
-                            question was voided (`slack ask void`) — stop
-                            waiting. 7 = only with --explain-exit: ℹ️ pressed,
-                            explain and collect again (the question stays open).
-                                                      [boolean] [default: false]
-      --waitFor             Collect the answer to a question already posted:
-                            pass its permalink. Nothing is posted (except, on an
-                            --explain question someone pressed ℹ️ on, one thread
-                            note per question). Same stdout/exit contract as
-                            --wait; --timeout 0 checks once and exits 2 if still
-                            open.                                       [string]
-      --after               With --waitFor: the cursor — everything at or before
-                            this ts was already delivered. Text replies there
-                            are neither answers nor notes again (pass the
-                            `cursor` a previous --json result gave you, or the
-                            reply ts an exit 5 printed). Reactions still count.
-                                                                        [string]
-      --void                Void question(s) you posted that expired or stopped
-                            meaning anything — --void=<permalink>, repeatable.
-                            The text becomes 🚫 with --reason (body kept,
-                            options removed), our pills come off, and
-                            --wait/--waitFor on it exits 6. Same --code gate.
-                            Only your own questions (--as-bot for the bot's).
-                            Alias: `slack ask void <link…>`.             [array]
-      --reask               With ONE --void: post the question again (same
-                            channel/thread, same text and choices unless you
-                            give new ones as positionals / --body) and void the
-                            old one as replaced by it — one gate for both. The
-                            way to change the options of a question someone
-                            already answered.         [boolean] [default: false]
-      --edit                Change an open question you posted:
-                            --edit=<permalink> ["new question" [choices…]]
-                            [--body …]. Rebuilt with the ask layout so collect
-                            still reads it. Options can change only while nobody
-                            has answered (then: --void=<link> --reask). Same
-                            --code gate.                                [string]
-      --ls                  List the questions you posted (local sent-log) with
-                            their LIVE state: --state open|answered|void|all
-                            (default open), --stale 24h, --channel, --json. With
-                            --stale it prints the --void command that would
-                            retire them.              [boolean] [default: false]
-      --pending             List questions THIS machine asked (local sent-log)
-                            that somebody answered but nobody collected, grouped
-                            by the asking session, with whether that agent is
-                            still alive and the --waitFor line that collects
-                            each. Read-only unless --push: --since 7d,
-                            --channel, --json. Never waits out a rate limit: a
-                            throttled pass says how many it skipped.
-                                                      [boolean] [default: false]
-      --push                With --pending: send each answer to the agent that
-                            asked (ay send to the pid in the sent-log, or up to
-                            3 of its parents), then collect a decision (✅, off
-                            this list); a free-text reply is marked delivered,
-                            the question stays open. A gone asker's answer goes
-                            to the unique live agent in the same directory (a
-                            restarted lane), else it stays listed. Each answer
-                            is pushed once.           [boolean] [default: false]
-      --undelivered         With --pending: the sweep — only answers that have
-                            reached nobody yet. With --push, also why (asker
-                            gone and no live agent in its directory, or ay
-                            refused).                 [boolean] [default: false]
-      --watch               With --pending --push: keep running — a pass every
-                            --interval, and one for a question as soon as the
-                            relay rings for it (SLACK_RELAY_URL /
-                            SLACK_RELAY_TOKEN). Prints only what it pushed.
-                                                      [boolean] [default: false]
-      --interval            With --watch: minutes between full passes
-                                                          [number] [default: 10]
-      --since               With --pending: how far back to look (30m, 2h, 7d,
-                            or an ISO date)             [string] [default: "7d"]
-      --stale               With --ls: only open questions older than this (24h,
-                            3d)                                         [string]
-      --state               With --ls: which state to list
-     [string] [choices: "open", "answered", "void", "edited", "gone", "unknown",
-                                                        "all"] [default: "open"]
-      --channel             With --ls / --pending: only this channel (id, or the
-                            target as typed)                            [string]
-      --limit               With --ls: how many recent asks to check
-                                                          [number] [default: 50]
-      --reason              With --void: why it is void (written into the
-                            message)                                    [string]
-      --superseded-by       With --void: permalink of the question that replaces
-                            it                                          [string]
-      --explain             Also offer an ℹ️ 'explain' pill (seeded after ➕):
-                            pressing it asks YOU to explain the question in its
-                            thread and is never an answer — the question stays
-                            open. --wait/--waitFor report it on stderr (and as
-                            `explain` in --json), and post one thread note per
-                            question. Default: $SLACK_HUB_ASK_EXPLAIN=1 turns it
-                            on; --no-explain turns it off.             [boolean]
-      --explain-exit        With --wait / --waitFor: exit 7 (stdout empty;
-                            --json status "explain") when someone presses ℹ️ —
-                            once per question, on the run that posts the thread
-                            note. The question stays open: explain, then collect
-                            again.                    [boolean] [default: false]
-      --json                With --pending: one JSON object per answered
-                            question (sender, answer, collect command). With
-                            --wait / --waitFor: print ONE JSON object on stdout
-                            — {status, answer, how, who,
-                            notes:[{ts,user,text,permalink}], cursor, permalink}
-                            — instead of the bare answer. `notes` are the
-                            audience's replies that are not the answer (thread
-                            replies; plain replies too in a 1:1 DM). Exit codes
-                            unchanged.                [boolean] [default: false]
-      --timeout             Overall limit for --wait / --waitFor: seconds or a
-                            duration (90s, 30m, 2h, 1d), or `forever`. 0 with
-                            --waitFor = check once. Running out exits 2 (stdout
-                            empty) — never mistaken for an answer
-                                                      [string] [default: "3600"]
-      --channel-id          Raw channel ID                              [string]
-      --user-id             Raw user ID (opens DM)                      [string]
-      --as-bot              Ask via the bot token (xoxb / SLACK_BOT_TOKEN) so a
-                            DM notifies the recipient. @tags and an @user target
-                            then resolve with the bot token too (needs
-                            users:read).              [boolean] [default: false]"#,
+    &[129,130,3,60,131,62,132,62,3,47,48,49,50,51,52,49,53,49,133,76,134,51,3],
     // 12
-    r#"slack auth
-
-Authentication and workspace management
-
-Commands:
-  slack auth token          Print the active token (or save one with --token)
-  slack auth env            Print active workspace credentials in dotenv format
-  slack auth app            Create a new Slack app and obtain a token (guided
-                            wizard)
-  slack auth login          Log in: interactive wizard, or a source (chrome,
-                            firefox)
-  slack auth tokens         Print the selected credentials as dotenv assignments
-  slack auth save           Save the active profile token and cookie to an env
-                            file
-  slack auth ls             Show auth status             [aliases: list, status]
-  slack auth use <name>     Switch active workspace
-  slack auth logout <name>  Remove a workspace             [aliases: rm, remove]
-  slack auth cookie         Attach a Chrome xoxd cookie to a workspace
-                            (macOS/Linux/Windows). To import workspaces, use:
-                            slack auth login chrome            [aliases: chrome]
-  slack auth firefox        Attach Firefox browser xoxd cookie to a workspace
-                            (all platforms)
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[95,96,3,1,135,98,136,3,137,3,138,102,139,104,3,47,48,49,50,51,52,49,53,49,3],
     // 13
-    r#"slack auth
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[140,106,3,47,48,49,50,51,52,49,53,49,90,107,108,51,109,76,110,83,84,76,3],
     // 14
-    r#"slack auth app
-
-Create a new Slack app and obtain a token (guided wizard)
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --bot        Create a bot token (xoxb-) instead of user (xoxp-)  [boolean]"#,
+    &[141,112,3,60,113,62,3,47,48,49,50,51,52,49,53,49,3],
     // 15
-    r#"slack auth cookie
-
-Attach a Chrome xoxd cookie to a workspace (macOS/Linux/Windows). To import
-workspaces, use: slack auth login chrome
-
-Options:
-      --version        Show version number                             [boolean]
-  -w, -w, --workspace  Workspace name to update (default: active)       [string]
-      --as-user        Act as the user session on purpose (not accepted for
-                       writes from inside an agent: name the person with slack
-                       @<who>)                                         [boolean]
-  -h, --help           Show help                                       [boolean]
-  -p, --profile        Chrome profile email or dir (Windows, when several have a
-                       session)                                         [string]
-      --yes            Allow reading browser profiles without a confirmation
-                       prompt                         [boolean] [default: false]"#,
+    &[142,115,3,60,116,62,117,118,3,47,48,49,50,51,52,49,53,49,119,51,120,76,3],
     // 16
-    r#"slack auth env
-
-Print active workspace credentials in dotenv format
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[143,122,3,60,123,62,3,47,48,49,50,51,52,49,53,49,124,76,125,126,127,51,128,76,3],
     // 17
-    r#"slack auth firefox
-
-Attach Firefox browser xoxd cookie to a workspace (all platforms)
-
-Options:
-      --version        Show version number                             [boolean]
-  -w, -w, --workspace  Workspace name to update (default: active)       [string]
-      --as-user        Act as the user session on purpose (not accepted for
-                       writes from inside an agent: name the person with slack
-                       @<who>)                                         [boolean]
-  -h, --help           Show help                                       [boolean]
-      --yes            Allow reading browser profiles without a confirmation
-                       prompt                         [boolean] [default: false]"#,
+    &[144,130,3,60,131,62,132,62,3,47,48,49,50,51,52,49,53,49,133,76,134,51,3],
     // 18
-    r#"slack auth ls
-
-Show auth status
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[95,96,3,1,145,98,146,3,147,3,148,102,149,104,3,47,48,49,50,51,52,49,53,49,3],
     // 19
-    r#"slack auth login
-
-Log in: interactive wizard, or a source (chrome, firefox)
-
-Commands:
-  slack auth login chrome   Import workspaces from Chrome, grouped by account
-                            (all platforms)
-  slack auth login firefox  Import the xoxd cookie from Firefox into a workspace
-
-Options:
-      --version       Show version number                              [boolean]
-  -w, --workspace     Workspace name                                    [string]
-      --as-user       Act as the user session on purpose (not accepted for
-                      writes from inside an agent: name the person with slack
-                      @<who>)                                          [boolean]
-  -h, --help          Show help                                        [boolean]
-      --token         Token to save directly (non-interactive)          [string]
-      --name          Workspace name (used with --token)                [string]
-      --yes           Allow reading browser profiles without a confirmation
-                      prompt                          [boolean] [default: false]
-      --from-desktop  Import the Slack Desktop token without scanning a browser
-                                                      [boolean] [default: false]
-      --from-chrome   Import the desktop token and Chrome cookie
-                                                      [boolean] [default: false]
-      --from-firefox  Import the desktop token and Firefox cookie
-                                                      [boolean] [default: false]
-      --from-all      Import the desktop token and scan Chrome and Firefox
-                                                      [boolean] [default: false]"#,
+    &[150,106,3,47,48,49,50,51,52,49,53,49,90,107,108,51,109,76,110,83,84,76,3],
     // 20
-    r#"slack auth login
-
-Options:
-      --version       Show version number                              [boolean]
-  -w, --workspace     Workspace name                                    [string]
-      --as-user       Act as the user session on purpose (not accepted for
-                      writes from inside an agent: name the person with slack
-                      @<who>)                                          [boolean]
-  -h, --help          Show help                                        [boolean]
-      --token         Token to save directly (non-interactive)          [string]
-      --name          Workspace name (used with --token)                [string]
-      --yes           Allow reading browser profiles without a confirmation
-                      prompt                          [boolean] [default: false]
-      --from-desktop  Import the Slack Desktop token without scanning a browser
-                                                      [boolean] [default: false]
-      --from-chrome   Import the desktop token and Chrome cookie
-                                                      [boolean] [default: false]
-      --from-firefox  Import the desktop token and Firefox cookie
-                                                      [boolean] [default: false]
-      --from-all      Import the desktop token and scan Chrome and Firefox
-                                                      [boolean] [default: false]"#,
+    &[151,112,3,60,113,62,3,47,48,49,50,51,52,49,53,49,3],
     // 21
-    r#"slack auth login chrome
-
-Import workspaces from Chrome, grouped by account (all platforms)
-
-Options:
-      --version       Show version number                              [boolean]
-  -w, --workspace     Workspace name                                    [string]
-      --as-user       Act as the user session on purpose (not accepted for
-                      writes from inside an agent: name the person with slack
-                      @<who>)                                          [boolean]
-  -h, --help          Show help                                        [boolean]
-      --token         Token to save directly (non-interactive)          [string]
-      --name          Workspace name (used with --token)                [string]
-      --yes           Allow reading browser profiles without a confirmation
-                      prompt                          [boolean] [default: false]
-      --from-desktop  Import the Slack Desktop token without scanning a browser
-                                                      [boolean] [default: false]
-      --from-chrome   Import the desktop token and Chrome cookie
-                                                      [boolean] [default: false]
-      --from-firefox  Import the desktop token and Firefox cookie
-                                                      [boolean] [default: false]
-      --from-all      Import the desktop token and scan Chrome and Firefox
-                                                      [boolean] [default: false]
-  -p, --profile       Chrome profile email or dir (e.g. "you@example.com" or
-                      "Profile 3")                                      [string]"#,
+    &[152,115,3,60,116,62,117,118,3,47,48,49,50,51,52,49,53,49,119,51,120,76,3],
     // 22
-    r#"slack auth login firefox
-
-Import the xoxd cookie from Firefox into a workspace
-
-Options:
-      --version        Show version number                             [boolean]
-  -w, -w, --workspace  Workspace name to update (default: active)       [string]
-      --as-user        Act as the user session on purpose (not accepted for
-                       writes from inside an agent: name the person with slack
-                       @<who>)                                         [boolean]
-  -h, --help           Show help                                       [boolean]
-      --token          Token to save directly (non-interactive)         [string]
-      --name           Workspace name (used with --token)               [string]
-      --yes            Allow reading browser profiles without a confirmation
-                       prompt                         [boolean] [default: false]
-      --from-desktop   Import the Slack Desktop token without scanning a browser
-                                                      [boolean] [default: false]
-      --from-chrome    Import the desktop token and Chrome cookie
-                                                      [boolean] [default: false]
-      --from-firefox   Import the desktop token and Firefox cookie
-                                                      [boolean] [default: false]
-      --from-all       Import the desktop token and scan Chrome and Firefox
-                                                      [boolean] [default: false]"#,
+    &[153,122,3,60,123,62,3,47,48,49,50,51,52,49,53,49,124,76,125,126,127,51,128,76,3],
     // 23
-    r#"slack auth logout <name>
-
-Remove a workspace
-
-Positionals:
-  name                                                       [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[154,130,3,60,131,62,132,62,3,47,48,49,50,51,52,49,53,49,133,76,134,51,3],
     // 24
-    r#"slack auth save
-
-Save the active profile token and cookie to an env file
-
-Options:
-      --version        Show version number                             [boolean]
-  -w, -w, --workspace  Workspace name (default: active)                 [string]
-      --as-user        Act as the user session on purpose (not accepted for
-                       writes from inside an agent: name the person with slack
-                       @<who>)                                         [boolean]
-  -h, --help           Show help                                       [boolean]
-      --envfile        Destination env file (e.g. ./.env.local)
-                                                             [string] [required]"#,
+    &[155,156,3,1,157,98,158,3,3,47,48,49,50,51,52,49,53,49,3],
     // 25
-    r#"slack auth token
-
-Print the active token (or save one with --token)
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --token      Token to save directly (non-interactive)             [string]
-      --name       Workspace name (used with --token)                   [string]"#,
+    &[159,160,3,47,48,49,50,51,52,49,53,49,90,107,108,51,110,161,84,76,162,76,3],
     // 26
-    r#"slack auth tokens
-
-Print the selected credentials as dotenv assignments
-
-Options:
-      --version        Show version number                             [boolean]
-  -w, -w, --workspace  Workspace name (default: active)                 [string]
-      --as-user        Act as the user session on purpose (not accepted for
-                       writes from inside an agent: name the person with slack
-                       @<who>)                                         [boolean]
-  -h, --help           Show help                                       [boolean]"#,
+    &[163,164,3,60,165,62,3,47,48,49,50,51,52,49,53,49,3],
     // 27
-    r#"slack auth use <name>
-
-Switch active workspace
-
-Positionals:
-  name                                                       [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-  -g               Write global lockfile (~/.slack-cli/workspace)
-                                                      [boolean] [default: false]"#,
+    &[155,156,3,1,166,98,167,3,3,47,48,49,50,51,52,49,53,49,3],
     // 28
-    r#"slack channel
-
-Channel commands
-
-Commands:
-  slack ch ls                           List channels            [aliases: list]
-  slack ch get <channel>                Show channel details
-  slack ch invite <channel> <users..>   Invite people to a channel
-                                        (conversations.invite; confirm-hash
-                                        gate). Acts as the current identity,
-                                        e.g. slack @bot channel invite …
-  slack ch create <name>                Create a channel (confirm-hash safety
-                                        gate)                     [aliases: new]
-  slack ch rename <channel> <new-name>  Rename a channel (confirm-hash safety
-                                        gate)                      [aliases: mv]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[168,160,3,47,48,49,50,51,52,49,53,49,90,107,108,51,110,161,84,76,162,76,3],
     // 29
-    r#"slack ch create <name>
-
-Create a channel (confirm-hash safety gate)
-
-Positionals:
-  name  Channel name (Slack lowercases it; no spaces)        [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --private    Create a private channel           [boolean] [default: false]
-      --invite     Users to invite after creating (@handle or Uxxxx, repeatable)
-                                                           [array] [default: []]
-      --code       Safety hash to confirm create                        [string]
-      --as-bot     Create and invite via the bot token, without a user-session
-                   cookie                             [boolean] [default: false]"#,
+    &[169,164,3,60,165,62,3,47,48,49,50,51,52,49,53,49,3],
     // 30
-    r#"slack ch get <channel>
-
-Show channel details
-
-Positionals:
-  channel  #name or channel ID                               [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[170,171,3,47,48,49,50,51,52,49,53,49,172,81,3],
     // 31
-    r#"slack ch invite <channel> <users..>
-
-Invite people to a channel (conversations.invite; confirm-hash gate). Acts as
-the current identity, e.g. slack @bot channel invite …
-
-Positionals:
-  channel  #name, channel id, or permalink                   [string] [required]
-  users    @handle or U… ids                    [array] [required] [default: []]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --code       Safety hash to confirm                               [string]
-      --as-bot     Invite via the bot token, without a user-session cookie
-                                                      [boolean] [default: false]"#,
+    &[173,174,3,60,175,62,3,47,48,49,50,51,52,49,53,49,176,91,177,76,3],
     // 32
-    r#"slack ch ls
-
-List channels
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-  -n, --limit                                            [number] [default: 200]
-  -f, --filter                                                          [string]
-      --all                                           [boolean] [default: false]
-      --format             [string] [choices: "text", "jsonl"] [default: "text"]
-      --json       Alias for --format=jsonl           [boolean] [default: false]"#,
+    &[178,179,3,60,180,62,181,62,3,47,182,49,183,51,184,49,185,49,186,51,187,76,188,76,189,51,190,51,191,76,192,76,193,194,195,51,196,76,197,76,3],
     // 33
-    r#"slack ch rename <channel> <new-name>
-
-Rename a channel (confirm-hash safety gate)
-
-Positionals:
-  channel   #name, name, or channel ID (C…/G…)               [string] [required]
-  new-name  New channel name (Slack lowercases it; no spaces)[string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --dry-run    Resolve the channel and print old -> new without renaming
-                                                      [boolean] [default: false]
-      --code       Safety hash to confirm rename                        [string]"#,
+    &[198,199,3,60,200,51,3,47,48,49,50,51,52,49,53,49,201,81,202,76,3],
     // 34
-    r#"slack channel
-
-Channel commands
-
-Commands:
-  slack channel ls                          List channels        [aliases: list]
-  slack channel get <channel>               Show channel details
-  slack channel invite <channel> <users..>  Invite people to a channel
-                                            (conversations.invite; confirm-hash
-                                            gate). Acts as the current identity,
-                                            e.g. slack @bot channel invite …
-  slack channel create <name>               Create a channel (confirm-hash
-                                            safety gate)          [aliases: new]
-  slack channel rename <channel>            Rename a channel (confirm-hash
-  <new-name>                                safety gate)           [aliases: mv]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[203,3,60,204,62,3,47,48,49,50,51,52,49,53,49,3],
     // 35
-    r#"slack channel create <name>
-
-Create a channel (confirm-hash safety gate)
-
-Positionals:
-  name  Channel name (Slack lowercases it; no spaces)        [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --private    Create a private channel           [boolean] [default: false]
-      --invite     Users to invite after creating (@handle or Uxxxx, repeatable)
-                                                           [array] [default: []]
-      --code       Safety hash to confirm create                        [string]
-      --as-bot     Create and invite via the bot token, without a user-session
-                   cookie                             [boolean] [default: false]"#,
+    &[205,206,3,60,207,208,3,47,48,49,50,51,52,49,53,49,209,51,210,51,211,49,3],
     // 36
-    r#"slack channel get <channel>
-
-Show channel details
-
-Positionals:
-  channel  #name or channel ID                               [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[212,213,3,1,214,98,215,3,216,217,218,3,219,3,3,47,48,49,50,51,52,49,53,49,3],
     // 37
-    r#"slack channel invite <channel> <users..>
-
-Invite people to a channel (conversations.invite; confirm-hash gate). Acts as
-the current identity, e.g. slack @bot channel invite …
-
-Positionals:
-  channel  #name, channel id, or permalink                   [string] [required]
-  users    @handle or U… ids                    [array] [required] [default: []]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --code       Safety hash to confirm                               [string]
-      --as-bot     Invite via the bot token, without a user-session cookie
-                                                      [boolean] [default: false]"#,
+    &[220,221,3,47,48,49,50,51,52,49,53,49,202,76,3],
     // 38
-    r#"slack channel ls
-
-List channels
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-  -n, --limit                                            [number] [default: 200]
-  -f, --filter                                                          [string]
-      --all                                           [boolean] [default: false]
-      --format             [string] [choices: "text", "jsonl"] [default: "text"]
-      --json       Alias for --format=jsonl           [boolean] [default: false]"#,
+    &[222,223,3,60,224,62,88,62,3,47,48,49,50,51,52,49,53,49,225,51,226,76,227,51,3],
     // 39
-    r#"slack channel rename <channel> <new-name>
-
-Rename a channel (confirm-hash safety gate)
-
-Positionals:
-  channel   #name, name, or channel ID (C…/G…)               [string] [required]
-  new-name  New channel name (Slack lowercases it; no spaces)[string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --dry-run    Resolve the channel and print old -> new without renaming
-                                                      [boolean] [default: false]
-      --code       Safety hash to confirm rename                        [string]"#,
+    &[228,229,3,60,230,62,3,47,48,49,50,51,52,49,53,49,231,76,232,51,3],
     // 40
-    r#"slack channel
-
-Channel commands
-
-Commands:
-  slack channels ls                         List channels        [aliases: list]
-  slack channels get <channel>              Show channel details
-  slack channels invite <channel>           Invite people to a channel
-  <users..>                                 (conversations.invite; confirm-hash
-                                            gate). Acts as the current identity,
-                                            e.g. slack @bot channel invite …
-  slack channels create <name>              Create a channel (confirm-hash
-                                            safety gate)          [aliases: new]
-  slack channels rename <channel>           Rename a channel (confirm-hash
-  <new-name>                                safety gate)           [aliases: mv]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[233,234,3,60,235,62,236,62,3,47,48,49,50,51,52,49,53,49,202,76,3],
     // 41
-    r#"slack channels create <name>
-
-Create a channel (confirm-hash safety gate)
-
-Positionals:
-  name  Channel name (Slack lowercases it; no spaces)        [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --private    Create a private channel           [boolean] [default: false]
-      --invite     Users to invite after creating (@handle or Uxxxx, repeatable)
-                                                           [array] [default: []]
-      --code       Safety hash to confirm create                        [string]
-      --as-bot     Create and invite via the bot token, without a user-session
-                   cookie                             [boolean] [default: false]"#,
+    &[237,238,3,60,239,62,3,47,48,49,50,51,52,49,53,49,240,62,241,242,3],
     // 42
-    r#"slack channels get <channel>
-
-Show channel details
-
-Positionals:
-  channel  #name or channel ID                               [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[243,244,3,60,245,51,246,51,3,47,182,49,183,51,184,49,185,49,247,76,248,51,249,76,250,51,186,51,251,49,187,76,188,76,252,76,253,194,3],
     // 43
-    r#"slack channels invite <channel> <users..>
-
-Invite people to a channel (conversations.invite; confirm-hash gate). Acts as
-the current identity, e.g. slack @bot channel invite …
-
-Positionals:
-  channel  #name, channel id, or permalink                   [string] [required]
-  users    @handle or U… ids                    [array] [required] [default: []]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --code       Safety hash to confirm                               [string]
-      --as-bot     Invite via the bot token, without a user-session cookie
-                                                      [boolean] [default: false]"#,
+    &[254,255,3,1,256,98,257,3,258,3,3,47,48,49,50,51,52,49,53,49,3],
     // 44
-    r#"slack channels ls
-
-List channels
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-  -n, --limit                                            [number] [default: 200]
-  -f, --filter                                                          [string]
-      --all                                           [boolean] [default: false]
-      --format             [string] [choices: "text", "jsonl"] [default: "text"]
-      --json       Alias for --format=jsonl           [boolean] [default: false]"#,
+    &[259,260,3,47,48,49,50,51,52,49,53,49,202,76,3],
     // 45
-    r#"slack channels rename <channel> <new-name>
-
-Rename a channel (confirm-hash safety gate)
-
-Positionals:
-  channel   #name, name, or channel ID (C…/G…)               [string] [required]
-  new-name  New channel name (Slack lowercases it; no spaces)[string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --dry-run    Resolve the channel and print old -> new without renaming
-                                                      [boolean] [default: false]
-      --code       Safety hash to confirm rename                        [string]"#,
+    &[261,262,3,47,48,49,50,51,52,49,53,49,263,264,265,76,266,51,267,51,268,269,3],
     // 46
-    r#"slack delete <target>
-
-Delete a sent message (confirm-hash safety gate)
-
-Positionals:
-  target  #chan:ts, @user:ts, or permalink                   [string] [required]
-
-Options:
-      --version     Show version number                                [boolean]
-  -w, --workspace   Workspace name                                      [string]
-      --as-user     Act as the user session on purpose (not accepted for writes
-                    from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help        Show help                                          [boolean]
-      --code        Safety hash to confirm delete                       [string]
-      --channel-id  Raw channel ID                                      [string]
-      --as-bot      Delete as the bot (xoxb / SLACK_BOT_TOKEN). REQUIRED for a
-                    message the bot posted: chat.delete refuses another token's
-                    message exactly as chat.update does.
-                                                      [boolean] [default: false]"#,
+    &[270,271,3,47,48,49,50,51,52,49,53,49,202,76,272,76,273,49,3],
     // 47
-    r#"slack doctor
-
-Check the bot token (xoxb) can carry a two-way DM (scopes + Messages Tab)
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[274,275,3,60,276,118,3,47,48,49,50,51,52,49,53,49,3],
     // 48
-    r#"slack done <ref..>
-
-Mark inbox messages handled (moved to archived/) without replying: a file name,
-path or message ts
-
-Positionals:
-  ref                                           [array] [required] [default: []]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[277,278,3,1,279,3,280,98,281,3,3,47,48,49,50,51,52,49,53,49,3],
     // 49
-    r#"slack download <ref> [dest]
-
-Download a file attachment (by file ID or file permalink) to disk
-
-Positionals:
-  ref   File ID (F…) or Slack file permalink                 [string] [required]
-  dest  Output path or directory (default: ./<filename>)                [string]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[282,283,3,60,284,62,181,62,3,47,285,49,286,51,287,49,288,49,289,51,3],
     // 50
-    r#"slack drafts
-
-Manage message drafts (requires xoxc desktop token)
-
-Commands:
-  slack drafts ls                      List pending drafts
-                                                       [default] [aliases: list]
-  slack drafts new <channel> [text..]  Create a draft            [aliases: save]
-  slack drafts get <id>                Show a draft
-  slack drafts edit <id> [text..]      Edit a draft            [aliases: update]
-  slack drafts delete <id>             Delete a draft              [aliases: rm]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-  -a, --all        Include sent drafts                [boolean] [default: false]"#,
+    &[290,291,3,47,48,49,50,51,52,49,53,49,3],
     // 51
-    r#"slack drafts delete <id>
-
-Delete a draft
-
-Positionals:
-  id                                                         [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --code                                                            [string]"#,
+    &[292,293,3,47,48,49,50,51,52,49,53,49,294,51,295,49,3],
     // 52
-    r#"slack drafts edit <id> [text..]
-
-Edit a draft
-
-Positionals:
-  id                                                         [string] [required]
-  text                                                     [array] [default: []]
-
-Options:
-      --version             Show version number                        [boolean]
-  -w, --workspace           Workspace name                              [string]
-      --as-user             Act as the user session on purpose (not accepted for
-                            writes from inside an agent: name the person with
-                            slack @<who>)                              [boolean]
-  -h, --help                Show help                                  [boolean]
-      --code                                                            [string]
-      --allow-url-adjacent  Warn instead of refusing a bare URL that runs into
-                            non-ASCII text (it would link only up to that point)
-                                                      [boolean] [default: false]"#,
+    &[296,297,3,60,298,51,299,51,300,126,3,47,182,49,183,51,184,49,185,49,301,51,187,76,302,51,303,304,305,76,306,51,307,51,308,269,309,76,310,51,311,76,312,76,313,76,314,76,315,76,316,317,318,319,320,51,321,322,323,51,324,325,326,51,327,51,328,49,329,76,330,76,331,332,189,51,190,51,333,76,3],
     // 53
-    r#"slack drafts get <id>
-
-Show a draft
-
-Positionals:
-  id                                                         [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[334,335,3,60,336,51,337,51,338,126,3,47,182,49,183,51,184,49,185,49,339,76,340,51,341,51,342,51,343,76,344,76,345,51,302,51,187,76,189,51,190,51,346,76,3],
     // 54
-    r#"slack drafts ls
-
-List pending drafts
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-  -a, --all        Include sent drafts                [boolean] [default: false]"#,
+    &[347,348,3,60,349,51,3,47,48,49,50,51,52,49,53,49,350,51,351,51,352,51,353,51,354,355,356,76,357,325,3],
     // 55
-    r#"slack drafts new <channel> [text..]
-
-Create a draft
-
-Positionals:
-  channel                                                    [string] [required]
-  text                                                     [array] [default: []]
-
-Options:
-      --version             Show version number                        [boolean]
-  -w, --workspace           Workspace name                              [string]
-      --as-user             Act as the user session on purpose (not accepted for
-                            writes from inside an agent: name the person with
-                            slack @<who>)                              [boolean]
-  -h, --help                Show help                                  [boolean]
-      --allow-url-adjacent  Warn instead of refusing a bare URL that runs into
-                            non-ASCII text (it would link only up to that point)
-                                                      [boolean] [default: false]"#,
+    &[358,359,3,47,48,49,50,51,52,49,53,49,3],
     // 56
-    r#"slack dump
-
-Bulk export channel history as markdown
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-  -d, --days       Days of history                         [number] [default: 7]
-  -l, --limit                                            [number] [default: 200]
-  -f, --filter     Filter channel names                                 [string]"#,
+    &[360,361,3,1,362,3,363,98,364,3,3,47,48,49,50,51,52,49,53,49,3],
     // 57
-    r#"slack edit <target> <newText>
-
-Edit a sent message
-
-Positionals:
-  target   #chan:ts, @user:ts, or permalink                  [string] [required]
-  newText                                                    [string] [required]
-
-Options:
-      --version             Show version number                        [boolean]
-  -w, --workspace           Workspace name                              [string]
-      --as-user             Act as the user session on purpose (not accepted for
-                            writes from inside an agent: name the person with
-                            slack @<who>)                              [boolean]
-  -h, --help                Show help                                  [boolean]
-      --code                Safety hash to confirm edit                 [string]
-      --force               Apply an edit that BREAKS a `slack ask` / `slack
-                            poll` message (new text no longer reads as one, or
-                            an answered/void question made open again). Refused
-                            by default because collect reads that body back;
-                            edits that keep it readable (e.g. writing the ✅
-                            form) need no flag. Prefer `slack ask --edit=` /
-                            `--void=`.                [boolean] [default: false]
-      --allow-url-adjacent  Warn instead of refusing ambiguous bare URL
-                            boundaries                [boolean] [default: false]
-      --fix-urls            Wrap ambiguous bare URLs as <url> (cut at the first
-                            non-ASCII character / trailing punctuation) before
-                            sending                   [boolean] [default: false]
-      --channel-id          Raw channel ID                              [string]
-      --mentions            Convert @handle tokens in the new text to real
-                            <@USERID> mentions (on by default). Unresolved
-                            handles stay as plain text. Disable with
-                            --no-mentions for literal @text.
-                                                       [boolean] [default: true]
-      --as-bot              Edit as the bot (xoxb / SLACK_BOT_TOKEN). REQUIRED
-                            to correct a message the bot posted: Slack only lets
-                            a token edit its OWN messages, so a bot-authored
-                            message is uneditable by the user token and
-                            chat.update returns cant_update_message. Address it
-                            by permalink or --channel-id; an @user target
-                            resolves against the BOT's DM list, which is where a
-                            bot-authored DM actually lives.
-                                                      [boolean] [default: false]"#,
+    &[365,366,3,60,180,62,181,62,3,47,182,49,183,51,184,49,185,49,367,62,368,51,187,76,189,51,190,51,369,76,3],
     // 58
-    r#"slack files
-
-File commands
-
-Commands:
-  slack files ls  List files visible to you (files.list)         [aliases: list]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[370,371,3,60,372,51,3,47,373,49,374,51,375,49,376,49,377,51,378,76,3],
     // 59
-    r#"slack files ls
-
-List files visible to you (files.list)
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-  -l, --limit      Max files to list                     [number] [default: 100]
-  -t, --type       Slack type filter: images, pdfs, gdocs, snippets, zips,
-                   spaces, all                                          [string]
-  -c, --channel    Only files in this channel (#name, @user, ID, or permalink)
-                                                                        [string]
-  -u, --user       Only files from this raw user ID                     [string]
-      --format             [string] [choices: "text", "jsonl"] [default: "text"]
-      --json       Alias for --format=jsonl           [boolean] [default: false]"#,
+    &[379,380,3,60,381,62,382,62,3,47,373,49,374,51,375,49,376,49,383,51,377,51,384,76,3],
     // 60
-    r#"slack inbox
-
-This directory's .slack-hub/inbox/: messages routed here by `slack stream
---inbox`
-
-Commands:
-  slack inbox ls      Pending messages: ts, from, alias, text (redacted)
-                                                                 [aliases: list]
-  slack inbox listen  Print each message as it arrives in inbox/ (one JSON line
-                      each); pending ones first. Exits 0 at --timeout
-  slack inbox nudge   Pending messages older than settings' nudge_after_min
-                      (default 30): exit 1 when there are any; --eyes also puts
-                      👀 on each, once
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[385,386,3,60,387,62,388,62,3,47,182,49,183,51,184,49,185,49,389,51,390,76,187,76,188,76,189,51,391,194,392,76,3],
     // 61
-    r#"slack inbox ls
-
-Pending messages: ts, from, alias, text (redacted)
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --json                                          [boolean] [default: false]"#,
+    &[393,394,3,60,395,62,396,397,3,47,373,49,374,51,375,49,376,49,398,51,377,51,399,76,3],
     // 62
-    r#"slack inbox listen
-
-Print each message as it arrives in inbox/ (one JSON line each); pending ones
-first. Exits 0 at --timeout
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --timeout    Seconds                              [number] [default: 3600]
-      --new-only   Skip what is already pending       [boolean] [default: false]
-      --thread     Only messages in this thread (its root ts)           [string]
-      --alias      Only messages routed by this alias                   [string]
-      --from       Only messages from these user ids; repeatable         [array]"#,
+    &[400,401,3,60,395,62,3,47,373,49,374,51,375,49,376,49,402,51,377,51,403,76,3],
     // 63
-    r#"slack inbox nudge
-
-Pending messages older than settings' nudge_after_min (default 30): exit 1 when
-there are any; --eyes also puts 👀 on each, once
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --json                                          [boolean] [default: false]
-      --eyes       React 👀 on each overdue message (once per message: recorded
-                   as nudged_at)                      [boolean] [default: false]
-      --as-bot     React via the bot token (default: settings' as_bot) [boolean]"#,
+    &[404,405,3,1,406,3,407,3,408,3,409,410,411,98,3,47,48,49,50,51,52,49,53,49,3],
     // 64
-    r#"slack init [dir]
-
-Create .slack-hub/ in a directory: aliases, settings, inbox/outbox (never
-committed)
-
-Positionals:
-  dir  Directory to put .slack-hub/ in                   [string] [default: "."]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --prefix     Put in front of every `slack reply`, e.g. "[design]" [string]
-      --channel    Default channel (id)                                 [string]
-      --as-bot     Reply as the bot by default                         [boolean]"#,
+    &[412,413,3,60,414,62,415,51,416,51,3,47,182,49,183,51,184,49,185,49,417,51,418,51,187,76,419,76,3,420,421,3],
     // 65
-    r#"slack jobs [jobId]
-
-Background `--async` sends: list recent jobs, or show one (status, permalink,
-error output)
-
-Positionals:
-  jobId  A job id from `--async`; omit to list recent jobs              [string]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --limit      Jobs to list                           [number] [default: 20]
-      --json                                          [boolean] [default: false]"#,
+    &[422,423,3,60,424,62,425,51,426,51,3,47,182,49,183,51,184,49,185,49,427,51,428,76,418,51,187,76,419,76,3,420,429,430,3],
     // 66
-    r#"slack lists
-
-Slack Lists — read rows (lists <ref>), or create / add / set (gated, as the bot)
-
-Commands:
-  slack lists create <name>      Create a Slack List (confirm-hash safety gate;
-                                 bot token, lists:write)
-  slack lists add <list> <text>  Add a row to a Slack List (confirm-hash safety
-                                 gate; bot token)
-  slack lists set <list> <row>   Update cells of a Slack List row; --done checks
-                                 it off (confirm-hash safety gate; bot token)
-  slack lists share <list>       Grant users or channels access to a Slack List
-                                 (confirm-hash safety gate; bot token)
-  slack lists <ref>              Read a Slack List's rows (by list URL or F-id)
-                                 — read-only                           [default]
-
-Positionals:
-  ref  List URL (…/lists/<TEAM>/<F-id>) or bare F-id                    [string]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-  -l, --limit      Max rows to show                      [number] [default: 100]
-      --format             [string] [choices: "text", "jsonl"] [default: "text"]
-      --json       Alias for --format=jsonl (raw records)
-                                                      [boolean] [default: false]
-      --as-bot     Read with the bot token (SLACK_BOT_TOKEN, lists:read) via the
-                   public API instead of the user session
-                                                      [boolean] [default: false]"#,
+    &[431,432,3,60,424,62,433,62,3,47,182,49,183,51,184,49,185,49,418,51,187,76,419,76,3],
     // 67
-    r#"slack lists <ref>
-
-Read a Slack List's rows (by list URL or F-id) — read-only
-
-Positionals:
-  ref  List URL (…/lists/<TEAM>/<F-id>) or bare F-id         [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-  -l, --limit      Max rows to show                      [number] [default: 100]
-      --format             [string] [choices: "text", "jsonl"] [default: "text"]
-      --json       Alias for --format=jsonl (raw records)
-                                                      [boolean] [default: false]
-      --as-bot     Read with the bot token (SLACK_BOT_TOKEN, lists:read) via the
-                   public API instead of the user session
-                                                      [boolean] [default: false]"#,
+    &[434,435,3,60,436,62,3,47,48,49,50,51,52,49,53,49,437,76,438,76,3],
     // 68
-    r#"slack lists add <list> <text>
-
-Add a row to a Slack List (confirm-hash safety gate; bot token)
-
-Positionals:
-  list  List URL or F-id                                     [string] [required]
-  text  Primary (first text) column value                    [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --set        Other cells: column=value (repeatable)  [array] [default: []]
-      --code       Safety hash to confirm add                           [string]"#,
+    &[439,440,3,60,441,62,3,47,48,49,50,51,52,49,53,49,442,443,438,76,3],
     // 69
-    r#"slack lists create <name>
-
-Create a Slack List (confirm-hash safety gate; bot token, lists:write)
-
-Positionals:
-  name  List name                                            [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --col        Column name:type
-                   (text|select|user|link|date|number|checkbox); select takes
-                   name:select:a,b,c. First is the primary text column.
-                   Repeatable                              [array] [default: []]
-      --todo       Todo mode: adds Completed / Assignee / Due date columns
-                                                      [boolean] [default: false]
-      --code       Safety hash to confirm create                        [string]"#,
+    &[444,3,60,445,62,3,47,48,49,50,51,52,49,53,49,438,76,3],
     // 70
-    r#"slack lists set <list> <row>
-
-Update cells of a Slack List row; --done checks it off (confirm-hash safety
-gate; bot token)
-
-Positionals:
-  list  List URL or F-id                                     [string] [required]
-  row   Row id (Rec…), as printed by lists add / lists <ref> [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --set        column=value (repeatable)               [array] [default: []]
-      --done       Check the row off (--no-done to uncheck); needs a todo-mode
-                   list                                                [boolean]
-      --code       Safety hash to confirm update                        [string]"#,
+    &[446,447,3,60,395,62,448,62,3,47,373,49,374,51,375,49,376,49,449,76,377,51,3],
     // 71
-    r#"slack lists share <list>
-
-Grant users or channels access to a Slack List (confirm-hash safety gate; bot
-token)
-
-Positionals:
-  list  List URL or F-id                                     [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --user       User ID (U…), repeatable                [array] [default: []]
-      --channel    Channel ID (C…), repeatable             [array] [default: []]
-      --level    [string] [choices: "read", "write", "owner"] [default: "write"]
-      --code       Safety hash to confirm share                         [string]"#,
+    &[450,451,3,1,452,98,453,3,454,3,455,3,3,47,48,49,50,51,52,49,53,49,456,194,3],
     // 72
-    r#"slack login
-
-Options:
-      --version       Show version number                              [boolean]
-  -w, --workspace     Workspace name                                    [string]
-      --as-user       Act as the user session on purpose (not accepted for
-                      writes from inside an agent: name the person with slack
-                      @<who>)                                          [boolean]
-  -h, --help          Show help                                        [boolean]
-      --token                                                           [string]
-      --name                                                            [string]
-      --yes                                           [boolean] [default: false]
-      --from-desktop                                  [boolean] [default: false]
-      --from-chrome                                   [boolean] [default: false]
-      --from-firefox                                  [boolean] [default: false]
-      --from-all                                      [boolean] [default: false]"#,
+    &[457,458,3,47,48,49,50,51,52,49,53,49,456,194,459,460,461,51,462,51,463,325,202,76,464,76,3],
     // 73
-    r#"slack read [target]
-
-Browse messages
-
-Positionals:
-  target  #channel, @user, URL, or an alias (slack alias ls)            [string]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-  -n, --limit      Number of messages                     [number] [default: 20]
-      --format     jsonl exposes raw ts/user/text (incl. external-guest user
-                   IDs)    [string] [choices: "text", "jsonl"] [default: "text"]
-      --json       Alias for --format=jsonl           [boolean] [default: false]
-      --unreplied  Only messages whose last word (incl. thread replies) is not
-                   yours — i.e. awaiting your answer  [boolean] [default: false]"#,
+    &[457,458,3,47,48,49,50,51,52,49,53,49,456,194,459,460,461,51,462,51,463,325,202,76,464,76,465,76,3],
     // 74
-    r#"slack mytodo
-
-Tasks carrying YOUR reactions (hasmy:) — the my-only half of `todo`
-
-Commands:
-  slack mytodo ls  List tasks you have reacted to (hasmy: — read-only, one
-                   search per run)                               [aliases: list]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --cache      Use ~/.config/slack-cli/cache.json for channel/user lookups
-                   (--no-cache to bypass)              [boolean] [default: true]"#,
+    &[466,467,3,60,468,62,469,470,3,47,373,49,374,51,375,49,376,49,471,194,377,51,3],
     // 75
-    r#"slack mytodo ls
-
-List tasks you have reacted to (hasmy: — read-only, one search per run)
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --cache      Use ~/.config/slack-cli/cache.json for channel/user lookups
-                   (--no-cache to bypass)              [boolean] [default: true]
-      --state      open (default) = marked and not done/dropped; untriaged =
-                   marked with no progress; stuck = unfinished with a reason
-                   flag
-  [string] [choices: "open", "untriaged", "pending", "doing", "done", "dropped",
-                                                      "stuck"] [default: "open"]
-      --in         Limit to a channel (#chan)                           [string]
-      --from       Limit to a sender (@user, or 'me') — usually the person a
-                   task is waiting on                                   [string]
-  -n, --count      Max results                            [number] [default: 50]
-      --json                                          [boolean] [default: false]"#,
+    &[472,473,3,60,468,62,474,475,3,47,373,49,374,51,375,49,376,49,471,194,476,76,377,51,3],
     // 76
-    r#"slack news
-
-Activity feed (mentions to you)
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-  -l, --limit                                             [number] [default: 20]"#,
+    &[477,478,3,47,373,49,374,51,375,49,376,49,471,194,479,62,480,76,481,482,377,51,3],
     // 77
-    r#"slack outbox
-
-This directory's .slack-hub/outbox/: replies queued as files, sent by `outbox
-flush`
-
-Commands:
-  slack outbox add <dest> <message>  Queue a reply (text redacted before it is
-                                     written; - reads stdin)
-  slack outbox ls                    Queued replies: file, dest, attempts, error
-                                                                 [aliases: list]
-  slack outbox flush                 Send every queued reply (prefix, thread and
-                                     restrict checks as `reply`); a --code
-                                     covers the whole batch
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[483,484,3,1,485,98,3,47,48,49,50,51,52,49,53,49,456,194,3],
     // 78
-    r#"slack outbox add <dest> <message>
-
-Queue a reply (text redacted before it is written; - reads stdin)
-
-Positionals:
-  dest     alias | permalink | #chan:<ts>                    [string] [required]
-  message                                                    [string] [required]
-
-Options:
-      --version      Show version number                               [boolean]
-  -w, --workspace    Workspace name                                     [string]
-      --as-user      Act as the user session on purpose (not accepted for writes
-                     from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help         Show help                                         [boolean]
-      --in-reply-to  ts of the inbox message this answers: archived once sent
-                                                                        [string]"#,
+    &[486,487,3,47,48,49,50,51,52,49,53,49,456,194,459,460,461,51,462,51,463,325,202,76,3],
     // 79
-    r#"slack outbox flush
-
-Send every queued reply (prefix, thread and restrict checks as `reply`); a
---code covers the whole batch
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --code       Safety hash to confirm the batch                     [string]
-      --as-bot     Send via the bot token (default: settings' as_bot)  [boolean]"#,
+    &[488,489,3,60,490,62,491,118,3,47,182,49,183,51,184,49,185,49,492,51,493,51,187,76,494,51,495,51,496,51,497,76,3],
     // 80
-    r#"slack outbox ls
-
-Queued replies: file, dest, attempts, error
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[498,499,3,1,500,98,3,47,48,49,50,51,52,49,53,49,3],
     // 81
-    r#"slack pinlog
-
-Pinned status board: the pinned top-level message is the current state (edited
-in place, silent); each change is one thread reply (the log, notifies)
-
-Commands:
-  slack pinlog new <channel> [state]        Post a NEW board in a channel and
-  [reason]                                  pin it — the state is the top-level
-                                            message; prints the board's id
-                                            (C…:ts)
-  slack pinlog set <board> [state]          Change a board: replace its state
-  [reason]                                  (silent edit) AND post the reason in
-                                            its thread (notifies)
-  slack pinlog note <board> <reason>        Post only a reason in a board's
-                                            thread (notifies); the state stays
-                                            as is
-  slack pinlog get <board>                  Show a board's state and its log
-                                            (read-only)          [aliases: show]
-  slack pinlog ls <channel>                 List the boards in a channel, found
-                                            by their footer (read-only)
-                                                                 [aliases: list]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[501,502,3,47,48,49,50,51,52,49,53,49,503,91,504,51,505,51,506,51,110,83,84,76,3],
     // 82
-    r#"slack pinlog get <board>
-
-Show a board's state and its log (read-only)
-
-Positionals:
-  board  The board: permalink, #chan:ts, or C…:ts            [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --json       One JSON object: {id, isPinlog, updated, head, log[]}
-                                                      [boolean] [default: false]
-      --as-bot     Act via the bot token (xoxb / SLACK_BOT_TOKEN). A board the
-                   bot created can only be updated --as-bot: Slack lets a token
-                   edit only its own messages.        [boolean] [default: false]"#,
+    &[507,508,3,1,509,3,510,3,511,3,512,3,513,514,3,60,515,51,3,47,48,49,50,51,52,49,53,49,516,91,110,83,517,76,518,76,3],
     // 83
-    r#"slack pinlog ls <channel>
-
-List the boards in a channel, found by their footer (read-only)
-
-Positionals:
-  channel                                                    [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-  -n, --limit      How many recent channel messages to scan
-                                                         [number] [default: 500]
-      --as-bot     Act via the bot token (xoxb / SLACK_BOT_TOKEN). A board the
-                   bot created can only be updated --as-bot: Slack lets a token
-                   edit only its own messages.        [boolean] [default: false]"#,
+    &[519,520,3,60,521,62,3,47,48,49,50,51,52,49,53,49,522,126,523,76,127,51,3],
     // 84
-    r##"slack pinlog new <channel> [state] [reason]
-
-Post a NEW board in a channel and pin it — the state is the top-level message;
-prints the board's id (C…:ts)
-
-Positionals:
-  channel  #chan or channel ID                               [string] [required]
-  state    The whole state (\n for newlines), or use --file             [string]
-  reason   Optional: why the board exists — its first thread reply      [string]
-
-Options:
-      --version             Show version number                        [boolean]
-  -w, --workspace           Workspace name                              [string]
-      --as-user             Act as the user session on purpose (not accepted for
-                            writes from inside an agent: name the person with
-                            slack @<who>)                              [boolean]
-  -h, --help                Show help                                  [boolean]
-      --file                Read the state from a file (- = stdin); then the
-                            only positional after <channel> is the reason
-                                                                        [string]
-      --code                Safety hash to confirm (printed by the preview)
-                                                                        [string]
-      --allow-url-adjacent  Warn instead of refusing ambiguous bare URL
-                            boundaries                [boolean] [default: false]
-      --as-bot              Act via the bot token (xoxb / SLACK_BOT_TOKEN). A
-                            board the bot created can only be updated --as-bot:
-                            Slack lets a token edit only its own messages.
-                                                      [boolean] [default: false]
-
-Examples:
-  slack pinlog new "#gtm"                   preview, then rerun with --code
-  "販売ブロッカー\n1. 見積テンプレ — 未""##,
+    &[524,525,3,60,526,62,527,62,3,47,48,49,50,51,52,49,53,49,528,126,529,51,3],
     // 85
-    r#"slack pinlog note <board> <reason>
-
-Post only a reason in a board's thread (notifies); the state stays as is
-
-Positionals:
-  board   The board: permalink, #chan:ts, or the id `new` printed
-                                                             [string] [required]
-  reason  One short line, e.g. still blocked — chased X      [string] [required]
-
-Options:
-      --version             Show version number                        [boolean]
-  -w, --workspace           Workspace name                              [string]
-      --as-user             Act as the user session on purpose (not accepted for
-                            writes from inside an agent: name the person with
-                            slack @<who>)                              [boolean]
-  -h, --help                Show help                                  [boolean]
-      --code                Safety hash to confirm (printed by the preview)
-                                                                        [string]
-      --allow-url-adjacent  Warn instead of refusing ambiguous bare URL
-                            boundaries                [boolean] [default: false]
-      --as-bot              Act via the bot token (xoxb / SLACK_BOT_TOKEN). A
-                            board the bot created can only be updated --as-bot:
-                            Slack lets a token edit only its own messages.
-                                                      [boolean] [default: false]"#,
+    &[530,531,3,60,526,62,532,62,3,47,48,49,50,51,52,49,53,49,533,126,534,49,535,51,3],
     // 86
-    r#"slack pinlog pin <board>
-
-Positionals:
-  board                                                      [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --as-bot     Act via the bot token (xoxb / SLACK_BOT_TOKEN). A board the
-                   bot created can only be updated --as-bot: Slack lets a token
-                   edit only its own messages.        [boolean] [default: false]"#,
+    &[536,537,3,60,526,62,3,47,48,49,50,51,52,49,53,49,538,126,539,126,540,541,542,51,3],
     // 87
-    r#"slack pinlog set <board> [state] [reason]
-
-Change a board: replace its state (silent edit) AND post the reason in its
-thread (notifies)
-
-Positionals:
-  board   The board: permalink, #chan:ts, or the id `new` printed
-                                                             [string] [required]
-  state   The WHOLE new state, not a diff (or --file)                   [string]
-  reason  One short line: what changed and why (required)               [string]
-
-Options:
-      --version             Show version number                        [boolean]
-  -w, --workspace           Workspace name                              [string]
-      --as-user             Act as the user session on purpose (not accepted for
-                            writes from inside an agent: name the person with
-                            slack @<who>)                              [boolean]
-  -h, --help                Show help                                  [boolean]
-      --file                Read the state from a file (- = stdin); then the
-                            only positional after <board> is the reason [string]
-      --adopt               Allow a message WITHOUT the pinlog footer: turn a
-                            hand-run board into one   [boolean] [default: false]
-      --code                Safety hash to confirm (printed by the preview)
-                                                                        [string]
-      --allow-url-adjacent  Warn instead of refusing ambiguous bare URL
-                            boundaries                [boolean] [default: false]
-      --as-bot              Act via the bot token (xoxb / SLACK_BOT_TOKEN). A
-                            board the bot created can only be updated --as-bot:
-                            Slack lets a token edit only its own messages.
-                                                      [boolean] [default: false]
-
-Examples:
-  slack pinlog set <board-link> "販売ブロッカー\n1. 見積テンプレ — 済"
-  "見積テンプレ: 未 → 済"
-  slack pinlog set <board-link> --file      state from a file
-  board.md "見積テンプレ: 未 → 済""#,
+    &[543,544,3,60,515,62,3,47,48,49,50,51,52,49,53,49,516,91,110,83,517,76,518,76,3],
     // 88
-    r#"slack poll [target] [question] [choices..]
-
-Post a poll with its choices pre-seeded as 1️⃣..🔟 reactions, then count them
-(confirm-hash safety gate)
-
-Positionals:
-  target    #chan, @user, #chan:thread_ts, or permalink (omit with
-            --results/--close)                                          [string]
-  question  The question. @tags are optional here — unlike `ask`, a poll needs
-            no addressee: anyone who can see it may vote.               [string]
-  choices   2..10 choices, seeded as 1️⃣..🔟 reactions for voters to click
-                                                           [array] [default: []]
-
-Options:
-      --version             Show version number                        [boolean]
-  -w, --workspace           Workspace name                              [string]
-      --as-user             Act as the user session on purpose (not accepted for
-                            writes from inside an agent: name the person with
-                            slack @<who>)                              [boolean]
-  -h, --help                Show help                                  [boolean]
-      --multi               Let one person pick several choices (default: one
-                            vote per person)          [boolean] [default: false]
-      --until               Deadline shown in the message (display only —
-                            closing is still `--close`)                 [string]
-      --results             Count an existing poll: pass its permalink. Posts
-                            nothing; only edit is the invalid-ballot notice in
-                            the poll itself (--no-notify to suppress).  [string]
-      --close               Count an existing poll AND freeze the tally into the
-                            message. Only the poster can do this.       [string]
-      --names               Also list who voted for what (stderr)
-                                                      [boolean] [default: false]
-      --no-notify           With --results: do not write the invalid-ballot
-                            notice back into the message (keeps it strictly
-                            read-only)                [boolean] [default: false]
-      --code                Safety hash to confirm the post             [string]
-      --body                Extra context shown under the question      [string]
-      --allow-url-adjacent  Warn instead of refusing ambiguous bare URL
-                            boundaries                [boolean] [default: false]
-      --channel-id          Raw channel ID                              [string]
-      --user-id             Raw user ID (opens DM)                      [string]
-      --as-bot              Post via the bot token (xoxb / SLACK_BOT_TOKEN) so a
-                            DM notifies the recipient — and so YOUR OWN vote
-                            counts, since the seeds are then the bot's. @tags
-                            and an @user target then resolve with the bot token
-                            too (needs users:read).   [boolean] [default: false]"#,
+    &[545,546,3,60,547,62,548,51,3,47,48,49,50,51,52,49,53,49,3],
     // 89
-    r#"slack react <target> <emoji>
-
-Add (or --remove) an emoji reaction — a lightweight ack that doesn't grow the
-thread
-
-Positionals:
-  target  #chan:ts, @user:ts, or permalink                   [string] [required]
-  emoji   Emoji shortcode without colons (e.g. eyes, white_check_mark,
-          hourglass)                                         [string] [required]
-
-Options:
-      --version     Show version number                                [boolean]
-  -w, --workspace   Workspace name                                      [string]
-      --as-user     Act as the user session on purpose (not accepted for writes
-                    from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help        Show help                                          [boolean]
-      --remove      Remove the reaction instead of adding it
-                                                      [boolean] [default: false]
-      --channel-id  Raw channel ID                                      [string]"#,
+    &[549,550,3,47,48,49,50,51,52,49,53,49,551,552,172,107,553,51,3],
     // 90
-    r#"slack relay
-
-Set up / check the real-time relay for `slack stream` (a Cloudflare Worker)
-
-Commands:
-  slack relay init [dir]  Scaffold a deployable relay Worker folder (local files
-                          only; prints a fresh RELAY_TOKEN and the next steps)
-  slack relay health      GET /health on the relay (SLACK_RELAY_URL /
-                          SLACK_RELAY_TOKEN); exit 0 = ok
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[554,555,3,1,556,557,558,3,559,560,561,3,562,563,3,47,48,49,50,51,52,49,53,49,564,565,566,325,567,76,3],
     // 91
-    r#"slack relay health
-
-GET /health on the relay (SLACK_RELAY_URL / SLACK_RELAY_TOKEN); exit 0 = ok
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --url        Relay URL (default: $SLACK_RELAY_URL)                [string]
-      --token      Relay token (default: $SLACK_RELAY_TOKEN)            [string]"#,
+    &[568,569,3,47,48,49,50,51,52,49,53,49,564,565,566,325,567,76,3],
     // 92
-    r#"slack relay init [dir]
-
-Scaffold a deployable relay Worker folder (local files only; prints a fresh
-RELAY_TOKEN and the next steps)
-
-Positionals:
-  dir  Folder to create                    [string] [default: "slack-hub-relay"]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --name       Worker name (default: the folder's name)             [string]
-      --force      Overwrite files that already exist [boolean] [default: false]
-      --slack-hub  slack-hub dependency spec (default: this CLI's version), e.g.
-                   latest or file:../slack-hub                          [string]"#,
+    &[570,571,3,60,572,62,3,47,48,49,50,51,52,49,53,49,573,51,574,76,575,51,3],
     // 93
-    r#"slack reply [dest] [message]
-
-Reply in a thread — an alias, a permalink or #chan:<ts> — with the directory's
-prefix (confirm-hash gate, like send)
-
-Positionals:
-  dest     alias | permalink | #chan:<ts> | <ts> (in settings' channel). Omit
-           with --to                                                    [string]
-  message  Text, or - for stdin                                         [string]
-
-Options:
-      --version             Show version number                        [boolean]
-  -w, --workspace           Workspace name                              [string]
-      --as-user             Act as the user session on purpose (not accepted for
-                            writes from inside an agent: name the person with
-                            slack @<who>)                              [boolean]
-  -h, --help                Show help                                  [boolean]
-      --json                On success print one JSON line: {ok, channel, ts,
-                            thread_ts, permalink?}    [boolean] [default: false]
-      --to                  Permalink of the message you are answering: replies
-                            in ITS thread; with a dest, refuses when they differ
-                                                                        [string]
-      --any-thread          With --to and a dest: post to dest even when the
-                            message is in another thread
-                                                      [boolean] [default: false]
-      --prefix              Override settings' prefix ("" for none)     [string]
-      --code                Safety hash to confirm send                 [string]
-      --as-bot              Send via the bot token (default: settings' as_bot)
-                                                                       [boolean]
-      --allow-url-adjacent  Warn instead of refusing ambiguous bare URL
-                            boundaries                [boolean] [default: false]
-      --fix-urls            Wrap ambiguous bare URLs as <url> (cut at the first
-                            non-ASCII character / trailing punctuation) before
-                            sending                   [boolean] [default: false]
-      --broadcast           Also send to channel      [boolean] [default: false]
-      --mentions            Convert @handle tokens to real mentions
-                            (--no-mentions for literal text)
-                                                       [boolean] [default: true]"#,
+    &[576,577,3,60,572,62,3,47,48,49,50,51,52,49,53,49,578,76,575,51,3],
     // 94
-    r#"slack schedule
-
-Manage scheduled messages
-
-Commands:
-  slack schedule send <target> <message>  Schedule a message for later delivery
-  slack schedule ls                       List pending scheduled messages
-                                                                 [aliases: list]
-  slack schedule rm <target> <id>         Delete a scheduled message
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[579,580,3,60,572,62,3,47,48,49,50,51,52,49,53,49,581,51,582,49,583,49,575,51,3],
     // 95
-    r#"slack schedule ls
-
-List pending scheduled messages
-
-Positionals:
-  target  #channel to filter by                                         [string]
-
-Options:
-      --version     Show version number                                [boolean]
-  -w, --workspace   Workspace name                                      [string]
-      --as-user     Act as the user session on purpose (not accepted for writes
-                    from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help        Show help                                          [boolean]
-      --channel-id  Raw channel ID                                      [string]
-      --as-bot      List what the BOT token scheduled. A message from `schedule
-                    send --as-bot` belongs to the app, so the user token's
-                    listing does not contain it — and an invisible pending
-                    message cannot be cancelled.      [boolean] [default: false]"#,
+    &[584,585,3,60,572,62,3,47,48,49,50,51,52,49,53,49,575,51,3],
     // 96
-    r#"slack schedule rm <target> <id>
-
-Delete a scheduled message
-
-Positionals:
-  target  #channel or @user                                  [string] [required]
-  id      Scheduled message ID                               [string] [required]
-
-Options:
-      --version     Show version number                                [boolean]
-  -w, --workspace   Workspace name                                      [string]
-      --as-user     Act as the user session on purpose (not accepted for writes
-                    from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help        Show help                                          [boolean]
-      --code        Safety hash to confirm                              [string]
-      --channel-id  Raw channel ID                                      [string]
-      --as-bot      Cancel a message scheduled with `schedule send --as-bot`. It
-                    belongs to the bot token, so the user token cannot delete
-                    it.                               [boolean] [default: false]"#,
+    &[586,587,3,1,588,557,589,590,591,3,592,593,594,217,3,47,48,49,50,51,52,49,53,49,595,76,3],
     // 97
-    r#"slack schedule send <target> <message>
-
-Schedule a message for later delivery
-
-Positionals:
-  target   #chan, @user, #chan:thread_ts, or permalink (a message permalink
-           replies in its thread)                            [string] [required]
-  message                                                    [string] [required]
-
-Options:
-      --version             Show version number                        [boolean]
-  -w, --workspace           Workspace name                              [string]
-      --as-user             Act as the user session on purpose (not accepted for
-                            writes from inside an agent: name the person with
-                            slack @<who>)                              [boolean]
-  -h, --help                Show help                                  [boolean]
-      --at                  Delivery time (ISO datetime or Unix ts)
-                                                             [string] [required]
-      --code                Safety hash to confirm                      [string]
-      --allow-url-adjacent  Warn instead of refusing ambiguous bare URL
-                            boundaries                [boolean] [default: false]
-      --channel-id          Raw channel ID                              [string]
-      --user-id             Raw user ID (opens DM)                      [string]
-      --as-bot              Schedule via the bot token (xoxb / SLACK_BOT_TOKEN)
-                            so a DM notifies the recipient. Without it a
-                            scheduled DM to yourself is posted by you, and Slack
-                            never notifies you of your own message — it fires
-                            into silence.             [boolean] [default: false]"#,
+    &[596,597,3,47,48,49,50,51,52,49,53,49,595,76,3],
     // 98
-    r#"slack search <query>
-
-Full-text search
-
-Positionals:
-  query                                                      [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-  -n, --count                                            [number] [default: 100]
-      --json       Output raw JSON                    [boolean] [default: false]"#,
+    &[598,599,3,60,441,62,600,126,3,47,182,49,183,51,184,49,185,49,601,76,3],
     // 99
-    r#"slack send <target> <message>
-
-Send a message (confirm-hash safety gate); - as the message reads stdin
-
-Positionals:
-  target   #chan, @user, #chan:thread_ts, or permalink (a message permalink
-           replies in its thread)                            [string] [required]
-  message                                                    [string] [required]
-
-Options:
-      --version             Show version number                        [boolean]
-  -w, --workspace           Workspace name                              [string]
-      --as-user             Act as the user session on purpose (not accepted for
-                            writes from inside an agent: name the person with
-                            slack @<who>)                              [boolean]
-  -h, --help                Show help                                  [boolean]
-      --code                Safety hash to confirm send                 [string]
-      --allow-url-adjacent  Warn instead of refusing ambiguous bare URL
-                            boundaries                [boolean] [default: false]
-      --fix-urls            Wrap ambiguous bare URLs as <url> (cut at the first
-                            non-ASCII character / trailing punctuation) before
-                            sending                   [boolean] [default: false]
-      --channel-id          Raw channel ID                              [string]
-      --user-id             Raw user ID (opens DM)                      [string]
-      --as-bot              Send via the bot token (xoxb / SLACK_BOT_TOKEN) so a
-                            DM notifies the recipient and can be two-way
-                                                      [boolean] [default: false]
-      --broadcast           Also send to channel: broadcast a threaded reply
-                            back to the channel (Slack's "Also send to #channel"
-                            checkbox). Only effective with a thread target.
-                                                      [boolean] [default: false]
-      --mentions            Convert @handle tokens to real <@USERID> mentions
-                            (on by default; resolves via users.list, then
-                            channel members for Slack Connect guests).
-                            Unresolved handles stay as plain text. The confirm
-                            preview shows the converted message before sending.
-                            Disable with --no-mentions for literal @text.
-                                                       [boolean] [default: true]
-      --to                  Permalink of the message you are answering: refuses
-                            when it is not in the target's thread (see also
-                            `slack reply --to`)                         [string]
-      --json                On success print one JSON line: {ok, channel, ts,
-                            thread_ts?, permalink?}   [boolean] [default: false]
-      --any-thread          With --to: send even when the message is in another
-                            thread                    [boolean] [default: false]"#,
+    &[602,603,3,60,604,62,3,47,48,49,50,51,52,49,53,49,3],
     // 100
-    r#"slack sent [query]
-
-Search what THIS machine posted/edited (send, ask, poll, edit) and who sent it —
-read-only, local log
-
-Positionals:
-  query  Substring of the message text (case-insensitive)               [string]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --channel    Channel/DM id (C…/D…) or the target as typed (#eng, @bob)
-                                                                        [string]
-      --since      Only newer than this: 30m, 2h, 7d, 1w, or an ISO date[string]
-      --session    Agent session id (prefix match)                      [string]
-      --cwd        Working directory the sender ran in (prefix match)   [string]
-      --kind       Only this kind of write
-                               [string] [choices: "send", "ask", "poll", "edit"]
-      --json       One JSON object per line (every recorded field)
-                                                      [boolean] [default: false]
-  -n, --count      Max rows (newest first)                [number] [default: 50]"#,
+    &[605,606,3,60,607,62,608,126,3,47,182,49,183,51,184,49,185,49,609,51,601,76,3],
     // 101
-    r#"slack stream
-
-Print every new message matching --grep, across all channels the identity is in
-(threads included); resumable
-
-Options:
-      --version        Show version number                             [boolean]
-  -w, --workspace      Workspace name                                   [string]
-      --as-user        Stream as the user identity (sees the user's DMs) instead
-                       of the bot                     [boolean] [default: false]
-  -h, --help           Show help                                       [boolean]
-  -e, --grep           Regex matched against each message's text (raw, e.g.
-                       <@U00000001>). Non-matching messages are never printed or
-                       logged                                [string] [required]
-  -i, --ignore-case    Case-insensitive --grep        [boolean] [default: false]
-      --channel        Only these channels (#name, id or permalink); repeatable
-                                                                         [array]
-      --replies-to     Also print replies in threads this id started or replied
-                       in (user U…/bot B…; `self` = the streaming identity),
-                       --grep or not; repeatable                         [array]
-      --json           One JSON object per match: type, channel{id,name}, ts,
-                       thread_ts, user{id,name}, text, permalink, match (grep |
-                       replies-to)                    [boolean] [default: false]
-      --once           Scan once from the saved cursor (or --since) and exit: 0
-                       = matches printed, 2 = none, 3 = failure
-                                                      [boolean] [default: false]
-      --since          Replay from this long ago (e.g. 30m, 2h), ignoring the
-                       saved cursor                                     [string]
-      --interval       Poll interval (e.g. 30s, 2m)    [string] [default: "45s"]
-      --thread-window  Watch replies in threads whose parent is at most this old
-                                                        [string] [default: "3d"]
-      --threads-file   Poll registered threads at any age; reload a file of
-                       CHANNEL_ID:THREAD_TS lines on each poll          [string]
-      --thread-scan    Polling: re-read each channel's whole --thread-window
-                       this often (cycles in between read only what is new)
-                                                        [string] [default: "3m"]
-      --calls-per-min  Polling: pace conversations.history/replies to this many
-                       calls per minute (0 = unpaced)     [number] [default: 40]
-      --state          Cursor file (default: one per identity+grep+channels
-                       under $XDG_STATE_HOME/slack-hub/stream/)         [string]
-      --relay          Use the doorbell relay (`slack relay init`) when
-                       SLACK_RELAY_URL and SLACK_RELAY_TOKEN are set; --no-relay
-                       polls only                      [boolean] [default: true]
-      --reconcile      While the relay is connected, poll this rarely as a
-                       safety net                       [string] [default: "5m"]
-      --inbox          Also write each match into the inbox/ of every
-                       .slack-hub/ that subscribes its thread (redacted,
-                       text-only)                     [boolean] [default: false]
-      --reactions      Relay only: also print reaction_added bells as {type:
-                       "reaction", channel, ts, user} (the emoji: reactions.get)
-                                                      [boolean] [default: false]"#,
+    &[610,611,3,60,604,62,3,47,48,49,50,51,52,49,53,49,612,51,3],
     // 102
-    r#"slack tail [target]
-
-Stream new messages in real time (like tail -f)
-
-Positionals:
-  target  #channel or @user to follow                                   [string]
-
-Options:
-      --version          Show version number                           [boolean]
-  -w, --workspace        Workspace name                                 [string]
-      --as-user          Act as the user session on purpose (not accepted for
-                         writes from inside an agent: name the person with slack
-                         @<who>)                                       [boolean]
-  -h, --help             Show help                                     [boolean]
-      --since            Backfill from N ago (e.g. 10m, 2h, 1d)         [string]
-      --thread           Follow a single thread by timestamp            [string]
-      --watch-thread     Watch the channel's top-level timeline AND one thread's
-                         replies together (ts or permalink)             [string]
-      --me               Filter to messages that mention you
-                                                      [boolean] [default: false]
-      --interval         Poll interval in ms (default 60s; use --interval=3000
-                         for near-real-time)           [number] [default: 60000]
-      --timeout          Auto-stop after this long (e.g. 30m, 2h). Exit code 0
-                         even if nothing arrived.                       [string]
-      --exit-on-message  Stop as soon as the first new message from someone else
-                         arrives (wait-for-reply)     [boolean] [default: false]
-      --rtm              Use RTM WebSocket when available (xoxc + cookie); pass
-                         --no-rtm to force polling     [boolean] [default: true]"#,
+    &[613,614,3,1,615,3,616,3,617,3,618,3,619,3,620,3,621,622,623,3,624,625,626,627,628,3,3,47,48,49,50,51,52,49,53,49,3],
     // 103
-    r#"slack thread <target> <ts>
-
-Show thread messages
-
-Positionals:
-  target                                                     [string] [required]
-  ts                                                         [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-  -n, --limit                                            [number] [default: 100]
-      --format     jsonl exposes raw ts/user/text (incl. external-guest user
-                   IDs); tsv: <ts> TAB <user|bot id> TAB <text, \ \n \r \t
-                   escaped> [files: N], every page
-                    [string] [choices: "text", "jsonl", "tsv"] [default: "text"]
-      --json       Alias for --format=jsonl           [boolean] [default: false]
-      --since      Only messages after this ts (reads every page)       [string]"#,
+    &[629,630,3,47,48,49,50,51,52,49,53,49,631,51,632,51,3],
     // 104
-    r#"slack tick <target> [n]
-
-Tick item n of a posted checklist (⬜ n. → ✅ n.), nothing else changed; without
-n, the one open item (confirm-hash gate, like edit)
-
-Positionals:
-  target  #chan:ts, @user:ts, or permalink                   [string] [required]
-  n       Item number                                                   [number]
-
-Options:
-      --version     Show version number                                [boolean]
-  -w, --workspace   Workspace name                                      [string]
-      --as-user     Act as the user session on purpose (not accepted for writes
-                    from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help        Show help                                          [boolean]
-      --code        Safety hash to confirm the edit                     [string]
-      --channel-id  Raw channel ID                                      [string]
-      --as-bot      Edit as the bot (needed for a message the bot posted)
-                                                      [boolean] [default: false]"#,
+    &[633,634,3,47,48,49,50,51,52,49,53,49,3],
     // 105
-    r#"slack todo
-
-Reaction-backed task tracking (:pushpin: marks a task, progress lives in a
-second reaction)
-
-Commands:
-  slack todo ls                    List everyone's tasks (has: — read-only, one
-                                   search per run)               [aliases: list]
-  slack todo set <target> <state>  Move a task to a progress state (adds the new
-                                   reaction before removing the old one)
-  slack todo flag <target> <flag>  Add (or --remove) a reason flag (alert |
-                                   needs-discussion | waiting | blocked) — flags
-                                   stack, independent of progress
-  slack todo doctor                Find messages carrying two or more progress
-                                   reactions (--fix repairs them)
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --cache      Use ~/.config/slack-cli/cache.json for channel/user lookups
-                   (--no-cache to bypass)              [boolean] [default: true]"#,
+    &[635,636,3,47,48,49,50,51,52,49,53,49,637,49,3],
     // 106
-    r#"slack todo doctor
-
-Find messages carrying two or more progress reactions (--fix repairs them)
-
-Options:
-      --version     Show version number                                [boolean]
-  -w, --workspace   Workspace name                                      [string]
-      --as-user     Act as the user session on purpose (not accepted for writes
-                    from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help        Show help                                          [boolean]
-      --cache       Use ~/.config/slack-cli/cache.json for channel/user lookups
-                    (--no-cache to bypass)             [boolean] [default: true]
-      --in          Channel to scan (#chan)                  [string] [required]
-      --fix         Repair findings (keeps the highest-priority state)
-                                                      [boolean] [default: false]
-      --limit       Max messages to scan                [number] [default: 1000]
-      --channel-id  Raw channel ID                                      [string]"#,
+    &[638,639,3,1,640,3,641,3,3,47,642,49,643,51,644,49,645,49,646,51,647,51,648,76,649,76,650,76,651,76,652,76,3],
     // 107
-    r#"slack todo flag <target> <flag>
-
-Add (or --remove) a reason flag (alert | needs-discussion | waiting | blocked) —
-flags stack, independent of progress
-
-Positionals:
-  target  #chan:ts or permalink                              [string] [required]
-  flag    waiting = the other party in this conversation owes a reply; blocked =
-          stuck on something outside it
-           [string] [required] [choices: "alert", "needs-discussion", "waiting",
-                                                                      "blocked"]
-
-Options:
-      --version     Show version number                                [boolean]
-  -w, --workspace   Workspace name                                      [string]
-      --as-user     Act as the user session on purpose (not accepted for writes
-                    from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help        Show help                                          [boolean]
-      --cache       Use ~/.config/slack-cli/cache.json for channel/user lookups
-                    (--no-cache to bypass)             [boolean] [default: true]
-      --remove      Remove the flag instead of adding it
-                                                      [boolean] [default: false]
-      --channel-id  Raw channel ID                                      [string]"#,
+    &[653,654,3,47,642,49,643,51,644,49,645,49,646,51,647,51,648,76,649,76,650,76,651,76,652,76,655,51,3],
     // 108
-    r#"slack todo ls
-
-List everyone's tasks (has: — read-only, one search per run)
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --cache      Use ~/.config/slack-cli/cache.json for channel/user lookups
-                   (--no-cache to bypass)              [boolean] [default: true]
-      --state      open (default) = marked and not done/dropped; untriaged =
-                   marked with no progress; stuck = unfinished with a reason
-                   flag
-  [string] [choices: "open", "untriaged", "pending", "doing", "done", "dropped",
-                                                      "stuck"] [default: "open"]
-      --in         Limit to a channel (#chan)                           [string]
-      --from       Limit to a sender (@user, or 'me') — usually the person a
-                   task is waiting on                                   [string]
-  -n, --count      Max results                            [number] [default: 50]
-      --json                                          [boolean] [default: false]
-      --mine       Only your own reactions (hasmy:) — same as `slack mytodo ls`
-                                                      [boolean] [default: false]"#,
+    &[656,657,3,47,65,49,658,51,67,49,68,49,659,51,660,51,661,76,662,76,663,76,664,76,665,76,3],
     // 109
-    r#"slack todo set <target> <state>
-
-Move a task to a progress state (adds the new reaction before removing the old
-one)
-
-Positionals:
-  target  #chan:ts or permalink                              [string] [required]
-  state     [string] [required] [choices: "pending", "doing", "done", "dropped"]
-
-Options:
-      --version     Show version number                                [boolean]
-  -w, --workspace   Workspace name                                      [string]
-      --as-user     Act as the user session on purpose (not accepted for writes
-                    from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help        Show help                                          [boolean]
-      --cache       Use ~/.config/slack-cli/cache.json for channel/user lookups
-                    (--no-cache to bypass)             [boolean] [default: true]
-      --channel-id  Raw channel ID                                      [string]"#,
+    &[666,3,47,642,49,643,51,644,49,645,49,646,51,647,51,648,76,649,76,650,76,651,76,652,76,3],
     // 110
-    r#"slack todos
-
-Slack's To-dos tab — your personal to-dos (requires xoxc desktop token). Not
-`slack todo` (reaction tasks)
-
-Commands:
-  slack todos ls             List your To-dos, soonest due first
-                                                       [default] [aliases: list]
-  slack todos add <target>   Add a message to your To-dos (two-step: preview,
-                             then --code)
-  slack todos done <target>  Check a to-do off (--undo reopens it)
-                                                             [aliases: complete]
-  slack todos edit <target>  Change a to-do's due date, or switch it between
-                             to-do and saved item
-  slack todos rm <target>    Remove a message from your To-dos (the message
-                             stays)                    [aliases: remove, delete]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --filter     todo = open to-dos; saved = everything saved; completed;
-                   archived
-  [string] [choices: "todo", "saved", "completed", "archived"] [default: "todo"]
-  -n, --limit      At most this many items                [number] [default: 50]
-      --json       One JSON object per item (raw fields + permalink + message
-                   text)                              [boolean] [default: false]"#,
+    &[667,668,3,47,65,49,669,51,67,49,68,49,3],
     // 111
-    r#"slack todos add <target>
-
-Add a message to your To-dos (two-step: preview, then --code)
-
-Positionals:
-  target  Message permalink or #chan:<ts>                    [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --due        Due time (ISO datetime or Unix ts)                   [string]
-      --saved      Save it without a checkbox instead of as a to-do
-                                                      [boolean] [default: false]
-      --code       Confirmation code from the preview                   [string]"#,
+    &[670,671,3,47,65,49,669,51,67,49,68,49,672,62,3],
     // 112
-    r#"slack todos done <target>
-
-Check a to-do off (--undo reopens it)
-
-Positionals:
-  target  Message permalink or #chan:<ts>                    [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --undo       Mark it not done again             [boolean] [default: false]
-      --code       Confirmation code from the preview                   [string]"#,
+    &[673,674,3,47,48,49,50,51,52,49,53,49,3],
     // 113
-    r#"slack todos rm <target>
-
-Remove a message from your To-dos (the message stays)
-
-Positionals:
-  target  Message permalink or #chan:<ts>                    [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --code       Confirmation code from the preview                   [string]"#,
+    &[675,676,3,60,230,62,3,47,48,49,50,51,52,49,53,49,677,76,3],
     // 114
-    r#"slack todos edit <target>
-
-Change a to-do's due date, or switch it between to-do and saved item
-
-Positionals:
-  target  Message permalink or #chan:<ts>                    [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --due        New due time (ISO datetime or Unix ts), or `none` to clear it
-                                                                        [string]
-      --todo       Make it a to-do (with a checkbox)                   [boolean]
-      --saved      Make it a plain saved item (no checkbox)            [boolean]
-      --code       Confirmation code from the preview                   [string]"#,
+    &[678,679,3,60,230,62,3,47,48,49,50,51,52,49,53,49,3],
     // 115
-    r#"slack todos ls
-
-List your To-dos, soonest due first
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --filter     todo = open to-dos; saved = everything saved; completed;
-                   archived
-  [string] [choices: "todo", "saved", "completed", "archived"] [default: "todo"]
-  -n, --limit      At most this many items                [number] [default: 50]
-      --json       One JSON object per item (raw fields + permalink + message
-                   text)                              [boolean] [default: false]"#,
+    &[680,681,3,47,65,49,658,51,67,49,68,49,682,51,661,76,3],
     // 116
-    r#"slack upgrade
-
-Update slack-hub with the package manager that installed it
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --check      Report only; install nothing       [boolean] [default: false]
-      --to         A version or dist-tag to install, e.g. 1.2.3         [string]"#,
+    &[683,684,3,47,65,49,658,51,67,49,68,49,661,76,3],
     // 117
-    r#"slack upload <target> <file..>
-
-Upload one or more files to a channel or DM
-
-Positionals:
-  target  #chan, @user, #chan:thread_ts, or permalink (a message permalink
-          replies in its thread)                             [string] [required]
-  file    Path(s) to file(s)                    [array] [required] [default: []]
-
-Options:
-      --version             Show version number                        [boolean]
-  -w, --workspace           Workspace name                              [string]
-      --as-user             Act as the user session on purpose (not accepted for
-                            writes from inside an agent: name the person with
-                            slack @<who>)                              [boolean]
-  -h, --help                Show help                                  [boolean]
-      --title               Title (single file only)                    [string]
-      --comment             Initial comment (first file)                [string]
-      --allow-url-adjacent  Warn instead of refusing ambiguous bare URL
-                            boundaries                [boolean] [default: false]
-      --code                4-hex safety code to confirm upload         [string]
-      --channel-id                                                      [string]
-      --user-id                                                         [string]
-      --as-bot              Upload via the bot token (xoxb / SLACK_BOT_TOKEN);
-                            `slack @bot upload …` does this too
-                                                      [boolean] [default: false]"#,
+    &[685,3,47,48,49,50,51,52,49,53,49,3],
     // 118
-    r#"slack user
-
-User commands
-
-Commands:
-  slack user ls          List workspace members                  [aliases: list]
-  slack user get <user>  Show user details
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[686,687,3,1,688,3,689,3,3,47,48,49,50,51,52,49,53,49,3],
     // 119
-    r#"slack user get <user>
-
-Show user details
-
-Positionals:
-  user  @handle or user ID                                   [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[690,691,3,60,692,693,3,47,48,49,50,51,52,49,53,49,694,51,695,76,696,51,3],
     // 120
-    r#"slack user ls
-
-List workspace members
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-  -n, --limit                                            [number] [default: 200]
-  -f, --filter                                                          [string]
-      --format     [string] [choices: "text", "jsonl", "yaml"] [default: "text"]
-      --json       Alias for --format=jsonl           [boolean] [default: false]
-      --external   Also include people reachable only through Slack Connect
-                   shared channels — they are in ANOTHER workspace, so
-                   users.list never returns them (costs one API call per shared
-                   channel)                           [boolean] [default: false]"#,
+    &[697,698,3,47,48,49,50,51,52,49,53,49,699,51,700,51,3],
     // 121
-    r#"slack user
-
-User commands
-
-Commands:
-  slack usr ls          List workspace members                   [aliases: list]
-  slack usr get <user>  Show user details
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[701,702,3,60,703,62,3,47,48,49,50,51,52,49,53,49,704,705,706,707,708,51,709,76,3],
     // 122
-    r#"slack usr get <user>
-
-Show user details
-
-Positionals:
-  user  @handle or user ID                                   [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]"#,
+    &[710,711,3,47,65,49,66,51,712,76,68,49,713,62,714,76,715,269,716,269,717,76,718,76,719,51,720,721,722,723,724,51,725,726,727,728,729,51,730,194,731,732,733,76,734,76,3],
     // 123
-    r#"slack usr ls
-
-List workspace members
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-  -n, --limit                                            [number] [default: 200]
-  -f, --filter                                                          [string]
-      --format     [string] [choices: "text", "jsonl", "yaml"] [default: "text"]
-      --json       Alias for --format=jsonl           [boolean] [default: false]
-      --external   Also include people reachable only through Slack Connect
-                   shared channels — they are in ANOTHER workspace, so
-                   users.list never returns them (costs one API call per shared
-                   channel)                           [boolean] [default: false]"#,
+    &[735,736,3,60,737,51,3,47,738,49,739,51,740,49,741,49,742,51,743,51,744,51,745,76,746,747,748,51,749,76,750,194,3],
     // 124
-    r#"slack watch <target>
-
-Watch new messages in one Slack thread or existing DM
-
-Positionals:
-  target  Thread permalink, #channel:<ts>, or existing DM (e.g. @alice or D…)
-                                                             [string] [required]
-
-Options:
-      --version    Show version number                                 [boolean]
-  -w, --workspace  Workspace name                                       [string]
-      --as-user    Act as the user session on purpose (not accepted for writes
-                   from inside an agent: name the person with slack @<who>)
-                                                                       [boolean]
-  -h, --help       Show help                                           [boolean]
-      --filter     Regex matched against message text     [string] [default: ""]
-      --format     Output format   [choices: "jsonl", "text"] [default: "jsonl"]
-      --since      Replay from this long ago (e.g. 30m)                 [string]
-      --once       Scan once and exit (2 if there are no matches)
-                                                      [boolean] [default: false]"#,
+    &[751,752,3,47,48,49,50,51,52,49,53,49,753,76,754,51,3],
+    // 125
+    &[755,3,47,642,49,643,51,644,49,645,49,756,51,757,51,758,76,759,76,760,76,761,76,762,76,3],
 ];
+
+pub static ROWS: &[Row] = &[
+    // 0
+    Row { span: false, args: &[Arg::Str("slack <\u{e000}command\u{e001}>\n")] },
+    // 1
+    Row { span: false, args: &[Arg::Str("\u{e000}Commands:\u{e001}")] },
+    // 2
+    Row { span: true, args: &[Arg::Col(Col { text: "slack agent", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Bot agent session status and command heartbeat", padding: None, width: None, right: false })] },
+    // 3
+    Row { span: false, args: &[] },
+    // 4
+    Row { span: true, args: &[Arg::Col(Col { text: "slack read [target]", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Browse messages", padding: None, width: None, right: false })] },
+    // 5
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} msgs]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 6
+    Row { span: true, args: &[Arg::Col(Col { text: "slack thread <target> <ts>", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Show thread messages", padding: None, width: None, right: false })] },
+    // 7
+    Row { span: true, args: &[Arg::Col(Col { text: "slack channel", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Channel commands", padding: None, width: None, right: false })] },
+    // 8
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} channels, ch]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 9
+    Row { span: true, args: &[Arg::Col(Col { text: "slack user", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "User commands", padding: None, width: None, right: false })] },
+    // 10
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} usr]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 11
+    Row { span: true, args: &[Arg::Col(Col { text: "slack news", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Activity feed (mentions to you)", padding: None, width: None, right: false })] },
+    // 12
+    Row { span: true, args: &[Arg::Col(Col { text: "slack search <query>", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Full-text search", padding: None, width: None, right: false })] },
+    // 13
+    Row { span: true, args: &[Arg::Col(Col { text: "slack send <target> <message>", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Send a message (confirm-hash safety gate); - as the message reads stdin", padding: None, width: None, right: false })] },
+    // 14
+    Row { span: true, args: &[Arg::Col(Col { text: "slack jobs [jobId]", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Background `--async` sends: list recent jobs, or show one (status, permalink, error output)", padding: None, width: None, right: false })] },
+    // 15
+    Row { span: true, args: &[Arg::Col(Col { text: "slack init [dir]", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Create .slack-hub/ in a directory: aliases, settings, inbox/outbox (never committed)", padding: None, width: None, right: false })] },
+    // 16
+    Row { span: true, args: &[Arg::Col(Col { text: "slack alias", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Name channels and threads for this directory (the nearest .slack-hub/)", padding: None, width: None, right: false })] },
+    // 17
+    Row { span: true, args: &[Arg::Col(Col { text: "slack reply [dest] [message]", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Reply in a thread — an alias, a permalink or #chan:<ts> — with the directory's prefix (confirm-hash gate, like send)", padding: None, width: None, right: false })] },
+    // 18
+    Row { span: true, args: &[Arg::Col(Col { text: "slack inbox", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "This directory's .slack-hub/inbox/: messages routed here by `slack stream --inbox`", padding: None, width: None, right: false })] },
+    // 19
+    Row { span: true, args: &[Arg::Col(Col { text: "slack done <ref..>", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Mark inbox messages handled (moved to archived/) without replying: a file name, path or message ts", padding: None, width: None, right: false })] },
+    // 20
+    Row { span: true, args: &[Arg::Col(Col { text: "slack outbox", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "This directory's .slack-hub/outbox/: replies queued as files, sent by `outbox flush`", padding: None, width: None, right: false })] },
+    // 21
+    Row { span: true, args: &[Arg::Col(Col { text: "slack ask [target] [question] [choices..]", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Ask a question with its choices pre-seeded as 1️⃣..🔟 reactions (confirm-hash safety gate). Lifecycle: --waitFor=<link> collect, --void=<link> void (verb aliases: `ask collect <link>`, `ask void <link…>`)", padding: None, width: None, right: false })] },
+    // 22
+    Row { span: true, args: &[Arg::Col(Col { text: "slack poll [target] [question] [choices..]", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Post a poll with its choices pre-seeded as 1️⃣..🔟 reactions, then count them (confirm-hash safety gate)", padding: None, width: None, right: false })] },
+    // 23
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} vote]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 24
+    Row { span: true, args: &[Arg::Col(Col { text: "slack sent [query]", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Search what THIS machine posted/edited (send, ask, poll, edit) and who sent it — read-only, local log", padding: None, width: None, right: false })] },
+    // 25
+    Row { span: true, args: &[Arg::Col(Col { text: "slack doctor", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Check the bot token (xoxb) can carry a two-way DM (scopes + Messages Tab)", padding: None, width: None, right: false })] },
+    // 26
+    Row { span: true, args: &[Arg::Col(Col { text: "slack schedule", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Manage scheduled messages", padding: None, width: None, right: false })] },
+    // 27
+    Row { span: true, args: &[Arg::Col(Col { text: "slack edit <target> <newText>", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Edit a sent message", padding: None, width: None, right: false })] },
+    // 28
+    Row { span: true, args: &[Arg::Col(Col { text: "slack tick <target> [n]", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Tick item n of a posted checklist (⬜ n. → ✅ n.), nothing else changed; without n, the one open item (confirm-hash gate, like edit)", padding: None, width: None, right: false })] },
+    // 29
+    Row { span: true, args: &[Arg::Col(Col { text: "slack delete <target>", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Delete a sent message (confirm-hash safety gate)", padding: None, width: None, right: false })] },
+    // 30
+    Row { span: true, args: &[Arg::Col(Col { text: "slack pinlog", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Pinned status board: the pinned top-level message is the current state (edited in place, silent); each change is one thread reply (the log, notifies)", padding: None, width: None, right: false })] },
+    // 31
+    Row { span: true, args: &[Arg::Col(Col { text: "slack react <target> <emoji>", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Add (or --remove) an emoji reaction — a lightweight ack that doesn't grow the thread", padding: None, width: None, right: false })] },
+    // 32
+    Row { span: true, args: &[Arg::Col(Col { text: "slack todo", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Reaction-backed task tracking (:pushpin: marks a task, progress lives in a second reaction)", padding: None, width: None, right: false })] },
+    // 33
+    Row { span: true, args: &[Arg::Col(Col { text: "slack mytodo", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Tasks carrying YOUR reactions (hasmy:) — the my-only half of `todo`", padding: None, width: None, right: false })] },
+    // 34
+    Row { span: true, args: &[Arg::Col(Col { text: "slack upload <target> <file..>", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Upload one or more files to a channel or DM", padding: None, width: None, right: false })] },
+    // 35
+    Row { span: true, args: &[Arg::Col(Col { text: "slack files", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "File commands", padding: None, width: None, right: false })] },
+    // 36
+    Row { span: true, args: &[Arg::Col(Col { text: "slack lists", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Slack Lists — read rows (lists <ref>), or create / add / set (gated, as the bot)", padding: None, width: None, right: false })] },
+    // 37
+    Row { span: true, args: &[Arg::Col(Col { text: "slack download <ref> [dest]", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Download a file attachment (by file ID or file permalink) to disk", padding: None, width: None, right: false })] },
+    // 38
+    Row { span: true, args: &[Arg::Col(Col { text: "slack dump", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Bulk export channel history as markdown", padding: None, width: None, right: false })] },
+    // 39
+    Row { span: true, args: &[Arg::Col(Col { text: "slack todos", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Slack's To-dos tab — your personal to-dos (requires xoxc desktop token). Not `slack todo` (reaction tasks)", padding: None, width: None, right: false })] },
+    // 40
+    Row { span: true, args: &[Arg::Col(Col { text: "slack drafts", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Manage message drafts (requires xoxc desktop token)", padding: None, width: None, right: false })] },
+    // 41
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Authentication and workspace management", padding: None, width: None, right: false })] },
+    // 42
+    Row { span: true, args: &[Arg::Col(Col { text: "slack relay", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Set up / check the real-time relay for `slack stream` (a Cloudflare Worker)", padding: None, width: None, right: false })] },
+    // 43
+    Row { span: true, args: &[Arg::Col(Col { text: "slack watch <target>", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Watch new messages in one Slack thread or existing DM", padding: None, width: None, right: false })] },
+    // 44
+    Row { span: true, args: &[Arg::Col(Col { text: "slack stream", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Print every new message matching --grep, across all channels the identity is in (threads included); resumable", padding: None, width: None, right: false })] },
+    // 45
+    Row { span: true, args: &[Arg::Col(Col { text: "slack tail [target]", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Stream new messages in real time (like tail -f)", padding: None, width: None, right: false })] },
+    // 46
+    Row { span: true, args: &[Arg::Col(Col { text: "slack upgrade", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Update slack-hub with the package manager that installed it", padding: None, width: None, right: false })] },
+    // 47
+    Row { span: false, args: &[Arg::Str("\u{e000}Options:\u{e001}")] },
+    // 48
+    Row { span: true, args: &[Arg::Col(Col { text: "--version", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("\u{e000}Show version number\u{e001}")] },
+    // 49
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}boolean\u{e001}]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 50
+    Row { span: true, args: &[Arg::Col(Col { text: "-w, --workspace", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("Workspace name")] },
+    // 51
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 52
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-user", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Act as the user session on purpose (not accepted for writes from inside an agent: name the person with slack @<who>)")] },
+    // 53
+    Row { span: true, args: &[Arg::Col(Col { text: "-h, --help", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("\u{e000}Show help\u{e001}")] },
+    // 54
+    Row { span: false, args: &[Arg::Col(Col { text: "slack agent", padding: None, width: None, right: false })] },
+    // 55
+    Row { span: false, args: &[Arg::Col(Col { text: "Bot agent session status and command heartbeat", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 56
+    Row { span: true, args: &[Arg::Col(Col { text: "slack agent status <target> <status>", padding: Some([0, 2, 0, 2]), width: Some(40), right: false }), Arg::Col(Col { text: "Set a bot agent session's status", padding: None, width: None, right: false })] },
+    // 57
+    Row { span: true, args: &[Arg::Col(Col { text: "slack agent run <target>", padding: Some([0, 2, 0, 2]), width: Some(40), right: false }), Arg::Col(Col { text: "Keep a thread working while a command runs: run <target> -- <command...>", padding: None, width: None, right: false })] },
+    // 58
+    Row { span: false, args: &[Arg::Col(Col { text: "slack agent status <target> <status>", padding: None, width: None, right: false })] },
+    // 59
+    Row { span: false, args: &[Arg::Col(Col { text: "Set a bot agent session's status", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 60
+    Row { span: false, args: &[Arg::Str("\u{e000}Positionals:\u{e001}")] },
+    // 61
+    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("Thread root: raw channel ID:ts (avoids listing), #channel:ts, or permalink")] },
+    // 62
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}required\u{e001}]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 63
+    Row { span: true, args: &[Arg::Col(Col { text: "status", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("")] },
+    // 64
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}required\u{e001}] [\u{e000}choices:\u{e001} \"processing\", \"active\", \"suspended\", \"closed\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 65
+    Row { span: true, args: &[Arg::Col(Col { text: "--version", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("\u{e000}Show version number\u{e001}")] },
+    // 66
+    Row { span: true, args: &[Arg::Col(Col { text: "-w, --workspace", padding: Some([0, 2, 0, 2]), width: Some(23), right: false }), Arg::Str("Workspace name")] },
+    // 67
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-user", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Act as the user session on purpose (not accepted for writes from inside an agent: name the person with slack @<who>)")] },
+    // 68
+    Row { span: true, args: &[Arg::Col(Col { text: "-h, --help", padding: Some([0, 2, 0, 2]), width: Some(23), right: false }), Arg::Str("\u{e000}Show help\u{e001}")] },
+    // 69
+    Row { span: true, args: &[Arg::Col(Col { text: "--title", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Rename the session (1–200 characters)")] },
+    // 70
+    Row { span: true, args: &[Arg::Col(Col { text: "--bot-token-env", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Environment variable holding an agent-enabled app's xoxb token (default SLACK_BOT_TOKEN); requires chat:write and channel membership")] },
+    // 71
+    Row { span: false, args: &[Arg::Col(Col { text: "slack agent run <target>", padding: None, width: None, right: false })] },
+    // 72
+    Row { span: false, args: &[Arg::Col(Col { text: "Keep a thread working while a command runs: run <target> -- <command...>", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 73
+    Row { span: true, args: &[Arg::Col(Col { text: "--every", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Heartbeat seconds (>0 and <3600); processing expires after one hour")] },
+    // 74
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}number\u{e001}] [\u{e000}default:\u{e001} 300]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 75
+    Row { span: true, args: &[Arg::Col(Col { text: "--close", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Finish with closed instead of active (also on failure or interrupt)")] },
+    // 76
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}boolean\u{e001}] [\u{e000}default:\u{e001} false]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 77
+    Row { span: false, args: &[Arg::Col(Col { text: "slack read [target]", padding: None, width: None, right: false })] },
+    // 78
+    Row { span: false, args: &[Arg::Col(Col { text: "Browse messages", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 79
+    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("#channel, @user, URL, or an alias (slack alias ls)")] },
+    // 80
+    Row { span: true, args: &[Arg::Col(Col { text: "-n, --limit", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("Number of messages")] },
+    // 81
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}number\u{e001}] [\u{e000}default:\u{e001} 20]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 82
+    Row { span: true, args: &[Arg::Col(Col { text: "--format", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("jsonl exposes raw ts/user/text (incl. external-guest user IDs)")] },
+    // 83
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}choices:\u{e001} \"text\", \"jsonl\"] [\u{e000}default:\u{e001} \"text\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 84
+    Row { span: true, args: &[Arg::Col(Col { text: "--json", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Alias for --format=jsonl")] },
+    // 85
+    Row { span: true, args: &[Arg::Col(Col { text: "--unreplied", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Only messages whose last word (incl. thread replies) is not yours — i.e. awaiting your answer")] },
+    // 86
+    Row { span: false, args: &[Arg::Col(Col { text: "slack thread <target> <ts>", padding: None, width: None, right: false })] },
+    // 87
+    Row { span: false, args: &[Arg::Col(Col { text: "Show thread messages", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 88
+    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("")] },
+    // 89
+    Row { span: true, args: &[Arg::Col(Col { text: "ts", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("")] },
+    // 90
+    Row { span: true, args: &[Arg::Col(Col { text: "-n, --limit", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("")] },
+    // 91
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}number\u{e001}] [\u{e000}default:\u{e001} 100]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 92
+    Row { span: true, args: &[Arg::Col(Col { text: "--format", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str(r#"jsonl exposes raw ts/user/text (incl. external-guest user IDs); tsv: <ts> TAB <user|bot id> TAB <text, \ \n \r \t escaped> [files: N], every page"#)] },
+    // 93
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}choices:\u{e001} \"text\", \"jsonl\", \"tsv\"] [\u{e000}default:\u{e001} \"text\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 94
+    Row { span: true, args: &[Arg::Col(Col { text: "--since", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Only messages after this ts (reads every page)")] },
+    // 95
+    Row { span: false, args: &[Arg::Col(Col { text: "slack channel", padding: None, width: None, right: false })] },
+    // 96
+    Row { span: false, args: &[Arg::Col(Col { text: "Channel commands", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 97
+    Row { span: true, args: &[Arg::Col(Col { text: "slack channel ls", padding: Some([0, 2, 0, 2]), width: Some(45), right: false }), Arg::Col(Col { text: "List channels", padding: None, width: None, right: false })] },
+    // 98
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} list]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 99
+    Row { span: true, args: &[Arg::Col(Col { text: "slack channel get <channel>", padding: Some([0, 2, 0, 2]), width: Some(45), right: false }), Arg::Col(Col { text: "Show channel details", padding: None, width: None, right: false })] },
+    // 100
+    Row { span: true, args: &[Arg::Col(Col { text: "slack channel invite <channel> <users..>", padding: Some([0, 2, 0, 2]), width: Some(45), right: false }), Arg::Col(Col { text: "Invite people to a channel (conversations.invite; confirm-hash gate). Acts as the current identity, e.g. slack @bot channel invite …", padding: None, width: None, right: false })] },
+    // 101
+    Row { span: true, args: &[Arg::Col(Col { text: "slack channel create <name>", padding: Some([0, 2, 0, 2]), width: Some(45), right: false }), Arg::Col(Col { text: "Create a channel (confirm-hash safety gate)", padding: None, width: None, right: false })] },
+    // 102
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} new]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 103
+    Row { span: true, args: &[Arg::Col(Col { text: "slack channel rename <channel> <new-name>", padding: Some([0, 2, 0, 2]), width: Some(45), right: false }), Arg::Col(Col { text: "Rename a channel (confirm-hash safety gate)", padding: None, width: None, right: false })] },
+    // 104
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} mv]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 105
+    Row { span: false, args: &[Arg::Col(Col { text: "slack channel ls", padding: None, width: None, right: false })] },
+    // 106
+    Row { span: false, args: &[Arg::Col(Col { text: "List channels", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 107
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}number\u{e001}] [\u{e000}default:\u{e001} 200]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 108
+    Row { span: true, args: &[Arg::Col(Col { text: "-f, --filter", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("")] },
+    // 109
+    Row { span: true, args: &[Arg::Col(Col { text: "--all", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("")] },
+    // 110
+    Row { span: true, args: &[Arg::Col(Col { text: "--format", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("")] },
+    // 111
+    Row { span: false, args: &[Arg::Col(Col { text: "slack channel get <channel>", padding: None, width: None, right: false })] },
+    // 112
+    Row { span: false, args: &[Arg::Col(Col { text: "Show channel details", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 113
+    Row { span: true, args: &[Arg::Col(Col { text: "channel", padding: Some([0, 2, 0, 2]), width: Some(11), right: false }), Arg::Str("#name or channel ID")] },
+    // 114
+    Row { span: false, args: &[Arg::Col(Col { text: "slack channel invite <channel> <users..>", padding: None, width: None, right: false })] },
+    // 115
+    Row { span: false, args: &[Arg::Col(Col { text: "Invite people to a channel (conversations.invite; confirm-hash gate). Acts as the current identity, e.g. slack @bot channel invite …", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 116
+    Row { span: true, args: &[Arg::Col(Col { text: "channel", padding: Some([0, 2, 0, 2]), width: Some(11), right: false }), Arg::Str("#name, channel id, or permalink")] },
+    // 117
+    Row { span: true, args: &[Arg::Col(Col { text: "users", padding: Some([0, 2, 0, 2]), width: Some(11), right: false }), Arg::Str("@handle or U… ids")] },
+    // 118
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}array\u{e001}] [\u{e000}required\u{e001}] [\u{e000}default:\u{e001} []]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 119
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Safety hash to confirm")] },
+    // 120
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Invite via the bot token, without a user-session cookie")] },
+    // 121
+    Row { span: false, args: &[Arg::Col(Col { text: "slack channel create <name>", padding: None, width: None, right: false })] },
+    // 122
+    Row { span: false, args: &[Arg::Col(Col { text: "Create a channel (confirm-hash safety gate)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 123
+    Row { span: true, args: &[Arg::Col(Col { text: "name", padding: Some([0, 2, 0, 2]), width: Some(8), right: false }), Arg::Str("Channel name (Slack lowercases it; no spaces)")] },
+    // 124
+    Row { span: true, args: &[Arg::Col(Col { text: "--private", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Create a private channel")] },
+    // 125
+    Row { span: true, args: &[Arg::Col(Col { text: "--invite", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Users to invite after creating (@handle or Uxxxx, repeatable)")] },
+    // 126
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}array\u{e001}] [\u{e000}default:\u{e001} []]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 127
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Safety hash to confirm create")] },
+    // 128
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Create and invite via the bot token, without a user-session cookie")] },
+    // 129
+    Row { span: false, args: &[Arg::Col(Col { text: "slack channel rename <channel> <new-name>", padding: None, width: None, right: false })] },
+    // 130
+    Row { span: false, args: &[Arg::Col(Col { text: "Rename a channel (confirm-hash safety gate)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 131
+    Row { span: true, args: &[Arg::Col(Col { text: "channel", padding: Some([0, 2, 0, 2]), width: Some(12), right: false }), Arg::Str("#name, name, or channel ID (C…/G…)")] },
+    // 132
+    Row { span: true, args: &[Arg::Col(Col { text: "new-name", padding: Some([0, 2, 0, 2]), width: Some(12), right: false }), Arg::Str("New channel name (Slack lowercases it; no spaces)")] },
+    // 133
+    Row { span: true, args: &[Arg::Col(Col { text: "--dry-run", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Resolve the channel and print old -> new without renaming")] },
+    // 134
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Safety hash to confirm rename")] },
+    // 135
+    Row { span: true, args: &[Arg::Col(Col { text: "slack channels ls", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "List channels", padding: None, width: None, right: false })] },
+    // 136
+    Row { span: true, args: &[Arg::Col(Col { text: "slack channels get <channel>", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Show channel details", padding: None, width: None, right: false })] },
+    // 137
+    Row { span: true, args: &[Arg::Col(Col { text: "slack channels invite <channel> <users..>", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Invite people to a channel (conversations.invite; confirm-hash gate). Acts as the current identity, e.g. slack @bot channel invite …", padding: None, width: None, right: false })] },
+    // 138
+    Row { span: true, args: &[Arg::Col(Col { text: "slack channels create <name>", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Create a channel (confirm-hash safety gate)", padding: None, width: None, right: false })] },
+    // 139
+    Row { span: true, args: &[Arg::Col(Col { text: "slack channels rename <channel> <new-name>", padding: Some([0, 2, 0, 2]), width: Some(46), right: false }), Arg::Col(Col { text: "Rename a channel (confirm-hash safety gate)", padding: None, width: None, right: false })] },
+    // 140
+    Row { span: false, args: &[Arg::Col(Col { text: "slack channels ls", padding: None, width: None, right: false })] },
+    // 141
+    Row { span: false, args: &[Arg::Col(Col { text: "slack channels get <channel>", padding: None, width: None, right: false })] },
+    // 142
+    Row { span: false, args: &[Arg::Col(Col { text: "slack channels invite <channel> <users..>", padding: None, width: None, right: false })] },
+    // 143
+    Row { span: false, args: &[Arg::Col(Col { text: "slack channels create <name>", padding: None, width: None, right: false })] },
+    // 144
+    Row { span: false, args: &[Arg::Col(Col { text: "slack channels rename <channel> <new-name>", padding: None, width: None, right: false })] },
+    // 145
+    Row { span: true, args: &[Arg::Col(Col { text: "slack ch ls", padding: Some([0, 2, 0, 2]), width: Some(40), right: false }), Arg::Col(Col { text: "List channels", padding: None, width: None, right: false })] },
+    // 146
+    Row { span: true, args: &[Arg::Col(Col { text: "slack ch get <channel>", padding: Some([0, 2, 0, 2]), width: Some(40), right: false }), Arg::Col(Col { text: "Show channel details", padding: None, width: None, right: false })] },
+    // 147
+    Row { span: true, args: &[Arg::Col(Col { text: "slack ch invite <channel> <users..>", padding: Some([0, 2, 0, 2]), width: Some(40), right: false }), Arg::Col(Col { text: "Invite people to a channel (conversations.invite; confirm-hash gate). Acts as the current identity, e.g. slack @bot channel invite …", padding: None, width: None, right: false })] },
+    // 148
+    Row { span: true, args: &[Arg::Col(Col { text: "slack ch create <name>", padding: Some([0, 2, 0, 2]), width: Some(40), right: false }), Arg::Col(Col { text: "Create a channel (confirm-hash safety gate)", padding: None, width: None, right: false })] },
+    // 149
+    Row { span: true, args: &[Arg::Col(Col { text: "slack ch rename <channel> <new-name>", padding: Some([0, 2, 0, 2]), width: Some(40), right: false }), Arg::Col(Col { text: "Rename a channel (confirm-hash safety gate)", padding: None, width: None, right: false })] },
+    // 150
+    Row { span: false, args: &[Arg::Col(Col { text: "slack ch ls", padding: None, width: None, right: false })] },
+    // 151
+    Row { span: false, args: &[Arg::Col(Col { text: "slack ch get <channel>", padding: None, width: None, right: false })] },
+    // 152
+    Row { span: false, args: &[Arg::Col(Col { text: "slack ch invite <channel> <users..>", padding: None, width: None, right: false })] },
+    // 153
+    Row { span: false, args: &[Arg::Col(Col { text: "slack ch create <name>", padding: None, width: None, right: false })] },
+    // 154
+    Row { span: false, args: &[Arg::Col(Col { text: "slack ch rename <channel> <new-name>", padding: None, width: None, right: false })] },
+    // 155
+    Row { span: false, args: &[Arg::Col(Col { text: "slack user", padding: None, width: None, right: false })] },
+    // 156
+    Row { span: false, args: &[Arg::Col(Col { text: "User commands", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 157
+    Row { span: true, args: &[Arg::Col(Col { text: "slack user ls", padding: Some([0, 2, 0, 2]), width: Some(25), right: false }), Arg::Col(Col { text: "List workspace members", padding: None, width: None, right: false })] },
+    // 158
+    Row { span: true, args: &[Arg::Col(Col { text: "slack user get <user>", padding: Some([0, 2, 0, 2]), width: Some(25), right: false }), Arg::Col(Col { text: "Show user details", padding: None, width: None, right: false })] },
+    // 159
+    Row { span: false, args: &[Arg::Col(Col { text: "slack user ls", padding: None, width: None, right: false })] },
+    // 160
+    Row { span: false, args: &[Arg::Col(Col { text: "List workspace members", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 161
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}choices:\u{e001} \"text\", \"jsonl\", \"yaml\"] [\u{e000}default:\u{e001} \"text\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 162
+    Row { span: true, args: &[Arg::Col(Col { text: "--external", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Also include people reachable only through Slack Connect shared channels — they are in ANOTHER workspace, so users.list never returns them (costs one API call per shared channel)")] },
+    // 163
+    Row { span: false, args: &[Arg::Col(Col { text: "slack user get <user>", padding: None, width: None, right: false })] },
+    // 164
+    Row { span: false, args: &[Arg::Col(Col { text: "Show user details", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 165
+    Row { span: true, args: &[Arg::Col(Col { text: "user", padding: Some([0, 2, 0, 2]), width: Some(8), right: false }), Arg::Str("@handle or user ID")] },
+    // 166
+    Row { span: true, args: &[Arg::Col(Col { text: "slack usr ls", padding: Some([0, 2, 0, 2]), width: Some(24), right: false }), Arg::Col(Col { text: "List workspace members", padding: None, width: None, right: false })] },
+    // 167
+    Row { span: true, args: &[Arg::Col(Col { text: "slack usr get <user>", padding: Some([0, 2, 0, 2]), width: Some(24), right: false }), Arg::Col(Col { text: "Show user details", padding: None, width: None, right: false })] },
+    // 168
+    Row { span: false, args: &[Arg::Col(Col { text: "slack usr ls", padding: None, width: None, right: false })] },
+    // 169
+    Row { span: false, args: &[Arg::Col(Col { text: "slack usr get <user>", padding: None, width: None, right: false })] },
+    // 170
+    Row { span: false, args: &[Arg::Col(Col { text: "slack news", padding: None, width: None, right: false })] },
+    // 171
+    Row { span: false, args: &[Arg::Col(Col { text: "Activity feed (mentions to you)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 172
+    Row { span: true, args: &[Arg::Col(Col { text: "-l, --limit", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("")] },
+    // 173
+    Row { span: false, args: &[Arg::Col(Col { text: "slack search <query>", padding: None, width: None, right: false })] },
+    // 174
+    Row { span: false, args: &[Arg::Col(Col { text: "Full-text search", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 175
+    Row { span: true, args: &[Arg::Col(Col { text: "query", padding: Some([0, 2, 0, 2]), width: Some(9), right: false }), Arg::Str("")] },
+    // 176
+    Row { span: true, args: &[Arg::Col(Col { text: "-n, --count", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("")] },
+    // 177
+    Row { span: true, args: &[Arg::Col(Col { text: "--json", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Output raw JSON")] },
+    // 178
+    Row { span: false, args: &[Arg::Col(Col { text: "slack send <target> <message>", padding: None, width: None, right: false })] },
+    // 179
+    Row { span: false, args: &[Arg::Col(Col { text: "Send a message (confirm-hash safety gate); - as the message reads stdin", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 180
+    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(11), right: false }), Arg::Str("#chan, @user, #chan:thread_ts, or permalink (a message permalink replies in its thread)")] },
+    // 181
+    Row { span: true, args: &[Arg::Col(Col { text: "message", padding: Some([0, 2, 0, 2]), width: Some(11), right: false }), Arg::Str("")] },
+    // 182
+    Row { span: true, args: &[Arg::Col(Col { text: "--version", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("\u{e000}Show version number\u{e001}")] },
+    // 183
+    Row { span: true, args: &[Arg::Col(Col { text: "-w, --workspace", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Str("Workspace name")] },
+    // 184
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-user", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Act as the user session on purpose (not accepted for writes from inside an agent: name the person with slack @<who>)")] },
+    // 185
+    Row { span: true, args: &[Arg::Col(Col { text: "-h, --help", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Str("\u{e000}Show help\u{e001}")] },
+    // 186
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Safety hash to confirm send")] },
+    // 187
+    Row { span: true, args: &[Arg::Col(Col { text: "--allow-url-adjacent", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Warn instead of refusing ambiguous bare URL boundaries")] },
+    // 188
+    Row { span: true, args: &[Arg::Col(Col { text: "--fix-urls", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Wrap ambiguous bare URLs as <url> (cut at the first non-ASCII character / trailing punctuation) before sending")] },
+    // 189
+    Row { span: true, args: &[Arg::Col(Col { text: "--channel-id", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Raw channel ID")] },
+    // 190
+    Row { span: true, args: &[Arg::Col(Col { text: "--user-id", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Raw user ID (opens DM)")] },
+    // 191
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Send via the bot token (xoxb / SLACK_BOT_TOKEN) so a DM notifies the recipient and can be two-way")] },
+    // 192
+    Row { span: true, args: &[Arg::Col(Col { text: "--broadcast", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str(r#"Also send to channel: broadcast a threaded reply back to the channel (Slack's "Also send to #channel" checkbox). Only effective with a thread target."#)] },
+    // 193
+    Row { span: true, args: &[Arg::Col(Col { text: "--mentions", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Convert @handle tokens to real <@USERID> mentions (on by default; resolves via users.list, then channel members for Slack Connect guests). Unresolved handles stay as plain text. The confirm preview shows the converted message before sending. Disable with --no-mentions for literal @text.")] },
+    // 194
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}boolean\u{e001}] [\u{e000}default:\u{e001} true]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 195
+    Row { span: true, args: &[Arg::Col(Col { text: "--to", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Permalink of the message you are answering: refuses when it is not in the target's thread (see also `slack reply --to`)")] },
+    // 196
+    Row { span: true, args: &[Arg::Col(Col { text: "--json", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("On success print one JSON line: {ok, channel, ts, thread_ts?, permalink?}")] },
+    // 197
+    Row { span: true, args: &[Arg::Col(Col { text: "--any-thread", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("With --to: send even when the message is in another thread")] },
+    // 198
+    Row { span: false, args: &[Arg::Col(Col { text: "slack jobs [jobId]", padding: None, width: None, right: false })] },
+    // 199
+    Row { span: false, args: &[Arg::Col(Col { text: "Background `--async` sends: list recent jobs, or show one (status, permalink, error output)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 200
+    Row { span: true, args: &[Arg::Col(Col { text: "jobId", padding: Some([0, 2, 0, 2]), width: Some(9), right: false }), Arg::Str("A job id from `--async`; omit to list recent jobs")] },
+    // 201
+    Row { span: true, args: &[Arg::Col(Col { text: "--limit", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Jobs to list")] },
+    // 202
+    Row { span: true, args: &[Arg::Col(Col { text: "--json", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("")] },
+    // 203
+    Row { span: false, args: &[Arg::Col(Col { text: "slack _post-worker <jobFile>", padding: None, width: None, right: false })] },
+    // 204
+    Row { span: true, args: &[Arg::Col(Col { text: "jobFile", padding: Some([0, 2, 0, 2]), width: Some(11), right: false }), Arg::Str("")] },
+    // 205
+    Row { span: false, args: &[Arg::Col(Col { text: "slack init [dir]", padding: None, width: None, right: false })] },
+    // 206
+    Row { span: false, args: &[Arg::Col(Col { text: "Create .slack-hub/ in a directory: aliases, settings, inbox/outbox (never committed)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 207
+    Row { span: true, args: &[Arg::Col(Col { text: "dir", padding: Some([0, 2, 0, 2]), width: Some(7), right: false }), Arg::Str("Directory to put .slack-hub/ in")] },
+    // 208
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \".\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 209
+    Row { span: true, args: &[Arg::Col(Col { text: "--prefix", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str(r#"Put in front of every `slack reply`, e.g. "[design]""#)] },
+    // 210
+    Row { span: true, args: &[Arg::Col(Col { text: "--channel", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Default channel (id)")] },
+    // 211
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Reply as the bot by default")] },
+    // 212
+    Row { span: false, args: &[Arg::Col(Col { text: "slack alias", padding: None, width: None, right: false })] },
+    // 213
+    Row { span: false, args: &[Arg::Col(Col { text: "Name channels and threads for this directory (the nearest .slack-hub/)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 214
+    Row { span: true, args: &[Arg::Col(Col { text: "slack alias ls", padding: Some([0, 2, 0, 2]), width: Some(35), right: false }), Arg::Col(Col { text: "List aliases: name, channel, thread, file", padding: None, width: None, right: false })] },
+    // 215
+    Row { span: true, args: &[Arg::Col(Col { text: "slack alias set <name> <target>", padding: Some([0, 2, 0, 2]), width: Some(35), right: false }), Arg::Col(Col { text: "Name a channel or thread: a permalink (a reply's names its thread root), #chan:<ts>, or #chan", padding: None, width: None, right: false })] },
+    // 216
+    Row { span: true, args: &[Arg::Col(Col { text: "slack alias unset <name>", padding: Some([0, 2, 0, 2]), width: Some(35), right: false }), Arg::Col(Col { text: "Remove an alias (from settings.local.yml; --shared: also from settings.yml)", padding: None, width: None, right: false })] },
+    // 217
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} rm]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 218
+    Row { span: true, args: &[Arg::Col(Col { text: "slack alias who <channel> <ts>", padding: Some([0, 2, 0, 2]), width: Some(35), right: false }), Arg::Col(Col { text: "Which registered .slack-hub/ dirs subscribe this thread (or message): dir, alias", padding: None, width: None, right: false })] },
+    // 219
+    Row { span: true, args: &[Arg::Col(Col { text: "slack alias import <tsv>", padding: Some([0, 2, 0, 2]), width: Some(35), right: false }), Arg::Col(Col { text: "One-shot: import a legacy allowlist.tsv (<thread_ts> TAB <lane>) into each lane's settings.yml", padding: None, width: None, right: false })] },
+    // 220
+    Row { span: false, args: &[Arg::Col(Col { text: "slack alias ls", padding: None, width: None, right: false })] },
+    // 221
+    Row { span: false, args: &[Arg::Col(Col { text: "List aliases: name, channel, thread, file", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 222
+    Row { span: false, args: &[Arg::Col(Col { text: "slack alias set <name> <target>", padding: None, width: None, right: false })] },
+    // 223
+    Row { span: false, args: &[Arg::Col(Col { text: "Name a channel or thread: a permalink (a reply's names its thread root), #chan:<ts>, or #chan", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 224
+    Row { span: true, args: &[Arg::Col(Col { text: "name", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("")] },
+    // 225
+    Row { span: true, args: &[Arg::Col(Col { text: "--note", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Free text shown by `alias ls`")] },
+    // 226
+    Row { span: true, args: &[Arg::Col(Col { text: "--shared", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Write settings.yml (the allowlist owner's file) instead of settings.local.yml")] },
+    // 227
+    Row { span: true, args: &[Arg::Col(Col { text: "--dir", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Use the .slack-hub/ above this directory instead of the cwd's (with --shared: a lane's dir)")] },
+    // 228
+    Row { span: false, args: &[Arg::Col(Col { text: "slack alias unset <name>", padding: None, width: None, right: false })] },
+    // 229
+    Row { span: false, args: &[Arg::Col(Col { text: "Remove an alias (from settings.local.yml; --shared: also from settings.yml)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 230
+    Row { span: true, args: &[Arg::Col(Col { text: "name", padding: Some([0, 2, 0, 2]), width: Some(8), right: false }), Arg::Str("")] },
+    // 231
+    Row { span: true, args: &[Arg::Col(Col { text: "--shared", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Allow removing one defined in settings.yml")] },
+    // 232
+    Row { span: true, args: &[Arg::Col(Col { text: "--dir", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Use the .slack-hub/ above this directory")] },
+    // 233
+    Row { span: false, args: &[Arg::Col(Col { text: "slack alias who <channel> <ts>", padding: None, width: None, right: false })] },
+    // 234
+    Row { span: false, args: &[Arg::Col(Col { text: "Which registered .slack-hub/ dirs subscribe this thread (or message): dir, alias", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 235
+    Row { span: true, args: &[Arg::Col(Col { text: "channel", padding: Some([0, 2, 0, 2]), width: Some(11), right: false }), Arg::Str("Channel id")] },
+    // 236
+    Row { span: true, args: &[Arg::Col(Col { text: "ts", padding: Some([0, 2, 0, 2]), width: Some(11), right: false }), Arg::Str("Thread root ts (a reply's own ts is not its thread)")] },
+    // 237
+    Row { span: false, args: &[Arg::Col(Col { text: "slack alias import <tsv>", padding: None, width: None, right: false })] },
+    // 238
+    Row { span: false, args: &[Arg::Col(Col { text: "One-shot: import a legacy allowlist.tsv (<thread_ts> TAB <lane>) into each lane's settings.yml", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 239
+    Row { span: true, args: &[Arg::Col(Col { text: "tsv", padding: Some([0, 2, 0, 2]), width: Some(7), right: false }), Arg::Str("")] },
+    // 240
+    Row { span: true, args: &[Arg::Col(Col { text: "--channel", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("The channel every thread is in (for a DM: the DM id)")] },
+    // 241
+    Row { span: true, args: &[Arg::Col(Col { text: "--lane-dir", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("<lane>=<dir> (a directory holding .slack-hub/, made if missing); repeatable")] },
+    // 242
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}array\u{e001}] [\u{e000}required\u{e001}]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 243
+    Row { span: false, args: &[Arg::Col(Col { text: "slack reply [dest] [message]", padding: None, width: None, right: false })] },
+    // 244
+    Row { span: false, args: &[Arg::Col(Col { text: "Reply in a thread — an alias, a permalink or #chan:<ts> — with the directory's prefix (confirm-hash gate, like send)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 245
+    Row { span: true, args: &[Arg::Col(Col { text: "dest", padding: Some([0, 2, 0, 2]), width: Some(11), right: false }), Arg::Str("alias | permalink | #chan:<ts> | <ts> (in settings' channel). Omit with --to")] },
+    // 246
+    Row { span: true, args: &[Arg::Col(Col { text: "message", padding: Some([0, 2, 0, 2]), width: Some(11), right: false }), Arg::Str("Text, or - for stdin")] },
+    // 247
+    Row { span: true, args: &[Arg::Col(Col { text: "--json", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("On success print one JSON line: {ok, channel, ts, thread_ts, permalink?}")] },
+    // 248
+    Row { span: true, args: &[Arg::Col(Col { text: "--to", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Permalink of the message you are answering: replies in ITS thread; with a dest, refuses when they differ")] },
+    // 249
+    Row { span: true, args: &[Arg::Col(Col { text: "--any-thread", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("With --to and a dest: post to dest even when the message is in another thread")] },
+    // 250
+    Row { span: true, args: &[Arg::Col(Col { text: "--prefix", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str(r#"Override settings' prefix ("" for none)"#)] },
+    // 251
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Send via the bot token (default: settings' as_bot)")] },
+    // 252
+    Row { span: true, args: &[Arg::Col(Col { text: "--broadcast", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Also send to channel")] },
+    // 253
+    Row { span: true, args: &[Arg::Col(Col { text: "--mentions", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Convert @handle tokens to real mentions (--no-mentions for literal text)")] },
+    // 254
+    Row { span: false, args: &[Arg::Col(Col { text: "slack inbox", padding: None, width: None, right: false })] },
+    // 255
+    Row { span: false, args: &[Arg::Col(Col { text: "This directory's .slack-hub/inbox/: messages routed here by `slack stream --inbox`", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 256
+    Row { span: true, args: &[Arg::Col(Col { text: "slack inbox ls", padding: Some([0, 2, 0, 2]), width: Some(22), right: false }), Arg::Col(Col { text: "Pending messages: ts, from, alias, text (redacted)", padding: None, width: None, right: false })] },
+    // 257
+    Row { span: true, args: &[Arg::Col(Col { text: "slack inbox listen", padding: Some([0, 2, 0, 2]), width: Some(22), right: false }), Arg::Col(Col { text: "Print each message as it arrives in inbox/ (one JSON line each); pending ones first. Exits 0 at --timeout", padding: None, width: None, right: false })] },
+    // 258
+    Row { span: true, args: &[Arg::Col(Col { text: "slack inbox nudge", padding: Some([0, 2, 0, 2]), width: Some(22), right: false }), Arg::Col(Col { text: "Pending messages older than settings' nudge_after_min (default 30): exit 1 when there are any; --eyes also puts 👀 on each, once", padding: None, width: None, right: false })] },
+    // 259
+    Row { span: false, args: &[Arg::Col(Col { text: "slack inbox ls", padding: None, width: None, right: false })] },
+    // 260
+    Row { span: false, args: &[Arg::Col(Col { text: "Pending messages: ts, from, alias, text (redacted)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 261
+    Row { span: false, args: &[Arg::Col(Col { text: "slack inbox listen", padding: None, width: None, right: false })] },
+    // 262
+    Row { span: false, args: &[Arg::Col(Col { text: "Print each message as it arrives in inbox/ (one JSON line each); pending ones first. Exits 0 at --timeout", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 263
+    Row { span: true, args: &[Arg::Col(Col { text: "--timeout", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Seconds")] },
+    // 264
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}number\u{e001}] [\u{e000}default:\u{e001} 3600]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 265
+    Row { span: true, args: &[Arg::Col(Col { text: "--new-only", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Skip what is already pending")] },
+    // 266
+    Row { span: true, args: &[Arg::Col(Col { text: "--thread", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Only messages in this thread (its root ts)")] },
+    // 267
+    Row { span: true, args: &[Arg::Col(Col { text: "--alias", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Only messages routed by this alias")] },
+    // 268
+    Row { span: true, args: &[Arg::Col(Col { text: "--from", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Only messages from these user ids; repeatable")] },
+    // 269
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}array\u{e001}]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 270
+    Row { span: false, args: &[Arg::Col(Col { text: "slack inbox nudge", padding: None, width: None, right: false })] },
+    // 271
+    Row { span: false, args: &[Arg::Col(Col { text: "Pending messages older than settings' nudge_after_min (default 30): exit 1 when there are any; --eyes also puts 👀 on each, once", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 272
+    Row { span: true, args: &[Arg::Col(Col { text: "--eyes", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("React 👀 on each overdue message (once per message: recorded as nudged_at)")] },
+    // 273
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("React via the bot token (default: settings' as_bot)")] },
+    // 274
+    Row { span: false, args: &[Arg::Col(Col { text: "slack done <ref..>", padding: None, width: None, right: false })] },
+    // 275
+    Row { span: false, args: &[Arg::Col(Col { text: "Mark inbox messages handled (moved to archived/) without replying: a file name, path or message ts", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 276
+    Row { span: true, args: &[Arg::Col(Col { text: "ref", padding: Some([0, 2, 0, 2]), width: Some(7), right: false }), Arg::Str("")] },
+    // 277
+    Row { span: false, args: &[Arg::Col(Col { text: "slack outbox", padding: None, width: None, right: false })] },
+    // 278
+    Row { span: false, args: &[Arg::Col(Col { text: "This directory's .slack-hub/outbox/: replies queued as files, sent by `outbox flush`", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 279
+    Row { span: true, args: &[Arg::Col(Col { text: "slack outbox add <dest> <message>", padding: Some([0, 2, 0, 2]), width: Some(37), right: false }), Arg::Col(Col { text: "Queue a reply (text redacted before it is written; - reads stdin)", padding: None, width: None, right: false })] },
+    // 280
+    Row { span: true, args: &[Arg::Col(Col { text: "slack outbox ls", padding: Some([0, 2, 0, 2]), width: Some(37), right: false }), Arg::Col(Col { text: "Queued replies: file, dest, attempts, error", padding: None, width: None, right: false })] },
+    // 281
+    Row { span: true, args: &[Arg::Col(Col { text: "slack outbox flush", padding: Some([0, 2, 0, 2]), width: Some(37), right: false }), Arg::Col(Col { text: "Send every queued reply (prefix, thread and restrict checks as `reply`); a --code covers the whole batch", padding: None, width: None, right: false })] },
+    // 282
+    Row { span: false, args: &[Arg::Col(Col { text: "slack outbox add <dest> <message>", padding: None, width: None, right: false })] },
+    // 283
+    Row { span: false, args: &[Arg::Col(Col { text: "Queue a reply (text redacted before it is written; - reads stdin)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 284
+    Row { span: true, args: &[Arg::Col(Col { text: "dest", padding: Some([0, 2, 0, 2]), width: Some(11), right: false }), Arg::Str("alias | permalink | #chan:<ts>")] },
+    // 285
+    Row { span: true, args: &[Arg::Col(Col { text: "--version", padding: Some([0, 2, 0, 6]), width: Some(21), right: false }), Arg::Str("\u{e000}Show version number\u{e001}")] },
+    // 286
+    Row { span: true, args: &[Arg::Col(Col { text: "-w, --workspace", padding: Some([0, 2, 0, 2]), width: Some(21), right: false }), Arg::Str("Workspace name")] },
+    // 287
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-user", padding: Some([0, 2, 0, 6]), width: Some(21), right: false }), Arg::Str("Act as the user session on purpose (not accepted for writes from inside an agent: name the person with slack @<who>)")] },
+    // 288
+    Row { span: true, args: &[Arg::Col(Col { text: "-h, --help", padding: Some([0, 2, 0, 2]), width: Some(21), right: false }), Arg::Str("\u{e000}Show help\u{e001}")] },
+    // 289
+    Row { span: true, args: &[Arg::Col(Col { text: "--in-reply-to", padding: Some([0, 2, 0, 6]), width: Some(21), right: false }), Arg::Str("ts of the inbox message this answers: archived once sent")] },
+    // 290
+    Row { span: false, args: &[Arg::Col(Col { text: "slack outbox ls", padding: None, width: None, right: false })] },
+    // 291
+    Row { span: false, args: &[Arg::Col(Col { text: "Queued replies: file, dest, attempts, error", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 292
+    Row { span: false, args: &[Arg::Col(Col { text: "slack outbox flush", padding: None, width: None, right: false })] },
+    // 293
+    Row { span: false, args: &[Arg::Col(Col { text: "Send every queued reply (prefix, thread and restrict checks as `reply`); a --code covers the whole batch", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 294
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Safety hash to confirm the batch")] },
+    // 295
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Send via the bot token (default: settings' as_bot)")] },
+    // 296
+    Row { span: false, args: &[Arg::Col(Col { text: "slack ask [target] [question] [choices..]", padding: None, width: None, right: false })] },
+    // 297
+    Row { span: false, args: &[Arg::Col(Col { text: "Ask a question with its choices pre-seeded as 1️⃣..🔟 reactions (confirm-hash safety gate). Lifecycle: --waitFor=<link> collect, --void=<link> void (verb aliases: `ask collect <link>`, `ask void <link…>`)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 298
+    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(12), right: false }), Arg::Str("#chan, @user, #chan:thread_ts, or permalink (omit with --waitFor)")] },
+    // 299
+    Row { span: true, args: &[Arg::Col(Col { text: "question", padding: Some([0, 2, 0, 2]), width: Some(12), right: false }), Arg::Str("The question. Must @tag whoever may answer (@alice), or the whole channel (@here / @channel / @everyone) — only their answer counts. In a 1:1 DM the other party counts automatically.")] },
+    // 300
+    Row { span: true, args: &[Arg::Col(Col { text: "choices", padding: Some([0, 2, 0, 2]), width: Some(12), right: false }), Arg::Str(r#"Up to 10 choices, seeded as 1️⃣..🔟 reactions. Beyond 10 they are listed but answerable only by text. With none, the question asks for a free-text reply. Also accepted as --choices "A|B|C" (split on |)."#)] },
+    // 301
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Safety hash to confirm the ask")] },
+    // 302
+    Row { span: true, args: &[Arg::Col(Col { text: "--body", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Extra context shown under the question")] },
+    // 303
+    Row { span: true, args: &[Arg::Col(Col { text: "--lang", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Language of the instructions in the posted body. Default: $SLACK_HUB_LANG, else the answerers' Slack locale, else the question's own language, else the system locale, else ja")] },
+    // 304
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}choices:\u{e001} \"ja\", \"en\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 305
+    Row { span: true, args: &[Arg::Col(Col { text: "--wait", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Block until answered; print ONLY the answer on stdout. Exit 0 = answered, 2 = nobody replied, 3 = transport failure, 4 = a reply matched several choices (stdout empty), 5 = a free-text reply that picked none of the choices (the reply is on stdout; NOT a decision — the question stays open), 6 = the question was voided (`slack ask void`) — stop waiting. 7 = only with --explain-exit: ℹ️ pressed, explain and collect again (the question stays open).")] },
+    // 306
+    Row { span: true, args: &[Arg::Col(Col { text: "--waitFor", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Collect the answer to a question already posted: pass its permalink. Nothing is posted (except, on an --explain question someone pressed ℹ️ on, one thread note per question). Same stdout/exit contract as --wait; --timeout 0 checks once and exits 2 if still open.")] },
+    // 307
+    Row { span: true, args: &[Arg::Col(Col { text: "--after", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("With --waitFor: the cursor — everything at or before this ts was already delivered. Text replies there are neither answers nor notes again (pass the `cursor` a previous --json result gave you, or the reply ts an exit 5 printed). Reactions still count.")] },
+    // 308
+    Row { span: true, args: &[Arg::Col(Col { text: "--void", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Void question(s) you posted that expired or stopped meaning anything — --void=<permalink>, repeatable. The text becomes 🚫 with --reason (body kept, options removed), our pills come off, and --wait/--waitFor on it exits 6. Same --code gate. Only your own questions (--as-bot for the bot's). Alias: `slack ask void <link…>`.")] },
+    // 309
+    Row { span: true, args: &[Arg::Col(Col { text: "--reask", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("With ONE --void: post the question again (same channel/thread, same text and choices unless you give new ones as positionals / --body) and void the old one as replaced by it — one gate for both. The way to change the options of a question someone already answered.")] },
+    // 310
+    Row { span: true, args: &[Arg::Col(Col { text: "--edit", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str(r#"Change an open question you posted: --edit=<permalink> ["new question" [choices…]] [--body …]. Rebuilt with the ask layout so collect still reads it. Options can change only while nobody has answered (then: --void=<link> --reask). Same --code gate."#)] },
+    // 311
+    Row { span: true, args: &[Arg::Col(Col { text: "--ls", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("List the questions you posted (local sent-log) with their LIVE state: --state open|answered|void|all (default open), --stale 24h, --channel, --json. With --stale it prints the --void command that would retire them.")] },
+    // 312
+    Row { span: true, args: &[Arg::Col(Col { text: "--pending", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("List questions THIS machine asked (local sent-log) that somebody answered but nobody collected, grouped by the asking session, with whether that agent is still alive and the --waitFor line that collects each. Read-only unless --push: --since 7d, --channel, --json. Never waits out a rate limit: a throttled pass says how many it skipped.")] },
+    // 313
+    Row { span: true, args: &[Arg::Col(Col { text: "--push", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("With --pending: send each answer to the agent that asked (ay send to the pid in the sent-log, or up to 3 of its parents), then collect a decision (✅, off this list); a free-text reply is marked delivered, the question stays open. A gone asker's answer goes to the unique live agent in the same directory (a restarted lane), else it stays listed. Each answer is pushed once.")] },
+    // 314
+    Row { span: true, args: &[Arg::Col(Col { text: "--undelivered", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("With --pending: the sweep — only answers that have reached nobody yet. With --push, also why (asker gone and no live agent in its directory, or ay refused).")] },
+    // 315
+    Row { span: true, args: &[Arg::Col(Col { text: "--watch", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("With --pending --push: keep running — a pass every --interval, and one for a question as soon as the relay rings for it (SLACK_RELAY_URL / SLACK_RELAY_TOKEN). Prints only what it pushed.")] },
+    // 316
+    Row { span: true, args: &[Arg::Col(Col { text: "--interval", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("With --watch: minutes between full passes")] },
+    // 317
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}number\u{e001}] [\u{e000}default:\u{e001} 10]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 318
+    Row { span: true, args: &[Arg::Col(Col { text: "--since", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("With --pending: how far back to look (30m, 2h, 7d, or an ISO date)")] },
+    // 319
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"7d\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 320
+    Row { span: true, args: &[Arg::Col(Col { text: "--stale", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("With --ls: only open questions older than this (24h, 3d)")] },
+    // 321
+    Row { span: true, args: &[Arg::Col(Col { text: "--state", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("With --ls: which state to list")] },
+    // 322
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}choices:\u{e001} \"open\", \"answered\", \"void\", \"edited\", \"gone\", \"unknown\", \"all\"] [\u{e000}default:\u{e001} \"open\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 323
+    Row { span: true, args: &[Arg::Col(Col { text: "--channel", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("With --ls / --pending: only this channel (id, or the target as typed)")] },
+    // 324
+    Row { span: true, args: &[Arg::Col(Col { text: "--limit", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("With --ls: how many recent asks to check")] },
+    // 325
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}number\u{e001}] [\u{e000}default:\u{e001} 50]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 326
+    Row { span: true, args: &[Arg::Col(Col { text: "--reason", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("With --void: why it is void (written into the message)")] },
+    // 327
+    Row { span: true, args: &[Arg::Col(Col { text: "--superseded-by", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("With --void: permalink of the question that replaces it")] },
+    // 328
+    Row { span: true, args: &[Arg::Col(Col { text: "--explain", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Also offer an ℹ️ 'explain' pill (seeded after ➕): pressing it asks YOU to explain the question in its thread and is never an answer — the question stays open. --wait/--waitFor report it on stderr (and as `explain` in --json), and post one thread note per question. Default: $SLACK_HUB_ASK_EXPLAIN=1 turns it on; --no-explain turns it off.")] },
+    // 329
+    Row { span: true, args: &[Arg::Col(Col { text: "--explain-exit", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str(r#"With --wait / --waitFor: exit 7 (stdout empty; --json status "explain") when someone presses ℹ️ — once per question, on the run that posts the thread note. The question stays open: explain, then collect again."#)] },
+    // 330
+    Row { span: true, args: &[Arg::Col(Col { text: "--json", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("With --pending: one JSON object per answered question (sender, answer, collect command). With --wait / --waitFor: print ONE JSON object on stdout — {status, answer, how, who, notes:[{ts,user,text,permalink}], cursor, permalink} — instead of the bare answer. `notes` are the audience's replies that are not the answer (thread replies; plain replies too in a 1:1 DM). Exit codes unchanged.")] },
+    // 331
+    Row { span: true, args: &[Arg::Col(Col { text: "--timeout", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Overall limit for --wait / --waitFor: seconds or a duration (90s, 30m, 2h, 1d), or `forever`. 0 with --waitFor = check once. Running out exits 2 (stdout empty) — never mistaken for an answer")] },
+    // 332
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"3600\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 333
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Ask via the bot token (xoxb / SLACK_BOT_TOKEN) so a DM notifies the recipient. @tags and an @user target then resolve with the bot token too (needs users:read).")] },
+    // 334
+    Row { span: false, args: &[Arg::Col(Col { text: "slack poll [target] [question] [choices..]", padding: None, width: None, right: false })] },
+    // 335
+    Row { span: false, args: &[Arg::Col(Col { text: "Post a poll with its choices pre-seeded as 1️⃣..🔟 reactions, then count them (confirm-hash safety gate)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 336
+    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(12), right: false }), Arg::Str("#chan, @user, #chan:thread_ts, or permalink (omit with --results/--close)")] },
+    // 337
+    Row { span: true, args: &[Arg::Col(Col { text: "question", padding: Some([0, 2, 0, 2]), width: Some(12), right: false }), Arg::Str("The question. @tags are optional here — unlike `ask`, a poll needs no addressee: anyone who can see it may vote.")] },
+    // 338
+    Row { span: true, args: &[Arg::Col(Col { text: "choices", padding: Some([0, 2, 0, 2]), width: Some(12), right: false }), Arg::Str("2..10 choices, seeded as 1️⃣..🔟 reactions for voters to click")] },
+    // 339
+    Row { span: true, args: &[Arg::Col(Col { text: "--multi", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Let one person pick several choices (default: one vote per person)")] },
+    // 340
+    Row { span: true, args: &[Arg::Col(Col { text: "--until", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Deadline shown in the message (display only — closing is still `--close`)")] },
+    // 341
+    Row { span: true, args: &[Arg::Col(Col { text: "--results", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Count an existing poll: pass its permalink. Posts nothing; only edit is the invalid-ballot notice in the poll itself (--no-notify to suppress).")] },
+    // 342
+    Row { span: true, args: &[Arg::Col(Col { text: "--close", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Count an existing poll AND freeze the tally into the message. Only the poster can do this.")] },
+    // 343
+    Row { span: true, args: &[Arg::Col(Col { text: "--names", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Also list who voted for what (stderr)")] },
+    // 344
+    Row { span: true, args: &[Arg::Col(Col { text: "--no-notify", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("With --results: do not write the invalid-ballot notice back into the message (keeps it strictly read-only)")] },
+    // 345
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Safety hash to confirm the post")] },
+    // 346
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Post via the bot token (xoxb / SLACK_BOT_TOKEN) so a DM notifies the recipient — and so YOUR OWN vote counts, since the seeds are then the bot's. @tags and an @user target then resolve with the bot token too (needs users:read).")] },
+    // 347
+    Row { span: false, args: &[Arg::Col(Col { text: "slack sent [query]", padding: None, width: None, right: false })] },
+    // 348
+    Row { span: false, args: &[Arg::Col(Col { text: "Search what THIS machine posted/edited (send, ask, poll, edit) and who sent it — read-only, local log", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 349
+    Row { span: true, args: &[Arg::Col(Col { text: "query", padding: Some([0, 2, 0, 2]), width: Some(9), right: false }), Arg::Str("Substring of the message text (case-insensitive)")] },
+    // 350
+    Row { span: true, args: &[Arg::Col(Col { text: "--channel", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Channel/DM id (C…/D…) or the target as typed (#eng, @bob)")] },
+    // 351
+    Row { span: true, args: &[Arg::Col(Col { text: "--since", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Only newer than this: 30m, 2h, 7d, 1w, or an ISO date")] },
+    // 352
+    Row { span: true, args: &[Arg::Col(Col { text: "--session", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Agent session id (prefix match)")] },
+    // 353
+    Row { span: true, args: &[Arg::Col(Col { text: "--cwd", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Working directory the sender ran in (prefix match)")] },
+    // 354
+    Row { span: true, args: &[Arg::Col(Col { text: "--kind", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Only this kind of write")] },
+    // 355
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}choices:\u{e001} \"send\", \"ask\", \"poll\", \"edit\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 356
+    Row { span: true, args: &[Arg::Col(Col { text: "--json", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("One JSON object per line (every recorded field)")] },
+    // 357
+    Row { span: true, args: &[Arg::Col(Col { text: "-n, --count", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("Max rows (newest first)")] },
+    // 358
+    Row { span: false, args: &[Arg::Col(Col { text: "slack doctor", padding: None, width: None, right: false })] },
+    // 359
+    Row { span: false, args: &[Arg::Col(Col { text: "Check the bot token (xoxb) can carry a two-way DM (scopes + Messages Tab)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 360
+    Row { span: false, args: &[Arg::Col(Col { text: "slack schedule", padding: None, width: None, right: false })] },
+    // 361
+    Row { span: false, args: &[Arg::Col(Col { text: "Manage scheduled messages", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 362
+    Row { span: true, args: &[Arg::Col(Col { text: "slack schedule send <target> <message>", padding: Some([0, 2, 0, 2]), width: Some(42), right: false }), Arg::Col(Col { text: "Schedule a message for later delivery", padding: None, width: None, right: false })] },
+    // 363
+    Row { span: true, args: &[Arg::Col(Col { text: "slack schedule ls", padding: Some([0, 2, 0, 2]), width: Some(42), right: false }), Arg::Col(Col { text: "List pending scheduled messages", padding: None, width: None, right: false })] },
+    // 364
+    Row { span: true, args: &[Arg::Col(Col { text: "slack schedule rm <target> <id>", padding: Some([0, 2, 0, 2]), width: Some(42), right: false }), Arg::Col(Col { text: "Delete a scheduled message", padding: None, width: None, right: false })] },
+    // 365
+    Row { span: false, args: &[Arg::Col(Col { text: "slack schedule send <target> <message>", padding: None, width: None, right: false })] },
+    // 366
+    Row { span: false, args: &[Arg::Col(Col { text: "Schedule a message for later delivery", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 367
+    Row { span: true, args: &[Arg::Col(Col { text: "--at", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Delivery time (ISO datetime or Unix ts)")] },
+    // 368
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Safety hash to confirm")] },
+    // 369
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Schedule via the bot token (xoxb / SLACK_BOT_TOKEN) so a DM notifies the recipient. Without it a scheduled DM to yourself is posted by you, and Slack never notifies you of your own message — it fires into silence.")] },
+    // 370
+    Row { span: false, args: &[Arg::Col(Col { text: "slack schedule ls", padding: None, width: None, right: false })] },
+    // 371
+    Row { span: false, args: &[Arg::Col(Col { text: "List pending scheduled messages", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 372
+    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("#channel to filter by")] },
+    // 373
+    Row { span: true, args: &[Arg::Col(Col { text: "--version", padding: Some([0, 2, 0, 6]), width: Some(20), right: false }), Arg::Str("\u{e000}Show version number\u{e001}")] },
+    // 374
+    Row { span: true, args: &[Arg::Col(Col { text: "-w, --workspace", padding: Some([0, 2, 0, 2]), width: Some(20), right: false }), Arg::Str("Workspace name")] },
+    // 375
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-user", padding: Some([0, 2, 0, 6]), width: Some(20), right: false }), Arg::Str("Act as the user session on purpose (not accepted for writes from inside an agent: name the person with slack @<who>)")] },
+    // 376
+    Row { span: true, args: &[Arg::Col(Col { text: "-h, --help", padding: Some([0, 2, 0, 2]), width: Some(20), right: false }), Arg::Str("\u{e000}Show help\u{e001}")] },
+    // 377
+    Row { span: true, args: &[Arg::Col(Col { text: "--channel-id", padding: Some([0, 2, 0, 6]), width: Some(20), right: false }), Arg::Str("Raw channel ID")] },
+    // 378
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(20), right: false }), Arg::Str("List what the BOT token scheduled. A message from `schedule send --as-bot` belongs to the app, so the user token's listing does not contain it — and an invisible pending message cannot be cancelled.")] },
+    // 379
+    Row { span: false, args: &[Arg::Col(Col { text: "slack schedule rm <target> <id>", padding: None, width: None, right: false })] },
+    // 380
+    Row { span: false, args: &[Arg::Col(Col { text: "Delete a scheduled message", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 381
+    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("#channel or @user")] },
+    // 382
+    Row { span: true, args: &[Arg::Col(Col { text: "id", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("Scheduled message ID")] },
+    // 383
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(20), right: false }), Arg::Str("Safety hash to confirm")] },
+    // 384
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(20), right: false }), Arg::Str("Cancel a message scheduled with `schedule send --as-bot`. It belongs to the bot token, so the user token cannot delete it.")] },
+    // 385
+    Row { span: false, args: &[Arg::Col(Col { text: "slack edit <target> <newText>", padding: None, width: None, right: false })] },
+    // 386
+    Row { span: false, args: &[Arg::Col(Col { text: "Edit a sent message", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 387
+    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(11), right: false }), Arg::Str("#chan:ts, @user:ts, or permalink")] },
+    // 388
+    Row { span: true, args: &[Arg::Col(Col { text: "newText", padding: Some([0, 2, 0, 2]), width: Some(11), right: false }), Arg::Str("")] },
+    // 389
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Safety hash to confirm edit")] },
+    // 390
+    Row { span: true, args: &[Arg::Col(Col { text: "--force", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Apply an edit that BREAKS a `slack ask` / `slack poll` message (new text no longer reads as one, or an answered/void question made open again). Refused by default because collect reads that body back; edits that keep it readable (e.g. writing the ✅ form) need no flag. Prefer `slack ask --edit=` / `--void=`.")] },
+    // 391
+    Row { span: true, args: &[Arg::Col(Col { text: "--mentions", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Convert @handle tokens in the new text to real <@USERID> mentions (on by default). Unresolved handles stay as plain text. Disable with --no-mentions for literal @text.")] },
+    // 392
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Edit as the bot (xoxb / SLACK_BOT_TOKEN). REQUIRED to correct a message the bot posted: Slack only lets a token edit its OWN messages, so a bot-authored message is uneditable by the user token and chat.update returns cant_update_message. Address it by permalink or --channel-id; an @user target resolves against the BOT's DM list, which is where a bot-authored DM actually lives.")] },
+    // 393
+    Row { span: false, args: &[Arg::Col(Col { text: "slack tick <target> [n]", padding: None, width: None, right: false })] },
+    // 394
+    Row { span: false, args: &[Arg::Col(Col { text: "Tick item n of a posted checklist (⬜ n. → ✅ n.), nothing else changed; without n, the one open item (confirm-hash gate, like edit)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 395
+    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("#chan:ts, @user:ts, or permalink")] },
+    // 396
+    Row { span: true, args: &[Arg::Col(Col { text: "n", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("Item number")] },
+    // 397
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}number\u{e001}]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 398
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(20), right: false }), Arg::Str("Safety hash to confirm the edit")] },
+    // 399
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(20), right: false }), Arg::Str("Edit as the bot (needed for a message the bot posted)")] },
+    // 400
+    Row { span: false, args: &[Arg::Col(Col { text: "slack delete <target>", padding: None, width: None, right: false })] },
+    // 401
+    Row { span: false, args: &[Arg::Col(Col { text: "Delete a sent message (confirm-hash safety gate)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 402
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(20), right: false }), Arg::Str("Safety hash to confirm delete")] },
+    // 403
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(20), right: false }), Arg::Str("Delete as the bot (xoxb / SLACK_BOT_TOKEN). REQUIRED for a message the bot posted: chat.delete refuses another token's message exactly as chat.update does.")] },
+    // 404
+    Row { span: false, args: &[Arg::Col(Col { text: "slack pinlog", padding: None, width: None, right: false })] },
+    // 405
+    Row { span: false, args: &[Arg::Col(Col { text: "Pinned status board: the pinned top-level message is the current state (edited in place, silent); each change is one thread reply (the log, notifies)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 406
+    Row { span: true, args: &[Arg::Col(Col { text: "slack pinlog new <channel> [state] [reason]", padding: Some([0, 2, 0, 2]), width: Some(47), right: false }), Arg::Col(Col { text: "Post a NEW board in a channel and pin it — the state is the top-level message; prints the board's id (C…:ts)", padding: None, width: None, right: false })] },
+    // 407
+    Row { span: true, args: &[Arg::Col(Col { text: "slack pinlog set <board> [state] [reason]", padding: Some([0, 2, 0, 2]), width: Some(47), right: false }), Arg::Col(Col { text: "Change a board: replace its state (silent edit) AND post the reason in its thread (notifies)", padding: None, width: None, right: false })] },
+    // 408
+    Row { span: true, args: &[Arg::Col(Col { text: "slack pinlog note <board> <reason>", padding: Some([0, 2, 0, 2]), width: Some(47), right: false }), Arg::Col(Col { text: "Post only a reason in a board's thread (notifies); the state stays as is", padding: None, width: None, right: false })] },
+    // 409
+    Row { span: true, args: &[Arg::Col(Col { text: "slack pinlog get <board>", padding: Some([0, 2, 0, 2]), width: Some(47), right: false }), Arg::Col(Col { text: "Show a board's state and its log (read-only)", padding: None, width: None, right: false })] },
+    // 410
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} show]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 411
+    Row { span: true, args: &[Arg::Col(Col { text: "slack pinlog ls <channel>", padding: Some([0, 2, 0, 2]), width: Some(47), right: false }), Arg::Col(Col { text: "List the boards in a channel, found by their footer (read-only)", padding: None, width: None, right: false })] },
+    // 412
+    Row { span: false, args: &[Arg::Col(Col { text: "slack pinlog new <channel> [state] [reason]", padding: None, width: None, right: false })] },
+    // 413
+    Row { span: false, args: &[Arg::Col(Col { text: "Post a NEW board in a channel and pin it — the state is the top-level message; prints the board's id (C…:ts)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 414
+    Row { span: true, args: &[Arg::Col(Col { text: "channel", padding: Some([0, 2, 0, 2]), width: Some(11), right: false }), Arg::Str("#chan or channel ID")] },
+    // 415
+    Row { span: true, args: &[Arg::Col(Col { text: "state", padding: Some([0, 2, 0, 2]), width: Some(11), right: false }), Arg::Str(r#"The whole state (\n for newlines), or use --file"#)] },
+    // 416
+    Row { span: true, args: &[Arg::Col(Col { text: "reason", padding: Some([0, 2, 0, 2]), width: Some(11), right: false }), Arg::Str("Optional: why the board exists — its first thread reply")] },
+    // 417
+    Row { span: true, args: &[Arg::Col(Col { text: "--file", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Read the state from a file (- = stdin); then the only positional after <channel> is the reason")] },
+    // 418
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Safety hash to confirm (printed by the preview)")] },
+    // 419
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Act via the bot token (xoxb / SLACK_BOT_TOKEN). A board the bot created can only be updated --as-bot: Slack lets a token edit only its own messages.")] },
+    // 420
+    Row { span: false, args: &[Arg::Str("\u{e000}Examples:\u{e001}")] },
+    // 421
+    Row { span: false, args: &[Arg::Col(Col { text: r##"slack pinlog new "#gtm" "販売ブロッカー\n1. 見積テンプレ — 未""##, padding: Some([0, 2, 0, 2]), width: Some(66), right: false }), Arg::Col(Col { text: "preview, then rerun with --code", padding: None, width: None, right: false })] },
+    // 422
+    Row { span: false, args: &[Arg::Col(Col { text: "slack pinlog set <board> [state] [reason]", padding: None, width: None, right: false })] },
+    // 423
+    Row { span: false, args: &[Arg::Col(Col { text: "Change a board: replace its state (silent edit) AND post the reason in its thread (notifies)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 424
+    Row { span: true, args: &[Arg::Col(Col { text: "board", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("The board: permalink, #chan:ts, or the id `new` printed")] },
+    // 425
+    Row { span: true, args: &[Arg::Col(Col { text: "state", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("The WHOLE new state, not a diff (or --file)")] },
+    // 426
+    Row { span: true, args: &[Arg::Col(Col { text: "reason", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("One short line: what changed and why (required)")] },
+    // 427
+    Row { span: true, args: &[Arg::Col(Col { text: "--file", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Read the state from a file (- = stdin); then the only positional after <board> is the reason")] },
+    // 428
+    Row { span: true, args: &[Arg::Col(Col { text: "--adopt", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Allow a message WITHOUT the pinlog footer: turn a hand-run board into one")] },
+    // 429
+    Row { span: false, args: &[Arg::Col(Col { text: r#"slack pinlog set <board-link> "販売ブロッカー\n1. 見積テンプレ — 済" "見積テンプレ: 未 → 済""#, padding: Some([0, 2, 0, 2]), width: None, right: false })] },
+    // 430
+    Row { span: false, args: &[Arg::Col(Col { text: r#"slack pinlog set <board-link> --file board.md "見積テンプレ: 未 → 済""#, padding: Some([0, 2, 0, 2]), width: Some(96), right: false }), Arg::Col(Col { text: "state from a file", padding: None, width: None, right: false })] },
+    // 431
+    Row { span: false, args: &[Arg::Col(Col { text: "slack pinlog note <board> <reason>", padding: None, width: None, right: false })] },
+    // 432
+    Row { span: false, args: &[Arg::Col(Col { text: "Post only a reason in a board's thread (notifies); the state stays as is", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 433
+    Row { span: true, args: &[Arg::Col(Col { text: "reason", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("One short line, e.g. still blocked — chased X")] },
+    // 434
+    Row { span: false, args: &[Arg::Col(Col { text: "slack pinlog get <board>", padding: None, width: None, right: false })] },
+    // 435
+    Row { span: false, args: &[Arg::Col(Col { text: "Show a board's state and its log (read-only)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 436
+    Row { span: true, args: &[Arg::Col(Col { text: "board", padding: Some([0, 2, 0, 2]), width: Some(9), right: false }), Arg::Str("The board: permalink, #chan:ts, or C…:ts")] },
+    // 437
+    Row { span: true, args: &[Arg::Col(Col { text: "--json", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("One JSON object: {id, isPinlog, updated, head, log[]}")] },
+    // 438
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Act via the bot token (xoxb / SLACK_BOT_TOKEN). A board the bot created can only be updated --as-bot: Slack lets a token edit only its own messages.")] },
+    // 439
+    Row { span: false, args: &[Arg::Col(Col { text: "slack pinlog ls <channel>", padding: None, width: None, right: false })] },
+    // 440
+    Row { span: false, args: &[Arg::Col(Col { text: "List the boards in a channel, found by their footer (read-only)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 441
+    Row { span: true, args: &[Arg::Col(Col { text: "channel", padding: Some([0, 2, 0, 2]), width: Some(11), right: false }), Arg::Str("")] },
+    // 442
+    Row { span: true, args: &[Arg::Col(Col { text: "-n, --limit", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("How many recent channel messages to scan")] },
+    // 443
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}number\u{e001}] [\u{e000}default:\u{e001} 500]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 444
+    Row { span: false, args: &[Arg::Col(Col { text: "slack pinlog pin <board>", padding: None, width: None, right: false })] },
+    // 445
+    Row { span: true, args: &[Arg::Col(Col { text: "board", padding: Some([0, 2, 0, 2]), width: Some(9), right: false }), Arg::Str("")] },
+    // 446
+    Row { span: false, args: &[Arg::Col(Col { text: "slack react <target> <emoji>", padding: None, width: None, right: false })] },
+    // 447
+    Row { span: false, args: &[Arg::Col(Col { text: "Add (or --remove) an emoji reaction — a lightweight ack that doesn't grow the thread", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 448
+    Row { span: true, args: &[Arg::Col(Col { text: "emoji", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("Emoji shortcode without colons (e.g. eyes, white_check_mark, hourglass)")] },
+    // 449
+    Row { span: true, args: &[Arg::Col(Col { text: "--remove", padding: Some([0, 2, 0, 6]), width: Some(20), right: false }), Arg::Str("Remove the reaction instead of adding it")] },
+    // 450
+    Row { span: false, args: &[Arg::Col(Col { text: "slack todo", padding: None, width: None, right: false })] },
+    // 451
+    Row { span: false, args: &[Arg::Col(Col { text: "Reaction-backed task tracking (:pushpin: marks a task, progress lives in a second reaction)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 452
+    Row { span: true, args: &[Arg::Col(Col { text: "slack todo ls", padding: Some([0, 2, 0, 2]), width: Some(35), right: false }), Arg::Col(Col { text: "List everyone's tasks (has: — read-only, one search per run)", padding: None, width: None, right: false })] },
+    // 453
+    Row { span: true, args: &[Arg::Col(Col { text: "slack todo set <target> <state>", padding: Some([0, 2, 0, 2]), width: Some(35), right: false }), Arg::Col(Col { text: "Move a task to a progress state (adds the new reaction before removing the old one)", padding: None, width: None, right: false })] },
+    // 454
+    Row { span: true, args: &[Arg::Col(Col { text: "slack todo flag <target> <flag>", padding: Some([0, 2, 0, 2]), width: Some(35), right: false }), Arg::Col(Col { text: "Add (or --remove) a reason flag (alert | needs-discussion | waiting | blocked) — flags stack, independent of progress", padding: None, width: None, right: false })] },
+    // 455
+    Row { span: true, args: &[Arg::Col(Col { text: "slack todo doctor", padding: Some([0, 2, 0, 2]), width: Some(35), right: false }), Arg::Col(Col { text: "Find messages carrying two or more progress reactions (--fix repairs them)", padding: None, width: None, right: false })] },
+    // 456
+    Row { span: true, args: &[Arg::Col(Col { text: "--cache", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Use ~/.config/slack-cli/cache.json for channel/user lookups (--no-cache to bypass)")] },
+    // 457
+    Row { span: false, args: &[Arg::Col(Col { text: "slack todo ls", padding: None, width: None, right: false })] },
+    // 458
+    Row { span: false, args: &[Arg::Col(Col { text: "List everyone's tasks (has: — read-only, one search per run)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 459
+    Row { span: true, args: &[Arg::Col(Col { text: "--state", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("open (default) = marked and not done/dropped; untriaged = marked with no progress; stuck = unfinished with a reason flag")] },
+    // 460
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}choices:\u{e001} \"open\", \"untriaged\", \"pending\", \"doing\", \"done\", \"dropped\", \"stuck\"] [\u{e000}default:\u{e001} \"open\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 461
+    Row { span: true, args: &[Arg::Col(Col { text: "--in", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Limit to a channel (#chan)")] },
+    // 462
+    Row { span: true, args: &[Arg::Col(Col { text: "--from", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Limit to a sender (@user, or 'me') — usually the person a task is waiting on")] },
+    // 463
+    Row { span: true, args: &[Arg::Col(Col { text: "-n, --count", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("Max results")] },
+    // 464
+    Row { span: true, args: &[Arg::Col(Col { text: "--mine", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Only your own reactions (hasmy:) — same as `slack mytodo ls`")] },
+    // 465
+    Row { span: true, args: &[Arg::Col(Col { text: "--shared", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Deprecated — anyone's reactions is the default for `todo ls`")] },
+    // 466
+    Row { span: false, args: &[Arg::Col(Col { text: "slack todo set <target> <state>", padding: None, width: None, right: false })] },
+    // 467
+    Row { span: false, args: &[Arg::Col(Col { text: "Move a task to a progress state (adds the new reaction before removing the old one)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 468
+    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("#chan:ts or permalink")] },
+    // 469
+    Row { span: true, args: &[Arg::Col(Col { text: "state", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("")] },
+    // 470
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}required\u{e001}] [\u{e000}choices:\u{e001} \"pending\", \"doing\", \"done\", \"dropped\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 471
+    Row { span: true, args: &[Arg::Col(Col { text: "--cache", padding: Some([0, 2, 0, 6]), width: Some(20), right: false }), Arg::Str("Use ~/.config/slack-cli/cache.json for channel/user lookups (--no-cache to bypass)")] },
+    // 472
+    Row { span: false, args: &[Arg::Col(Col { text: "slack todo flag <target> <flag>", padding: None, width: None, right: false })] },
+    // 473
+    Row { span: false, args: &[Arg::Col(Col { text: "Add (or --remove) a reason flag (alert | needs-discussion | waiting | blocked) — flags stack, independent of progress", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 474
+    Row { span: true, args: &[Arg::Col(Col { text: "flag", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("waiting = the other party in this conversation owes a reply; blocked = stuck on something outside it")] },
+    // 475
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}required\u{e001}] [\u{e000}choices:\u{e001} \"alert\", \"needs-discussion\", \"waiting\", \"blocked\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 476
+    Row { span: true, args: &[Arg::Col(Col { text: "--remove", padding: Some([0, 2, 0, 6]), width: Some(20), right: false }), Arg::Str("Remove the flag instead of adding it")] },
+    // 477
+    Row { span: false, args: &[Arg::Col(Col { text: "slack todo doctor", padding: None, width: None, right: false })] },
+    // 478
+    Row { span: false, args: &[Arg::Col(Col { text: "Find messages carrying two or more progress reactions (--fix repairs them)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 479
+    Row { span: true, args: &[Arg::Col(Col { text: "--in", padding: Some([0, 2, 0, 6]), width: Some(20), right: false }), Arg::Str("Channel to scan (#chan)")] },
+    // 480
+    Row { span: true, args: &[Arg::Col(Col { text: "--fix", padding: Some([0, 2, 0, 6]), width: Some(20), right: false }), Arg::Str("Repair findings (keeps the highest-priority state)")] },
+    // 481
+    Row { span: true, args: &[Arg::Col(Col { text: "--limit", padding: Some([0, 2, 0, 6]), width: Some(20), right: false }), Arg::Str("Max messages to scan")] },
+    // 482
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}number\u{e001}] [\u{e000}default:\u{e001} 1000]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 483
+    Row { span: false, args: &[Arg::Col(Col { text: "slack mytodo", padding: None, width: None, right: false })] },
+    // 484
+    Row { span: false, args: &[Arg::Col(Col { text: "Tasks carrying YOUR reactions (hasmy:) — the my-only half of `todo`", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 485
+    Row { span: true, args: &[Arg::Col(Col { text: "slack mytodo ls", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Col(Col { text: "List tasks you have reacted to (hasmy: — read-only, one search per run)", padding: None, width: None, right: false })] },
+    // 486
+    Row { span: false, args: &[Arg::Col(Col { text: "slack mytodo ls", padding: None, width: None, right: false })] },
+    // 487
+    Row { span: false, args: &[Arg::Col(Col { text: "List tasks you have reacted to (hasmy: — read-only, one search per run)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 488
+    Row { span: false, args: &[Arg::Col(Col { text: "slack upload <target> <file..>", padding: None, width: None, right: false })] },
+    // 489
+    Row { span: false, args: &[Arg::Col(Col { text: "Upload one or more files to a channel or DM", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 490
+    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("#chan, @user, #chan:thread_ts, or permalink (a message permalink replies in its thread)")] },
+    // 491
+    Row { span: true, args: &[Arg::Col(Col { text: "file", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("Path(s) to file(s)")] },
+    // 492
+    Row { span: true, args: &[Arg::Col(Col { text: "--title", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Title (single file only)")] },
+    // 493
+    Row { span: true, args: &[Arg::Col(Col { text: "--comment", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Initial comment (first file)")] },
+    // 494
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("4-hex safety code to confirm upload")] },
+    // 495
+    Row { span: true, args: &[Arg::Col(Col { text: "--channel-id", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("")] },
+    // 496
+    Row { span: true, args: &[Arg::Col(Col { text: "--user-id", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("")] },
+    // 497
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Upload via the bot token (xoxb / SLACK_BOT_TOKEN); `slack @bot upload …` does this too")] },
+    // 498
+    Row { span: false, args: &[Arg::Col(Col { text: "slack files", padding: None, width: None, right: false })] },
+    // 499
+    Row { span: false, args: &[Arg::Col(Col { text: "File commands", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 500
+    Row { span: true, args: &[Arg::Col(Col { text: "slack files ls", padding: Some([0, 2, 0, 2]), width: Some(18), right: false }), Arg::Col(Col { text: "List files visible to you (files.list)", padding: None, width: None, right: false })] },
+    // 501
+    Row { span: false, args: &[Arg::Col(Col { text: "slack files ls", padding: None, width: None, right: false })] },
+    // 502
+    Row { span: false, args: &[Arg::Col(Col { text: "List files visible to you (files.list)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 503
+    Row { span: true, args: &[Arg::Col(Col { text: "-l, --limit", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("Max files to list")] },
+    // 504
+    Row { span: true, args: &[Arg::Col(Col { text: "-t, --type", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("Slack type filter: images, pdfs, gdocs, snippets, zips, spaces, all")] },
+    // 505
+    Row { span: true, args: &[Arg::Col(Col { text: "-c, --channel", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("Only files in this channel (#name, @user, ID, or permalink)")] },
+    // 506
+    Row { span: true, args: &[Arg::Col(Col { text: "-u, --user", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("Only files from this raw user ID")] },
+    // 507
+    Row { span: false, args: &[Arg::Col(Col { text: "slack lists", padding: None, width: None, right: false })] },
+    // 508
+    Row { span: false, args: &[Arg::Col(Col { text: "Slack Lists — read rows (lists <ref>), or create / add / set (gated, as the bot)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 509
+    Row { span: true, args: &[Arg::Col(Col { text: "slack lists create <name>", padding: Some([0, 2, 0, 2]), width: Some(33), right: false }), Arg::Col(Col { text: "Create a Slack List (confirm-hash safety gate; bot token, lists:write)", padding: None, width: None, right: false })] },
+    // 510
+    Row { span: true, args: &[Arg::Col(Col { text: "slack lists add <list> <text>", padding: Some([0, 2, 0, 2]), width: Some(33), right: false }), Arg::Col(Col { text: "Add a row to a Slack List (confirm-hash safety gate; bot token)", padding: None, width: None, right: false })] },
+    // 511
+    Row { span: true, args: &[Arg::Col(Col { text: "slack lists set <list> <row>", padding: Some([0, 2, 0, 2]), width: Some(33), right: false }), Arg::Col(Col { text: "Update cells of a Slack List row; --done checks it off (confirm-hash safety gate; bot token)", padding: None, width: None, right: false })] },
+    // 512
+    Row { span: true, args: &[Arg::Col(Col { text: "slack lists share <list>", padding: Some([0, 2, 0, 2]), width: Some(33), right: false }), Arg::Col(Col { text: "Grant users or channels access to a Slack List (confirm-hash safety gate; bot token)", padding: None, width: None, right: false })] },
+    // 513
+    Row { span: true, args: &[Arg::Col(Col { text: "slack lists <ref>", padding: Some([0, 2, 0, 2]), width: Some(33), right: false }), Arg::Col(Col { text: "Read a Slack List's rows (by list URL or F-id) — read-only", padding: None, width: None, right: false })] },
+    // 514
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}default\u{e001}]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 515
+    Row { span: true, args: &[Arg::Col(Col { text: "ref", padding: Some([0, 2, 0, 2]), width: Some(7), right: false }), Arg::Str("List URL (…/lists/<TEAM>/<F-id>) or bare F-id")] },
+    // 516
+    Row { span: true, args: &[Arg::Col(Col { text: "-l, --limit", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("Max rows to show")] },
+    // 517
+    Row { span: true, args: &[Arg::Col(Col { text: "--json", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Alias for --format=jsonl (raw records)")] },
+    // 518
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-bot", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Read with the bot token (SLACK_BOT_TOKEN, lists:read) via the public API instead of the user session")] },
+    // 519
+    Row { span: false, args: &[Arg::Col(Col { text: "slack lists create <name>", padding: None, width: None, right: false })] },
+    // 520
+    Row { span: false, args: &[Arg::Col(Col { text: "Create a Slack List (confirm-hash safety gate; bot token, lists:write)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 521
+    Row { span: true, args: &[Arg::Col(Col { text: "name", padding: Some([0, 2, 0, 2]), width: Some(8), right: false }), Arg::Str("List name")] },
+    // 522
+    Row { span: true, args: &[Arg::Col(Col { text: "--col", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Column name:type (text|select|user|link|date|number|checkbox); select takes name:select:a,b,c. First is the primary text column. Repeatable")] },
+    // 523
+    Row { span: true, args: &[Arg::Col(Col { text: "--todo", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Todo mode: adds Completed / Assignee / Due date columns")] },
+    // 524
+    Row { span: false, args: &[Arg::Col(Col { text: "slack lists add <list> <text>", padding: None, width: None, right: false })] },
+    // 525
+    Row { span: false, args: &[Arg::Col(Col { text: "Add a row to a Slack List (confirm-hash safety gate; bot token)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 526
+    Row { span: true, args: &[Arg::Col(Col { text: "list", padding: Some([0, 2, 0, 2]), width: Some(8), right: false }), Arg::Str("List URL or F-id")] },
+    // 527
+    Row { span: true, args: &[Arg::Col(Col { text: "text", padding: Some([0, 2, 0, 2]), width: Some(8), right: false }), Arg::Str("Primary (first text) column value")] },
+    // 528
+    Row { span: true, args: &[Arg::Col(Col { text: "--set", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Other cells: column=value (repeatable)")] },
+    // 529
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Safety hash to confirm add")] },
+    // 530
+    Row { span: false, args: &[Arg::Col(Col { text: "slack lists set <list> <row>", padding: None, width: None, right: false })] },
+    // 531
+    Row { span: false, args: &[Arg::Col(Col { text: "Update cells of a Slack List row; --done checks it off (confirm-hash safety gate; bot token)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 532
+    Row { span: true, args: &[Arg::Col(Col { text: "row", padding: Some([0, 2, 0, 2]), width: Some(8), right: false }), Arg::Str("Row id (Rec…), as printed by lists add / lists <ref>")] },
+    // 533
+    Row { span: true, args: &[Arg::Col(Col { text: "--set", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("column=value (repeatable)")] },
+    // 534
+    Row { span: true, args: &[Arg::Col(Col { text: "--done", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Check the row off (--no-done to uncheck); needs a todo-mode list")] },
+    // 535
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Safety hash to confirm update")] },
+    // 536
+    Row { span: false, args: &[Arg::Col(Col { text: "slack lists share <list>", padding: None, width: None, right: false })] },
+    // 537
+    Row { span: false, args: &[Arg::Col(Col { text: "Grant users or channels access to a Slack List (confirm-hash safety gate; bot token)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 538
+    Row { span: true, args: &[Arg::Col(Col { text: "--user", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("User ID (U…), repeatable")] },
+    // 539
+    Row { span: true, args: &[Arg::Col(Col { text: "--channel", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Channel ID (C…), repeatable")] },
+    // 540
+    Row { span: true, args: &[Arg::Col(Col { text: "--level", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("")] },
+    // 541
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}choices:\u{e001} \"read\", \"write\", \"owner\"] [\u{e000}default:\u{e001} \"write\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 542
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Safety hash to confirm share")] },
+    // 543
+    Row { span: false, args: &[Arg::Col(Col { text: "slack lists <ref>", padding: None, width: None, right: false })] },
+    // 544
+    Row { span: false, args: &[Arg::Col(Col { text: "Read a Slack List's rows (by list URL or F-id) — read-only", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 545
+    Row { span: false, args: &[Arg::Col(Col { text: "slack download <ref> [dest]", padding: None, width: None, right: false })] },
+    // 546
+    Row { span: false, args: &[Arg::Col(Col { text: "Download a file attachment (by file ID or file permalink) to disk", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 547
+    Row { span: true, args: &[Arg::Col(Col { text: "ref", padding: Some([0, 2, 0, 2]), width: Some(8), right: false }), Arg::Str("File ID (F…) or Slack file permalink")] },
+    // 548
+    Row { span: true, args: &[Arg::Col(Col { text: "dest", padding: Some([0, 2, 0, 2]), width: Some(8), right: false }), Arg::Str("Output path or directory (default: ./<filename>)")] },
+    // 549
+    Row { span: false, args: &[Arg::Col(Col { text: "slack dump", padding: None, width: None, right: false })] },
+    // 550
+    Row { span: false, args: &[Arg::Col(Col { text: "Bulk export channel history as markdown", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 551
+    Row { span: true, args: &[Arg::Col(Col { text: "-d, --days", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("Days of history")] },
+    // 552
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}number\u{e001}] [\u{e000}default:\u{e001} 7]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 553
+    Row { span: true, args: &[Arg::Col(Col { text: "-f, --filter", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("Filter channel names")] },
+    // 554
+    Row { span: false, args: &[Arg::Col(Col { text: "slack todos", padding: None, width: None, right: false })] },
+    // 555
+    Row { span: false, args: &[Arg::Col(Col { text: "Slack's To-dos tab — your personal to-dos (requires xoxc desktop token). Not `slack todo` (reaction tasks)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 556
+    Row { span: true, args: &[Arg::Col(Col { text: "slack todos ls", padding: Some([0, 2, 0, 2]), width: Some(29), right: false }), Arg::Col(Col { text: "List your To-dos, soonest due first", padding: None, width: None, right: false })] },
+    // 557
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}default\u{e001}] [\u{e000}aliases:\u{e001} list]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 558
+    Row { span: true, args: &[Arg::Col(Col { text: "slack todos add <target>", padding: Some([0, 2, 0, 2]), width: Some(29), right: false }), Arg::Col(Col { text: "Add a message to your To-dos (two-step: preview, then --code)", padding: None, width: None, right: false })] },
+    // 559
+    Row { span: true, args: &[Arg::Col(Col { text: "slack todos done <target>", padding: Some([0, 2, 0, 2]), width: Some(29), right: false }), Arg::Col(Col { text: "Check a to-do off (--undo reopens it)", padding: None, width: None, right: false })] },
+    // 560
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} complete]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 561
+    Row { span: true, args: &[Arg::Col(Col { text: "slack todos edit <target>", padding: Some([0, 2, 0, 2]), width: Some(29), right: false }), Arg::Col(Col { text: "Change a to-do's due date, or switch it between to-do and saved item", padding: None, width: None, right: false })] },
+    // 562
+    Row { span: true, args: &[Arg::Col(Col { text: "slack todos rm <target>", padding: Some([0, 2, 0, 2]), width: Some(29), right: false }), Arg::Col(Col { text: "Remove a message from your To-dos (the message stays)", padding: None, width: None, right: false })] },
+    // 563
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} remove, delete]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 564
+    Row { span: true, args: &[Arg::Col(Col { text: "--filter", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("todo = open to-dos; saved = everything saved; completed; archived")] },
+    // 565
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}choices:\u{e001} \"todo\", \"saved\", \"completed\", \"archived\"] [\u{e000}default:\u{e001} \"todo\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 566
+    Row { span: true, args: &[Arg::Col(Col { text: "-n, --limit", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("At most this many items")] },
+    // 567
+    Row { span: true, args: &[Arg::Col(Col { text: "--json", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("One JSON object per item (raw fields + permalink + message text)")] },
+    // 568
+    Row { span: false, args: &[Arg::Col(Col { text: "slack todos ls", padding: None, width: None, right: false })] },
+    // 569
+    Row { span: false, args: &[Arg::Col(Col { text: "List your To-dos, soonest due first", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 570
+    Row { span: false, args: &[Arg::Col(Col { text: "slack todos add <target>", padding: None, width: None, right: false })] },
+    // 571
+    Row { span: false, args: &[Arg::Col(Col { text: "Add a message to your To-dos (two-step: preview, then --code)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 572
+    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("Message permalink or #chan:<ts>")] },
+    // 573
+    Row { span: true, args: &[Arg::Col(Col { text: "--due", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Due time (ISO datetime or Unix ts)")] },
+    // 574
+    Row { span: true, args: &[Arg::Col(Col { text: "--saved", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Save it without a checkbox instead of as a to-do")] },
+    // 575
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Confirmation code from the preview")] },
+    // 576
+    Row { span: false, args: &[Arg::Col(Col { text: "slack todos done <target>", padding: None, width: None, right: false })] },
+    // 577
+    Row { span: false, args: &[Arg::Col(Col { text: "Check a to-do off (--undo reopens it)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 578
+    Row { span: true, args: &[Arg::Col(Col { text: "--undo", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Mark it not done again")] },
+    // 579
+    Row { span: false, args: &[Arg::Col(Col { text: "slack todos edit <target>", padding: None, width: None, right: false })] },
+    // 580
+    Row { span: false, args: &[Arg::Col(Col { text: "Change a to-do's due date, or switch it between to-do and saved item", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 581
+    Row { span: true, args: &[Arg::Col(Col { text: "--due", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("New due time (ISO datetime or Unix ts), or `none` to clear it")] },
+    // 582
+    Row { span: true, args: &[Arg::Col(Col { text: "--todo", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Make it a to-do (with a checkbox)")] },
+    // 583
+    Row { span: true, args: &[Arg::Col(Col { text: "--saved", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Make it a plain saved item (no checkbox)")] },
+    // 584
+    Row { span: false, args: &[Arg::Col(Col { text: "slack todos rm <target>", padding: None, width: None, right: false })] },
+    // 585
+    Row { span: false, args: &[Arg::Col(Col { text: "Remove a message from your To-dos (the message stays)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 586
+    Row { span: false, args: &[Arg::Col(Col { text: "slack drafts", padding: None, width: None, right: false })] },
+    // 587
+    Row { span: false, args: &[Arg::Col(Col { text: "Manage message drafts (requires xoxc desktop token)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 588
+    Row { span: true, args: &[Arg::Col(Col { text: "slack drafts ls", padding: Some([0, 2, 0, 2]), width: Some(39), right: false }), Arg::Col(Col { text: "List pending drafts", padding: None, width: None, right: false })] },
+    // 589
+    Row { span: true, args: &[Arg::Col(Col { text: "slack drafts new <channel> [text..]", padding: Some([0, 2, 0, 2]), width: Some(39), right: false }), Arg::Col(Col { text: "Create a draft", padding: None, width: None, right: false })] },
+    // 590
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} save]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 591
+    Row { span: true, args: &[Arg::Col(Col { text: "slack drafts get <id>", padding: Some([0, 2, 0, 2]), width: Some(39), right: false }), Arg::Col(Col { text: "Show a draft", padding: None, width: None, right: false })] },
+    // 592
+    Row { span: true, args: &[Arg::Col(Col { text: "slack drafts edit <id> [text..]", padding: Some([0, 2, 0, 2]), width: Some(39), right: false }), Arg::Col(Col { text: "Edit a draft", padding: None, width: None, right: false })] },
+    // 593
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} update]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 594
+    Row { span: true, args: &[Arg::Col(Col { text: "slack drafts delete <id>", padding: Some([0, 2, 0, 2]), width: Some(39), right: false }), Arg::Col(Col { text: "Delete a draft", padding: None, width: None, right: false })] },
+    // 595
+    Row { span: true, args: &[Arg::Col(Col { text: "-a, --all", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("Include sent drafts")] },
+    // 596
+    Row { span: false, args: &[Arg::Col(Col { text: "slack drafts ls", padding: None, width: None, right: false })] },
+    // 597
+    Row { span: false, args: &[Arg::Col(Col { text: "List pending drafts", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 598
+    Row { span: false, args: &[Arg::Col(Col { text: "slack drafts new <channel> [text..]", padding: None, width: None, right: false })] },
+    // 599
+    Row { span: false, args: &[Arg::Col(Col { text: "Create a draft", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 600
+    Row { span: true, args: &[Arg::Col(Col { text: "text", padding: Some([0, 2, 0, 2]), width: Some(11), right: false }), Arg::Str("")] },
+    // 601
+    Row { span: true, args: &[Arg::Col(Col { text: "--allow-url-adjacent", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("Warn instead of refusing a bare URL that runs into non-ASCII text (it would link only up to that point)")] },
+    // 602
+    Row { span: false, args: &[Arg::Col(Col { text: "slack drafts get <id>", padding: None, width: None, right: false })] },
+    // 603
+    Row { span: false, args: &[Arg::Col(Col { text: "Show a draft", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 604
+    Row { span: true, args: &[Arg::Col(Col { text: "id", padding: Some([0, 2, 0, 2]), width: Some(6), right: false }), Arg::Str("")] },
+    // 605
+    Row { span: false, args: &[Arg::Col(Col { text: "slack drafts edit <id> [text..]", padding: None, width: None, right: false })] },
+    // 606
+    Row { span: false, args: &[Arg::Col(Col { text: "Edit a draft", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 607
+    Row { span: true, args: &[Arg::Col(Col { text: "id", padding: Some([0, 2, 0, 2]), width: Some(8), right: false }), Arg::Str("")] },
+    // 608
+    Row { span: true, args: &[Arg::Col(Col { text: "text", padding: Some([0, 2, 0, 2]), width: Some(8), right: false }), Arg::Str("")] },
+    // 609
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(28), right: false }), Arg::Str("")] },
+    // 610
+    Row { span: false, args: &[Arg::Col(Col { text: "slack drafts delete <id>", padding: None, width: None, right: false })] },
+    // 611
+    Row { span: false, args: &[Arg::Col(Col { text: "Delete a draft", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 612
+    Row { span: true, args: &[Arg::Col(Col { text: "--code", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("")] },
+    // 613
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth", padding: None, width: None, right: false })] },
+    // 614
+    Row { span: false, args: &[Arg::Col(Col { text: "Authentication and workspace management", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 615
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth token", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Print the active token (or save one with --token)", padding: None, width: None, right: false })] },
+    // 616
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth env", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Print active workspace credentials in dotenv format", padding: None, width: None, right: false })] },
+    // 617
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth app", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Create a new Slack app and obtain a token (guided wizard)", padding: None, width: None, right: false })] },
+    // 618
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth login", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Log in: interactive wizard, or a source (chrome, firefox)", padding: None, width: None, right: false })] },
+    // 619
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth tokens", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Print the selected credentials as dotenv assignments", padding: None, width: None, right: false })] },
+    // 620
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth save", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Save the active profile token and cookie to an env file", padding: None, width: None, right: false })] },
+    // 621
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth ls", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Show auth status", padding: None, width: None, right: false })] },
+    // 622
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} list, status]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 623
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth use <name>", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Switch active workspace", padding: None, width: None, right: false })] },
+    // 624
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth logout <name>", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Remove a workspace", padding: None, width: None, right: false })] },
+    // 625
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} rm, remove]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 626
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth cookie", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Attach a Chrome xoxd cookie to a workspace (macOS/Linux/Windows). To import workspaces, use: slack auth login chrome", padding: None, width: None, right: false })] },
+    // 627
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} chrome]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 628
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth firefox", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Attach Firefox browser xoxd cookie to a workspace (all platforms)", padding: None, width: None, right: false })] },
+    // 629
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth token", padding: None, width: None, right: false })] },
+    // 630
+    Row { span: false, args: &[Arg::Col(Col { text: "Print the active token (or save one with --token)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 631
+    Row { span: true, args: &[Arg::Col(Col { text: "--token", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Token to save directly (non-interactive)")] },
+    // 632
+    Row { span: true, args: &[Arg::Col(Col { text: "--name", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Workspace name (used with --token)")] },
+    // 633
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth env", padding: None, width: None, right: false })] },
+    // 634
+    Row { span: false, args: &[Arg::Col(Col { text: "Print active workspace credentials in dotenv format", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 635
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth app", padding: None, width: None, right: false })] },
+    // 636
+    Row { span: false, args: &[Arg::Col(Col { text: "Create a new Slack app and obtain a token (guided wizard)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 637
+    Row { span: true, args: &[Arg::Col(Col { text: "--bot", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Create a bot token (xoxb-) instead of user (xoxp-)")] },
+    // 638
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth login", padding: None, width: None, right: false })] },
+    // 639
+    Row { span: false, args: &[Arg::Col(Col { text: "Log in: interactive wizard, or a source (chrome, firefox)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 640
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth login chrome", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Import workspaces from Chrome, grouped by account (all platforms)", padding: None, width: None, right: false })] },
+    // 641
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth login firefox", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Import the xoxd cookie from Firefox into a workspace", padding: None, width: None, right: false })] },
+    // 642
+    Row { span: true, args: &[Arg::Col(Col { text: "--version", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("\u{e000}Show version number\u{e001}")] },
+    // 643
+    Row { span: true, args: &[Arg::Col(Col { text: "-w, --workspace", padding: Some([0, 2, 0, 2]), width: Some(22), right: false }), Arg::Str("Workspace name")] },
+    // 644
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-user", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Act as the user session on purpose (not accepted for writes from inside an agent: name the person with slack @<who>)")] },
+    // 645
+    Row { span: true, args: &[Arg::Col(Col { text: "-h, --help", padding: Some([0, 2, 0, 2]), width: Some(22), right: false }), Arg::Str("\u{e000}Show help\u{e001}")] },
+    // 646
+    Row { span: true, args: &[Arg::Col(Col { text: "--token", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Token to save directly (non-interactive)")] },
+    // 647
+    Row { span: true, args: &[Arg::Col(Col { text: "--name", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Workspace name (used with --token)")] },
+    // 648
+    Row { span: true, args: &[Arg::Col(Col { text: "--yes", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Allow reading browser profiles without a confirmation prompt")] },
+    // 649
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-desktop", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Import the Slack Desktop token without scanning a browser")] },
+    // 650
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-chrome", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Import the desktop token and Chrome cookie")] },
+    // 651
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-firefox", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Import the desktop token and Firefox cookie")] },
+    // 652
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-all", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Import the desktop token and scan Chrome and Firefox")] },
+    // 653
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth login chrome", padding: None, width: None, right: false })] },
+    // 654
+    Row { span: false, args: &[Arg::Col(Col { text: "Import workspaces from Chrome, grouped by account (all platforms)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 655
+    Row { span: true, args: &[Arg::Col(Col { text: "-p, --profile", padding: Some([0, 2, 0, 2]), width: Some(22), right: false }), Arg::Str(r#"Chrome profile email or dir (e.g. "you@example.com" or "Profile 3")"#)] },
+    // 656
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth login firefox", padding: None, width: None, right: false })] },
+    // 657
+    Row { span: false, args: &[Arg::Col(Col { text: "Import the xoxd cookie from Firefox into a workspace", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 658
+    Row { span: true, args: &[Arg::Col(Col { text: "-w, -w, --workspace", padding: Some([0, 2, 0, 2]), width: Some(23), right: false }), Arg::Str("Workspace name to update (default: active)")] },
+    // 659
+    Row { span: true, args: &[Arg::Col(Col { text: "--token", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Token to save directly (non-interactive)")] },
+    // 660
+    Row { span: true, args: &[Arg::Col(Col { text: "--name", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Workspace name (used with --token)")] },
+    // 661
+    Row { span: true, args: &[Arg::Col(Col { text: "--yes", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Allow reading browser profiles without a confirmation prompt")] },
+    // 662
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-desktop", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Import the Slack Desktop token without scanning a browser")] },
+    // 663
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-chrome", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Import the desktop token and Chrome cookie")] },
+    // 664
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-firefox", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Import the desktop token and Firefox cookie")] },
+    // 665
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-all", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Import the desktop token and scan Chrome and Firefox")] },
+    // 666
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth login ", padding: None, width: None, right: false })] },
+    // 667
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth tokens", padding: None, width: None, right: false })] },
+    // 668
+    Row { span: false, args: &[Arg::Col(Col { text: "Print the selected credentials as dotenv assignments", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 669
+    Row { span: true, args: &[Arg::Col(Col { text: "-w, -w, --workspace", padding: Some([0, 2, 0, 2]), width: Some(23), right: false }), Arg::Str("Workspace name (default: active)")] },
+    // 670
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth save", padding: None, width: None, right: false })] },
+    // 671
+    Row { span: false, args: &[Arg::Col(Col { text: "Save the active profile token and cookie to an env file", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 672
+    Row { span: true, args: &[Arg::Col(Col { text: "--envfile", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Destination env file (e.g. ./.env.local)")] },
+    // 673
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth ls", padding: None, width: None, right: false })] },
+    // 674
+    Row { span: false, args: &[Arg::Col(Col { text: "Show auth status", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 675
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth use <name>", padding: None, width: None, right: false })] },
+    // 676
+    Row { span: false, args: &[Arg::Col(Col { text: "Switch active workspace", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 677
+    Row { span: true, args: &[Arg::Col(Col { text: "-g", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("Write global lockfile (~/.slack-cli/workspace)")] },
+    // 678
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth logout <name>", padding: None, width: None, right: false })] },
+    // 679
+    Row { span: false, args: &[Arg::Col(Col { text: "Remove a workspace", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 680
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth cookie", padding: None, width: None, right: false })] },
+    // 681
+    Row { span: false, args: &[Arg::Col(Col { text: "Attach a Chrome xoxd cookie to a workspace (macOS/Linux/Windows). To import workspaces, use: slack auth login chrome", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 682
+    Row { span: true, args: &[Arg::Col(Col { text: "-p, --profile", padding: Some([0, 2, 0, 2]), width: Some(23), right: false }), Arg::Str("Chrome profile email or dir (Windows, when several have a session)")] },
+    // 683
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth firefox", padding: None, width: None, right: false })] },
+    // 684
+    Row { span: false, args: &[Arg::Col(Col { text: "Attach Firefox browser xoxd cookie to a workspace (all platforms)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 685
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth ", padding: None, width: None, right: false })] },
+    // 686
+    Row { span: false, args: &[Arg::Col(Col { text: "slack relay", padding: None, width: None, right: false })] },
+    // 687
+    Row { span: false, args: &[Arg::Col(Col { text: "Set up / check the real-time relay for `slack stream` (a Cloudflare Worker)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 688
+    Row { span: true, args: &[Arg::Col(Col { text: "slack relay init [dir]", padding: Some([0, 2, 0, 2]), width: Some(26), right: false }), Arg::Col(Col { text: "Scaffold a deployable relay Worker folder (local files only; prints a fresh RELAY_TOKEN and the next steps)", padding: None, width: None, right: false })] },
+    // 689
+    Row { span: true, args: &[Arg::Col(Col { text: "slack relay health", padding: Some([0, 2, 0, 2]), width: Some(26), right: false }), Arg::Col(Col { text: "GET /health on the relay (SLACK_RELAY_URL / SLACK_RELAY_TOKEN); exit 0 = ok", padding: None, width: None, right: false })] },
+    // 690
+    Row { span: false, args: &[Arg::Col(Col { text: "slack relay init [dir]", padding: None, width: None, right: false })] },
+    // 691
+    Row { span: false, args: &[Arg::Col(Col { text: "Scaffold a deployable relay Worker folder (local files only; prints a fresh RELAY_TOKEN and the next steps)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 692
+    Row { span: true, args: &[Arg::Col(Col { text: "dir", padding: Some([0, 2, 0, 2]), width: Some(7), right: false }), Arg::Str("Folder to create")] },
+    // 693
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"slack-hub-relay\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 694
+    Row { span: true, args: &[Arg::Col(Col { text: "--name", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Worker name (default: the folder's name)")] },
+    // 695
+    Row { span: true, args: &[Arg::Col(Col { text: "--force", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Overwrite files that already exist")] },
+    // 696
+    Row { span: true, args: &[Arg::Col(Col { text: "--slack-hub", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("slack-hub dependency spec (default: this CLI's version), e.g. latest or file:../slack-hub")] },
+    // 697
+    Row { span: false, args: &[Arg::Col(Col { text: "slack relay health", padding: None, width: None, right: false })] },
+    // 698
+    Row { span: false, args: &[Arg::Col(Col { text: "GET /health on the relay (SLACK_RELAY_URL / SLACK_RELAY_TOKEN); exit 0 = ok", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 699
+    Row { span: true, args: &[Arg::Col(Col { text: "--url", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Relay URL (default: $SLACK_RELAY_URL)")] },
+    // 700
+    Row { span: true, args: &[Arg::Col(Col { text: "--token", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Relay token (default: $SLACK_RELAY_TOKEN)")] },
+    // 701
+    Row { span: false, args: &[Arg::Col(Col { text: "slack watch <target>", padding: None, width: None, right: false })] },
+    // 702
+    Row { span: false, args: &[Arg::Col(Col { text: "Watch new messages in one Slack thread or existing DM", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 703
+    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("Thread permalink, #channel:<ts>, or existing DM (e.g. @alice or D…)")] },
+    // 704
+    Row { span: true, args: &[Arg::Col(Col { text: "--filter", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Regex matched against message text")] },
+    // 705
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 706
+    Row { span: true, args: &[Arg::Col(Col { text: "--format", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Output format")] },
+    // 707
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}choices:\u{e001} \"jsonl\", \"text\"] [\u{e000}default:\u{e001} \"jsonl\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 708
+    Row { span: true, args: &[Arg::Col(Col { text: "--since", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Replay from this long ago (e.g. 30m)")] },
+    // 709
+    Row { span: true, args: &[Arg::Col(Col { text: "--once", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Scan once and exit (2 if there are no matches)")] },
+    // 710
+    Row { span: false, args: &[Arg::Col(Col { text: "slack stream", padding: None, width: None, right: false })] },
+    // 711
+    Row { span: false, args: &[Arg::Col(Col { text: "Print every new message matching --grep, across all channels the identity is in (threads included); resumable", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 712
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-user", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Stream as the user identity (sees the user's DMs) instead of the bot")] },
+    // 713
+    Row { span: true, args: &[Arg::Col(Col { text: "-e, --grep", padding: Some([0, 2, 0, 2]), width: Some(23), right: false }), Arg::Str("Regex matched against each message's text (raw, e.g. <@U00000001>). Non-matching messages are never printed or logged")] },
+    // 714
+    Row { span: true, args: &[Arg::Col(Col { text: "-i, --ignore-case", padding: Some([0, 2, 0, 2]), width: Some(23), right: false }), Arg::Str("Case-insensitive --grep")] },
+    // 715
+    Row { span: true, args: &[Arg::Col(Col { text: "--channel", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Only these channels (#name, id or permalink); repeatable")] },
+    // 716
+    Row { span: true, args: &[Arg::Col(Col { text: "--replies-to", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Also print replies in threads this id started or replied in (user U…/bot B…; `self` = the streaming identity), --grep or not; repeatable")] },
+    // 717
+    Row { span: true, args: &[Arg::Col(Col { text: "--json", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("One JSON object per match: type, channel{id,name}, ts, thread_ts, user{id,name}, text, permalink, match (grep | replies-to)")] },
+    // 718
+    Row { span: true, args: &[Arg::Col(Col { text: "--once", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Scan once from the saved cursor (or --since) and exit: 0 = matches printed, 2 = none, 3 = failure")] },
+    // 719
+    Row { span: true, args: &[Arg::Col(Col { text: "--since", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Replay from this long ago (e.g. 30m, 2h), ignoring the saved cursor")] },
+    // 720
+    Row { span: true, args: &[Arg::Col(Col { text: "--interval", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Poll interval (e.g. 30s, 2m)")] },
+    // 721
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"45s\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 722
+    Row { span: true, args: &[Arg::Col(Col { text: "--thread-window", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Watch replies in threads whose parent is at most this old")] },
+    // 723
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"3d\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 724
+    Row { span: true, args: &[Arg::Col(Col { text: "--threads-file", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Poll registered threads at any age; reload a file of CHANNEL_ID:THREAD_TS lines on each poll")] },
+    // 725
+    Row { span: true, args: &[Arg::Col(Col { text: "--thread-scan", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Polling: re-read each channel's whole --thread-window this often (cycles in between read only what is new)")] },
+    // 726
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"3m\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 727
+    Row { span: true, args: &[Arg::Col(Col { text: "--calls-per-min", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Polling: pace conversations.history/replies to this many calls per minute (0 = unpaced)")] },
+    // 728
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}number\u{e001}] [\u{e000}default:\u{e001} 40]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 729
+    Row { span: true, args: &[Arg::Col(Col { text: "--state", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Cursor file (default: one per identity+grep+channels under $XDG_STATE_HOME/slack-hub/stream/)")] },
+    // 730
+    Row { span: true, args: &[Arg::Col(Col { text: "--relay", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Use the doorbell relay (`slack relay init`) when SLACK_RELAY_URL and SLACK_RELAY_TOKEN are set; --no-relay polls only")] },
+    // 731
+    Row { span: true, args: &[Arg::Col(Col { text: "--reconcile", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("While the relay is connected, poll this rarely as a safety net")] },
+    // 732
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"5m\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 733
+    Row { span: true, args: &[Arg::Col(Col { text: "--inbox", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Also write each match into the inbox/ of every .slack-hub/ that subscribes its thread (redacted, text-only)")] },
+    // 734
+    Row { span: true, args: &[Arg::Col(Col { text: "--reactions", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str(r#"Relay only: also print reaction_added bells as {type: "reaction", channel, ts, user} (the emoji: reactions.get)"#)] },
+    // 735
+    Row { span: false, args: &[Arg::Col(Col { text: "slack tail [target]", padding: None, width: None, right: false })] },
+    // 736
+    Row { span: false, args: &[Arg::Col(Col { text: "Stream new messages in real time (like tail -f)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 737
+    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("#channel or @user to follow")] },
+    // 738
+    Row { span: true, args: &[Arg::Col(Col { text: "--version", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("\u{e000}Show version number\u{e001}")] },
+    // 739
+    Row { span: true, args: &[Arg::Col(Col { text: "-w, --workspace", padding: Some([0, 2, 0, 2]), width: Some(25), right: false }), Arg::Str("Workspace name")] },
+    // 740
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-user", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Act as the user session on purpose (not accepted for writes from inside an agent: name the person with slack @<who>)")] },
+    // 741
+    Row { span: true, args: &[Arg::Col(Col { text: "-h, --help", padding: Some([0, 2, 0, 2]), width: Some(25), right: false }), Arg::Str("\u{e000}Show help\u{e001}")] },
+    // 742
+    Row { span: true, args: &[Arg::Col(Col { text: "--since", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Backfill from N ago (e.g. 10m, 2h, 1d)")] },
+    // 743
+    Row { span: true, args: &[Arg::Col(Col { text: "--thread", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Follow a single thread by timestamp")] },
+    // 744
+    Row { span: true, args: &[Arg::Col(Col { text: "--watch-thread", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Watch the channel's top-level timeline AND one thread's replies together (ts or permalink)")] },
+    // 745
+    Row { span: true, args: &[Arg::Col(Col { text: "--me", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Filter to messages that mention you")] },
+    // 746
+    Row { span: true, args: &[Arg::Col(Col { text: "--interval", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Poll interval in ms (default 60s; use --interval=3000 for near-real-time)")] },
+    // 747
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}number\u{e001}] [\u{e000}default:\u{e001} 60000]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    // 748
+    Row { span: true, args: &[Arg::Col(Col { text: "--timeout", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Auto-stop after this long (e.g. 30m, 2h). Exit code 0 even if nothing arrived.")] },
+    // 749
+    Row { span: true, args: &[Arg::Col(Col { text: "--exit-on-message", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Stop as soon as the first new message from someone else arrives (wait-for-reply)")] },
+    // 750
+    Row { span: true, args: &[Arg::Col(Col { text: "--rtm", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Use RTM WebSocket when available (xoxc + cookie); pass --no-rtm to force polling")] },
+    // 751
+    Row { span: false, args: &[Arg::Col(Col { text: "slack upgrade", padding: None, width: None, right: false })] },
+    // 752
+    Row { span: false, args: &[Arg::Col(Col { text: "Update slack-hub with the package manager that installed it", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    // 753
+    Row { span: true, args: &[Arg::Col(Col { text: "--check", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Report only; install nothing")] },
+    // 754
+    Row { span: true, args: &[Arg::Col(Col { text: "--to", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("A version or dist-tag to install, e.g. 1.2.3")] },
+    // 755
+    Row { span: false, args: &[Arg::Col(Col { text: "slack login", padding: None, width: None, right: false })] },
+    // 756
+    Row { span: true, args: &[Arg::Col(Col { text: "--token", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
+    // 757
+    Row { span: true, args: &[Arg::Col(Col { text: "--name", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
+    // 758
+    Row { span: true, args: &[Arg::Col(Col { text: "--yes", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
+    // 759
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-desktop", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
+    // 760
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-chrome", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
+    // 761
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-firefox", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
+    // 762
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-all", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
+];
+
+/// get-east-asian-width's fullwidth and wide code points.
+pub static WIDE: &[(u32, u32)] = &[(0x1100, 0x115f), (0x231a, 0x231b), (0x2329, 0x232a), (0x23e9, 0x23ec), (0x23f0, 0x23f0), (0x23f3, 0x23f3), (0x25fd, 0x25fe), (0x2614, 0x2615), (0x2630, 0x2637), (0x2648, 0x2653), (0x267f, 0x267f), (0x268a, 0x268f), (0x2693, 0x2693), (0x26a1, 0x26a1), (0x26aa, 0x26ab), (0x26bd, 0x26be), (0x26c4, 0x26c5), (0x26ce, 0x26ce), (0x26d4, 0x26d4), (0x26ea, 0x26ea), (0x26f2, 0x26f3), (0x26f5, 0x26f5), (0x26fa, 0x26fa), (0x26fd, 0x26fd), (0x2705, 0x2705), (0x270a, 0x270b), (0x2728, 0x2728), (0x274c, 0x274c), (0x274e, 0x274e), (0x2753, 0x2755), (0x2757, 0x2757), (0x2795, 0x2797), (0x27b0, 0x27b0), (0x27bf, 0x27bf), (0x2b1b, 0x2b1c), (0x2b50, 0x2b50), (0x2b55, 0x2b55), (0x2e80, 0x2e99), (0x2e9b, 0x2ef3), (0x2f00, 0x2fd5), (0x2ff0, 0x2fff), (0x3000, 0x3000), (0x3001, 0x303e), (0x3041, 0x3096), (0x3099, 0x30ff), (0x3105, 0x312f), (0x3131, 0x318e), (0x3190, 0x31e5), (0x31ef, 0x321e), (0x3220, 0x3247), (0x3250, 0xa48c), (0xa490, 0xa4c6), (0xa960, 0xa97c), (0xac00, 0xd7a3), (0xf900, 0xfaff), (0xfe10, 0xfe19), (0xfe30, 0xfe52), (0xfe54, 0xfe66), (0xfe68, 0xfe6b), (0xff01, 0xff60), (0xffe0, 0xffe6), (0x16fe0, 0x16fe4), (0x16ff0, 0x16ff6), (0x17000, 0x18cd5), (0x18cff, 0x18d1e), (0x18d80, 0x18df2), (0x1aff0, 0x1aff3), (0x1aff5, 0x1affb), (0x1affd, 0x1affe), (0x1b000, 0x1b122), (0x1b132, 0x1b132), (0x1b150, 0x1b152), (0x1b155, 0x1b155), (0x1b164, 0x1b167), (0x1b170, 0x1b2fb), (0x1d300, 0x1d356), (0x1d360, 0x1d376), (0x1f004, 0x1f004), (0x1f0cf, 0x1f0cf), (0x1f18e, 0x1f18e), (0x1f191, 0x1f19a), (0x1f200, 0x1f202), (0x1f210, 0x1f23b), (0x1f240, 0x1f248), (0x1f250, 0x1f251), (0x1f260, 0x1f265), (0x1f300, 0x1f320), (0x1f32d, 0x1f335), (0x1f337, 0x1f37c), (0x1f37e, 0x1f393), (0x1f3a0, 0x1f3ca), (0x1f3cf, 0x1f3d3), (0x1f3e0, 0x1f3f0), (0x1f3f4, 0x1f3f4), (0x1f3f8, 0x1f43e), (0x1f440, 0x1f440), (0x1f442, 0x1f4fc), (0x1f4ff, 0x1f53d), (0x1f54b, 0x1f54e), (0x1f550, 0x1f567), (0x1f57a, 0x1f57a), (0x1f595, 0x1f596), (0x1f5a4, 0x1f5a4), (0x1f5fb, 0x1f64f), (0x1f680, 0x1f6c5), (0x1f6cc, 0x1f6cc), (0x1f6d0, 0x1f6d2), (0x1f6d5, 0x1f6d8), (0x1f6dc, 0x1f6df), (0x1f6eb, 0x1f6ec), (0x1f6f4, 0x1f6fc), (0x1f7e0, 0x1f7eb), (0x1f7f0, 0x1f7f0), (0x1f90c, 0x1f93a), (0x1f93c, 0x1f945), (0x1f947, 0x1f9ff), (0x1fa70, 0x1fa7c), (0x1fa80, 0x1fa8a), (0x1fa8e, 0x1fac6), (0x1fac8, 0x1fac8), (0x1facd, 0x1fadc), (0x1fadf, 0x1faea), (0x1faef, 0x1faf8), (0x20000, 0x2fffd), (0x30000, 0x3fffd)];
+
+/// Default_Ignorable_Code_Point.
+pub static DEFAULT_IGNORABLE: &[(u32, u32)] = &[(0xad, 0xad), (0x34f, 0x34f), (0x61c, 0x61c), (0x115f, 0x1160), (0x17b4, 0x17b5), (0x180b, 0x180f), (0x200b, 0x200f), (0x202a, 0x202e), (0x2060, 0x206f), (0x3164, 0x3164), (0xfe00, 0xfe0f), (0xfeff, 0xfeff), (0xffa0, 0xffa0), (0xfff0, 0xfff8), (0x1bca0, 0x1bca3), (0x1d173, 0x1d17a), (0xe0000, 0xe0fff)];
+
+/// emoji-regex's pattern (no flags: it runs over UTF-16 code units).
+pub const EMOJI_REGEX: &str = r#"[#*0-9]\uFE0F?\u20E3|[\xA9\xAE\u203C\u2049\u2122\u2139\u2194-\u2199\u21A9\u21AA\u231A\u231B\u2328\u23CF\u23ED-\u23EF\u23F1\u23F2\u23F8-\u23FA\u24C2\u25AA\u25AB\u25B6\u25C0\u25FB\u25FC\u25FE\u2600-\u2604\u260E\u2611\u2614\u2615\u2618\u2620\u2622\u2623\u2626\u262A\u262E\u262F\u2638-\u263A\u2640\u2642\u2648-\u2653\u265F\u2660\u2663\u2665\u2666\u2668\u267B\u267E\u267F\u2692\u2694-\u2697\u2699\u269B\u269C\u26A0\u26A7\u26AA\u26B0\u26B1\u26BD\u26BE\u26C4\u26C8\u26CF\u26D1\u26E9\u26F0-\u26F5\u26F7\u26F8\u26FA\u2702\u2708\u2709\u270F\u2712\u2714\u2716\u271D\u2721\u2733\u2734\u2744\u2747\u2757\u2763\u27A1\u2934\u2935\u2B05-\u2B07\u2B1B\u2B1C\u2B55\u3030\u303D\u3297\u3299]\uFE0F?|[\u261D\u270C\u270D](?:\uD83C[\uDFFB-\uDFFF]|\uFE0F)?|[\u270A\u270B](?:\uD83C[\uDFFB-\uDFFF])?|[\u23E9-\u23EC\u23F0\u23F3\u25FD\u2693\u26A1\u26AB\u26C5\u26CE\u26D4\u26EA\u26FD\u2705\u2728\u274C\u274E\u2753-\u2755\u2795-\u2797\u27B0\u27BF\u2B50]|\u26D3\uFE0F?(?:\u200D\uD83D\uDCA5)?|\u26F9(?:\uD83C[\uDFFB-\uDFFF]|\uFE0F)?(?:\u200D[\u2640\u2642]\uFE0F?)?|\u2764\uFE0F?(?:\u200D(?:\uD83D\uDD25|\uD83E\uDE79))?|\uD83C(?:[\uDC04\uDD70\uDD71\uDD7E\uDD7F\uDE02\uDE37\uDF21\uDF24-\uDF2C\uDF36\uDF7D\uDF96\uDF97\uDF99-\uDF9B\uDF9E\uDF9F\uDFCD\uDFCE\uDFD4-\uDFDF\uDFF5\uDFF7]\uFE0F?|[\uDF85\uDFC2\uDFC7](?:\uD83C[\uDFFB-\uDFFF])?|[\uDFC4\uDFCA](?:\uD83C[\uDFFB-\uDFFF])?(?:\u200D[\u2640\u2642]\uFE0F?)?|[\uDFCB\uDFCC](?:\uD83C[\uDFFB-\uDFFF]|\uFE0F)?(?:\u200D[\u2640\u2642]\uFE0F?)?|[\uDCCF\uDD8E\uDD91-\uDD9A\uDE01\uDE1A\uDE2F\uDE32-\uDE36\uDE38-\uDE3A\uDE50\uDE51\uDF00-\uDF20\uDF2D-\uDF35\uDF37-\uDF43\uDF45-\uDF4A\uDF4C-\uDF7C\uDF7E-\uDF84\uDF86-\uDF93\uDFA0-\uDFC1\uDFC5\uDFC6\uDFC8\uDFC9\uDFCF-\uDFD3\uDFE0-\uDFF0\uDFF8-\uDFFF]|\uDDE6\uD83C[\uDDE8-\uDDEC\uDDEE\uDDF1\uDDF2\uDDF4\uDDF6-\uDDFA\uDDFC\uDDFD\uDDFF]|\uDDE7\uD83C[\uDDE6\uDDE7\uDDE9-\uDDEF\uDDF1-\uDDF4\uDDF6-\uDDF9\uDDFB\uDDFC\uDDFE\uDDFF]|\uDDE8\uD83C[\uDDE6\uDDE8\uDDE9\uDDEB-\uDDEE\uDDF0-\uDDF7\uDDFA-\uDDFF]|\uDDE9\uD83C[\uDDEA\uDDEC\uDDEF\uDDF0\uDDF2\uDDF4\uDDFF]|\uDDEA\uD83C[\uDDE6\uDDE8\uDDEA\uDDEC\uDDED\uDDF7-\uDDFA]|\uDDEB\uD83C[\uDDEE-\uDDF0\uDDF2\uDDF4\uDDF7]|\uDDEC\uD83C[\uDDE6\uDDE7\uDDE9-\uDDEE\uDDF1-\uDDF3\uDDF5-\uDDFA\uDDFC\uDDFE]|\uDDED\uD83C[\uDDF0\uDDF2\uDDF3\uDDF7\uDDF9\uDDFA]|\uDDEE\uD83C[\uDDE8-\uDDEA\uDDF1-\uDDF4\uDDF6-\uDDF9]|\uDDEF\uD83C[\uDDEA\uDDF2\uDDF4\uDDF5]|\uDDF0\uD83C[\uDDEA\uDDEC-\uDDEE\uDDF2\uDDF3\uDDF5\uDDF7\uDDFC\uDDFE\uDDFF]|\uDDF1\uD83C[\uDDE6-\uDDE8\uDDEE\uDDF0\uDDF7-\uDDFB\uDDFE]|\uDDF2\uD83C[\uDDE6\uDDE8-\uDDED\uDDF0-\uDDFF]|\uDDF3\uD83C[\uDDE6\uDDE8\uDDEA-\uDDEC\uDDEE\uDDF1\uDDF4\uDDF5\uDDF7\uDDFA\uDDFF]|\uDDF4\uD83C\uDDF2|\uDDF5\uD83C[\uDDE6\uDDEA-\uDDED\uDDF0-\uDDF3\uDDF7-\uDDF9\uDDFC\uDDFE]|\uDDF6\uD83C\uDDE6|\uDDF7\uD83C[\uDDEA\uDDF4\uDDF8\uDDFA\uDDFC]|\uDDF8\uD83C[\uDDE6-\uDDEA\uDDEC-\uDDF4\uDDF7-\uDDF9\uDDFB\uDDFD-\uDDFF]|\uDDF9\uD83C[\uDDE6\uDDE8\uDDE9\uDDEB-\uDDED\uDDEF-\uDDF4\uDDF7\uDDF9\uDDFB\uDDFC\uDDFF]|\uDDFA\uD83C[\uDDE6\uDDEC\uDDF2\uDDF3\uDDF8\uDDFE\uDDFF]|\uDDFB\uD83C[\uDDE6\uDDE8\uDDEA\uDDEC\uDDEE\uDDF3\uDDFA]|\uDDFC\uD83C[\uDDEB\uDDF8]|\uDDFD\uD83C\uDDF0|\uDDFE\uD83C[\uDDEA\uDDF9]|\uDDFF\uD83C[\uDDE6\uDDF2\uDDFC]|\uDF44(?:\u200D\uD83D\uDFEB)?|\uDF4B(?:\u200D\uD83D\uDFE9)?|\uDFC3(?:\uD83C[\uDFFB-\uDFFF])?(?:\u200D(?:[\u2640\u2642]\uFE0F?(?:\u200D\u27A1\uFE0F?)?|\u27A1\uFE0F?))?|\uDFF3\uFE0F?(?:\u200D(?:\u26A7\uFE0F?|\uD83C\uDF08))?|\uDFF4(?:\u200D\u2620\uFE0F?|\uDB40\uDC67\uDB40\uDC62\uDB40(?:\uDC65\uDB40\uDC6E\uDB40\uDC67|\uDC73\uDB40\uDC63\uDB40\uDC74|\uDC77\uDB40\uDC6C\uDB40\uDC73)\uDB40\uDC7F)?)|\uD83D(?:[\uDC3F\uDCFD\uDD49\uDD4A\uDD6F\uDD70\uDD73\uDD76-\uDD79\uDD87\uDD8A-\uDD8D\uDDA5\uDDA8\uDDB1\uDDB2\uDDBC\uDDC2-\uDDC4\uDDD1-\uDDD3\uDDDC-\uDDDE\uDDE1\uDDE3\uDDE8\uDDEF\uDDF3\uDDFA\uDECB\uDECD-\uDECF\uDEE0-\uDEE5\uDEE9\uDEF0\uDEF3]\uFE0F?|[\uDC42\uDC43\uDC46-\uDC50\uDC66\uDC67\uDC6B-\uDC6D\uDC72\uDC74-\uDC76\uDC78\uDC7C\uDC83\uDC85\uDC8F\uDC91\uDCAA\uDD7A\uDD95\uDD96\uDE4C\uDE4F\uDEC0\uDECC](?:\uD83C[\uDFFB-\uDFFF])?|[\uDC6E-\uDC71\uDC73\uDC77\uDC81\uDC82\uDC86\uDC87\uDE45-\uDE47\uDE4B\uDE4D\uDE4E\uDEA3\uDEB4\uDEB5](?:\uD83C[\uDFFB-\uDFFF])?(?:\u200D[\u2640\u2642]\uFE0F?)?|[\uDD74\uDD90](?:\uD83C[\uDFFB-\uDFFF]|\uFE0F)?|[\uDC00-\uDC07\uDC09-\uDC14\uDC16-\uDC25\uDC27-\uDC3A\uDC3C-\uDC3E\uDC40\uDC44\uDC45\uDC51-\uDC65\uDC6A\uDC79-\uDC7B\uDC7D-\uDC80\uDC84\uDC88-\uDC8E\uDC90\uDC92-\uDCA9\uDCAB-\uDCFC\uDCFF-\uDD3D\uDD4B-\uDD4E\uDD50-\uDD67\uDDA4\uDDFB-\uDE2D\uDE2F-\uDE34\uDE37-\uDE41\uDE43\uDE44\uDE48-\uDE4A\uDE80-\uDEA2\uDEA4-\uDEB3\uDEB7-\uDEBF\uDEC1-\uDEC5\uDED0-\uDED2\uDED5-\uDED8\uDEDC-\uDEDF\uDEEB\uDEEC\uDEF4-\uDEFC\uDFE0-\uDFEB\uDFF0]|\uDC08(?:\u200D\u2B1B)?|\uDC15(?:\u200D\uD83E\uDDBA)?|\uDC26(?:\u200D(?:\u2B1B|\uD83D\uDD25))?|\uDC3B(?:\u200D\u2744\uFE0F?)?|\uDC41\uFE0F?(?:\u200D\uD83D\uDDE8\uFE0F?)?|\uDC68(?:\u200D(?:[\u2695\u2696\u2708]\uFE0F?|\u2764\uFE0F?\u200D\uD83D(?:\uDC8B\u200D\uD83D)?\uDC68|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D(?:[\uDC68\uDC69]\u200D\uD83D(?:\uDC66(?:\u200D\uD83D\uDC66)?|\uDC67(?:\u200D\uD83D[\uDC66\uDC67])?)|[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uDC66(?:\u200D\uD83D\uDC66)?|\uDC67(?:\u200D\uD83D[\uDC66\uDC67])?)|\uD83E(?:[\uDDAF\uDDBC\uDDBD](?:\u200D\u27A1\uFE0F?)?|[\uDDB0-\uDDB3]))|\uD83C(?:\uDFFB(?:\u200D(?:[\u2695\u2696\u2708]\uFE0F?|\u2764\uFE0F?\u200D\uD83D(?:\uDC8B\u200D\uD83D)?\uDC68\uD83C[\uDFFB-\uDFFF]|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D(?:[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uDC30\u200D\uD83D\uDC68\uD83C[\uDFFC-\uDFFF])|\uD83E(?:[\uDD1D\uDEEF]\u200D\uD83D\uDC68\uD83C[\uDFFC-\uDFFF]|[\uDDAF\uDDBC\uDDBD](?:\u200D\u27A1\uFE0F?)?|[\uDDB0-\uDDB3])))?|\uDFFC(?:\u200D(?:[\u2695\u2696\u2708]\uFE0F?|\u2764\uFE0F?\u200D\uD83D(?:\uDC8B\u200D\uD83D)?\uDC68\uD83C[\uDFFB-\uDFFF]|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D(?:[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uDC30\u200D\uD83D\uDC68\uD83C[\uDFFB\uDFFD-\uDFFF])|\uD83E(?:[\uDD1D\uDEEF]\u200D\uD83D\uDC68\uD83C[\uDFFB\uDFFD-\uDFFF]|[\uDDAF\uDDBC\uDDBD](?:\u200D\u27A1\uFE0F?)?|[\uDDB0-\uDDB3])))?|\uDFFD(?:\u200D(?:[\u2695\u2696\u2708]\uFE0F?|\u2764\uFE0F?\u200D\uD83D(?:\uDC8B\u200D\uD83D)?\uDC68\uD83C[\uDFFB-\uDFFF]|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D(?:[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uDC30\u200D\uD83D\uDC68\uD83C[\uDFFB\uDFFC\uDFFE\uDFFF])|\uD83E(?:[\uDD1D\uDEEF]\u200D\uD83D\uDC68\uD83C[\uDFFB\uDFFC\uDFFE\uDFFF]|[\uDDAF\uDDBC\uDDBD](?:\u200D\u27A1\uFE0F?)?|[\uDDB0-\uDDB3])))?|\uDFFE(?:\u200D(?:[\u2695\u2696\u2708]\uFE0F?|\u2764\uFE0F?\u200D\uD83D(?:\uDC8B\u200D\uD83D)?\uDC68\uD83C[\uDFFB-\uDFFF]|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D(?:[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uDC30\u200D\uD83D\uDC68\uD83C[\uDFFB-\uDFFD\uDFFF])|\uD83E(?:[\uDD1D\uDEEF]\u200D\uD83D\uDC68\uD83C[\uDFFB-\uDFFD\uDFFF]|[\uDDAF\uDDBC\uDDBD](?:\u200D\u27A1\uFE0F?)?|[\uDDB0-\uDDB3])))?|\uDFFF(?:\u200D(?:[\u2695\u2696\u2708]\uFE0F?|\u2764\uFE0F?\u200D\uD83D(?:\uDC8B\u200D\uD83D)?\uDC68\uD83C[\uDFFB-\uDFFF]|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D(?:[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uDC30\u200D\uD83D\uDC68\uD83C[\uDFFB-\uDFFE])|\uD83E(?:[\uDD1D\uDEEF]\u200D\uD83D\uDC68\uD83C[\uDFFB-\uDFFE]|[\uDDAF\uDDBC\uDDBD](?:\u200D\u27A1\uFE0F?)?|[\uDDB0-\uDDB3])))?))?|\uDC69(?:\u200D(?:[\u2695\u2696\u2708]\uFE0F?|\u2764\uFE0F?\u200D\uD83D(?:\uDC8B\u200D\uD83D)?[\uDC68\uDC69]|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D(?:[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uDC66(?:\u200D\uD83D\uDC66)?|\uDC67(?:\u200D\uD83D[\uDC66\uDC67])?|\uDC69\u200D\uD83D(?:\uDC66(?:\u200D\uD83D\uDC66)?|\uDC67(?:\u200D\uD83D[\uDC66\uDC67])?))|\uD83E(?:[\uDDAF\uDDBC\uDDBD](?:\u200D\u27A1\uFE0F?)?|[\uDDB0-\uDDB3]))|\uD83C(?:\uDFFB(?:\u200D(?:[\u2695\u2696\u2708]\uFE0F?|\u2764\uFE0F?\u200D\uD83D(?:[\uDC68\uDC69]|\uDC8B\u200D\uD83D[\uDC68\uDC69])\uD83C[\uDFFB-\uDFFF]|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D(?:[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uDC30\u200D\uD83D\uDC69\uD83C[\uDFFC-\uDFFF])|\uD83E(?:[\uDDAF\uDDBC\uDDBD](?:\u200D\u27A1\uFE0F?)?|[\uDDB0-\uDDB3]|\uDD1D\u200D\uD83D[\uDC68\uDC69]\uD83C[\uDFFC-\uDFFF]|\uDEEF\u200D\uD83D\uDC69\uD83C[\uDFFC-\uDFFF])))?|\uDFFC(?:\u200D(?:[\u2695\u2696\u2708]\uFE0F?|\u2764\uFE0F?\u200D\uD83D(?:[\uDC68\uDC69]|\uDC8B\u200D\uD83D[\uDC68\uDC69])\uD83C[\uDFFB-\uDFFF]|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D(?:[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uDC30\u200D\uD83D\uDC69\uD83C[\uDFFB\uDFFD-\uDFFF])|\uD83E(?:[\uDDAF\uDDBC\uDDBD](?:\u200D\u27A1\uFE0F?)?|[\uDDB0-\uDDB3]|\uDD1D\u200D\uD83D[\uDC68\uDC69]\uD83C[\uDFFB\uDFFD-\uDFFF]|\uDEEF\u200D\uD83D\uDC69\uD83C[\uDFFB\uDFFD-\uDFFF])))?|\uDFFD(?:\u200D(?:[\u2695\u2696\u2708]\uFE0F?|\u2764\uFE0F?\u200D\uD83D(?:[\uDC68\uDC69]|\uDC8B\u200D\uD83D[\uDC68\uDC69])\uD83C[\uDFFB-\uDFFF]|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D(?:[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uDC30\u200D\uD83D\uDC69\uD83C[\uDFFB\uDFFC\uDFFE\uDFFF])|\uD83E(?:[\uDDAF\uDDBC\uDDBD](?:\u200D\u27A1\uFE0F?)?|[\uDDB0-\uDDB3]|\uDD1D\u200D\uD83D[\uDC68\uDC69]\uD83C[\uDFFB\uDFFC\uDFFE\uDFFF]|\uDEEF\u200D\uD83D\uDC69\uD83C[\uDFFB\uDFFC\uDFFE\uDFFF])))?|\uDFFE(?:\u200D(?:[\u2695\u2696\u2708]\uFE0F?|\u2764\uFE0F?\u200D\uD83D(?:[\uDC68\uDC69]|\uDC8B\u200D\uD83D[\uDC68\uDC69])\uD83C[\uDFFB-\uDFFF]|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D(?:[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uDC30\u200D\uD83D\uDC69\uD83C[\uDFFB-\uDFFD\uDFFF])|\uD83E(?:[\uDDAF\uDDBC\uDDBD](?:\u200D\u27A1\uFE0F?)?|[\uDDB0-\uDDB3]|\uDD1D\u200D\uD83D[\uDC68\uDC69]\uD83C[\uDFFB-\uDFFD\uDFFF]|\uDEEF\u200D\uD83D\uDC69\uD83C[\uDFFB-\uDFFD\uDFFF])))?|\uDFFF(?:\u200D(?:[\u2695\u2696\u2708]\uFE0F?|\u2764\uFE0F?\u200D\uD83D(?:[\uDC68\uDC69]|\uDC8B\u200D\uD83D[\uDC68\uDC69])\uD83C[\uDFFB-\uDFFF]|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D(?:[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uDC30\u200D\uD83D\uDC69\uD83C[\uDFFB-\uDFFE])|\uD83E(?:[\uDDAF\uDDBC\uDDBD](?:\u200D\u27A1\uFE0F?)?|[\uDDB0-\uDDB3]|\uDD1D\u200D\uD83D[\uDC68\uDC69]\uD83C[\uDFFB-\uDFFE]|\uDEEF\u200D\uD83D\uDC69\uD83C[\uDFFB-\uDFFE])))?))?|\uDD75(?:\uD83C[\uDFFB-\uDFFF]|\uFE0F)?(?:\u200D[\u2640\u2642]\uFE0F?)?|\uDE2E(?:\u200D\uD83D\uDCA8)?|\uDE35(?:\u200D\uD83D\uDCAB)?|\uDE36(?:\u200D\uD83C\uDF2B\uFE0F?)?|\uDE42(?:\u200D[\u2194\u2195]\uFE0F?)?|\uDEB6(?:\uD83C[\uDFFB-\uDFFF])?(?:\u200D(?:[\u2640\u2642]\uFE0F?(?:\u200D\u27A1\uFE0F?)?|\u27A1\uFE0F?))?)|\uD83E(?:[\uDD0C\uDD0F\uDD18-\uDD1F\uDD30-\uDD34\uDD36\uDD77\uDDB5\uDDB6\uDDBB\uDDD2\uDDD3\uDDD5\uDEC3-\uDEC5\uDEF0\uDEF2-\uDEF8](?:\uD83C[\uDFFB-\uDFFF])?|[\uDD26\uDD35\uDD37-\uDD39\uDD3C-\uDD3E\uDDB8\uDDB9\uDDCD\uDDCF\uDDD4\uDDD6-\uDDDD](?:\uD83C[\uDFFB-\uDFFF])?(?:\u200D[\u2640\u2642]\uFE0F?)?|[\uDDDE\uDDDF](?:\u200D[\u2640\u2642]\uFE0F?)?|[\uDD0D\uDD0E\uDD10-\uDD17\uDD20-\uDD25\uDD27-\uDD2F\uDD3A\uDD3F-\uDD45\uDD47-\uDD76\uDD78-\uDDB4\uDDB7\uDDBA\uDDBC-\uDDCC\uDDD0\uDDE0-\uDDFF\uDE70-\uDE7C\uDE80-\uDE8A\uDE8E-\uDEC2\uDEC6\uDEC8\uDECD-\uDEDC\uDEDF-\uDEEA\uDEEF]|\uDDCE(?:\uD83C[\uDFFB-\uDFFF])?(?:\u200D(?:[\u2640\u2642]\uFE0F?(?:\u200D\u27A1\uFE0F?)?|\u27A1\uFE0F?))?|\uDDD1(?:\u200D(?:[\u2695\u2696\u2708]\uFE0F?|\uD83C[\uDF3E\uDF73\uDF7C\uDF84\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E(?:[\uDDAF\uDDBC\uDDBD](?:\u200D\u27A1\uFE0F?)?|[\uDDB0-\uDDB3\uDE70]|\uDD1D\u200D\uD83E\uDDD1|\uDDD1\u200D\uD83E\uDDD2(?:\u200D\uD83E\uDDD2)?|\uDDD2(?:\u200D\uD83E\uDDD2)?))|\uD83C(?:\uDFFB(?:\u200D(?:[\u2695\u2696\u2708]\uFE0F?|\u2764\uFE0F?\u200D(?:\uD83D\uDC8B\u200D)?\uD83E\uDDD1\uD83C[\uDFFC-\uDFFF]|\uD83C[\uDF3E\uDF73\uDF7C\uDF84\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D(?:[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uDC30\u200D\uD83E\uDDD1\uD83C[\uDFFC-\uDFFF])|\uD83E(?:[\uDDAF\uDDBC\uDDBD](?:\u200D\u27A1\uFE0F?)?|[\uDDB0-\uDDB3\uDE70]|\uDD1D\u200D\uD83E\uDDD1\uD83C[\uDFFB-\uDFFF]|\uDEEF\u200D\uD83E\uDDD1\uD83C[\uDFFC-\uDFFF])))?|\uDFFC(?:\u200D(?:[\u2695\u2696\u2708]\uFE0F?|\u2764\uFE0F?\u200D(?:\uD83D\uDC8B\u200D)?\uD83E\uDDD1\uD83C[\uDFFB\uDFFD-\uDFFF]|\uD83C[\uDF3E\uDF73\uDF7C\uDF84\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D(?:[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uDC30\u200D\uD83E\uDDD1\uD83C[\uDFFB\uDFFD-\uDFFF])|\uD83E(?:[\uDDAF\uDDBC\uDDBD](?:\u200D\u27A1\uFE0F?)?|[\uDDB0-\uDDB3\uDE70]|\uDD1D\u200D\uD83E\uDDD1\uD83C[\uDFFB-\uDFFF]|\uDEEF\u200D\uD83E\uDDD1\uD83C[\uDFFB\uDFFD-\uDFFF])))?|\uDFFD(?:\u200D(?:[\u2695\u2696\u2708]\uFE0F?|\u2764\uFE0F?\u200D(?:\uD83D\uDC8B\u200D)?\uD83E\uDDD1\uD83C[\uDFFB\uDFFC\uDFFE\uDFFF]|\uD83C[\uDF3E\uDF73\uDF7C\uDF84\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D(?:[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uDC30\u200D\uD83E\uDDD1\uD83C[\uDFFB\uDFFC\uDFFE\uDFFF])|\uD83E(?:[\uDDAF\uDDBC\uDDBD](?:\u200D\u27A1\uFE0F?)?|[\uDDB0-\uDDB3\uDE70]|\uDD1D\u200D\uD83E\uDDD1\uD83C[\uDFFB-\uDFFF]|\uDEEF\u200D\uD83E\uDDD1\uD83C[\uDFFB\uDFFC\uDFFE\uDFFF])))?|\uDFFE(?:\u200D(?:[\u2695\u2696\u2708]\uFE0F?|\u2764\uFE0F?\u200D(?:\uD83D\uDC8B\u200D)?\uD83E\uDDD1\uD83C[\uDFFB-\uDFFD\uDFFF]|\uD83C[\uDF3E\uDF73\uDF7C\uDF84\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D(?:[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uDC30\u200D\uD83E\uDDD1\uD83C[\uDFFB-\uDFFD\uDFFF])|\uD83E(?:[\uDDAF\uDDBC\uDDBD](?:\u200D\u27A1\uFE0F?)?|[\uDDB0-\uDDB3\uDE70]|\uDD1D\u200D\uD83E\uDDD1\uD83C[\uDFFB-\uDFFF]|\uDEEF\u200D\uD83E\uDDD1\uD83C[\uDFFB-\uDFFD\uDFFF])))?|\uDFFF(?:\u200D(?:[\u2695\u2696\u2708]\uFE0F?|\u2764\uFE0F?\u200D(?:\uD83D\uDC8B\u200D)?\uD83E\uDDD1\uD83C[\uDFFB-\uDFFE]|\uD83C[\uDF3E\uDF73\uDF7C\uDF84\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D(?:[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uDC30\u200D\uD83E\uDDD1\uD83C[\uDFFB-\uDFFE])|\uD83E(?:[\uDDAF\uDDBC\uDDBD](?:\u200D\u27A1\uFE0F?)?|[\uDDB0-\uDDB3\uDE70]|\uDD1D\u200D\uD83E\uDDD1\uD83C[\uDFFB-\uDFFF]|\uDEEF\u200D\uD83E\uDDD1\uD83C[\uDFFB-\uDFFE])))?))?|\uDEF1(?:\uD83C(?:\uDFFB(?:\u200D\uD83E\uDEF2\uD83C[\uDFFC-\uDFFF])?|\uDFFC(?:\u200D\uD83E\uDEF2\uD83C[\uDFFB\uDFFD-\uDFFF])?|\uDFFD(?:\u200D\uD83E\uDEF2\uD83C[\uDFFB\uDFFC\uDFFE\uDFFF])?|\uDFFE(?:\u200D\uD83E\uDEF2\uD83C[\uDFFB-\uDFFD\uDFFF])?|\uDFFF(?:\u200D\uD83E\uDEF2\uD83C[\uDFFB-\uDFFE])?))?)"#;

@@ -31,6 +31,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,6 +39,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TABLE_RS = join(ROOT, "rs", "src", "cli_table.rs");
 const CORPUS_JSON = join(ROOT, "rs", "src", "cli_corpus.json");
+const HELP_CORPUS_JSON = join(ROOT, "rs", "src", "cli_help_corpus.json");
 
 type Js = any;
 type Rec = { m: string; a: any[] };
@@ -93,10 +95,32 @@ async function child(): Promise<void> {
     });
     return p;
   };
+  // cliui as yargs' help uses it, with every call kept while `recording`: the
+  // layout yargs asks for, which yargs.rs lays out again in any language and
+  // at any width.
+  const realCliui = (await import(join(ROOT, "node_modules", "cliui", "index.mjs"))).default;
+  const uis: { rows: Js[]; out?: string }[] = [];
+  let recording = false;
+  const recordingCliui = (opts: Js): any => {
+    const ui = realCliui(opts);
+    if (!recording) return ui;
+    const rec: { rows: Js[]; out?: string } = { rows: [] };
+    uis.push(rec);
+    const copy = (a: any[]) => a.map((x) => (x && typeof x === "object" ? { ...x, ...(x.padding ? { padding: [...x.padding] } : {}) } : x));
+    return new Proxy(ui, {
+      get(t, p) {
+        if (p === "div" || p === "span") return (...a: any[]) => { rec.rows.push({ span: p === "span", args: copy(a) }); return t[p](...a); };
+        if (p === "toString") return () => (rec.out = t.toString());
+        const v = t[p];
+        return typeof v === "function" ? v.bind(t) : v;
+      },
+    });
+  };
   plugin({
     name: "record-yargs",
     setup(build) {
       build.module("yargs", () => ({ exports: { default: () => recorder() }, loader: "object" }));
+      build.module("cliui", () => ({ exports: { default: recordingCliui }, loader: "object" }));
     },
   });
   process.argv = [process.argv[0]!, join(ROOT, "ts", "cli.ts")];
@@ -107,6 +131,12 @@ async function child(): Promise<void> {
   const { parseCommand } = await import(join(ROOT, "node_modules", "yargs", "build", "lib", "parse-command.js"));
   const version: string = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
   const DEFAULT = /(^\*)|(^\$0)/;
+  // A locale whose every string is its English key between U+E000 and
+  // U+E001: help built in it shows where yargs translates.
+  const EN: Record<string, Js> = JSON.parse(readFileSync(join(ROOT, "node_modules", "yargs", "locales", "en.json"), "utf8"));
+  const MARKER = "zz-slack-hub-marker";
+  const MARKERS: Record<string, Js> = {};
+  for (const [k, v] of Object.entries(EN)) MARKERS[k] = typeof v === "string" ? `\uE000${k}\uE001` : { one: `\uE000${k}\uE001`, other: `\uE000${k}\uE001` };
   const problems = new Set<string>();
 
   /** The key yargs files a command's handler under (command.js addHandler). */
@@ -121,7 +151,11 @@ async function child(): Promise<void> {
 
   type Probe = {
     fail?: { msg: string | null; err: string | null; help: string; mw: boolean };
+    /** Set before the help is built: a crash there still has its message. */
+    failed?: { msg: string | null; mw: boolean };
     run?: { level: string; argv: Js; mw: Js };
+    /** yargs' own methods this generator calls past the recording guard. */
+    reals?: Record<string, (...a: any[]) => any>;
   };
 
   /** A fresh yargs with main()'s chain on it; `probe` collects what happens. */
@@ -159,8 +193,10 @@ async function child(): Promise<void> {
       const frames = (new Error().stack ?? "").split("\n").slice(3);
       return /[\\/]node_modules[\\/]yargs[\\/]/.test(frames[0] ?? "");
     };
+    probe.reals = {};
     for (const name of UNSUPPORTED) {
       const real = y[name].bind(y);
+      probe.reals[name] = real;
       y[name] = (...a: any[]) => {
         const allowed = name === "parserConfiguration" && Object.keys(a[0]).every((k) => k === "populate--");
         if (!top && !allowed && !fromYargs()) problems.add(`.${name}()`);
@@ -202,6 +238,7 @@ async function child(): Promise<void> {
       if (m === "parseAsync") break;
       if (m === "fail") {
         y.fail((msg: string | null, err: Error | undefined, usage: any) => {
+          probe.failed = { msg, mw: mw !== null };
           probe.fail = { msg, err: err ? err.message : null, help: err ? "" : usage.help(), mw: mw !== null };
           throw new Stop();
         });
@@ -231,15 +268,23 @@ async function child(): Promise<void> {
     | { kind: "none"; mw: boolean }
     // yargs itself throws (a TypeError while it builds the help, for one):
     // what the runtime prints then cannot be reproduced; the binary hands back.
-    | { kind: "crash" };
-  const outcome = async (args: string[]): Promise<Outcome> => {
+    | { kind: "crash"; msg?: string | null; mw?: boolean };
+  /** yargs' outcome for a command line: in English, wrapped as on a pipe
+   *  (80 columns), unless `locale` (y18n's locale file, or MARKER) or `wrap`
+   *  (yargs' wrap width; null: not wrapped) says otherwise. */
+  const outcome = async (args: string[], opts: { locale?: string; wrap?: number | null } = {}): Promise<Outcome> => {
     const probe: Probe = {};
     const y = replay(args, probe);
+    if (opts.locale !== undefined) {
+      probe.reals!.locale!(opts.locale);
+      if (opts.locale === MARKER) probe.reals!.updateStrings!(MARKERS);
+    }
+    if (opts.wrap !== undefined) probe.reals!.wrap!(opts.wrap);
     let output = "";
     try {
       await y.parseAsync(args, (_err: unknown, _argv: unknown, out: string) => { output = out; });
     } catch (e) {
-      if (!(e instanceof Stop)) return { kind: "crash" };
+      if (!(e instanceof Stop)) return { kind: "crash", ...(probe.failed ?? {}) };
     }
     if (probe.fail) {
       if (probe.fail.err !== null) problems.add(`yargs failed with an error object: ${probe.fail.err}`);
@@ -278,25 +323,84 @@ async function child(): Promise<void> {
   };
   walk([], "");
 
-  const help: Record<string, string> = {};
-  for (const { typed } of typedPaths) {
+  // Every help page: its English text at 80 columns (what a usage error
+  // prints too), and the layout yargs asks cliui for, recorded unwrapped (the
+  // widths yargs gives its columns are then not yet cut to half the width)
+  // in the marker locale.
+  const layout = async (args: string[]): Promise<Js[]> => {
+    uis.length = 0;
+    recording = true;
+    let o: Outcome;
+    try {
+      o = await outcome(args, { locale: MARKER, wrap: null });
+    } finally {
+      recording = false;
+    }
+    if (o.kind !== "help") throw new Error(`${args.join(" ")}: ${JSON.stringify(o)}`);
+    const hit = uis.filter((u) => u.out !== undefined && u.out.replace(/\s*$/, "") === o.text);
+    if (!hit.length) throw new Error(`${args.join(" ")}: the help printed is none of cliui's`);
+    return hit.at(-1)!.rows;
+  };
+  type Page = { typed: string; hidden: boolean; args: string[]; text: string; rows: Js[] };
+  const pages: Page[] = [];
+  for (const { typed, key } of typedPaths) {
     const t = typed.join(" ");
     const h = await outcome([...typed, "--help"]);
     if (h.kind !== "help") throw new Error(`${t} --help: ${JSON.stringify(h)}`);
-    help[t] = h.text;
+    pages.push({ typed: t, hidden: false, args: [...typed, "--help"], text: h.text, rows: await layout([...typed, "--help"]) });
     // A usage error in this command (or in its `$0` default command) prints
-    // the same help: yargs.rs keeps one text per path.
+    // the same help: yargs.rs keeps one page per path.
     const f = await outcome([...typed, "--zz-probe-unknown"]);
     if (f.kind !== "fail" || f.help !== h.text) problems.add(`\`slack ${t}\`: a usage error prints other help than --help`);
+    // Hidden options, shown: yargs' --show-hidden at the top, and below it
+    // `--undefined` (yargs loses the option's name there).
+    if (levels.get(key)!.options.hiddenOptions.length) {
+      const args = [...typed, "--help", key === "" ? "--show-hidden" : "--undefined"];
+      const v = await outcome(args);
+      if (v.kind !== "help" || v.text === h.text) throw new Error(`${args.join(" ")}: ${JSON.stringify(v)}`);
+      pages.push({ typed: t, hidden: true, args, text: v.text, rows: await layout(args) });
+    }
+  }
+
+  // yargs' help, in other languages and at other widths: yargs.rs's tests lay
+  // each page out again and compare (by its sha256).
+  const sha = (t: string): string => createHash("sha256").update(t).digest("hex").slice(0, 16);
+  const helpCorpus: Js[] = [];
+  const SAMPLE = new Set(["", "search", "thread", "auth", "todo ls", "channel", "ask", "alias import"]);
+  const LOCALE_SET = [...readdirSync(join(ROOT, "node_modules", "yargs", "locales")).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).sort(), "xx_YY"];
+  const combos: [string, number | null][] = [];
+  for (const w of [80, 64, 40, 20, null]) combos.push(["en_US", w]);
+  for (const w of [80, 52]) combos.push(["ja", w]);
+  for (const l of LOCALE_SET) for (const w of [80, 50]) combos.push([l, w]);
+  for (const [locale, wrap] of combos) {
+    const all = locale === "en_US" || (locale === "ja" && wrap !== 50);
+    for (const p of pages) {
+      if (!all && !SAMPLE.has(p.typed)) continue;
+      const o = await outcome(p.args, { locale, wrap });
+      if (o.kind !== "help") throw new Error(`${p.args.join(" ")} in ${locale}: ${JSON.stringify(o)}`);
+      helpCorpus.push({ path: p.typed, hidden: p.hidden, locale, wrap, sha: sha(o.text) });
+    }
   }
 
   const locales = readdirSync(join(ROOT, "node_modules", "yargs", "locales")).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).sort();
 
-  const corpus: { args: string[]; outcome: Outcome }[] = [];
+  const corpus: { args: string[]; locale?: string; outcome: Outcome }[] = [];
   for (const args of corpusArgs(levels, typedPaths)) corpus.push({ args, outcome: await outcome(args) });
+  // yargs' messages in other languages (y18n's __ and __n).
+  const LOCALE_ARGS = [
+    ["search"], ["thread", "a"], ["search", "q", "--bogus"], ["search", "q", "--bogus", "--zz"], ["alias", "import", "x"], ["stream"],
+    ["read", "#general", "--format", "xml"], ["read", "#general", "--format", "xml", "--format", "a b"], ["todos", "edit", "x", "--todo", "--saved"],
+    ["channel"], ["channel", "ls", "a", "b"], ["search", "--to-string"], ["sent", "--", " "],
+  ];
+  for (const locale of ["ja", "de", "zh_CN", "pt_BR", "pirate", "ru", "he", "uk_UA", "xx_YY", "en"]) {
+    for (const args of LOCALE_ARGS) corpus.push({ args, locale, outcome: await outcome(args, { locale }) } as Js);
+  }
 
   const levelList = [...levels.entries()].map(([key, l]) => ({ key, ...l }));
-  writeFileSync(process.env.CLI_TABLE_OUT!, JSON.stringify({ version, locales, levels: levelList, help, corpus, problems: [...problems] }));
+  const strings: Record<string, Js> = {};
+  for (const l of locales) strings[l] = JSON.parse(readFileSync(join(ROOT, "node_modules", "yargs", "locales", `${l}.json`), "utf8"));
+  const pageList = pages.map(({ typed, hidden, text, rows }) => ({ typed, hidden, text, rows }));
+  writeFileSync(process.env.CLI_TABLE_OUT!, JSON.stringify({ version, locales, strings, en: EN, levels: levelList, pages: pageList, helpCorpus, corpus, problems: [...problems] }));
   process.exit(0);
 }
 
@@ -425,7 +529,7 @@ function runChild(): Js {
 
 /** A Rust string literal: raw when that reads better. */
 function lit(s: string): string {
-  if (/[\n"\\]/.test(s) && !/[\u0000-\u0008\u000b-\u001f\u007f\r]/.test(s)) {
+  if (/[\n"\\]/.test(s) && !/[\u0000-\u0008\u000b-\u001f\u007f\r\uE000\uE001]/.test(s)) {
     let hashes = "#";
     while (s.includes(`"${hashes}`)) hashes += "#";
     return `r${hashes}"${s}"${hashes}`;
@@ -438,7 +542,7 @@ function lit(s: string): string {
     else if (ch === "\n") o += "\\n";
     else if (ch === "\r") o += "\\r";
     else if (ch === "\t") o += "\\t";
-    else if (c < 0x20 || c === 0x7f) o += `\\u{${c.toString(16)}}`;
+    else if (c < 0x20 || c === 0x7f || c === 0xe000 || c === 0xe001) o += `\\u{${c.toString(16)}}`;
     else o += ch;
   }
   return `${o}"`;
@@ -446,7 +550,7 @@ function lit(s: string): string {
 const strs = (a: string[]): string => `&[${a.map(lit).join(", ")}]`;
 const num = (n: number): string => (Number.isInteger(n) ? `${n}.0` : String(n));
 
-function render(data: Js): { table: string; corpus: string } {
+function render(data: Js): { table: string; corpus: string; helpCorpus: string } {
   const problems: string[] = [...data.problems];
   const isTag = (v: Js, t: string) => v && typeof v === "object" && !Array.isArray(v) && v.$ === t;
   const levels: Js[] = data.levels;
@@ -524,73 +628,170 @@ function render(data: Js): { table: string; corpus: string } {
   }
   if (problems.length) throw new Error(`ts/cli.ts uses yargs in ways rs/src/yargs.rs does not implement; extend it first:\n  ${problems.join("\n  ")}`);
 
-  const texts: string[] = [];
-  const textIndex = new Map<string, number>();
-  const idx = (t: string): number => {
-    if (!textIndex.has(t)) {
-      textIndex.set(t, texts.length);
-      texts.push(t);
+  // The help pages: the rows yargs gives cliui, each kept once (`ROWS`), and
+  // each page as a list of them (`PAGES`).
+  const enKeys = new Set(Object.keys(data.en));
+  const checkText = (t: string, where: string): void => {
+    if (/[\u001b\u009b]/.test(t)) problems.push(`${where}: an escape sequence (cliui would measure it as strip-ansi does)`);
+    for (const m of t.matchAll(/([^]*)/g)) {
+      if (!enKeys.has(m[1]!) || m[1]!.includes("%")) problems.push(`${where}: yargs translates ${JSON.stringify(m[1])} here`);
     }
-    return textIndex.get(t)!;
+    if (/[]/.test(t.replace(/[^]*/g, ""))) problems.push(`${where}: U+E000 or U+E001 in the text`);
   };
-  const paths = Object.keys(data.help).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const helpRows = paths.map((p) => `    (${lit(p)}, ${idx(data.help[p])}),`);
+  const colRs = (a: Js, where: string): string => {
+    if (typeof a === "string") {
+      checkText(a, where);
+      return `Arg::Str(${lit(a)})`;
+    }
+    for (const k of Object.keys(a)) if (!["text", "padding", "width", "align"].includes(k)) problems.push(`${where}: a column with ${k}`);
+    if (typeof a.text !== "string") problems.push(`${where}: a column's text that is not a string`);
+    checkText(a.text ?? "", where);
+    if (a.align !== undefined && a.align !== "right") problems.push(`${where}: align ${a.align}`);
+    if (a.width !== undefined && !(Number.isInteger(a.width) && a.width > 0)) problems.push(`${where}: width ${a.width}`);
+    const pad = a.padding === undefined ? "None" : `Some([${a.padding.join(", ")}])`;
+    if (a.padding !== undefined && !(a.padding.length === 4 && a.padding.every((n: Js) => Number.isInteger(n) && n >= 0))) problems.push(`${where}: padding ${a.padding}`);
+    return `Arg::Col(Col { text: ${lit(a.text ?? "")}, padding: ${pad}, width: ${a.width === undefined ? "None" : `Some(${a.width})`}, right: ${a.align === "right"} })`;
+  };
+  const rowsRs: string[] = [];
+  const rowIndex = new Map<string, number>();
+  const pageList: string[] = [];
+  const pageIndex = new Map<string, number>();
+  const textPage = new Map<string, number>();
+  const plain: [string, number][] = [];
+  const hidden: [string, number][] = [];
+  for (const p of data.pages) {
+    const ids = p.rows.map((r: Js) => {
+      const rsText = `Row { span: ${r.span}, args: &[${r.args.map((a: Js) => colRs(a, `slack ${p.typed} --help`)).join(", ")}] }`;
+      if (!rowIndex.has(rsText)) {
+        rowIndex.set(rsText, rowsRs.length);
+        rowsRs.push(rsText);
+      }
+      return rowIndex.get(rsText)!;
+    });
+    const k = ids.join(",");
+    if (!pageIndex.has(k)) {
+      pageIndex.set(k, pageList.length);
+      pageList.push(`&[${k}]`);
+    }
+    const n = pageIndex.get(k)!;
+    if (textPage.has(p.text) && textPage.get(p.text) !== n) problems.push(`slack ${p.typed} --help: one text, two layouts`);
+    textPage.set(p.text, n);
+    (p.hidden ? hidden : plain).push([p.typed, n]);
+  }
+  const sortRows = (l: [string, number][]) => l.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([t, n]) => `    (${lit(t)}, ${n}),`);
+
+  // y18n's strings, per locale file.
+  const localeRs = (data.locales as string[]).map((l) => {
+    const entries = Object.entries(data.strings[l] as Record<string, Js>).map(([k, v]) => {
+      if (typeof v === "string") return `(${lit(k)}, Tr::S(${lit(v)}))`;
+      if (v && typeof v.one === "string" && typeof v.other === "string") return `(${lit(k)}, Tr::N(${lit(v.one)}, ${lit(v.other)}))`;
+      problems.push(`locale ${l}: ${JSON.stringify(k)} is neither a string nor {one, other}`);
+      return "";
+    });
+    return `    Locale { name: ${lit(l)}, strings: &[\n${entries.map((e) => `        ${e},`).join("\n")}\n    ] },`;
+  });
+  // string-width, as cliui measures: get-east-asian-width's wide and
+  // fullwidth code points, Default_Ignorable_Code_Point as this runtime
+  // reads it, and emoji-regex's pattern.
+  const eaw = readFileSync(join(ROOT, "node_modules", "get-east-asian-width", "lookup-data.js"), "utf8");
+  const eawRanges = (name: string): number[] => JSON.parse(eaw.match(new RegExp(`export const ${name} = (\\[[^\\]]*\\]);`))![1]!);
+  const pairs = (flat: number[]): [number, number][] => Array.from({ length: flat.length / 2 }, (_, i) => [flat[2 * i]!, flat[2 * i + 1]!] as [number, number]);
+  const wide = [...pairs(eawRanges("fullwidthRanges")), ...pairs(eawRanges("wideRanges"))].sort((a, b) => a[0] - b[0]);
+  const ignorable: [number, number][] = [];
+  for (let c = 0; c <= 0x10ffff; c++) {
+    if (c >= 0xd800 && c <= 0xdfff) continue;
+    if (!/^\p{Default_Ignorable_Code_Point}$/u.test(String.fromCodePoint(c))) continue;
+    const last = ignorable.at(-1);
+    if (last && last[1] === c - 1) last[1] = c;
+    else ignorable.push([c, c]);
+  }
+  const emoji = readFileSync(join(ROOT, "node_modules", "emoji-regex", "index.mjs"), "utf8").match(/return \/(.*)\/g;/s)?.[1];
+  if (!emoji) problems.push("emoji-regex: no pattern found");
+  const ranges = (l: [number, number][]): string => l.map(([a, b]) => `(0x${a.toString(16)}, 0x${b.toString(16)})`).join(", ");
+
+  if (problems.length) throw new Error(`ts/cli.ts uses yargs in ways rs/src/yargs.rs does not implement; extend it first:\n  ${problems.join("\n  ")}`);
 
   const table = [
     "// @generated by scripts/cli-table.ts from ts/cli.ts and the yargs it runs on. Do not edit.",
     "// Regenerate with `bun scripts/cli-table.ts`; tests/parity/cli.test.ts fails while it is stale.",
     "//",
     "// The command levels of `slack` as yargs holds them once each command's",
-    "// builder has run (rs/src/yargs.rs reads them), and the --help text of every",
-    "// command path as typed, at 80 columns in English.",
+    "// builder has run (rs/src/yargs.rs reads them); the --help of every command",
+    "// path as typed, as the rows yargs gives cliui (yargs.rs lays them out at",
+    "// the terminal's width, U+E000…U+E001 marking what y18n translates); and",
+    "// y18n's strings for every locale yargs ships.",
     "",
-    "use crate::yargs::{Command, DemandCommand, Level, Lit, Positional};",
+    "use crate::yargs::{Arg, Col, Command, DemandCommand, Level, Lit, Locale, Positional, Row, Tr};",
     "",
-    "/// The locales yargs ships (node_modules/yargs/locales).",
-    `pub const YARGS_LOCALES: &[&str] = ${strs(data.locales)};`,
+    "/// The locale files yargs ships (node_modules/yargs/locales), sorted.",
+    "pub static LOCALES: &[Locale] = &[",
+    ...localeRs,
+    "];",
     "",
     "/// Every command level; the first is `slack` itself.",
     "pub static LEVELS: &[Level] = &[",
     rs.join("\n"),
     "];",
     "",
-    "/// Each command path as typed, sorted, and its help text in [`HELP_TEXTS`].",
+    "/// Each command path as typed, sorted, and its page in [`PAGES`].",
     "pub const HELP: &[(&str, u16)] = &[",
-    ...helpRows,
+    ...sortRows(plain),
     "];",
     "",
-    "pub const HELP_TEXTS: &[&str] = &[",
-    ...texts.map((t, i) => `    // ${i}\n    ${lit(t)},`),
+    "/// The paths whose page differs with the hidden options shown, and that page.",
+    "pub const HELP_HIDDEN: &[(&str, u16)] = &[",
+    ...sortRows(hidden),
     "];",
+    "",
+    "/// Each page: its rows in [`ROWS`].",
+    "pub static PAGES: &[&[u16]] = &[",
+    ...pageList.map((p, i) => `    // ${i}\n    ${p},`),
+    "];",
+    "",
+    "pub static ROWS: &[Row] = &[",
+    ...rowsRs.map((r, i) => `    // ${i}\n    ${r},`),
+    "];",
+    "",
+    "/// get-east-asian-width's fullwidth and wide code points.",
+    `pub static WIDE: &[(u32, u32)] = &[${ranges(wide)}];`,
+    "",
+    "/// Default_Ignorable_Code_Point.",
+    `pub static DEFAULT_IGNORABLE: &[(u32, u32)] = &[${ranges(ignorable)}];`,
+    "",
+    "/// emoji-regex's pattern (no flags: it runs over UTF-16 code units).",
+    `pub const EMOJI_REGEX: &str = ${lit(emoji ?? "")};`,
     "",
   ].join("\n");
 
-  // A help text the table does not hold (hidden options shown) is `null`:
-  // the binary hands those command lines back.
-  const known = (t: string | null): number | null => (t === null ? null : textIndex.get(t) ?? null);
+  const known = (t: string | null): number | null => (t === null ? null : textPage.get(t) ?? null);
   const corpus = data.corpus.map((c: Js) => {
     const o = c.outcome;
-    const out: Js = { args: c.args, kind: o.kind };
+    const out: Js = { args: c.args };
+    if (c.locale !== undefined) out.locale = c.locale;
+    out.kind = o.kind;
     if (o.kind === "help") out.help = known(o.text);
-    if (o.kind === "fail") Object.assign(out, { msg: o.msg, help: known(o.help), mw: o.mw });
+    if (o.kind === "fail") Object.assign(out, { msg: o.msg, help: c.locale === undefined ? known(o.help) : null, mw: o.mw });
     if (o.kind === "run") Object.assign(out, { level: o.level, argv: o.argv, mw: o.mw });
     if (o.kind === "none") out.mw = o.mw;
+    if (o.kind === "crash" && "msg" in o) Object.assign(out, { msg: o.msg, mw: o.mw });
+    if ((o.kind === "help" || (o.kind === "fail" && c.locale === undefined)) && out.help === null) throw new Error(`slack ${c.args.join(" ")}: help that is no page`);
     return JSON.stringify(out);
   });
-  return { table, corpus: `[\n${corpus.join(",\n")}\n]\n` };
+  const helpCorpus = data.helpCorpus.map((h: Js) => JSON.stringify(h));
+  return { table, corpus: `[\n${corpus.join(",\n")}\n]\n`, helpCorpus: `[\n${helpCorpus.join(",\n")}\n]\n` };
 }
 
-export function generate(): { table: string; corpus: string } {
+export function generate(): { table: string; corpus: string; helpCorpus: string } {
   return render(runChild());
 }
 
 if (process.env.CLI_TABLE_CHILD === "1") {
   await child();
 } else if (import.meta.main) {
-  const { table, corpus } = generate();
+  const { table, corpus, helpCorpus } = generate();
   const lf = (s: string) => s.replace(/\r\n/g, "\n");
   if (process.argv.includes("--check")) {
-    const stale = [[TABLE_RS, table], [CORPUS_JSON, corpus]].filter(([f, want]) => !existsSync(f!) || lf(readFileSync(f!, "utf8")) !== want).map(([f]) => f);
+    const stale = [[TABLE_RS, table], [CORPUS_JSON, corpus], [HELP_CORPUS_JSON, helpCorpus]].filter(([f, want]) => !existsSync(f!) || lf(readFileSync(f!, "utf8")) !== want).map(([f]) => f);
     if (stale.length) {
       console.error(`stale, regenerate with \`bun scripts/cli-table.ts\`: ${stale.join(", ")}`);
       process.exit(1);
@@ -598,5 +799,6 @@ if (process.env.CLI_TABLE_CHILD === "1") {
   } else {
     writeFileSync(TABLE_RS, table);
     writeFileSync(CORPUS_JSON, corpus);
+    writeFileSync(HELP_CORPUS_JSON, helpCorpus);
   }
 }
