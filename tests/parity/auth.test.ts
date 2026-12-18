@@ -287,14 +287,17 @@ const YARGS: Case[] = [
   ...[["--help"], ["token", "--help"], ["-h"], ["use"], ["use", "a", "b"], ["logout"], ["save"], ["ls", "x"], ["list", "x"], ["list", "--help"], ["env", "--json"], ["tokens", "-w"]]
     .map((args) => ({ name: `auth ${args.join(" ")}`, args: ["auth", ...args] })),
   ...[[], ["--help"], ["init", "--help"], ["init", "a", "b"], ["health", "x"], ["health", "--url", ""], ["status"]].map((args) => ({ name: `relay ${args.join(" ")}`, args: ["relay", ...args] })),
+  // In yargs' other languages.
+  { name: "auth: help in German", args: ["auth"], env: { LANG: "de_DE.UTF-8" } },
+  { name: "auth: help in Japanese, from LANGUAGE", args: ["auth"], env: { LANGUAGE: "ja_JP:en" } },
+  { name: "auth --help in Japanese", args: ["auth", "--help"], env: { LANG: "ja_JP.UTF-8" } },
+  { name: "auth use, in German: not enough arguments", args: ["auth", "use"], env: { LANG: "de_DE.UTF-8" } },
 ];
 parity("parity: auth and relay help and usage errors", YARGS);
 
 const HANDED_BACK: Route[] = [
   // A string option given twice: an array.
   { name: "auth token --token a --token b", args: ["auth", "token", "--token", "a", "--token", "b"] },
-  { name: "auth: help in German", args: ["auth"], env: { LANG: "de_DE.UTF-8" } },
-  { name: "auth: help in Japanese, from LANGUAGE", args: ["auth"], env: { LANGUAGE: "ja_JP:en" } },
   // Names a JavaScript object answers to without having them.
   { name: "auth use toString", args: ["auth", "use", "toString"], files: PROFILES_FILE },
   { name: "auth logout __proto__", args: ["auth", "logout", "__proto__"], files: PROFILES_FILE },
