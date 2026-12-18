@@ -174,7 +174,7 @@ pub fn message_place(api: &Api, cfg: &Config, token: &str, target_s: &str, cooki
     if root.as_deref().is_none_or(str::is_empty) {
         match api.get(token, "conversations.replies", &[("channel", &channel), ("ts", &ts), ("limit", "1")], cookie) {
             Ok(mut resp) => {
-                newlines::repair_messages(&mut resp).map_err(|_| Stop::HandBack)?;
+                newlines::repair_messages(&mut resp)?;
                 let msgs = resolve::elements(js::get(Some(&resp), "messages"))?;
                 let own = msgs.iter().find(|m| js::get(Some(m), "ts") == Some(&Value::String(ts.clone()))).or(msgs.first());
                 root = Some(match js::get(own.filter(|m| m.is_object()), "thread_ts") {
@@ -422,7 +422,7 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
     let (mut last_user_id, mut last_bot_id, mut last_ts) = (None, None, None);
     if thread_ts.is_some() {
         if let Ok(mut resp) = context {
-            newlines::repair_messages(&mut resp).map_err(|_| Stop::HandBack)?;
+            newlines::repair_messages(&mut resp)?;
             thread_msgs = js::array(js::get(Some(&resp), "messages")).iter().map(|m| if m.is_object() { m.clone() } else { json!({}) }).collect();
             let last = thread_msgs.last();
             last_text = str_of(last, "text").unwrap_or_default();
@@ -431,7 +431,7 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
             last_ts = str_of(last, "ts");
         }
     } else if let Ok(mut resp) = context {
-        newlines::repair_messages(&mut resp).map_err(|_| Stop::HandBack)?;
+        newlines::repair_messages(&mut resp)?;
         let raw: Vec<Value> = js::array(js::get(Some(&resp), "messages")).iter().map(|m| if m.is_object() { m.clone() } else { json!({}) }).collect();
         let last = raw.iter().find(|m| matches!(js::get(Some(m), "subtype"), None | Some(Value::Null)));
         last_text = str_of(last, "text").unwrap_or_default();

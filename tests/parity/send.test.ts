@@ -16,7 +16,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  STDIN_TEXT_ON_WINDOWS, backOnWindows, caseTest, ENABLED, HERE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, onATerminal, run, same, user,
+  native, stdinOnWindows, caseTest, ENABLED, HERE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, onATerminal, run, same, user,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 import { bunGives } from "./write-text.ts";
@@ -311,7 +311,12 @@ const REFUSED: Case[] = [
 sendParity("parity: send's confirm gate", GATE.map(q));
 sendParity("parity: send's text (escapes, URLs, mentions, the lint)", TEXT.map(q));
 sendParity("parity: send's warnings", WARN.map(q));
-sendParity("parity: send's stdin and empty messages", INPUT.map((c) => q(c.name.startsWith("stdin:") ? backOnWindows(c, STDIN_TEXT_ON_WINDOWS) : c)));
+sendParity("parity: send's stdin and empty messages", INPUT.map((c) => q(c.name.startsWith("stdin:") ? stdinOnWindows(c) : c)));
+// The binary reads stdin on every system, Windows too, where the JavaScript
+// ends at Bun.stdin.text() (STDIN_TEXT_ON_WINDOWS).
+native("native: send reads stdin, on every system", INPUT.filter((c) => c.name === "stdin: the message from a pipe" || c.name === "stdin: empty").map((c) => ({
+  ...q(c), expect: (o: Outcome) => c.check?.(o),
+})));
 sendParity("parity: send's destinations", DEST.map(q));
 sendParity("parity: send --to", TO_CASES.map(q));
 sendParity("parity: send --as-bot", AS_BOT.map(q));
@@ -360,7 +365,6 @@ const HANDED_BACK: Route[] = [
   { name: "hand-back: --to given twice", args: ["send", "#general", "x", "--to", "a", "--to", "b"], env: QUIET },
   { name: "hand-back: a pack whose choice_patterns is an object", args: ["send", "#general", "x"], env: QUIET, files: { "work/.slack-hub/locales/en.json": '{"lang":"en","choice_patterns":{"a":"x"}}' } },
   { name: "hand-back: auth.test's user id is not a string", args: ["send", "#general", "x"], env: QUIET, fixtures: { ...BASE, "auth.test": { ok: true, user_id: 5, user: "me" } }, requests: "some" },
-  { name: "hand-back: a name with a capital sigma to compare", args: ["send", "#general", "@alice"], env: QUIET, fixtures: { ...BASE, "users.list": { ok: true, members: [{ id: "U1", name: "ΣΑΣ" }] } }, requests: "some" },
   { name: "hand-back: a recipient in a zone whose rules the binary does not share", args: ["send", "D00000001", "x"], env: { SLACK_HUB_ATTRIBUTION: "off" }, fixtures: CASABLANCA, requests: "some", skip: { darwin: CASABLANCA_ON_MACOS } },
 ];
 sendParity("parity: send's command lines, as yargs reads them", SHAPES.map(q));
@@ -372,24 +376,12 @@ onATerminal("parity: send's gate on a terminal", [
 ].map(q));
 handedBack("parity: send states handed back", HANDED_BACK);
 
-// A hand-back after stdin was read: the binary puts the message back where
-// the JavaScript reads it. The real package answers, so only what it prints
-// is compared (its requests come after the binary's own reads).
-describe.skipIf(!ENABLED || SELF || process.platform === "win32")("parity: stdin survives a hand-back", () => {
-  test("the message piped in reaches the JavaScript", { timeout: 60_000 }, async () => {
-    // A name with a capital sigma to compare the message's @alice with: a
-    // hand-back on every system, after the message is read.
-    const c: Case = {
-      name: "stdin hand-back", args: ["send", "#general", "-"], stdin: "piped @alice\n", env: QUIET,
-      fixtures: { ...BASE, "users.list": { ok: true, members: [{ id: "U1", name: "ΣΑΣ" }] } },
-    };
-    const tsOut = await run(TS_IMPL, c);
-    expect(tsOut.stdout).toContain("Message: piped @alice\n");
-    const rsOut = await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
-    expect(rsOut.stderr.startsWith("rustify: handed back to the JavaScript\n")).toBe(true);
-    expect({ stdout: rsOut.stdout, stderr: rsOut.stderr.replace("rustify: handed back to the JavaScript\n", ""), exit: rsOut.exit }).toEqual({ stdout: tsOut.stdout, stderr: tsOut.stderr, exit: tsOut.exit });
-  });
-});
+// A name with a capital sigma to compare the message's @alice with, lower-
+// cased as JavaScript does (Final_Sigma); the message from stdin.
+sendParity("parity: send, a capital sigma among the names", [
+  { name: "a name with a capital sigma to compare", args: ["send", "#general", "@alice"], fixtures: { ...BASE, "users.list": { ok: true, members: [{ id: "U1", name: "ΣΑΣ" }] } } },
+  stdinOnWindows({ name: "the message from stdin, a capital sigma to compare", args: ["send", "#general", "-"], stdin: "piped @alice\n", fixtures: { ...BASE, "users.list": { ok: true, members: [{ id: "U1", name: "ΣΑΣ" }] } }, check: has("stdout", "Message: piped @alice\n") }),
+].map(q));
 
 // ─────────────────────────────── the corpus ───────────────────────────────
 

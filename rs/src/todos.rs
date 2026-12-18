@@ -160,7 +160,9 @@ fn message_at(api: &Api, token: &str, channel: &str, ts: &str, cookie: Option<&s
         Err(Fail::HandBack) => return Err(HandBack),
         Err(_) => return Ok(None),
     };
-    newlines::repair_messages(&mut resp)?;
+    if newlines::repair_messages(&mut resp).is_err() {
+        return Ok(None);
+    }
     Ok(js::array(js::get(Some(&resp), "messages")).iter().find(|m| js::get(Some(m), "ts").and_then(Value::as_str) == Some(ts)).cloned())
 }
 

@@ -175,7 +175,7 @@ fn message_place(api: &Api, cfg: &Config, token: &str, t: &str, cookie: Option<&
         Some(root) => root,
         None => match api.get(token, "conversations.replies", &[("channel", channel.as_str()), ("ts", ts.as_str()), ("limit", "1")], cookie) {
             Ok(mut resp) => {
-                newlines::repair_messages(&mut resp).map_err(|_| Fail::HandBack)?;
+                newlines::repair_messages(&mut resp).map_err(api_fail)?;
                 let msgs = match js::get(Some(&resp), "messages") {
                     None | Some(Value::Null) => &[][..],
                     Some(Value::Array(a)) => a.as_slice(),

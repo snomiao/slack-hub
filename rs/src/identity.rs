@@ -105,14 +105,15 @@ pub fn list_identities(cfg: &Config) -> Result<Vec<(String, Identity)>, Fail> {
 }
 
 /// ts/identity.ts readEnvFile, after `~` is the home directory. `Ok(None)`:
-/// it cannot be read.
+/// it cannot be read. Read as `readFileSync(path, "utf8")` decodes (bytes
+/// that are not UTF-8 as U+FFFD). Never `Err`.
 fn read_env_file(cfg: &Config, path: &str) -> Result<Option<Vec<(String, String)>>, HandBack> {
     let expanded = match path.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", cfg.homedir().to_str().ok_or(HandBack)?),
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", cfg.homedir().to_string_lossy()),
         _ => path.to_string(),
     };
     let Ok(bytes) = std::fs::read(&expanded) else { return Ok(None) };
-    let text = String::from_utf8(bytes).map_err(|_| HandBack)?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
     let mut out: Vec<(String, String)> = Vec::new();
     for line in text.split('\n') {
         if let Some((k, v)) = dotenv::identity_line(line) {

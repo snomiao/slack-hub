@@ -5,7 +5,7 @@
 //! them: ts/slack.ts userName/userInfoPair, ts/cli.ts buildChLabelResolver,
 //! the `--code` a gated command was given, and `randomUUID()`.
 
-use crate::api::{Api, Fail, Res};
+use crate::api::{Api, Res};
 use crate::config::HandBack;
 use crate::gate::SelfId;
 use crate::js;
@@ -97,7 +97,7 @@ fn destinations(channel_id: &str) -> String {
 
 /// ts/slack.ts createDraft.
 pub fn create_draft(api: &Api, token: &str, channel_id: &str, text: &str, cookie: Option<&str>) -> Res {
-    let id = random_uuid().map_err(|HandBack| Fail::HandBack)?;
+    let id = random_uuid();
     let (dest, blocks) = (destinations(channel_id), draft_blocks(text));
     let params = [("client_msg_id", id.as_str()), ("destinations", &dest), ("blocks", &blocks), ("file_ids", "[]"), ("is_from_composer", "true")];
     api.post_session(token, "drafts.create", &params, cookie)
@@ -137,18 +137,20 @@ pub fn list_records(api: &Api, token: &str, list_id: &str, limit: usize, cursor:
 pub fn session_user_id(api: &Api, token: &str, cookie: Option<&str>) -> Result<String, HandBack> {
     match api.post_session(token, "auth.test", &[], cookie) {
         Ok(resp) => Ok(js::coalesce(js::get(Some(&resp), "user_id"), None).map_or_else(String::new, |v| js::to_string(Some(v)))),
-        Err(Fail::HandBack) => Err(HandBack),
         Err(_) => Ok(String::new()),
     }
 }
 
 /// ts/cli.ts selfIdentity: who authScopes says the acting token is; `None`
-/// when the lookup fails (the gate still renders). A field that is not a
-/// string is the JavaScript's.
+/// when the lookup fails (the gate still renders). A field that is neither
+/// a string nor null is taken as `String(x)` writes it. Never `Err`.
 pub fn self_identity(api: &Api, token: &str, cookie: Option<&str>) -> Result<Option<SelfId>, Stop> {
+    let text = |v: &Value| match v {
+        Value::String(_) | Value::Null => v.clone(),
+        other => Value::String(js::to_string(Some(other))),
+    };
     match api.auth_scopes(token, cookie) {
-        Ok(a) => Ok(Some(SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team).ok_or(Stop::HandBack)?)),
-        Err(Fail::HandBack) => Err(Stop::HandBack),
+        Ok(a) => Ok(SelfId::from_values(&text(&a.user_id), &text(&a.user), &text(&a.bot_id), &text(&a.team))),
         Err(_) => Ok(None),
     }
 }
@@ -169,7 +171,6 @@ fn length_positive(v: &Value) -> bool {
 pub fn user_name(api: &Api, token: &str, user_id: &str, cookie: Option<&str>) -> Result<String, HandBack> {
     let resp = match api.get(token, "users.info", &[("user", user_id)], cookie) {
         Ok(r) => r,
-        Err(Fail::HandBack) => return Err(HandBack),
         Err(_) => return Ok(user_id.to_string()),
     };
     let user = js::get(Some(&resp), "user");
@@ -207,7 +208,6 @@ impl<'a> ChLabels<'a> {
         }
         let info = match self.api.post_session(self.token, "conversations.info", &[("channel", channel_id)], self.cookie) {
             Ok(i) => i,
-            Err(Fail::HandBack) => return Err(HandBack),
             Err(_) => return Ok(channel_id.to_string()),
         };
         let ch = js::get(Some(&info), "channel");
@@ -228,14 +228,14 @@ impl<'a> ChLabels<'a> {
 }
 
 /// `argv.code` as a gated command compares it (`argv.code !== code`):
-/// `Some(None)` when not given, the array of a repeated option as text that
-/// never matches; `None` (hand back) for anything else.
+/// `Some(None)` when not given; any value that is not a string (the array
+/// of a repeated option, a number) as `String(x)` writes it, a text that
+/// never matches. Always `Some`.
 pub fn given_code(argv: &Argv) -> Option<Option<Code>> {
     match argv.get("code") {
         None | Some(Value::Null) => Some(None),
         Some(Value::String(c)) => Some(Some(Code { text: c.clone(), matchable: true })),
-        Some(v @ Value::Array(_)) => Some(Some(Code { text: js::to_string(Some(v)), matchable: false })),
-        Some(_) => None,
+        Some(v) => Some(Some(Code { text: js::to_string(Some(v)), matchable: false })),
     }
 }
 
@@ -254,15 +254,16 @@ pub fn pad_end(s: &str, n: usize) -> String {
     }
 }
 
-/// `crypto.randomUUID()`: a version 4 UUID.
-pub fn random_uuid() -> Result<String, HandBack> {
+/// `crypto.randomUUID()`: a version 4 UUID. The system's random source not
+/// answering ends the command, as it ends bun.
+pub fn random_uuid() -> String {
     use ring::rand::SecureRandom;
     let mut b = [0u8; 16];
-    ring::rand::SystemRandom::new().fill(&mut b).map_err(|_| HandBack)?;
+    ring::rand::SystemRandom::new().fill(&mut b).expect("the system's random source");
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
     let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    Ok(format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]))
+    format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
 }
 
 #[cfg(test)]
@@ -271,7 +272,7 @@ mod tests {
 
     #[test]
     fn helpers() {
-        let u = random_uuid().unwrap();
+        let u = random_uuid();
         assert_eq!(u.len(), 36);
         assert_eq!(&u[14..15], "4");
         assert!("89ab".contains(&u[19..20]));

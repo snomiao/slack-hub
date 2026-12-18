@@ -10,7 +10,7 @@ import { describe, test, expect } from "../harness.ts";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import {
-  PROFILES_FILE, ROOT, all, exits, handedBack, has, nativeWithRoot, onATerminal, parity,
+  PROFILES_FILE, ROOT, all, answers, exits, handedBack, has, native, nativeWithRoot, onATerminal, parity,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 
@@ -388,27 +388,30 @@ const HANDED_BACK: Route[] = [
     ["channel", "ls", "-f", "a", "-f", "b"], ["user", "ls", "--filter", "a", "--filter", "b"], ["user", "ls", "--limit", "1e10"],
   ].map((args) => ({ name: `hand-back: ${args.join(" ")}`, args })),
   // A lower case this binary is not sure of, before any request.
-  { name: "hand-back: a filter with a capital sigma", args: ["channel", "ls", "-f", "Σ"] },
-  { name: "hand-back: a user filter in Adlam", args: ["user", "ls", "-f", "\u{1E900}"] },
-  { name: "hand-back: a channel name with a capital sigma", args: ["channel", "get", "#ΣΤΑΘΗΣ-team"] },
-  { name: "hand-back: a user name with a capital sigma", args: ["user", "get", "@Σ"] },
   // States and answers the TypeScript would meet in its runtime's words.
   { name: "hand-back: channel ls with an `updated` that is not a number", args: ["channel", "ls"], fixtures: { [LIST]: page("channels", [{ id: "C1", is_member: true, updated: "soon" }, { id: "C2", is_member: true }]) }, requests: "some" },
-  { name: "hand-back: channel ls with `channels` a string", args: ["channel", "ls"], fixtures: { [LIST]: { ok: true, channels: "ab" } }, requests: "some" },
-  { name: "hand-back: channel ls, JSON bun reads and serde does not (a lone surrogate)", args: ["channel", "ls"], fixtures: { [LIST]: { __raw: String.raw`{"ok":true,"channels":[{"id":"C1","is_member":true,"name":"\ud800"}]}` } }, requests: "some" },
-  { name: "hand-back: channel ls, a number past f64", args: ["channel", "ls"], fixtures: { [LIST]: { __raw: '{"ok":true,"channels":[{"id":"C1","is_member":true,"updated":1e400}]}' } }, requests: "some" },
-  { name: "hand-back: user ls, a null answer", args: ["user", "ls"], fixtures: { [USERS_LIST]: { __raw: "null" } }, requests: "some" },
-  { name: "hand-back: a base URL bun answers itself", args: ["channel", "ls"], env: { SLACK_API_BASE: "file:///nonexistent-slack-hub/api" } },
-  { name: "hand-back: channel get #x, a null among the channels", args: ["channel", "get", "#x"], fixtures: { ...WORLD, [NAMED]: page("channels", [null]) }, requests: "some" },
-  { name: "hand-back: channel get @x, a handle that is not a string", args: ["channel", "get", "@x"], fixtures: { ...WORLD, [USERS_LIST]: page("members", [{ id: "U1", name: 5 }]) }, requests: "some" },
-  { name: "hand-back: channel get #σ…, a capital sigma to decide", args: ["channel", "get", "#σταθησ-team"], fixtures: WORLD, requests: "some" },
-  { name: "hand-back: user get @x, a user id that is not a string", args: ["user", "get", "@me"], fixtures: { ...WORLD, "auth.test": { ok: true, user_id: 9 } }, requests: "some" },
-  { name: "hand-back: user ls --filter σ, a capital sigma among the names", args: ["user", "ls", "--filter", "σ"], fixtures: ROSTER_FX, requests: "some" },
   { name: "hand-back: user ls --external, a member id that is not a string", args: ["user", "ls", "--external"], fixtures: { ...EXT, [k("conversations.members", { channel: "C00000011", limit: "200" })]: page("members", [5]) }, requests: "some" },
   { name: "hand-back: user ls, TZ with a leading colon", args: ["user", "ls"], env: { TZ: ":Asia/Tokyo" }, fixtures: ROSTER_FX, requests: "some" },
   { name: "hand-back: user ls, TZ from a dotenv file", args: ["user", "ls"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=Asia/Tokyo\n" }, fixtures: ROSTER_FX, requests: "some" },
   { name: "hand-back: user get, a zone bun does not know", args: ["user", "get", "U00000002"], env: { TZ: "Not/AZone" }, fixtures: WORLD, requests: "some" },
   { name: "hand-back: channel ls, SLACK_HUB_NO_NATIVE=1", args: ["channel", "ls"], env: { SLACK_HUB_NO_NATIVE: "1" } },
+];
+
+const RUNTIME: Case[] = [
+  { name: "runtime: a filter with a capital sigma", args: ["channel", "ls", "-f", "Σ"] },
+  { name: "runtime: a user filter in Adlam", args: ["user", "ls", "-f", "\u{1E900}"] },
+  { name: "runtime: a channel name with a capital sigma", args: ["channel", "get", "#ΣΤΑΘΗΣ-team"] },
+  { name: "runtime: a user name with a capital sigma", args: ["user", "get", "@Σ"] },
+  { name: "runtime: channel ls with `channels` a string", args: ["channel", "ls"], fixtures: { [LIST]: { ok: true, channels: "ab" } } },
+  { name: "runtime: channel ls, JSON bun reads and serde does not (a lone surrogate)", args: ["channel", "ls"], fixtures: { [LIST]: { __raw: String.raw`{"ok":true,"channels":[{"id":"C1","is_member":true,"name":"\ud800"}]}` } } },
+  { name: "runtime: channel ls, a number past f64", args: ["channel", "ls"], fixtures: { [LIST]: { __raw: '{"ok":true,"channels":[{"id":"C1","is_member":true,"updated":1e400}]}' } } },
+  { name: "runtime: user ls, a null answer", args: ["user", "ls"], fixtures: { [USERS_LIST]: { __raw: "null" } } },
+  { name: "runtime: a base URL bun answers itself", args: ["channel", "ls"], env: { SLACK_API_BASE: "file:///nonexistent-slack-hub/api" }, skip: { win32: "bun 1.4 on Windows ends the command at a file: fetch, exit 0, nothing said" } },
+  { name: "runtime: channel get #x, a null among the channels", args: ["channel", "get", "#x"], fixtures: { ...WORLD, [NAMED]: page("channels", [null]) } },
+  { name: "runtime: channel get @x, a handle that is not a string", args: ["channel", "get", "@x"], fixtures: { ...WORLD, [USERS_LIST]: page("members", [{ id: "U1", name: 5 }]) } },
+  { name: "runtime: channel get #σ…, a capital sigma to decide", args: ["channel", "get", "#σταθησ-team"], fixtures: WORLD },
+  { name: "runtime: user get @x, a user id that is not a string", args: ["user", "get", "@me"], fixtures: { ...WORLD, "auth.test": { ok: true, user_id: 9 } } },
+  { name: "runtime: user ls --filter σ, a capital sigma among the names", args: ["user", "ls", "--filter", "σ"], fixtures: ROSTER_FX },
 ];
 
 // ─────────────────────────────── terminals, installs ───────────────────────────────
@@ -432,6 +435,15 @@ parity("parity: thread by every target form", THREAD);
 parity("parity: channel/user/thread with settings.yml and @who", SETTINGS);
 parity("parity: channel/user/thread, no answer or no JSON", FAILURES);
 parity("parity: channel/user/thread command lines as yargs reads them", COMMAND_LINE);
+parity("parity: channel/user/thread, what JavaScript itself decides", RUNTIME);
+// What the binary answers for a file: base URL on every system (on Windows
+// bun 1.4 ends the command there instead, exit 0, nothing said).
+native("native: a file: base URL", [
+  {
+    name: "channel ls, a file: base URL that is not there", args: ["channel", "ls"], env: { SLACK_API_BASE: "file:///nonexistent-slack-hub/api" },
+    expect: answers({ stderr: "Slack request failed on conversations.list?limit=200&types=public_channel%2Cprivate_channel%2Cim%2Cmpim: the answer (HTTP 200) was cut off\n", exit: 1 }),
+  },
+]);
 handedBack("parity: channel/user/thread shapes handed back", HANDED_BACK);
 onATerminal("parity: channel/user on a terminal", TERMINAL);
 nativeWithRoot("parity: channel/user/thread installed from npm", INSTALLED);

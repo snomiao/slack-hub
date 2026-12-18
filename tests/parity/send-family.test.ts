@@ -14,7 +14,7 @@ import { spawnSync } from "node:child_process";
 import { readlinkSync } from "node:fs";
 import { join } from "node:path";
 import {
-  STDIN_TEXT_ON_WINDOWS, backOnWindows, caseTest, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, onATerminal, run, same, user,
+  stdinOnWindows, caseTest, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, onATerminal, run, same, user,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 import { askBuildResolvedText, askBuildText, askBuildVoidText } from "../../ts/ask.ts";
@@ -312,9 +312,9 @@ const REPLY: Case[] = [
   { name: "reply: no destination", args: ["reply"], fixtures: REPLY_FX, check: all(exits(1), has("stderr", "Error: message is empty")) },
   { name: "reply: a message but no destination", args: ["reply", "", "on it"], fixtures: REPLY_FX, check: all(exits(2), has("stderr", "Error: reply needs a destination (alias, permalink, #chan:<ts>) or --to <permalink>")) },
   { name: "reply: an empty message", args: ["reply", `#general:${TS1}`, " "], fixtures: REPLY_FX, check: all(exits(1), noRequests) },
-  backOnWindows({ name: "reply: stdin", args: ["reply", `#general:${TS1}`, "-"], stdin: "from a pipe\n", files: scope("prefix: \"[ops]\"\n"), fixtures: REPLY_FX, check: has("stdout", "  Message: [ops] from a pipe\n") }, STDIN_TEXT_ON_WINDOWS),
-  backOnWindows({ name: "reply: stdin with --to", args: ["reply", "--to", LINK1, "-"], stdin: "piped\n", fixtures: REPLY_FX, check: has("stdout", "  Message: piped\n") }, STDIN_TEXT_ON_WINDOWS),
-  backOnWindows({ name: "reply: stdin that is `-` itself", args: ["reply", `#general:${TS1}`, "-"], stdin: "-\n", fixtures: REPLY_FX, check: has("stderr", "Error: message is empty") }, STDIN_TEXT_ON_WINDOWS),
+  stdinOnWindows({ name: "reply: stdin", args: ["reply", `#general:${TS1}`, "-"], stdin: "from a pipe\n", files: scope("prefix: \"[ops]\"\n"), fixtures: REPLY_FX, check: has("stdout", "  Message: [ops] from a pipe\n") }),
+  stdinOnWindows({ name: "reply: stdin with --to", args: ["reply", "--to", LINK1, "-"], stdin: "piped\n", fixtures: REPLY_FX, check: has("stdout", "  Message: piped\n") }),
+  stdinOnWindows({ name: "reply: stdin that is `-` itself", args: ["reply", `#general:${TS1}`, "-"], stdin: "-\n", fixtures: REPLY_FX, check: has("stderr", "Error: message is empty") }),
   { name: "reply: an unknown channel", args: ["reply", `#nope:${TS1}`, "x"], fixtures: REPLY_FX, check: exits(1) },
   { name: "reply: restricted, a subscribed thread", args: ["reply", "standup", "on it"], files: scope(`restrict_to_subscriptions: true\nprefix: "[ops]"\n${SUBS}`), fixtures: REPLY_FX, check: has("stdout", "  Message: [ops] on it\n") },
   { name: "reply: restricted, a channel subscription takes its threads", args: ["reply", `#general:${TS2}`, "on it"], files: scope(`restrict_to_subscriptions: true\n${SUBS}`), fixtures: REPLY_FX, check: exits(1) },
@@ -447,25 +447,15 @@ const HANDED_BACK: Route[] = [
 ];
 handedBack("parity: the send family's states handed back", HANDED_BACK);
 
-// A hand-back after reply read stdin: the binary puts the text back where
-// the JavaScript reads it. The real package answers, so only what it prints
-// is compared (its requests come after the binary's own reads).
-describe.skipIf(!ENABLED || SELF || process.platform === "win32")("parity: reply's stdin survives a hand-back", () => {
-  test("the text piped in reaches the JavaScript", { timeout: 60_000 }, async () => {
-    // A name with a capital sigma to compare the text's @alice with: a
-    // hand-back on every system, after the text is read.
-    const c: Case = {
-      name: "reply stdin hand-back", args: ["reply", `#general:${TS1}`, "-"], stdin: "piped reply @alice\n", env: QUIET,
-      files: scope("prefix: \"[ops]\"\n"),
-      fixtures: { ...REPLY_FX, "users.list": { ok: true, members: [{ id: "U1", name: "ΣΑΣ" }] } },
-    };
-    const tsOut = await run(TS_IMPL, c);
-    expect(tsOut.stdout).toContain("Message: [ops] piped reply @alice\n");
-    const rsOut = await run(RS_IMPL, c, NATIVE_ENV);
-    expect(rsOut.stderr.startsWith("rustify: handed back to the JavaScript\n")).toBe(true);
-    expect({ stdout: rsOut.stdout, stderr: rsOut.stderr.replace("rustify: handed back to the JavaScript\n", ""), exit: rsOut.exit }).toEqual({ stdout: tsOut.stdout, stderr: tsOut.stderr, exit: tsOut.exit });
-  });
-});
+// reply's text from stdin, with a capital sigma among the names to compare
+// its @alice with: lower-cased as JavaScript does (Final_Sigma).
+familyParity("parity: reply, a capital sigma among the names", [
+  stdinOnWindows({
+    name: "reply: stdin, a capital sigma to compare", args: ["reply", `#general:${TS1}`, "-"], stdin: "piped reply @alice\n",
+    files: scope("prefix: \"[ops]\"\n"), fixtures: { ...REPLY_FX, "users.list": { ok: true, members: [{ id: "U1", name: "ΣΑΣ" }] } },
+    check: has("stdout", "Message: [ops] piped reply @alice\n"),
+  }),
+].map(q));
 
 // ─────────────────────────────── the corpus ───────────────────────────────
 

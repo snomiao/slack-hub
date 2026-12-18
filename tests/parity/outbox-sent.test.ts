@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  STDIN_TEXT_ON_WINDOWS, backOnWindows, caseTest, WIN, ENABLED, HERE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, run, same,
+  stdinOnWindows, caseTest, WIN, ENABLED, HERE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, run, same,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 import { redactJson } from "./redact-corpus.ts";
@@ -86,11 +86,11 @@ const ADD: Case[] = [
   { name: "add: several kinds", args: ["outbox", "add", "board", `${fake.key()}\nsee ${fake.url()}&x=1\n認証コード 482913 です\n${fake.sk()}`], files: SCOPE_DIRS, check: has("stderr", "⚠ redacted before queueing: ") },
   { name: "add: a placeholder with a ; after it is", args: ["outbox", "add", "board", "?key=xxxxxxxx; ok"], files: SCOPE_DIRS, check: has("stderr", "url-secret-param") },
   { name: "add: a placeholder is not a secret", args: ["outbox", "add", "board", "use ?token=<your token> or ?key=xxxxxxxx and order 482913 shipped"], files: SCOPE_DIRS, check: (o) => expect(o.stderr).toBe("") },
-  backOnWindows<Case>({ name: "add: - reads stdin", args: ["outbox", "add", "board", "-"], stdin: "from stdin\nline two\n\n  \n", files: SCOPE_DIRS, check: file(NEW, "to: board\ntext: \"from stdin\\nline two\"\n") }, STDIN_TEXT_ON_WINDOWS),
-  backOnWindows<Case>({ name: "add: stdin with a secret", args: ["outbox", "add", "board", "-"], stdin: `${fake.key()}\n`, files: SCOPE_DIRS, check: has("stderr", "⚠ redacted") }, STDIN_TEXT_ON_WINDOWS),
-  backOnWindows<Case>({ name: "add: stdin that is only space", args: ["outbox", "add", "board", "-"], stdin: " \n\t\n", check: all(exits(1), has("stderr", "Error: message is empty\n")) }, STDIN_TEXT_ON_WINDOWS),
-  backOnWindows<Case>({ name: "add: empty stdin", args: ["outbox", "add", "board", "-"], check: all(exits(1), has("stderr", "Error: message is empty\n")) }, STDIN_TEXT_ON_WINDOWS),
-  backOnWindows<Case>({ name: "add: dest - (yargs makes it \"\") and an empty message read stdin", args: ["outbox", "add", "-", ""], stdin: "piped", files: SCOPE_DIRS, check: file(NEW, "to: \"\"\ntext: piped\n") }, STDIN_TEXT_ON_WINDOWS),
+  stdinOnWindows<Case>({ name: "add: - reads stdin", args: ["outbox", "add", "board", "-"], stdin: "from stdin\nline two\n\n  \n", files: SCOPE_DIRS, check: file(NEW, "to: board\ntext: \"from stdin\\nline two\"\n") }),
+  stdinOnWindows<Case>({ name: "add: stdin with a secret", args: ["outbox", "add", "board", "-"], stdin: `${fake.key()}\n`, files: SCOPE_DIRS, check: has("stderr", "⚠ redacted") }),
+  stdinOnWindows<Case>({ name: "add: stdin that is only space", args: ["outbox", "add", "board", "-"], stdin: " \n\t\n", check: all(exits(1), has("stderr", "Error: message is empty\n")) }),
+  stdinOnWindows<Case>({ name: "add: empty stdin", args: ["outbox", "add", "board", "-"], check: all(exits(1), has("stderr", "Error: message is empty\n")) }),
+  stdinOnWindows<Case>({ name: "add: dest - (yargs makes it \"\") and an empty message read stdin", args: ["outbox", "add", "-", ""], stdin: "piped", files: SCOPE_DIRS, check: file(NEW, "to: \"\"\ntext: piped\n") }),
   { name: "add: an empty message", args: ["outbox", "add", "board", ""], check: all(exits(1), has("stderr", "Error: message is empty\n"), (o) => expect(o.files[`${OUTBOX}/`]).toBeUndefined()) },
   { name: "add: a message of spaces", args: ["outbox", "add", "board", " 　 "], check: all(exits(1), has("stderr", "Error: message is empty")) },
   { name: "add: outbox/ is a file", args: ["outbox", "add", "board", "hi"], files: { [OUTBOX]: "x" }, check: all(exits(1), has("stderr", "EEXIST")) },

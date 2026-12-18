@@ -85,14 +85,11 @@ thread_local! {
 
 /// ts/cli.ts stdinText: `Bun.stdin.text()` (UTF-8, a BOM dropped, bad bytes
 /// as U+FFFD) without its trailing whitespace (`/\s+$/`).
-#[cfg_attr(windows, allow(unreachable_code))]
+///
+/// On Windows too, where bun 1.4's `await Bun.stdin.text()` ends the
+/// command instead (exit 0, nothing said, before a byte is read): the binary
+/// reads stdin there as everywhere else.
 pub fn stdin_text() -> String {
-    // On Windows, bun 1.4's `await Bun.stdin.text()` in ts/cli.ts ends the
-    // command, exit 0 and nothing said, with a pipe at stdin as with none.
-    // Before stdin is read, then, the JavaScript is given the command and
-    // stdin as it is. (`readFileSync(0)`, stdin_bytes, reads there as here.)
-    #[cfg(windows)]
-    crate::out::hand_back();
     let bytes = stdin_bytes();
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);

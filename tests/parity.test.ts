@@ -37,7 +37,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   AUTH, DEPLOY, DEPLOY_MATCHES, ENABLED, ONE, PAGED, PROFILES_FILE, RAW_JSON, RS_IMPL, SELF, TS_IMPL, USERS, WIN,
-  all, ch, exits, handedBack, has, nativeWithRoot, onATerminal, page, paged, parity, pkg, pm, run, user,
+  all, ch, exits, handedBack, has, native, nativeWithRoot, onATerminal, page, paged, parity, pkg, pm, run, user,
   type Case, type Impl, type InlineFixtures, type Outcome, type Route,
 } from "./parity/runner.ts";
 
@@ -352,17 +352,7 @@ const HANDED_BACK: Route[] = [
   // Nothing is printed before it, so the JavaScript simply runs the search again.
   // (An answer that is not JSON, or no answer at all, is reported in the
   // TypeScript's own words now, natively: see SEARCH.)
-  { name: "a lone surrogate", args: ["search", "q"], fixtures: { "search.messages": { __raw: String.raw`{"ok":true,"messages":{"matches":[{"text":"\ud800"}]}}` } }, requests: "some" },
   { name: "`messages` that is a string", args: ["search", "q"], fixtures: { "search.messages": { ok: true, messages: "x" } }, requests: "some" },
-  {
-    name: "a null block next to rich_text", args: ["search", "q"], requests: "some",
-    fixtures: { "search.messages": page([{ text: "a b", blocks: [{ type: "rich_text", elements: [] }, null] }]) },
-  },
-  {
-    name: "an emoji code point past U+10FFFF", args: ["search", "q"], requests: "some",
-    fixtures: { "search.messages": page([{ text: "a b", blocks: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "emoji", name: "x", unicode: "110000" }, { type: "text", text: "\nb" }] }] }] }]) },
-  },
-  { name: "a mention id a RegExp cannot hold", args: ["search", "q"], fixtures: { "search.messages": page([{ text: "<@U1234567(8>" }]) }, requests: "some" },
 ];
 
 const THREAD_FIXTURES: InlineFixtures = { "conversations.replies": { ok: true, messages: DEPLOY_MATCHES }, ...USERS, ...AUTH };
@@ -398,7 +388,37 @@ const NATIVE_WITH_ROOT: Case[] = [
 
 // ─────────────────────────────── tests ───────────────────────────────
 
+// What JavaScript itself decides, answered as it does: JSON that serde_json
+// alone does not read, bun's TypeError and RangeError at the newline repair,
+// and a mention id that is a RegExp pattern.
+const RUNTIME: Case[] = [
+  { name: "a lone surrogate", args: ["search", "q"], fixtures: { "search.messages": { __raw: String.raw`{"ok":true,"messages":{"matches":[{"text":"\ud800"}]}}` } } },
+  {
+    name: "a null block next to rich_text", args: ["search", "q"],
+    fixtures: { "search.messages": page([{ text: "a b", blocks: [{ type: "rich_text", elements: [] }, null] }]) },
+  },
+  {
+    name: "an emoji code point past U+10FFFF", args: ["search", "q"],
+    fixtures: { "search.messages": page([{ text: "a b", blocks: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "emoji", name: "x", unicode: "110000" }, { type: "text", text: "\nb" }] }] }] }]) },
+  },
+  { name: "a mention id a RegExp cannot hold", args: ["search", "q"], fixtures: { "search.messages": page([{ text: "<@U1234567(8>" }]) } },
+  { name: "a mention id that is a pattern", args: ["search", "q"], fixtures: { "search.messages": page([{ text: "<@U1234567[8|x> <@U1234567> <@U1234567\\|y> z>" }]) } },
+];
+
 parity("parity: TypeScript against Rust", [...SEARCH, ...NEWS_CASES, ...THREAD_CASES]);
+parity("parity: what JavaScript itself decides", RUNTIME);
+
+// A lone surrogate is U+FFFD as soon as it is read: printed as text that is
+// what bun writes too (above), but JSON.stringify would write the escape
+// `\ud800` where the binary writes the character U+FFFD. A number past f64
+// (Infinity to JavaScript) is read as null.
+native("native: JSON serde_json alone does not read", [
+  {
+    name: "search --json: a lone surrogate and a number past f64", args: ["search", "q", "--json"],
+    fixtures: { "search.messages": { __raw: String.raw`{"ok":true,"messages":{"matches":[{"text":"a\ud800b","n":1e400}],"paging":{"pages":1}}}` } },
+    expect: (o) => { expect(o.exit).toBe(0); expect(o.stdout).toContain('"text": "a\ufffdb"'); expect(o.stdout).toContain('"n": null'); },
+  },
+]);
 
 handedBack("parity: what the binary hands back to the JavaScript", HANDED_BACK);
 

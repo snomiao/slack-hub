@@ -701,10 +701,6 @@ const HANDED_BACK: Route[] = [
     files: { [`${CHROME}/Local State`]: JSON.stringify({ profile: { info_cache: { Default: { user_name: 5 } } } }) }, build: (h) => chromeSessions(h, "Default", [ACME]),
   },
   {
-    name: "auth login chrome: a Local State JSON.parse reads and serde_json does not", args: ["auth", "login", "chrome"],
-    files: { [`${CHROME}/Local State`]: '{"x":1e400,"profile":{}}' }, build: (h) => chromeSessions(h, "Default", [ACME]),
-  },
-  {
     name: "auth firefox --yes: a profile folder named as an Object member", args: ["auth", "firefox", "--yes"], files: profiles(),
     build: (h) => firefoxCookies(h, `${FIREFOX}/constructor/cookies.sqlite`, [{ value: COOKIE }]),
   },
@@ -743,6 +739,13 @@ parity("parity: auth firefox and auth login firefox", browsersOnWindows(noRealKe
 parity("parity: auth login --from-*", browsersOnWindows(noRealKeychain(FROM)));
 parity("parity: auth app (prompts off a terminal)", onWindows("its prompts are the JavaScript's readline there")(noRealKeychain(APP)));
 parity("parity: macOS' Keychain", MAC_CASES);
+// JSON that JSON.parse reads and serde_json alone does not: read here too.
+parity("parity: auth login chrome, what JavaScript itself decides", browsersOnWindows(noRealKeychain([
+  {
+    name: "auth login chrome: a Local State JSON.parse reads and serde_json does not", args: ["auth", "login", "chrome"],
+    files: { [`${CHROME}/Local State`]: '{"x":1e400,"profile":{}}' }, build: (h) => chromeSessions(h, "Default", [ACME]),
+  },
+])));
 onATerminal("parity: auth's prompts on a terminal", noRealKeychain(TERMINAL));
 handedBack("parity: auth imports handed back", noRealKeychain(HANDED_BACK));
 
