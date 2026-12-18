@@ -25,8 +25,8 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import {
   AUTH, PROFILES_FILE, WIN, modeIs, withoutCheck,
-  all, exits, handedBack, has, onATerminal, parity,
-  type Case, type Outcome, type Route, type Setup,
+  all, answers, exits, handedBack, has, native, onATerminal, parity,
+  type Case, type NativeCase, type Outcome, type Route, type Setup,
 } from "./runner.ts";
 
 const LINUX = process.platform === "linux";
@@ -718,6 +718,24 @@ const ODD: Case[] = [
   },
 ];
 
+// The binary's own answer where the TypeScript's is bun's EBUSY on Windows:
+// the same on every system.
+const FIREFOX_NATIVE: NativeCase[] = [
+  {
+    name: "auth firefox --yes -w other: the cookie saved", args: ["auth", "firefox", "--yes", "-w", "other"], files: TWO, build: ffOne,
+    expect: answers({ stdout: 'Scanning Firefox profiles for Slack session...\nFound session in Firefox profile: abc123.default-release\nSaved xoxd cookie to workspace "other".\nRTM WebSocket mode is now available: slack tail @you\n', exit: 0 }),
+  },
+  {
+    name: "auth firefox --yes: two, the choice piped", args: ["auth", "firefox", "--yes", "-w", "other"], files: TWO, stdin: "2\n", build: ffTwo,
+    expect: (o) => {
+      answers({ stdout: o.stdout, exit: 0 })(o);
+      expect(o.stdout).toContain("Multiple Firefox profiles have a Slack session. Choose one:\n");
+      expect(o.stdout).toContain('Saved xoxd cookie to workspace "other".');
+      expect(Object.entries(o.files).some(([k, v]) => k.endsWith("profiles.json") && v.includes('"cookie": "xoxd-two"'))).toBe(true);
+    },
+  },
+];
+
 // Only the override sends an invocation to the JavaScript now.
 const HANDED_BACK: Route[] = [
   { name: "auth cookie: no-native override", args: ["auth", "cookie", "--yes"], files: profiles(), env: { SLACK_HUB_NO_NATIVE: "1" } },
@@ -740,6 +758,15 @@ function noRealKeychain<T extends Setup>(cases: T[]): T[] {
   }));
 }
 
+/** On Windows bun keeps a cookies.sqlite it opened open after `db.close()`,
+ *  so the TypeScript's `rmSync` of its copy throws EBUSY and every Firefox
+ *  profile with a database ends the command there (exit 1). The binary
+ *  reads it and goes on (`native: auth firefox`); these cases are not
+ *  compared there. */
+const EBUSY_ON_WINDOWS = "bun leaves the copied cookies.sqlite open: the TypeScript's rmSync throws EBUSY";
+const bunHoldsTheDatabase = (cases: Case[]): Case[] =>
+  cases.map((c) => (WIN && c.args.includes("firefox") && c.build ? { ...c, skip: { ...c.skip, win32: EBUSY_ON_WINDOWS } } : c));
+
 /** On Windows the TypeScript finds no Chrome session, wherever the case put
  *  one: the outcomes are compared, the checks (written for what Linux and
  *  macOS find) are not. */
@@ -747,10 +774,11 @@ const onWindows = <T extends Case>(cases: T[]): T[] => (WIN ? cases.map((c) => w
 
 parity("parity: auth login chrome", onWindows(noRealKeychain(LOGIN_CHROME)));
 parity("parity: auth cookie", onWindows(noRealKeychain(COOKIE_CASES)));
-parity("parity: auth firefox and auth login firefox", onWindows(noRealKeychain(FIREFOX_CASES)));
+parity("parity: auth firefox and auth login firefox", onWindows(noRealKeychain(bunHoldsTheDatabase(FIREFOX_CASES))));
 parity("parity: auth login --from-*", onWindows(noRealKeychain(FROM)));
 parity("parity: auth app (prompts off a terminal)", noRealKeychain(APP));
-parity("parity: what the readers read as JavaScript does", onWindows(noRealKeychain(ODD)));
+parity("parity: what the readers read as JavaScript does", onWindows(noRealKeychain(bunHoldsTheDatabase(ODD))));
+native("native: auth firefox, which on Windows the TypeScript ends at EBUSY", noRealKeychain(FIREFOX_NATIVE));
 parity("parity: macOS' Keychain", MAC_CASES);
 onATerminal("parity: auth's prompts on a terminal", noRealKeychain(TERMINAL));
 handedBack("parity: auth imports handed back", noRealKeychain(HANDED_BACK));

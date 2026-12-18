@@ -199,7 +199,12 @@ pub fn write(path: &Path, text: &str, mode: Option<u32>) {
     }
     #[cfg(not(unix))]
     let _ = mode;
-    let mut file = step(opts.open(path), "open", Some(path));
+    let mut file = match opts.open(path) {
+        Ok(f) => f,
+        // On Windows bun opens a directory and its write fails: no path.
+        Err(e) if cfg!(windows) && crate::settings::is_dir_read(&e, &path.to_string_lossy()) => cli::fail("EISDIR: illegal operation on a directory, write"),
+        Err(e) => step(Err(e), "open", Some(path)),
+    };
     if let Err(e) = file.write_all(text.as_bytes()) {
         cli::fail(&fs_message(&e, "write", None));
     }

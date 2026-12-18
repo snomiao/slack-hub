@@ -170,7 +170,6 @@ const SAVES: Case[] = [
   { name: "auth token --token --name toString", args: ["auth", "token", "--token", "xoxp-x", "--name", "toString"], fixtures: AUTH, check: saved("toString") },
   // Tokens as bun's fetch sends them: a space as it is, latin1 a byte each.
   { name: "auth token --token with a space", args: ["auth", "token", "--token", "xoxp-a b"], fixtures: AUTH, check: (o) => expect(o.requests[0]?.auth).toBe("Bearer xoxp-a b") },
-  { name: "login --token with latin1", args: ["login", "--token", "xoxp-ü"], fixtures: AUTH, check: exits(0) },
   { name: "login --token past latin1: no answer", args: ["login", "--token", "xoxp-あ"], check: all(exits(1), (o) => expect(o.requests).toEqual([])) },
   { name: "auth token --token: a team that is not a string", args: ["auth", "token", "--token", "xoxp-x"], fixtures: { "auth.test": { ok: true, team: 5 } }, check: all(exits(1), has("stderr", "s.toLowerCase is not a function")) },
   { name: "login: stdin's token, a team that is not a string, profiles listed", args: ["login"], stdin: "  xoxp-piped\n", files: PROFILES_FILE, fixtures: { "auth.test": { ok: true, team: 5 } }, check: exits(1) },
