@@ -90,6 +90,15 @@ const SEARCH: Case[] = [
   { name: "search --count 0", args: ["search", "deploy", "--count", "0"], fixtures: PAGED },
   { name: "search --count 0 --json", args: ["search", "deploy", "--count", "0", "--json"], fixtures: PAGED },
   { name: "search -n 100: stops at the last page", args: ["search", "deploy", "-n", "100"], fixtures: PAGED },
+  // Any number yargs makes of --count: searchAll pages while `all.length <
+  // max` and slices with it (a negative count from the end, a fraction cut).
+  { name: "search --count -1: one page, the last match dropped", args: ["search", "deploy", "--count", "-1"], fixtures: PAGED },
+  { name: "search --count 1.5 --json", args: ["search", "deploy", "--count", "1.5", "--json"], fixtures: PAGED },
+  { name: "search --count 4.5", args: ["search", "deploy", "--count", "4.5"], fixtures: PAGED },
+  { name: "search --count 1e21: every page", args: ["search", "deploy", "--count", "1e21"], fixtures: PAGED },
+  // Twice: the array [5, 7] is NaN to `>=` and 0 to slice.
+  { name: "search --count twice: every page, no match shown", args: ["search", "deploy", "--count", "5", "--count", "7"], fixtures: PAGED, check: exits(0) },
+  { name: "search --count twice --json", args: ["search", "deploy", "-n", "5", "-n", "7", "--json"], fixtures: PAGED },
   {
     name: "search -n 100: stops at an empty page", args: ["search", "deploy", "-n", "100"],
     fixtures: { ...paged([[pm(1), pm(2)], [], [pm(3)]]), ...USERS, ...AUTH },
@@ -104,6 +113,10 @@ const SEARCH: Case[] = [
   { name: "search: a response without `messages`", args: ["search", "deploy", "--json"], fixtures: { "search.messages": { ok: true, query: "deploy" } } },
   { name: "search: `messages` without `matches`", args: ["search", "deploy", "--json"], fixtures: { "search.messages": { ok: true, messages: { total: 0 }, after: 1 } } },
   { name: "search: `messages: null`", args: ["search", "deploy", "--json"], fixtures: { "search.messages": { ok: true, messages: null, after: 1 } } },
+  // searchAll's `out.messages.matches = …` on a string: the TypeError strict code throws.
+  { name: "search: `messages` that is a string", args: ["search", "q"], fixtures: { "search.messages": { ok: true, messages: "x" } }, check: exits(1) },
+  { name: "search: `messages` that is a number", args: ["search", "q", "--json"], fixtures: { "search.messages": { ok: true, messages: 5 } }, check: exits(1) },
+  { name: "search: `messages` that is an array", args: ["search", "q", "--json"], fixtures: { "search.messages": { ok: true, messages: [1] } } },
 
   // Where the token comes from.
   { name: "token: none anywhere", args: ["search", "deploy"], env: { SLACK_TOKEN: null }, check: all(exits(1), has("stderr", "No Slack token found")) },
@@ -282,6 +295,13 @@ const NEWS_CASES: Case[] = [
   { name: "news: TZ unset (the system's zone)", args: ["news", "-l", "30"], fixtures: NEWS, env: { TZ: null } },
   { name: "news: TZ in POSIX form, America/New_York to bun's own ICU", args: ["news", "-l", "30"], fixtures: NEWS, env: { TZ: "EST5EDT" }, handback: { darwin: "Apple's ICU knows no EST5EDT" } },
   { name: "news: no matches", args: ["news"], fixtures: { "search.messages": page([]) } },
+  // Any number yargs makes of --limit: `matches.slice(0, limit)`.
+  { name: "news --limit -2", args: ["news", "--limit", "-2"], fixtures: NEWS },
+  { name: "news --limit 2.9", args: ["news", "--limit", "2.9"], fixtures: NEWS },
+  { name: "news --limit twice: nothing", args: ["news", "-l", "1", "--limit", "2"], fixtures: NEWS },
+  // Before 1970, a local day all the same.
+  { name: "news: a message from before 1970", args: ["news"], fixtures: { ...USERS, "search.messages": page([{ ts: "-86400.000000", text: "old", user: "U00000001", channel: ch("general") }]) } },
+  { name: "news: a message from 1965 in New York", args: ["news"], env: { TZ: "America/New_York" }, fixtures: { ...USERS, "search.messages": page([{ ts: "-157766400.000000", text: "old", user: "U00000001", channel: ch("general") }]) } },
   { name: "news: a response without `messages`", args: ["news"], fixtures: { "search.messages": { ok: true } } },
   {
     name: "news: odd shapes (no ts, a ts that is not a number, not an object)", args: ["news"],
@@ -308,8 +328,8 @@ const NEWS_CASES: Case[] = [
 // fails.
 const HANDED_BACK: Route[] = [
   { name: "a command in a state not served natively", args: ["stream", "-e", "("] },
+  // NaN from yargs: rs/src/yargs.rs hands the whole command line back.
   { name: "news --limit abc", args: ["news", "--limit", "abc"] },
-  { name: "news --limit twice", args: ["news", "-l", "1", "--limit", "2"] },
   // Apple's ICU knows no EST5EDT; bun's own takes it for America/New_York.
   { name: "news: TZ in POSIX form", args: ["news"], env: { TZ: "EST5EDT" }, skip: { linux: "native: bun's ICU takes EST5EDT for America/New_York (a case of its own)", win32: "native: bun's ICU takes EST5EDT for America/New_York (a case of its own)" } },
   { name: "news: TZ naming no zone", args: ["news"], env: { TZ: "Foo/Bar" } },
@@ -317,12 +337,9 @@ const HANDED_BACK: Route[] = [
   { name: "news: TZ with a leading colon", args: ["news"], env: { TZ: ":Asia/Tokyo" } },
   { name: "news: TZ from a dotenv file", args: ["news"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=America/New_York\n" } },
   { name: "news: SLACK_HUB_NO_NATIVE=1", args: ["news"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-  { name: "news: a message from before 1970", args: ["news"], fixtures: { "search.messages": page([{ ts: "-86400.000000", text: "old" }]) }, requests: "some" },
   { name: "a write command in a state not served natively", args: ["react", "#general:1700000000.000100", "eyes", "--channel-id", "C00000001", "--channel-id", "C00000002"] },
+  // NaN from yargs: rs/src/yargs.rs hands the whole command line back.
   { name: "search --count abc", args: ["search", "q", "--count", "abc"] },
-  { name: "search --count -1", args: ["search", "q", "--count", "-1"] },
-  { name: "search --count 1.5", args: ["search", "q", "--count", "1.5"] },
-  { name: "search --count twice", args: ["search", "q", "--count", "5", "--count", "7"] },
   { name: "search -w with no value", args: ["search", "q", "-w"] },
   { name: "search -w with an empty value", args: ["search", "q", "-w", ""] },
   { name: "search -w that names an Object.prototype key", args: ["search", "q", "-w", "constructor"] },
@@ -353,7 +370,6 @@ const HANDED_BACK: Route[] = [
   // (An answer that is not JSON, or no answer at all, is reported in the
   // TypeScript's own words now, natively: see SEARCH.)
   { name: "a lone surrogate", args: ["search", "q"], fixtures: { "search.messages": { __raw: String.raw`{"ok":true,"messages":{"matches":[{"text":"\ud800"}]}}` } }, requests: "some" },
-  { name: "`messages` that is a string", args: ["search", "q"], fixtures: { "search.messages": { ok: true, messages: "x" } }, requests: "some" },
   {
     name: "a null block next to rich_text", args: ["search", "q"], requests: "some",
     fixtures: { "search.messages": page([{ text: "a b", blocks: [{ type: "rich_text", elements: [] }, null] }]) },
