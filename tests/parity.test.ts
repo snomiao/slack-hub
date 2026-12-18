@@ -37,7 +37,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   AUTH, DEPLOY, DEPLOY_MATCHES, ENABLED, ONE, PAGED, PROFILES_FILE, RAW_JSON, RS_IMPL, SELF, TS_IMPL, USERS, WIN,
-  all, answers, ch, exits, handedBack, has, native, nativeWithRoot, onATerminal, page, paged, parity, pkg, pm, run, user,
+  all, ch, exits, handedBack, has, native, nativeWithRoot, onATerminal, page, paged, parity, pkg, pm, run, user,
   type Case, type Impl, type InlineFixtures, type Outcome, type Route,
 } from "./parity/runner.ts";
 
