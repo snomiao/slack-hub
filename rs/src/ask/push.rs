@@ -120,11 +120,11 @@ fn inbox_dir(cfg: &Config) -> String {
     settings::join(&base, "slack-hub/ask-inbox")
 }
 
-/// `mkdirSync(path, { recursive: true, mode })` as Node (and bun) make it:
-/// the path itself first, its parent only when that is missing, so the
-/// error and the path it names are theirs (a file in the way is ENOTDIR on
-/// Linux and macOS, ENOENT for the whole path on Windows).
-fn mkdir_p(path: &str, mode: u32) -> Result<(), (std::io::Error, String)> {
+/// `mkdirSync(path, { recursive: true, mode })` as bun makes it: the path
+/// itself first, its parent only when that is missing, so the error and the
+/// path it names are bun's (a file in the way is ENOTDIR for the whole path,
+/// on Windows too, where the system says the path is not found).
+fn mkdir_p(path: &str, mode: u32) -> Result<(), String> {
     let one = |p: &str| {
         let mut b = std::fs::DirBuilder::new();
         #[cfg(unix)]
@@ -136,16 +136,20 @@ fn mkdir_p(path: &str, mode: u32) -> Result<(), (std::io::Error, String)> {
             r => r,
         }
     };
+    let fail = |e: std::io::Error, p: &str| fs_message(&e, "mkdir", Some(std::path::Path::new(p)));
     match one(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let parent = crate::scope::dirname(path);
-            if parent == path || std::fs::symlink_metadata(&parent).is_ok() {
-                return Err((e, path.to_string()));
+            match std::fs::metadata(&parent) {
+                Ok(m) if !m.is_dir() => return Err(format!("ENOTDIR: not a directory, mkdir '{path}'")),
+                Ok(_) => return Err(fail(e, path)),
+                Err(_) if parent == path => return Err(fail(e, path)),
+                Err(_) => {}
             }
             mkdir_p(&parent, mode)?;
-            one(path).map_err(|e| (e, path.to_string()))
+            one(path).map_err(|e| fail(e, path))
         }
-        r => r.map_err(|e| (e, path.to_string())),
+        r => r.map_err(|e| fail(e, path)),
     }
 }
 
@@ -194,7 +198,7 @@ fn delivery(cfg: &Config, msg: &str) -> Result<Option<String>, String> {
     }
     let dir = inbox_dir(cfg);
     let err = |e: std::io::Error, syscall: &str, path: &str| fs_message(&e, syscall, Some(std::path::Path::new(path)));
-    mkdir_p(&dir, 0o700).map_err(|(e, at)| err(e, "mkdir", &at))?;
+    mkdir_p(&dir, 0o700)?;
     #[cfg(unix)]
     std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).map_err(|e| err(e, "chmod", &dir))?;
     let prefix = settings::join(&dir, "answer-");
@@ -299,7 +303,7 @@ pub fn prepare_lock(cfg: &Config) -> Result<String, Stop> {
     let dir = if !std::path::Path::new(&named).exists() && std::path::Path::new(&legacy).exists() { legacy } else { named };
     let path = settings::join(&dir, "ask-push.lock");
     let dir = crate::scope::dirname(&path);
-    mkdir_p(&dir, 0o777).map_err(|(e, at)| Stop::Error(fs_message(&e, "mkdir", Some(std::path::Path::new(&at)))))?;
+    mkdir_p(&dir, 0o777).map_err(Stop::Error)?;
     Ok(path)
 }
 
