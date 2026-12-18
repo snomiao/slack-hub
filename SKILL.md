@@ -478,4 +478,5 @@ slack news --limit 1
 
 - Treat `xoxp-...` like a password. Do not commit `.env` containing a real token — ensure it's gitignored.
 - Revoke unused tokens from the app's **OAuth & Permissions** page.
+- **Read-only workspaces.** A profile with `"readonly": true` (shown as `[read-only]` in `slack auth ls`) refuses every write — send, reply, edit, delete, react, upload, schedule, channel/drafts/lists/pinlog/todo writes, ask/poll, `--async` — with `Error: workspace "<name>" is read-only …; refusing <command>.` (exit 1) before any API call; reads keep working. Don't try to route around it (another token, `--as-bot`, `@who`): tell the user. Only they should clear it, with `slack auth readonly <name> --off`.
 - The `send` command's two-step confirm-hash flow is intentional — don't try to bypass it by auto-computing the hash; let the user (or Claude) see the preview first.

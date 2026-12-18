@@ -867,6 +867,41 @@ Or place it in `~/.config/slack-cli/.env` or a local `.env` file.
 
 See [`SKILL.md`](SKILL.md) for a full token-acquisition walkthrough.
 
+### Read-only workspaces
+
+Mark a workspace read-only and every command that would write to it refuses,
+before any request leaves the machine:
+
+```sh
+slack auth readonly acme          # sets "readonly": true on the profile
+slack auth ls                     #   acme  Acme  (alice)  https://acme.slack.com/  [read-only]
+slack -w acme send "#general" hi
+# Error: workspace "acme" is read-only (profiles.json "readonly": true); refusing send.   (exit 1)
+slack auth readonly acme --off    # writes allowed again
+```
+
+The flag lives in `~/.config/slack-cli/profiles.json` (`"readonly": true` on the
+profile; `auth readonly` rewrites the file atomically, mode 0600, other fields
+untouched). It applies to the profile the command resolves, however it is
+selected: `-w`, `SLACK_WORKSPACE`, `slack auth use` (local or global), or an
+environment token (`SLACK_TOKEN`, an env file) equal to that profile's token.
+It also covers `--as-bot`, `@who` identities and `--async` (refused at once, not queued).
+
+- **Reads keep working**: `read`, `thread`, `search`, `news`, `channel ls/get`,
+  `user ls/get`, `download`, `tail`, `stream`, `auth ls`, `ask --ls`, `ask --pending`…
+- **Write commands are refused up front**: `send`, `reply`, `edit`, `tick`,
+  `delete`, `react` (and `--remove`), `upload`, `schedule send/rm`, `channel
+  create/invite/rename`, `drafts new/edit/delete`, `lists create/add/set/share`,
+  `pinlog new/set/note/pin`, `todo set/flag`, `todo doctor --fix`, `todos
+  add/done/edit/rm`, `outbox flush`, `inbox nudge --eyes`, `ask`, `ask --pending
+  --push`, `poll`, `agent run/status`.
+- **Underneath, the HTTP layer only lets read methods out** (an allow-list:
+  `conversations.history`, `users.info`, `search.messages`, …). Any other Web API
+  method, including one a future command adds, is refused the same way, so a new
+  write path is blocked by default.
+
+There is no command-line override. To write, clear the flag explicitly.
+
 ### Ubuntu desktop session
 
 Sign in to Slack in Chrome or Slack Desktop. `--from-chrome` reads a browser `xoxc-` token and cookie from the same Chrome profile; desktop import reads `xoxc-` tokens from native, Snap, or Flatpak data directories. Browser profiles contain sensitive cookies, so the CLI asks `Read local browser profiles and Slack session cookies? [y/N]` before scanning. Enter `y` to allow a scan; the default is no.
