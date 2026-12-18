@@ -20,8 +20,7 @@
 //! `Native::Handler` gets the `Ready`).
 //!
 //! The middleware's "No profiles configured" branch (an interactive login)
-//! cannot be reached: nothing it calls throws a message starting so. Should it
-//! ever be, the invocation is handed back.
+//! cannot be reached: nothing it calls throws a message starting so.
 
 use crate::bot_intent::{self, Flags, Intent};
 use crate::config::{Config, HandBack};
@@ -207,11 +206,7 @@ impl Ready {
 
 /// `String(v)` for what `argv._` holds.
 fn word(v: &Value) -> Result<String, Stop> {
-    match v {
-        Value::String(s) => Ok(s.clone()),
-        Value::Number(n) => Ok(n.as_f64().map(js::num_to_string).ok_or(Stop::HandBack)?),
-        _ => Err(Stop::HandBack),
-    }
+    Ok(js::to_string(Some(v)))
 }
 
 /// The commands the middleware lets through without a token.
@@ -223,7 +218,7 @@ const NO_TOKEN: &[&str] = &["", "auth", "login", "agent", "sent", "relay", "jobs
 /// `argv._` as typed, aliases unfolded: what the TypeScript looks at.
 pub fn run(pre: Prelude, argv: &mut Value) -> Result<Ready, Stop> {
     let Prelude { cfg, who, kind, ask_choices, .. } = pre;
-    let obj = argv.as_object_mut().ok_or(Stop::HandBack)?;
+    let obj = argv.as_object_mut().expect("yargs' argv is an object");
     let path = obj.get("_").and_then(Value::as_array).map(|a| a.iter().map(word).collect::<Result<Vec<_>, _>>()).transpose()?.unwrap_or_default();
     let cmd = path.first().cloned().unwrap_or_default();
     if kind == Some(Kind::Bot) && obj.contains_key("as-bot") {
@@ -238,7 +233,8 @@ pub fn run(pre: Prelude, argv: &mut Value) -> Result<Ready, Stop> {
     let workspace = match obj.get("workspace") {
         None => None,
         Some(Value::String(w)) => Some(w.clone()),
-        Some(_) => return Err(Stop::HandBack),
+        // `-w` given twice: an array, which profiles[w] reads as String(w).
+        Some(v) => Some(js::to_string(Some(v))),
     };
     let flags = Flags { ls: is_true("ls"), pending: is_true("pending"), push: is_true("push"), as_bot: is_true("as-bot"), has_as_bot: obj.contains_key("as-bot") };
     let as_user = is_true("as-user");
@@ -250,7 +246,6 @@ pub fn run(pre: Prelude, argv: &mut Value) -> Result<Ready, Stop> {
     // A throw here reaches yargs' fail handler: the message, exit 1.
     let active = match cfg.resolve_token(workspace.as_deref())? {
         Ok(t) => t,
-        Err(m) if m.starts_with("No profiles configured") => return Err(Stop::HandBack),
         Err(message) => return Err(Stop::Exit { code: 1, message }),
     };
     let source = bot.as_deref().map(|b| cfg.bot_token_source(b));

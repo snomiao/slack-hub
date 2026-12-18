@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "../harness.ts";
 import {
   AUTH, DEPLOY_MATCHES, ENABLED, HAVE_PTY, PTY, ROOT, RS_IMPL, SELF, USERS, all, ch, exits, handedBack, has, onATerminal, page,
-  parity, pkg, PROFILES_FILE, run, type InlineFixtures, type Route,
+  native, parity, pkg, PROFILES_FILE, run, type InlineFixtures, type Route,
 } from "./runner.ts";
 
 // ─────────────────────────────── the table ───────────────────────────────
@@ -235,6 +235,23 @@ parity("cli: usage errors after the global middleware", [
 
 // ─────────────────────────────── slack @<who> ───────────────────────────────
 
+parity("cli: the environment and files read before yargs", [
+  { name: "a .env form only bun's own parser reads", args: ["--help"], files: { "work/.env": "X=$Y\nY=1\n" } },
+  { name: "a dotenv file that is a directory", args: ["--help"], files: { ".config/slack-cli/.env/": "" } },
+  // The home is USERPROFILE on Windows.
+  { name: "HOME unset", args: ["--help"], env: { HOME: null }, skip: { win32: "libuv gives a child the parent's USERPROFILE where its environment has none" } },
+  { name: "BUN_OPTIONS", args: ["--help"], env: { BUN_OPTIONS: "--smol" } },
+  { name: "a bunfig.toml in the cwd", args: ["--help"], files: { "work/bunfig.toml": "" } },
+  { name: "search -w twice", args: ["search", "q", "-w", "a", "-w", "b"] },
+  { name: "search --workspace=-x", args: ["search", "q", "--workspace=-x"] },
+]);
+
+// yargs-parser's own check of the node version, which throws under bun with
+// a stack trace: there is no yargs-parser here, so the variable means nothing.
+native("cli: what only the TypeScript's runtime reads", [
+  { name: "YARGS_MIN_NODE_VERSION", args: ["--help"], env: { YARGS_MIN_NODE_VERSION: "99" }, expect: (o) => { expect(o.exit).toBe(0); expect(o.stderr).toBe(""); expect(o.stdout).toContain("Commands:"); } },
+]);
+
 parity("cli: an identity, then the command line", [
   { name: "@bot --help", args: ["@ops-bot", "--help"], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT, check: has("stdout", "slack <command>") },
   { name: "@bot search --help", args: ["@ops-bot", "search", "--help"], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT, check: exits(0) },
@@ -296,7 +313,6 @@ const HANDED_BACK: Route[] = [
   // Values the native commands do not take.
   { name: "search --count NaN", args: ["search", "q", "--count", "abc"] },
   { name: "search --count Infinity", args: ["search", "q", "--count", "Infinity"] },
-  { name: "search -w twice", args: ["search", "q", "-w", "a", "-w", "b"] },
   // Help and errors in another language, or wrapped otherwise.
   { name: "LANG=ja_JP.UTF-8", args: ["--help"], env: { LANG: "ja_JP.UTF-8" } },
   { name: "LC_ALL=zh_CN", args: ["search"], env: { LC_ALL: "zh_CN" } },
@@ -309,13 +325,6 @@ const HANDED_BACK: Route[] = [
   { name: "--help with it", args: ["search", "--help", "--value-of"] },
   // Hidden options shown (`--undefined`, yargs' lost `--show-hidden`).
   { name: "todo ls --help --undefined", args: ["todo", "ls", "--help", "--undefined"] },
-  // What runs before yargs: files bun or ts/cli.ts cannot read as the Rust does.
-  { name: "a .env form bun's parser is not proven to read alike", args: ["--help"], files: { "work/.env": "X=$Y\nY=1\n" } },
-  { name: "a dotenv file that is a directory", args: ["--help"], files: { ".config/slack-cli/.env/": "" } },
-  // The home is USERPROFILE on Windows.
-  { name: "HOME unset", args: ["--help"], env: { HOME: null }, skip: { win32: "libuv gives a child the parent's USERPROFILE where its environment has none" } },
-  { name: "BUN_OPTIONS", args: ["--help"], env: { BUN_OPTIONS: "--smol" } },
-  { name: "YARGS_MIN_NODE_VERSION", args: ["--help"], env: { YARGS_MIN_NODE_VERSION: "99" } },
   { name: "SLACK_HUB_NO_NATIVE=1", args: ["--help"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   // A package without a version: yargs would print "unknown".
   { name: "--version, no version in package.json", args: ["--version"] },

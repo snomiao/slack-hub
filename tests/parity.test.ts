@@ -323,31 +323,8 @@ const HANDED_BACK: Route[] = [
   { name: "search --count -1", args: ["search", "q", "--count", "-1"] },
   { name: "search --count 1.5", args: ["search", "q", "--count", "1.5"] },
   { name: "search --count twice", args: ["search", "q", "--count", "5", "--count", "7"] },
-  { name: "search -w with no value", args: ["search", "q", "-w"] },
-  { name: "search -w with an empty value", args: ["search", "q", "-w", ""] },
-  { name: "search -w that names an Object.prototype key", args: ["search", "q", "-w", "constructor"] },
   { name: "SLACK_HUB_NO_NATIVE=1", args: ["search", "q"], env: { SLACK_HUB_NO_NATIVE: "1" } },
 
-  // Files the JavaScript would fail to read, with the runtime's own message.
-  { name: "profiles.json that is not JSON", args: ["search", "q"], files: { ".config/slack-cli/profiles.json": "{nope" } },
-  { name: "profiles.json without `profiles`", args: ["search", "q"], files: { ".config/slack-cli/profiles.json": "{}" } },
-  { name: "profiles.json with a profile without a token", args: ["search", "q"], files: { ".config/slack-cli/profiles.json": JSON.stringify({ profiles: { a: { team: "x" } } }) } },
-  { name: "profiles.json that is a directory", args: ["search", "q"], files: { ".config/slack-cli/profiles.json/": "" } },
-  { name: "a lockfile that is a directory", args: ["search", "q"], files: { ...PROFILES_FILE, "work/.slack-cli/workspace/": "" } },
-  { name: "a dotenv file that is a directory", args: ["search", "q"], files: { ".config/slack-cli/.env/": "" } },
-  // settings.yml, identities and the .env files bun loads from the cwd are
-  // read natively now: tests/parity/global.test.ts.
-  { name: "a bunfig.toml in the cwd", args: ["search", "q"], files: { "work/bunfig.toml": "" } },
-  { name: "BUN_OPTIONS", args: ["search", "q"], env: { BUN_OPTIONS: "--smol" } },
-  { name: "a cache.json that is not JSON", args: ["search", "q"], files: { ".config/slack-cli/cache.json": "{nope" } },
-  // The home is USERPROFILE on Windows.
-  { name: "HOME unset", args: ["search", "q"], env: { HOME: null }, skip: { win32: "libuv gives a child the parent's USERPROFILE where its environment has none" } },
-  // How bun's fetch and Rust's HTTP client read these is not proven the same.
-  { name: "HTTPS_PROXY", args: ["search", "q"], env: { HTTPS_PROXY: "http://127.0.0.1:9" } },
-  { name: "no_proxy", args: ["search", "q"], env: { no_proxy: "*" } },
-  { name: "a proxy in a dotenv file", args: ["search", "q"], files: { ".config/slack-cli/.env": "HTTP_PROXY=http://127.0.0.1:9\n" } },
-  { name: "NODE_EXTRA_CA_CERTS", args: ["search", "q"], env: { NODE_EXTRA_CA_CERTS: "/nonexistent.pem" } },
-  { name: "NODE_TLS_REJECT_UNAUTHORIZED in a dotenv file", args: ["search", "q"], files: { ".config/slack-cli/.env": "NODE_TLS_REJECT_UNAUTHORIZED=0\n" } },
   // Responses the JavaScript would fail on with the runtime's own message.
   // Nothing is printed before it, so the JavaScript simply runs the search again.
   // (An answer that is not JSON, or no answer at all, is reported in the
@@ -363,6 +340,33 @@ const HANDED_BACK: Route[] = [
     fixtures: { "search.messages": page([{ text: "a b", blocks: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "emoji", name: "x", unicode: "110000" }, { type: "text", text: "\nb" }] }] }] }]) },
   },
   { name: "a mention id a RegExp cannot hold", args: ["search", "q"], fixtures: { "search.messages": page([{ text: "<@U1234567(8>" }]) }, requests: "some" },
+];
+
+// The process's environment and the files read before any command
+// (rs/src/config.rs, rs/src/netenv.rs, rs/src/middleware.rs).
+const ENV_CASES: Case[] = [
+  { name: "search -w with no value", args: ["search", "q", "-w"] },
+  { name: "search -w with an empty value", args: ["search", "q", "-w", ""] },
+  { name: "search -w that names an Object.prototype key", args: ["search", "q", "-w", "constructor"] },
+  // Files the TypeScript fails to read: its runtime's message, exit 1.
+  { name: "profiles.json that is not JSON", args: ["search", "q"], files: { ".config/slack-cli/profiles.json": "{nope" } },
+  { name: "profiles.json without `profiles`", args: ["search", "q"], files: { ".config/slack-cli/profiles.json": "{}" } },
+  { name: "profiles.json with a profile without a token", args: ["search", "q"], files: { ".config/slack-cli/profiles.json": JSON.stringify({ profiles: { a: { team: "x" } } }) } },
+  { name: "profiles.json that is a directory", args: ["search", "q"], files: { ".config/slack-cli/profiles.json/": "" } },
+  { name: "a lockfile that is a directory", args: ["search", "q"], files: { ...PROFILES_FILE, "work/.slack-cli/workspace/": "" } },
+  { name: "a dotenv file that is a directory", args: ["search", "q"], files: { ".config/slack-cli/.env/": "" } },
+  // What only bun reads is not read: it configures bun, not the CLI.
+  { name: "a bunfig.toml in the cwd", args: ["search", "q"], files: { "work/bunfig.toml": "" } },
+  { name: "BUN_OPTIONS", args: ["search", "q"], env: { BUN_OPTIONS: "--smol" } },
+  { name: "a cache.json that is not JSON", args: ["search", "q"], files: { ".config/slack-cli/cache.json": "{nope" } },
+  // The home is USERPROFILE on Windows.
+  { name: "HOME unset", args: ["search", "q"], env: { HOME: null }, skip: { win32: "libuv gives a child the parent's USERPROFILE where its environment has none" } },
+  // Proxies and certificates, read as bun's fetch reads them (rs/src/netenv.rs).
+  { name: "HTTPS_PROXY", args: ["search", "q"], env: { HTTPS_PROXY: "http://127.0.0.1:9" } },
+  { name: "no_proxy", args: ["search", "q"], env: { no_proxy: "*" } },
+  { name: "a proxy in a dotenv file", args: ["search", "q"], files: { ".config/slack-cli/.env": "HTTP_PROXY=http://127.0.0.1:9\n" } },
+  { name: "NODE_EXTRA_CA_CERTS", args: ["search", "q"], env: { NODE_EXTRA_CA_CERTS: "/nonexistent.pem" } },
+  { name: "NODE_TLS_REJECT_UNAUTHORIZED in a dotenv file", args: ["search", "q"], files: { ".config/slack-cli/.env": "NODE_TLS_REJECT_UNAUTHORIZED=0\n" } },
 ];
 
 const THREAD_FIXTURES: InlineFixtures = { "conversations.replies": { ok: true, messages: DEPLOY_MATCHES }, ...USERS, ...AUTH };
@@ -398,7 +402,7 @@ const NATIVE_WITH_ROOT: Case[] = [
 
 // ─────────────────────────────── tests ───────────────────────────────
 
-parity("parity: TypeScript against Rust", [...SEARCH, ...NEWS_CASES, ...THREAD_CASES]);
+parity("parity: TypeScript against Rust", [...SEARCH, ...NEWS_CASES, ...THREAD_CASES, ...ENV_CASES]);
 
 handedBack("parity: what the binary hands back to the JavaScript", HANDED_BACK);
 

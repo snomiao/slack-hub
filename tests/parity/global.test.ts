@@ -22,6 +22,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ENABLED, WIN, caseTest, HERE, ONE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, parity, run, same, type Case, type InlineFixtures, type Outcome, type Route } from "./runner.ts";
 import { YAML_CASES, bunReads } from "./settings-yaml.ts";
+import { DOTENV_CASES, bunLoads } from "./dotenv-corpus.ts";
 
 const THREAD: InlineFixtures = { "conversations.replies": { ok: true, messages: [{ user: "U00000001", ts: "1700000000.000100", text: "root" }] }, "users.info__user=U00000001": { ok: true, user: { id: "U00000001", name: "alice" } } };
 const auth = (token: string) => (o: Outcome) => expect(o.requests[0]?.auth).toBe(`Bearer ${token}`);
@@ -214,6 +215,26 @@ parity("parity: settings.yml", SETTINGS);
 parity("parity: the global middleware", MIDDLEWARE);
 parity("parity: dotenv files", DOTENV);
 
+// Every form bun's own .env parser reads (rs/src/dotenv.rs is a port of it),
+// and the variables bun's runtime also reads, which are only values here.
+parity("parity: bun's .env forms", [
+  ...[
+    "X=$Y\nY=1\n", "X=\"a\\tb\"\n", "X=\"multi\nline\"\n", "X='$HOME'\n", "X=`bt`\n", "X: v\n", "X.Y=1\n", "BARE\n", "X=a\\b\n", "X=${Y:-d}\n", "X=a\rb\n",
+    "NO_COLOR=1\n", "BUN_CONFIG_VERBOSE_FETCH=1\n", "NODE_OPTIONS=--x\n", "LANG=C\n", "SLACK_TOKEN=${NOPE:-xoxp-from-default}\n", "export SLACK_TOKEN='xoxp-q'\n",
+  ].map((text) => ({ name: `bun .env: ${JSON.stringify(text)}`, args: ["search", "q"], env: { SLACK_TOKEN: null }, files: { "work/.env": text } })),
+  { name: "bun .env: TZ, when the environment has none", args: ["search", "q"], env: { TZ: null }, files: { "work/.env": "TZ=UTC\n" } },
+  { name: "bun .env: a .env that is a directory", args: ["search", "q"], files: { "work/.env.local/": "" } },
+]);
+
+describe("dotenv corpus", () => {
+  test("bun loads each set of files as dotenv.json records", { timeout: 120_000 }, () => {
+    const file = join(HERE, "dotenv.json");
+    const records = bunLoads(DOTENV_CASES);
+    if (process.env.PARITY_WRITE_DOTENV === "1") writeFileSync(file, JSON.stringify({ records }, null, 1) + "\n");
+    expect(JSON.parse(readFileSync(file, "utf8")).records).toEqual(JSON.parse(JSON.stringify(records)));
+  });
+});
+
 describe.skipIf(!ENABLED || SELF)("parity: writes the middleware refuses", () => {
   for (const c of REFUSALS) {
     caseTest(c, 60_000, async () => {
@@ -230,13 +251,6 @@ describe.skipIf(!ENABLED || SELF)("parity: writes the middleware refuses", () =>
 
 // What the Rust does not read, so the JavaScript answers.
 const HANDED_BACK: Route[] = [
-  // bun .env forms whose reading is not proven the same.
-  ...[
-    "X=$Y\nY=1\n", "X=\"a\\tb\"\n", "X=\"multi\nline\"\n", "X='$HOME'\n", "X=`bt`\n", "X: v\n", "X.Y=1\n", "BARE\n", "X=a\\b\n", "X=${Y:-d}\n", "X=a\rb\n",
-    "NO_COLOR=1\n", "BUN_CONFIG_VERBOSE_FETCH=1\n", "NODE_OPTIONS=--x\n", "LANG=C\n",
-  ].map((text) => ({ name: `bun .env: ${JSON.stringify(text)}`, args: ["search", "q"], files: { "work/.env": text } })),
-  { name: "bun .env: TZ, when the environment has none", args: ["search", "q"], env: { TZ: null }, files: { "work/.env": "TZ=UTC\n" } },
-  { name: "bun .env: a .env that is a directory", args: ["search", "q"], files: { "work/.env.local/": "" } },
   // settings.yml bun might read differently, or fails on with its own message.
   ...[
     "a: &x 1\nb: *x\n", "a: !!str 1\n", "%YAML 1.2\n---\na: 1\n", "---\na: 1\n---\nb: 2\n", "a: 1\n...\n", "x: .inf\n", "x: 0x10\n", "x: 12345678901234567\n",

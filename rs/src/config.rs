@@ -3,12 +3,11 @@
 //! and the workspace lockfiles (ts/profiles.ts), and the `.slack-hub/` scope
 //! (ts/scope.ts).
 //!
-//! Some states make the JavaScript fail with its runtime's own words (a
-//! profiles.json that is not JSON, a lockfile that is a directory) or depend on
-//! what this port does not read (bunfig.toml, a .env form bun's parser has not
-//! been shown to read like rs/src/dotenv.rs). For those, `Config::load`
-//! returns `HandBack`: the invocation goes to the JavaScript, which is exact
-//! by definition. settings.yml is rs/src/settings.rs's.
+//! A state the TypeScript fails on (a profiles.json that is not JSON, a
+//! lockfile that is a directory) ends the command with the message its
+//! runtime gives, exit 1. What only bun reads (bunfig.toml, BUN_OPTIONS) is
+//! not read here: it configures bun, which does not run. settings.yml is
+//! rs/src/settings.rs's.
 
 use crate::dotenv::{self, cli_line as env_line};
 use crate::js;
@@ -81,13 +80,6 @@ const PROTO_KEYS: &[&str] = &[
     "toString", "valueOf", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__",
 ];
 
-/// Proxy and certificate settings. bun's fetch and Rust's HTTP client do not
-/// read them the same way (or at all, when only a dotenv file sets them).
-const NET_VARS: &[&str] = &[
-    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
-    "NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED", "NODE_USE_SYSTEM_CA", "SSL_CERT_FILE", "SSL_CERT_DIR",
-];
-
 /// One profile of profiles.json, as far as reading a token needs it.
 #[derive(Clone)]
 pub struct Profile {
@@ -121,24 +113,91 @@ pub struct Config {
     auth_source: RefCell<Option<String>>,
     token_note_shown: Cell<bool>,
     cookie_memo: RefCell<Option<Option<String>>>,
+    /// A lockfile the cookie lookup could not read: the TypeScript reads it
+    /// later, in the handler, so the command ends there (`prepare_cli_token`).
+    unread_lockfile: RefCell<Option<String>>,
 }
 
 fn read_text(path: &Path) -> Result<String, HandBack> {
     std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|_| HandBack)
 }
 
+/// `readFileSync(path, "utf8")`, or the message node's error has.
+fn read_or_message(path: &Path) -> Result<String, String> {
+    std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| read_error(path, &e))
+}
+
+/// The message of the error `readFileSync` throws for `e`.
+pub fn read_error(path: &Path, e: &std::io::Error) -> String {
+    if path.is_dir() {
+        return "EISDIR: illegal operation on a directory, read".into();
+    }
+    match e.kind() {
+        std::io::ErrorKind::PermissionDenied => format!("EACCES: permission denied, open '{}'", path.display()),
+        std::io::ErrorKind::NotFound => format!("ENOENT: no such file or directory, open '{}'", path.display()),
+        _ => format!("EIO: i/o error, read '{}'", path.display()),
+    }
+}
+
+/// An error the TypeScript throws out of main(): its message, exit 1.
+fn fatal(message: &str) -> ! {
+    crate::out::err(message);
+    crate::out::exit(1)
+}
+
+/// The message of JavaScriptCore's `JSON.parse` error for `text`, for the
+/// forms people meet (a word that is not JSON, a file cut short), else a
+/// description of where it fails.
+pub fn json_parse_error(text: &str, e: &serde_json::Error) -> String {
+    let t = text.trim_start_matches([' ', '\t', '\n', '\r']);
+    let word: String = t.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$').collect();
+    if !word.is_empty() && !t.starts_with(|c: char| c.is_ascii_digit()) && !["true", "false", "null"].contains(&word.as_str()) {
+        return format!("JSON Parse error: Unexpected identifier \"{word}\"");
+    }
+    if t.is_empty() {
+        return "JSON Parse error: Unexpected EOF".into();
+    }
+    if let Some(after) = t.strip_prefix('{') {
+        let after = after.trim_start_matches([' ', '\t', '\n', '\r']);
+        if !after.is_empty() && !after.starts_with(['"', '}']) {
+            return "JSON Parse error: Expected '}'".into();
+        }
+    }
+    if e.is_eof() {
+        return match t.chars().next() {
+            Some('{') => "JSON Parse error: Expected '}'".into(),
+            Some('[') => "JSON Parse error: Expected ']'".into(),
+            Some('"') => "JSON Parse error: Unterminated string".into(),
+            _ => "JSON Parse error: Unexpected EOF".into(),
+        };
+    }
+    format!("JSON Parse error: {}", e)
+}
+
+/// libuv's uv_os_homedir without HOME: the user's record in the system.
+#[cfg(unix)]
+fn system_home() -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    // SAFETY: getpwuid's record is read at once, before any other call
+    // that could reuse it; this runs once, at start, on the main thread.
+    unsafe {
+        let pw = libc::getpwuid(libc::getuid());
+        if pw.is_null() || (*pw).pw_dir.is_null() {
+            return None;
+        }
+        let dir = std::ffi::CStr::from_ptr((*pw).pw_dir).to_bytes();
+        (!dir.is_empty()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(dir)))
+    }
+}
+
+#[cfg(not(unix))]
+fn system_home() -> Option<PathBuf> {
+    std::env::home_dir().filter(|h| !h.as_os_str().is_empty())
+}
+
 /// `existsSync`: follows symlinks; a broken one does not exist.
 fn exists(path: &Path) -> bool {
     path.exists()
-}
-
-/// `fs.readFileSync` would throw on this existing path (a directory, no access).
-fn unreadable(path: &Path) -> bool {
-    exists(path) && std::fs::File::open(path).and_then(|f| f.metadata()).map_or(true, |m| !m.is_file())
-}
-
-fn proto_key(name: &str) -> bool {
-    PROTO_KEYS.contains(&name)
 }
 
 /// ts/profiles.ts readEnvFile: every read error is "no values"; a key seen
@@ -197,19 +256,17 @@ impl Config {
     /// then loadDotenvFiles. `HandBack` for what only the JavaScript can answer.
     pub fn load() -> Result<Config, HandBack> {
         let mut start_env = Env::from_process();
-        // Options bun reads before the script: they can change what runs.
-        if start_env.get("BUN_OPTIONS").is_some() {
-            return Err(HandBack);
-        }
-        let homedir = if cfg!(windows) { start_env.truthy("USERPROFILE") } else { start_env.truthy("HOME") }.map(PathBuf::from).ok_or(HandBack)?;
-        let cwd = std::env::current_dir().map_err(|_| HandBack)?;
-        if exists(&cwd.join("bunfig.toml")) {
-            return Err(HandBack);
-        }
-        let from_bun = {
-            let shell = &start_env;
-            dotenv::bun_env(&cwd, &|k| shell.get(k).map(str::to_string))?
+        // os.homedir(): HOME (USERPROFILE on Windows), else the system's
+        // record of the user.
+        let homedir = if cfg!(windows) { start_env.truthy("USERPROFILE") } else { start_env.truthy("HOME") }
+            .map(PathBuf::from)
+            .or_else(system_home)
+            .unwrap_or_else(|| PathBuf::from("/"));
+        let cwd = match std::env::current_dir() {
+            Ok(cwd) => cwd,
+            Err(e) => fatal(&format!("ENOENT: no such file or directory, uv_cwd ({e})")),
         };
+        let from_bun = dotenv::bun_env(&cwd, &start_env.vars);
         start_env.vars.extend(from_bun);
         let mut env = Env { vars: start_env.vars.clone() };
         // ts/cli.ts loadDotenvFiles: the global files, then the project's; the
@@ -222,7 +279,7 @@ impl Config {
             if !exists(path) {
                 continue;
             }
-            let text = read_text(path)?;
+            let text = read_or_message(path).unwrap_or_else(|m| fatal(&m));
             for raw in text.split('\n') {
                 if let Some((k, v)) = env_line(raw) {
                     if global.contains(path) {
@@ -234,14 +291,6 @@ impl Config {
                     }
                 }
             }
-        }
-        if NET_VARS.iter().any(|k| env.get(k).is_some()) {
-            return Err(HandBack);
-        }
-        // Where ICU takes its time zone data from (bun's own ICU and Apple's
-        // alike), in place of the data rs/src/tz.rs was compared with.
-        if env.get("ICU_TIMEZONE_FILES_DIR").is_some() {
-            return Err(HandBack);
         }
         let mut cfg = Config {
             start_env,
@@ -257,19 +306,9 @@ impl Config {
             auth_source: RefCell::new(None),
             token_note_shown: Cell::new(false),
             cookie_memo: RefCell::new(None),
+            unread_lockfile: RefCell::new(None),
         };
-        cfg.load_profiles()?;
-        for lock in [cfg.local_lockfile(), cfg.global_lockfile()] {
-            if unreadable(&lock) {
-                return Err(HandBack);
-            }
-        }
-        let cache = cfg.home().join(".config").join("slack-cli").join("cache.json");
-        if exists(&cache) {
-            if let Ok(text) = read_text(&cache) {
-                serde_json::from_str::<Value>(&text).map_err(|_| HandBack)?;
-            }
-        }
+        cfg.load_profiles();
         Ok(cfg)
     }
 
@@ -293,6 +332,7 @@ impl Config {
             auth_source: RefCell::new(None),
             token_note_shown: Cell::new(false),
             cookie_memo: RefCell::new(None),
+            unread_lockfile: RefCell::new(None),
         }
     }
 
@@ -335,72 +375,90 @@ impl Config {
         self.home().join(".slack-cli").join("workspace")
     }
 
-    /// profiles.json, accepted only in the shape the TypeScript reads without
-    /// tripping over it.
-    fn load_profiles(&mut self) -> Result<(), HandBack> {
+    /// profiles.json as ts/profiles.ts reads it: what is not JSON ends the
+    /// command with JSON.parse's message, a store with no profiles object
+    /// with the TypeError the TypeScript meets. Inside it, a value of another
+    /// type reads as JavaScript reads it: a token is `String(token)`, a
+    /// cookie or identity that is not a string is none.
+    fn load_profiles(&mut self) {
         let path = self.profiles_path();
         if !exists(&path) {
-            return Ok(());
+            return;
         }
-        let text = read_text(&path)?;
-        let store: Value = serde_json::from_str(&text).map_err(|_| HandBack)?;
-        let Value::Object(top) = store else { return Err(HandBack) };
-        let Some(Value::Object(profiles)) = top.get("profiles") else { return Err(HandBack) };
-        for name in js::key_order(profiles) {
-            let Value::Object(p) = &profiles[name.as_str()] else { return Err(HandBack) };
-            let Some(Value::String(token)) = p.get("token") else { return Err(HandBack) };
-            let string_or_absent = |k: &str| -> Result<Option<String>, HandBack> {
-                match p.get(k) {
-                    None => Ok(None),
-                    Some(Value::String(s)) => Ok(Some(s.clone())),
-                    Some(_) => Err(HandBack),
-                }
+        let text = read_or_message(&path).unwrap_or_else(|m| fatal(&m));
+        let store: Value = serde_json::from_str(&text).unwrap_or_else(|e| fatal(&json_parse_error(&text, &e)));
+        let profiles: Vec<(String, &Value)> = match &store {
+            Value::Null => fatal("null is not an object (evaluating 'load().profiles')"),
+            Value::Object(top) => match top.get("profiles") {
+                Some(Value::Object(m)) => js::key_order(m).into_iter().map(|k| (k.clone(), &m[k.as_str()])).collect(),
+                Some(Value::Array(a)) => a.iter().enumerate().map(|(i, v)| (i.to_string(), v)).collect(),
+                Some(Value::Null) => fatal("null is not an object (evaluating 'Object.keys(profiles)')"),
+                None => fatal("undefined is not an object (evaluating 'Object.keys(profiles)')"),
+                Some(_) => Vec::new(),
+            },
+            _ => fatal("undefined is not an object (evaluating 'Object.keys(profiles)')"),
+        };
+        let string = |p: &Value, k: &str| match p.get(k) {
+            Some(Value::String(s)) => Some(s.clone()),
+            _ => None,
+        };
+        for (name, p) in profiles {
+            let token = match p.get("token") {
+                Some(Value::String(s)) => s.clone(),
+                Some(v) => js::to_string(Some(v)),
+                None => "undefined".into(),
             };
-            let profile = Profile {
-                token: token.clone(),
-                cookie: string_or_absent("cookie")?,
-                identity: string_or_absent("identity")?,
-                team_id: p.get("teamId").cloned(),
-            };
-            self.profiles.push((name.clone(), profile));
+            let profile = Profile { token, cookie: string(p, "cookie"), identity: string(p, "identity"), team_id: p.get("teamId").cloned() };
+            self.profiles.push((name, profile));
         }
-        match top.get("users") {
-            None | Some(Value::Null) => {}
-            Some(Value::Object(users)) => {
-                for v in users.values() {
+        if let Value::Object(top) = &store {
+            if let Some(Value::Object(users)) = top.get("users") {
+                let mut kept = users.clone();
+                for v in kept.values_mut() {
                     if let Value::Object(u) = v {
                         if !matches!(u.get("cookie"), None | Some(Value::String(_))) {
-                            return Err(HandBack);
+                            u.remove("cookie");
                         }
                     }
                 }
-                self.users = users.clone();
+                self.users = kept;
             }
-            Some(_) => return Err(HandBack),
         }
-        Ok(())
     }
 
-    /// `profiles[name]`. A name that only an inherited member answers to would
-    /// make the TypeScript use `undefined` as the token.
+    /// `profiles[name]`. A name only an inherited member answers to (`constructor`)
+    /// is no profile here.
     fn lookup(&self, name: &str) -> Result<Option<&Profile>, HandBack> {
-        match self.profiles.iter().find(|(n, _)| n == name) {
-            Some((_, p)) => Ok(Some(p)),
-            None if proto_key(name) => Err(HandBack),
-            None => Ok(None),
-        }
+        Ok(self.profiles.iter().find(|(n, _)| n == name).map(|(_, p)| p))
     }
 
     fn names(&self) -> String {
         self.profiles.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")
     }
 
-    /// ts/profiles.ts readLockfile.
+    /// ts/profiles.ts readLockfile. One that cannot be read (a directory)
+    /// ends the command with readFileSync's message, as there.
     fn read_lockfile(&self, path: &Path) -> Option<String> {
         if !exists(path) {
             return None;
         }
-        let text = read_text(path).ok()?;
+        let text = read_or_message(path).unwrap_or_else(|m| fatal(&m));
+        let t = js::trim(&text);
+        (!t.is_empty()).then(|| t.to_string())
+    }
+
+    /// `read_lockfile` for the cookie lookup: an error is kept for later.
+    fn read_lockfile_later(&self, path: &Path) -> Option<String> {
+        if !exists(path) {
+            return None;
+        }
+        let text = match read_or_message(path) {
+            Ok(t) => t,
+            Err(m) => {
+                self.unread_lockfile.borrow_mut().get_or_insert(m);
+                return None;
+            }
+        };
         let t = js::trim(&text);
         (!t.is_empty()).then(|| t.to_string())
     }
@@ -438,6 +496,11 @@ impl Config {
         };
         let has_profiles = !self.profiles.is_empty();
         if let Some(w) = workspace.filter(|w| !w.is_empty()) {
+            // profiles["constructor"] is a function: its `token` is undefined,
+            // which the middleware then calls startsWith on.
+            if PROTO_KEYS.contains(&w) && self.profiles.iter().all(|(n, _)| n != w) {
+                return Ok(Err("undefined is not an object (evaluating 'active.startsWith')".into()));
+            }
             return Ok(self.lookup(w)?.map(|p| src(p.token.clone(), format!("profile \"{w}\" (--workspace)"), false, false)).ok_or_else(|| not_found(w)));
         }
         if let Some(t) = self.env.truthy("SLACK_TOKEN") {
@@ -512,6 +575,9 @@ impl Config {
             crate::out::err(&format!("note: using {label}{cookie}, which overrides profiles.json ({}); unset it or pass --workspace <name> to use a profile", self.names()));
         }
         *self.auth_source.borrow_mut() = Some(label);
+        if let Some(m) = self.unread_lockfile.borrow_mut().take() {
+            fatal(&m);
+        }
     }
 
     /// ts/slack.ts authSourceHint: after an auth failure, which credential
@@ -566,10 +632,10 @@ impl Config {
         if let Some(sel) = self.env.truthy("SLACK_WORKSPACE") {
             return self.cookie_for(sel);
         }
-        if let Some(local) = self.read_lockfile(&self.local_lockfile()) {
+        if let Some(local) = self.read_lockfile_later(&self.local_lockfile()) {
             return self.cookie_for(&local);
         }
-        if let Some(global) = self.read_lockfile(&self.global_lockfile()) {
+        if let Some(global) = self.read_lockfile_later(&self.global_lockfile()) {
             return self.cookie_for(&global);
         }
         None
