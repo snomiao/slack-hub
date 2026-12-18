@@ -24,6 +24,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync } from "n
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { LEGACY_SCOPE_DIR, preferExisting, SCOPE_DIR } from "./brand.ts";
+import { atomicWrite } from "./scope.ts";
 
 export type Profile = {
   token: string;
@@ -33,7 +34,15 @@ export type Profile = {
   user: string;
   cookie?: string;   // xoxd session cookie for internal APIs (drafts, etc.)
   identity?: string; // owning user identity (e.g. account email) — groups workspaces and shares one cookie
+  readonly?: boolean; // refuse every write to this workspace (ts/readonly.ts); set with `slack auth readonly`
 };
+
+/** `"readonly": true` — and, failing closed, any value but absent, null or
+ *  false (a hand-edited `"readonly": "yes"` still protects the workspace). */
+export function isReadonlyProfile(p: { readonly?: unknown } | undefined): boolean {
+  const v = p?.readonly;
+  return v !== undefined && v !== null && v !== false;
+}
 
 /** Per-identity auth shared across all that identity's workspaces. */
 export type UserAuth = {
@@ -252,15 +261,43 @@ export function useProfile(name: string, global = false): void {
  *  profile), never the value. `shadowed` lists the profiles an env token won
  *  over, which is the case worth telling the user about: a stale exported
  *  SLACK_TOKEN otherwise reads as a broken profile. */
-export type TokenSource = { kind: "env" | "profile"; name: string; shadowed: string[] };
+export type TokenSource = { kind: "env" | "profile"; name: string; shadowed: string[]; profile?: string };
 let lastTokenSource: TokenSource | undefined;
 export function tokenSource(): TokenSource | undefined { return lastTokenSource; }
-function srcd(token: string, name: string, kind: TokenSource["kind"], shadowed: string[] = []): string {
-  lastTokenSource = { kind, name, shadowed };
+function srcd(token: string, name: string, kind: TokenSource["kind"], shadowed: string[] = [], profile?: string): string {
+  lastTokenSource = { kind, name, shadowed, ...(profile !== undefined ? { profile } : {}) };
   return token;
 }
 
-export function resolveToken(workspaceFlag?: string): string {
+/** The read-only profile the token resolveToken would pick belongs to, if
+ *  any: the selected profile itself (`-w`, SLACK_WORKSPACE, a lockfile), or —
+ *  for a token from the environment — a read-only profile holding that same
+ *  token. Prints nothing and never throws (no token: undefined). */
+export function readonlyProfileFor(workspaceFlag?: string): string | undefined {
+  let token: string;
+  try {
+    token = resolveToken(workspaceFlag, { quiet: true });
+  } catch {
+    return undefined;
+  }
+  const profiles = load().profiles;
+  const own = lastTokenSource?.profile;
+  if (own !== undefined) return Object.hasOwn(profiles, own) && isReadonlyProfile(profiles[own]) ? own : undefined;
+  return Object.entries(profiles).find(([, p]) => isReadonlyProfile(p) && p.token === token)?.[0];
+}
+
+/** Set (`on`) or clear the `readonly` flag of a profile; every other field
+ *  stays. Written atomically (a temp file renamed over), mode 0600. */
+export function setReadonly(name: string, on: boolean): void {
+  const store = load();
+  if (!Object.hasOwn(store.profiles, name)) throw new Error(`Profile not found: ${name}`);
+  const profile = store.profiles[name]!;
+  if (on) profile.readonly = true;
+  else delete profile.readonly;
+  atomicWrite(profilesPath(), JSON.stringify(store, null, 2) + "\n");
+}
+
+export function resolveToken(workspaceFlag?: string, opts: { quiet?: boolean } = {}): string {
   const store = load();
   const profiles = store.profiles;
   const names = Object.keys(profiles);
@@ -271,7 +308,7 @@ export function resolveToken(workspaceFlag?: string): string {
     if (!profile) {
       throw new Error(`Workspace "${workspaceFlag}" not found. Available: ${names.join(", ") || "(none)"}`);
     }
-    return srcd(profile.token, `profile "${workspaceFlag}" (--workspace)`, "profile");
+    return srcd(profile.token, `profile "${workspaceFlag}" (--workspace)`, "profile", [], workspaceFlag);
   }
 
   // SLACK_TOKEN always wins — intended as an explicit per-project override.
@@ -287,7 +324,7 @@ export function resolveToken(workspaceFlag?: string): string {
   const legacyUserToken = [process.env.SLACK_BOT_TOKEN, process.env.SLACK_MCP_XOXP_TOKEN].find(
     (t) => t && !t.startsWith("xoxb-"),
   );
-  if (legacyUserToken && names.length > 0) {
+  if (legacyUserToken && names.length > 0 && !opts.quiet) {
     // Warn only when the token differs from what's in .env.local (same value = not a real conflict)
     const envFileToken = walkDirEnv(process.cwd(), ["SLACK_BOT_TOKEN", "SLACK_MCP_XOXP_TOKEN"]);
     if (legacyUserToken !== envFileToken) {
@@ -313,21 +350,21 @@ export function resolveToken(workspaceFlag?: string): string {
     if (!profile) {
       throw new Error(`Workspace "${selected}" not found. Available: ${names.join(", ") || "(none)"}`);
     }
-    return srcd(profile.token, `profile "${selected}" (SLACK_WORKSPACE)`, "profile");
+    return srcd(profile.token, `profile "${selected}" (SLACK_WORKSPACE)`, "profile", [], selected);
   }
 
   const localName = readLockfile(localLockfilePath());
   if (localName) {
     const profile = profiles[localName];
     if (!profile) throw new Error(`Workspace "${localName}" (from .slack-cli/workspace) not found in profiles.`);
-    return srcd(profile.token, `profile "${localName}" (.slack-cli/workspace)`, "profile");
+    return srcd(profile.token, `profile "${localName}" (.slack-cli/workspace)`, "profile", [], localName);
   }
 
   const globalName = readLockfile(globalLockfilePath());
   if (globalName) {
     const profile = profiles[globalName];
     if (!profile) throw new Error(`Workspace "${globalName}" (from ~/.slack-cli/workspace) not found in profiles.`);
-    return srcd(profile.token, `profile "${globalName}" (~/.slack-cli/workspace)`, "profile");
+    return srcd(profile.token, `profile "${globalName}" (~/.slack-cli/workspace)`, "profile", [], globalName);
   }
 
   if (names.length > 0) {

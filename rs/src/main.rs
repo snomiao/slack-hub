@@ -107,6 +107,7 @@ mod react;
 mod read;
 mod readback;
 mod readline;
+mod readonly;
 mod realtime;
 mod relay;
 mod redact;
@@ -215,6 +216,7 @@ const NATIVE: &[(&str, Native)] = &[
     ("auth save", Native::Handler(auth::save)),
     ("auth ls", Native::Handler(auth::ls)),
     ("auth use", Native::Handler(auth::use_)),
+    ("auth readonly", Native::Handler(auth::readonly)),
     ("auth logout", Native::Handler(auth::logout)),
     ("auth login $0", Native::Handler(auth::login)),
     ("auth login chrome", Native::Handler(auth_import::login_chrome)),
@@ -378,7 +380,16 @@ fn main() {
     // `--async` (any command): queued for the worker, before yargs.
     match jobs::async_command_args(&pre.who_rest) {
         Err(message) => cli::fail(&message),
-        Ok(q) if q.enabled => jobs::queue(&pre.cfg, pre.who.as_deref(), q),
+        Ok(q) if q.enabled => {
+            // A write on a read-only workspace is refused now, not queued to fail later.
+            let raw = readonly::raw_command(&q.args);
+            if let Some(name) = cli::hand_back_on(pre.cfg.readonly_profile_for(raw.workspace.as_deref())) {
+                if readonly::refuses_command(&raw.path, &raw.flags, raw.eyes, raw.fix) {
+                    cli::fail(&readonly::message(&name, &format!("{} --async", raw.path.first().map_or("", String::as_str))));
+                }
+            }
+            jobs::queue(&pre.cfg, pre.who.as_deref(), q)
+        }
         Ok(_) => {}
     }
     // yargs' own text is answered only as it was generated (English, 80 columns).

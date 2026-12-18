@@ -12,7 +12,8 @@ import { fileURLToPath } from "node:url";
 import yargs, { type Options } from "yargs";
 import { hideBin } from "yargs/helpers";
 import { fixUrlBoundaries, guardUrlBoundaries } from "./urlGuard.ts";
-import { listProfiles, removeProfile, resolveBotToken, resolveCookie, resolveToken, tokenSource, useProfile, type Profile } from "./profiles.ts";
+import { isReadonlyProfile, listProfiles, readonlyProfileFor, removeProfile, resolveBotToken, resolveCookie, resolveToken, setReadonly, tokenSource, useProfile, type Profile } from "./profiles.ts";
+import { armReadonly, commandLabel, rawCommand, readonlyMessage, readonlyRefusesCommand } from "./readonly.ts";
 import { diagnoseBotMessaging, formatDiagnosis } from "./botdoctor.ts";
 import { cmdAuthLogin, cmdAuthLoginChrome, cmdAuthChrome, cmdAuthFirefox, cmdAuthToken, cmdAuthApp, cmdAuthSave, cmdAuthTokens } from "./auth.ts";
 import { cmdTail, parseSince as parseDuration } from "./tail.ts";
@@ -6244,6 +6245,13 @@ async function main(): Promise<void> {
 
   const queuedArgs = asyncCommandArgs(whoRest);
   if (queuedArgs.enabled) {
+    // A write on a read-only workspace is refused now, not queued to fail later.
+    const raw = rawCommand(queuedArgs.args);
+    const readonly = readonlyProfileFor(raw.workspace);
+    if (readonly !== undefined && readonlyRefusesCommand(raw.path, raw.flags)) {
+      console.error(readonlyMessage(readonly, `${raw.path[0] ?? ""} --async`));
+      process.exit(1);
+    }
     const fs = await import("node:fs");
     const path = await import("node:path");
     const os = await import("node:os");
@@ -6335,6 +6343,17 @@ async function main(): Promise<void> {
       if (whoKind === "user" && argv["as-bot"] === true) {
         console.error(`Error: @${who} is a user identity, but --as-bot was given`);
         process.exit(2);
+      }
+      // A read-only workspace (profiles.json "readonly": true, ts/readonly.ts):
+      // from here on every Web API write is refused, whatever the command; a
+      // known write command is refused now, before any API call.
+      const readonly = readonlyProfileFor((argv as W).workspace);
+      if (readonly !== undefined) {
+        armReadonly(readonly, { exit: true });
+        if (readonlyRefusesCommand(argv._ ?? [], argv as Record<string, unknown>)) {
+          console.error(readonlyMessage(readonly, commandLabel(argv._ ?? [])));
+          process.exit(1);
+        }
       }
       // `sent` reads only the local log — no token, no network. `relay` writes
       // local files (init) or talks to the user's own relay (health): no Slack token.
@@ -8885,8 +8904,21 @@ async function main(): Promise<void> {
           const profiles = listProfiles();
           if (profiles.length === 0) { console.log("No workspaces configured. Run: slack auth login"); return; }
           for (const { name, profile, current } of profiles)
-            console.log(`${current ? "* " : "  "}${name}  ${profile.team}${profile.user ? `  (${profile.user})` : ""}  ${profile.url ?? ""}`);
+            console.log(`${current ? "* " : "  "}${name}  ${profile.team}${profile.user ? `  (${profile.user})` : ""}  ${profile.url ?? ""}${isReadonlyProfile(profile) ? "  [read-only]" : ""}`);
         })
+        .command(
+          "readonly <name>",
+          "Mark a workspace read-only: every write to it is refused (--off allows writes again)",
+          (y2) => y2
+            .positional("name", { type: "string", demandOption: true })
+            .option("off", { type: "boolean", default: false, describe: "Clear the flag: allow writes again" }),
+          (argv) => {
+            setReadonly(argv.name!, !argv.off);
+            console.log(argv.off
+              ? `Workspace "${argv.name}" is writable again`
+              : `Workspace "${argv.name}" is now read-only (clear with: slack auth readonly ${argv.name} --off)`);
+          },
+        )
         .command(
           "use <name>",
           "Switch active workspace",

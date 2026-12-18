@@ -20,6 +20,7 @@ fn base() -> String {
 }
 
 async fn get(token: &str, method: &str, params: &[(&str, &str)]) -> Result<Value> {
+    crate::readonly::guard_method(method);
     let resp = client()
         .get(format!("{}/{method}", base()))
         .bearer_auth(token)
@@ -35,6 +36,7 @@ async fn get(token: &str, method: &str, params: &[(&str, &str)]) -> Result<Value
 }
 
 async fn post(token: &str, method: &str, body: Value) -> Result<Value> {
+    crate::readonly::guard_method(method);
     let resp = client()
         .post(format!("{}/{method}", base()))
         .bearer_auth(token)
