@@ -155,7 +155,7 @@ const SETTINGS: Case[] = [
     ["\ta: 1\n", "Tab characters cannot be used as indentation"], ["a: b\n- c\n", "Unexpected token"], ["a: [b\n", "Unexpected token"], ["a: b: c\n", "Unexpected token"],
     ["a: \"x\n", "Unexpected EOF"], ["a: *b\n", "Unresolved alias"], ["a: \"\\q\"\n", "Unexpected character"], ["%YAML 1.2\n%YAML 1.2\n---\n", "Multiple YAML directives"],
     ["a: &x &y 1\n", "Multiple anchors"], ["a: !e!x 1\n", "Unresolved tag handle"],
-  ].map(([yaml, why]): Case => ({ name: `settings.yml: ${JSON.stringify(yaml)}`, args: ["search", "q"], files: { [GLOBAL_SETTINGS]: yaml }, check: all(exits(1), has("stderr", `settings.yml: YAML Parse error: ${why}\n`), noRequests) })),
+  ].map(([yaml, why]: string[]): Case => ({ name: `settings.yml: ${JSON.stringify(yaml)}`, args: ["search", "q"], files: { [GLOBAL_SETTINGS]: yaml! }, check: all(exits(1), has("stderr", `settings.yml: YAML Parse error: ${why}\n`), noRequests) })),
   { name: "settings.local.yml bun fails on (it skips it)", args: ["search", "q"], files: { ".config/slack-hub/settings.local.yml": "a: [b\n" }, fixtures: ONE(), check: exits(0) },
   { name: "@who: settings.yml bun fails on", args: ["@x", "search", "q"], files: { [GLOBAL_SETTINGS]: "a: b: c\n" }, check: all(exits(1), has("stderr", "YAML Parse error: Unexpected token")) },
   { name: "@who: identities through an alias and a merge key", args: ["@nobody", "search", "q"], files: { [GLOBAL_SETTINGS]: "bot: &bot {kind: bot}\nidentities:\n  a: *bot\n  b:\n    <<: *bot\n    env: B\n" }, check: has("stderr", "Known: @a, @b") },
