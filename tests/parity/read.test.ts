@@ -423,7 +423,6 @@ const HANDED_BACK: Route[] = [
   { name: "hand-back: dump, a message from before 1970", args: ["dump", "-d", "30000"], fixtures: { ...DUMP, [hist("C00000002", "200")]: { ok: true, messages: [{ ts: "-86400.000000", text: "old" }] } }, requests: "some" },
   // The local clock bun would read otherwise.
   { name: "hand-back: dump, TZ in POSIX form", args: ["dump"], env: { TZ: "EST5EDT" }, skip: { linux: "native: bun's ICU takes EST5EDT for America/New_York (a case of its own)", win32: "native: bun's ICU takes EST5EDT for America/New_York (a case of its own)" } },
-  { name: "hand-back: dump, TZ from a dotenv file", args: ["dump"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=UTC\n" } },
   { name: "hand-back: read, SLACK_HUB_NO_NATIVE=1", args: ["read", "#general"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   { name: "hand-back: dump, SLACK_HUB_NO_NATIVE=1", args: ["dump"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   { name: "hand-back: thread --json, SLACK_HUB_NO_NATIVE=1", args: [...T, "--json"], env: { SLACK_HUB_NO_NATIVE: "1" } },
@@ -455,3 +454,8 @@ parity("parity: read/thread/dump with @who", WHO);
 handedBack("parity: read/thread/dump shapes handed back", HANDED_BACK);
 onATerminal("parity: read/dump on a terminal", TERMINAL);
 nativeWithRoot("parity: read/thread/dump installed from npm", INSTALLED);
+
+// bun has `"TZ" in process.env` always, so the CLI's own dotenv files never set it.
+parity("parity: a TZ in the CLI's dotenv files is never set", [
+  { name: "dump, TZ from a dotenv file", args: ["dump"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=UTC\n" } },
+]);

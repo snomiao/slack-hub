@@ -406,7 +406,6 @@ const HANDED_BACK: Route[] = [
   { name: "hand-back: user ls --filter σ, a capital sigma among the names", args: ["user", "ls", "--filter", "σ"], fixtures: ROSTER_FX, requests: "some" },
   { name: "hand-back: user ls --external, a member id that is not a string", args: ["user", "ls", "--external"], fixtures: { ...EXT, [k("conversations.members", { channel: "C00000011", limit: "200" })]: page("members", [5]) }, requests: "some" },
   { name: "hand-back: user ls, TZ with a leading colon", args: ["user", "ls"], env: { TZ: ":Asia/Tokyo" }, fixtures: ROSTER_FX, requests: "some" },
-  { name: "hand-back: user ls, TZ from a dotenv file", args: ["user", "ls"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=Asia/Tokyo\n" }, fixtures: ROSTER_FX, requests: "some" },
   { name: "hand-back: user get, a zone bun does not know", args: ["user", "get", "U00000002"], env: { TZ: "Not/AZone" }, fixtures: WORLD, requests: "some" },
   { name: "hand-back: channel ls, SLACK_HUB_NO_NATIVE=1", args: ["channel", "ls"], env: { SLACK_HUB_NO_NATIVE: "1" } },
 ];
@@ -458,3 +457,8 @@ describe("parity: tables recorded from bun", () => {
     });
   }
 });
+
+// bun has `"TZ" in process.env` always, so the CLI's own dotenv files never set it.
+parity("parity: a TZ in the CLI's dotenv files is never set", [
+  { name: "user ls, TZ from a dotenv file", args: ["user", "ls"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=Asia/Tokyo\n" }, fixtures: ROSTER_FX },
+]);
