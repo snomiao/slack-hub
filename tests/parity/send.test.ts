@@ -16,7 +16,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  STDIN_TEXT_ON_WINDOWS, backOnWindows, caseTest, ENABLED, HERE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, onATerminal, run, same, user,
+  STDIN_TEXT_ON_WINDOWS, backOnWindows, caseTest, ENABLED, HERE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, native, onATerminal, run, same, user,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 import { bunGives } from "./write-text.ts";
@@ -358,7 +358,6 @@ const HANDED_BACK: Route[] = [
   { name: "hand-back: --channel-id given twice", args: ["send", "#general", "x", "--channel-id", "C00000001", "--channel-id", "C00000002"], env: QUIET },
   { name: "hand-back: --user-id given twice", args: ["send", "@alice", "x", "--user-id", "U1", "--user-id", "U2"], env: QUIET },
   { name: "hand-back: --to given twice", args: ["send", "#general", "x", "--to", "a", "--to", "b"], env: QUIET },
-  { name: "hand-back: a pack whose choice_patterns is an object", args: ["send", "#general", "x"], env: QUIET, files: { "work/.slack-hub/locales/en.json": '{"lang":"en","choice_patterns":{"a":"x"}}' } },
   { name: "hand-back: auth.test's user id is not a string", args: ["send", "#general", "x"], env: QUIET, fixtures: { ...BASE, "auth.test": { ok: true, user_id: 5, user: "me" } }, requests: "some" },
   { name: "hand-back: a name with a capital sigma to compare", args: ["send", "#general", "@alice"], env: QUIET, fixtures: { ...BASE, "users.list": { ok: true, members: [{ id: "U1", name: "ΣΑΣ" }] } }, requests: "some" },
   { name: "hand-back: a recipient in a zone whose rules the binary does not share", args: ["send", "D00000001", "x"], env: { SLACK_HUB_ATTRIBUTION: "off" }, fixtures: CASABLANCA, requests: "some", skip: { darwin: CASABLANCA_ON_MACOS } },
@@ -371,6 +370,13 @@ onATerminal("parity: send's gate on a terminal", [
   { name: "terminal: a thread of people, each named", args: ["send", "#general:1700000000.000100", "x"], fixtures: { ...BASE, "conversations.replies": HISTORY([{ user: "U00000001", ts: "1700000000.000100", text: "root" }, { user: "U00000002", ts: "1700000001.000100", text: "two" }, { user: "U00000003", ts: "1700000002.000100", text: "" }, { user: "U00000005", ts: "1700000003.000100", text: "four" }]) }, check: all(has("stdout", "@Ca$&rol $$ $` $'"), has("stdout", "@Alice: root — THREAD REPLY")) },
 ].map(q));
 handedBack("parity: send states handed back", HANDED_BACK);
+
+// A pack whose choice_patterns cannot be iterated: bun's TypeError (`{} is
+// not iterable`, exit 1) in the TypeScript; the binary passes that pack's
+// patterns over, as it does a broken pattern, and carries on (rs/src/locales.rs).
+native("send: a pack the binary reads past", [
+  { name: "a pack whose choice_patterns is an object", args: ["send", "#general", "x"], env: QUIET, files: { "work/.slack-hub/locales/en.json": '{"lang":"en","choice_patterns":{"a":"x"}}' }, fixtures: BASE, expect: (o) => { expect(o.exit).toBe(1); expect(o.stderr).toContain("Rerun with --code="); expect(o.stderr).not.toContain("hint:"); } },
+]);
 
 // A hand-back after stdin was read: the binary puts the message back where
 // the JavaScript reads it. The real package answers, so only what it prints
