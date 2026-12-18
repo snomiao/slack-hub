@@ -85,6 +85,7 @@ mod middleware;
 mod msgfmt;
 mod newlines;
 mod news;
+mod netenv;
 mod nodepath;
 mod out;
 mod outbox;
@@ -368,10 +369,6 @@ fn main() {
     if args == ["--version"] {
         out::out(&version());
         out::exit(0)
-    }
-    // yargs-parser refuses to load on a node older than this says.
-    if std::env::var_os("YARGS_MIN_NODE_VERSION").is_some() {
-        out::hand_back()
     }
     // main() up to yargs: the dotenv files, `ask --choices`, then `@who`.
     let pre = middleware::prelude(args).unwrap_or_else(|stop| stop.finish());
