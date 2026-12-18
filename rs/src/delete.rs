@@ -17,6 +17,8 @@ use serde_json::Value;
 
 /// A string option read as `if (argv[key]) args.x = argv[key]`: `Ok(None)`
 /// when falsy, `Err` (hand back) for a truthy value that is not a string.
+/// Only files.rs still reads options this way; the send family reads them
+/// with `send::arg_truthy`, which refuses an option given twice itself.
 pub fn truthy_str(argv: &Argv, key: &str) -> Result<Option<String>, Stop> {
     match argv.get(key) {
         Some(Value::String(s)) if !s.is_empty() => Ok(Some(s.clone())),
@@ -25,15 +27,9 @@ pub fn truthy_str(argv: &Argv, key: &str) -> Result<Option<String>, Stop> {
     }
 }
 
-/// `--code` as the handlers keep it (only when truthy): a string, or the
-/// array yargs makes of a repeated option, which never equals a code.
+/// `--code` as the handlers keep it (`send::truthy_code`). Never `Err`.
 pub fn code_of(argv: &Argv) -> Result<Option<Code>, Stop> {
-    match argv.get("code") {
-        Some(Value::String(c)) if !c.is_empty() => Ok(Some(Code { text: c.clone(), matchable: true })),
-        Some(v @ Value::Array(_)) => Ok(Some(Code { text: js::to_string(Some(v)), matchable: false })),
-        v if js::truthy(v) => Err(Stop::HandBack),
-        _ => Ok(None),
-    }
+    Ok(crate::send::truthy_code(argv))
 }
 
 /// Does `--code` confirm `expected`?
@@ -74,7 +70,8 @@ pub fn as_bot_target(api: &Api, ready: &Ready, target_s: &str, known_channel_id:
     if !r.starts_with('@') {
         return Ok((bot, None));
     }
-    let Some(user_token) = ready.token.as_deref() else { return Err(Stop::HandBack) };
+    let user_token = crate::send::token_of(ready);
+    let user_token = user_token.as_str();
     let dm = resolve::resolve_user_id(api, user_token, &r, ready.cookie.as_deref()).and_then(|u| resolve::open_dm(api, &bot, &u, None));
     match dm {
         Ok(c) => Ok((bot, Some(c))),
@@ -93,7 +90,7 @@ pub fn as_bot_target(api: &Api, ready: &Ready, target_s: &str, known_channel_id:
 /// selfIdentity: authScopes for the acting token; `None` when it fails.
 pub fn self_identity(api: &Api, token: &str, cookie: Option<&str>) -> Result<Option<SelfId>, Stop> {
     match api.auth_scopes(token, cookie) {
-        Ok(a) => Ok(Some(SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team).ok_or(Stop::HandBack)?)),
+        Ok(a) => Ok(SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team)),
         Err(Fail::HandBack) => Err(Stop::HandBack),
         Err(_) => Ok(None),
     }
@@ -160,11 +157,8 @@ fn cmd_delete(api: &Api, cfg: &Config, token: &str, a: &Args) -> Result<(), Stop
 
 /// The `delete` handler.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    let Some(target_s) = argv.str("target").map(str::to_string) else { out::hand_back() };
-    let (code, channel_id) = match (code_of(argv), truthy_str(argv, "channel-id")) {
-        (Ok(c), Ok(ch)) => (c, ch),
-        _ => out::hand_back(),
-    };
+    let target_s = crate::send::arg_str(argv, "target").unwrap_or_default();
+    let (code, channel_id) = (crate::send::truthy_code(argv), crate::send::arg_truthy(argv, "channel-id"));
     let cfg = &ready.cfg;
     let Ok(api) = Api::new(cfg) else { out::hand_back() };
     let mut a = Args { target: target_s, code, channel_id, cookie: None, as_bot: false };
@@ -176,7 +170,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
         a.as_bot = true;
         bot
     } else {
-        let Some(t) = ready.token.clone() else { out::hand_back() };
+        let t = crate::send::token_of(ready);
         ready.tok();
         a.cookie = ready.cookie.clone().filter(|c| !c.is_empty());
         t

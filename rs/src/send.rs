@@ -59,42 +59,87 @@ pub struct Opts {
     pub any_thread: bool,
 }
 
-/// A string option read as `if (argv[key])`: `Some` when truthy; `None`
-/// (hand back) for a truthy value that is not a string — the array of a
-/// repeated option, which would travel on as an array.
-fn truthy_str(argv: &Argv, key: &str) -> Option<Option<String>> {
+/// An option given more than once: yargs makes an array of it, which the
+/// TypeScript carries on with, into its runtime's TypeError or into the
+/// request as it is (`channel: ["C1", "C2"]`). Refused here, before anything
+/// is sent.
+pub fn given_twice(key: &str) -> ! {
+    out::err(&format!("Error: --{key} was given more than once"));
+    out::exit(1)
+}
+
+/// `argv[key]` where the TypeScript reads a string: `None` when undefined, a
+/// string as it is, any other value as `String(x)` writes it; an array (the
+/// option given twice) is `given_twice`.
+pub fn arg_str(argv: &Argv, key: &str) -> Option<String> {
     match argv.get(key) {
-        Some(Value::String(s)) if !s.is_empty() => Some(Some(s.clone())),
-        v if js::truthy(v) => None,
-        _ => Some(None),
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::Array(_)) => given_twice(key),
+        v => Some(js::to_string(v)),
     }
 }
 
-/// The argv as the send command's handler and runSend read it; `None` hands
-/// the invocation back.
-pub fn opts(argv: &Argv) -> Option<Opts> {
-    let code = match argv.get("code") {
+/// `argv[key]` where the TypeScript reads a number: `None` when undefined,
+/// any other value as `Number(x)` reads it; an array is `given_twice`.
+pub fn arg_number(argv: &Argv, key: &str) -> Option<f64> {
+    match argv.get(key) {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(_)) => given_twice(key),
+        v => Some(js::to_number(v)),
+    }
+}
+
+/// A string option read as `if (argv[key])`: `Some` only when truthy (see
+/// `arg_str`).
+pub fn arg_truthy(argv: &Argv, key: &str) -> Option<String> {
+    if js::truthy(argv.get(key)) {
+        arg_str(argv, key)
+    } else {
+        None
+    }
+}
+
+/// `--code` as the handlers keep it (only when truthy): a string, or
+/// `String(x)` of anything else (the array yargs makes of a repeated
+/// option), which never equals a code.
+pub fn truthy_code(argv: &Argv) -> Option<Code> {
+    match argv.get("code") {
         Some(Value::String(c)) if !c.is_empty() => Some(Code { text: c.clone(), matchable: true }),
-        Some(v @ Value::Array(_)) => Some(Code { text: js::to_string(Some(v)), matchable: false }),
-        v if js::truthy(v) => return None,
+        v if js::truthy(v) => Some(Code { text: js::to_string(v), matchable: false }),
         _ => None,
-    };
+    }
+}
+
+/// The token the middleware resolved for a command that needs one.
+pub fn token_of(ready: &Ready) -> String {
+    match &ready.token {
+        Some(t) => t.clone(),
+        None => {
+            out::err("Error: no Slack token was resolved for this command");
+            out::exit(1)
+        }
+    }
+}
+
+/// The argv as the send command's handler and runSend read it.
+pub fn opts(argv: &Argv) -> Opts {
     let flag = |k: &str| js::truthy(argv.get(k));
-    Some(Opts {
-        target: argv.str("target")?.to_string(),
-        message: argv.str("message")?.to_string(),
-        code,
+    Opts {
+        target: arg_str(argv, "target").unwrap_or_default(),
+        message: arg_str(argv, "message").unwrap_or_default(),
+        code: truthy_code(argv),
         allow_url_adjacent: argv.get("allow-url-adjacent") == Some(&Value::Bool(true)),
         fix_urls: flag("fix-urls"),
-        channel_id: truthy_str(argv, "channel-id")?,
-        user_id: truthy_str(argv, "user-id")?,
+        channel_id: arg_truthy(argv, "channel-id"),
+        user_id: arg_truthy(argv, "user-id"),
         as_bot: flag("as-bot"),
         broadcast: flag("broadcast"),
         mentions: argv.get("mentions") != Some(&Value::Bool(false)),
-        to: truthy_str(argv, "to")?,
+        to: arg_truthy(argv, "to"),
         json: flag("json"),
         any_thread: flag("any-thread"),
-    })
+    }
 }
 
 /// `process.argv.slice(2)`: the arguments as given (`@who` included), less
@@ -256,7 +301,7 @@ impl SelfLookup {
     /// as the requests after it go out (`crate::api::land_seed`).
     fn start(api: &Api, token: &str, cookie: Option<&str>) -> Result<SelfLookup, Stop> {
         let me = match api.auth_scopes_started(token, cookie) {
-            Ok(a) => Some(SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team).ok_or(Stop::HandBack)?),
+            Ok(a) => SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team),
             // selfIdentity: whatever goes wrong is "unknown".
             Err(_) => None,
         };
@@ -269,7 +314,7 @@ impl SelfLookup {
             return Ok(s.clone());
         }
         let me = match api.auth_scopes(token, cookie) {
-            Ok(a) => Some(SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team).ok_or(Stop::HandBack)?),
+            Ok(a) => SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team),
             Err(_) => None,
         };
         self.done = Some(me.clone());
@@ -590,10 +635,10 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
 
 /// The handler: the command's --to check, then runSend.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    let Some(o) = opts(argv) else { out::hand_back() };
+    let o = opts(argv);
     let args = raw_args();
     let cfg = &ready.cfg;
-    let Some(user_token) = ready.token.clone() else { out::hand_back() };
+    let user_token = token_of(ready);
     let ck = ready.cookie.clone();
     let Ok(api) = Api::new(cfg) else { out::hand_back() };
 
@@ -634,7 +679,7 @@ pub fn process_args() -> Vec<String> {
 pub fn run_send(ready: &Ready, o: &Opts, args: &[String]) -> ! {
     let as_bot = o.as_bot;
     let cfg = &ready.cfg;
-    let Some(user_token) = ready.token.clone() else { hand_back() };
+    let user_token = token_of(ready);
     // ck(argv) as given to a call, and as runSend keeps it (only when truthy).
     let ck = ready.cookie.clone();
     let user_cookie = ck.clone().filter(|c| !c.is_empty());
@@ -708,24 +753,23 @@ pub fn run_send(ready: &Ready, o: &Opts, args: &[String]) -> ! {
 mod tests {
     use super::*;
 
-    fn p(args: &[&str]) -> Option<Opts> {
+    fn p(args: &[&str]) -> Opts {
         let argv = crate::yargs::handler_argv(&[&["send"], args].concat()).expect("yargs lets it through");
         opts(&argv)
     }
 
     #[test]
     fn options_as_run_send_reads_them() {
-        let o = p(&["#general", "hi"]).unwrap();
+        let o = p(&["#general", "hi"]);
         assert_eq!((o.target.as_str(), o.message.as_str(), o.mentions, o.code.clone()), ("#general", "hi", true, None));
-        let o = p(&["#general", "-", "--code", "ab12", "--no-mentions", "--as-bot", "-w", "acme", "--json"]).unwrap();
+        let o = p(&["#general", "-", "--code", "ab12", "--no-mentions", "--as-bot", "-w", "acme", "--json"]);
         assert_eq!((o.message.as_str(), o.code.as_ref().map(|c| c.text.as_str()), o.mentions, o.as_bot, o.json), ("", Some("ab12"), false, true, true));
-        let o = p(&["#g", "x", "--allowUrlAdjacent", "--channelId=C00000001", "--mentions", "false", "--anyThread", "--fix-urls=true"]).unwrap();
+        let o = p(&["#g", "x", "--allowUrlAdjacent", "--channelId=C00000001", "--mentions", "false", "--anyThread", "--fix-urls=true"]);
         assert!(o.allow_url_adjacent && o.any_thread && o.fix_urls && !o.mentions);
         assert_eq!(o.channel_id.as_deref(), Some("C00000001"));
-        let o = p(&["#g", "x", "--code", "a", "--code", "b"]).unwrap();
+        let o = p(&["#g", "x", "--code", "a", "--code", "b"]);
         assert_eq!(o.code, Some(Code { text: "a,b".into(), matchable: false }));
-        assert_eq!(p(&["#g", "x", "--code", ""]).unwrap().code, None);
-        assert_eq!(p(&["#g", "x", "--channel-id", "C1", "--channel-id", "C2"]), None);
+        assert_eq!(p(&["#g", "x", "--code", ""]).code, None);
     }
 
     #[test]

@@ -15,13 +15,13 @@
 use crate::api::{Api, Fail};
 use crate::cache::{Cache, Lookups};
 use crate::config::{Config, HandBack};
-use crate::delete::{code_of, confirms, require_bot_token, self_identity, thrown, truthy_str};
+use crate::delete::{confirms, require_bot_token, self_identity, thrown};
 use crate::middleware::Ready;
 #[cfg(not(target_os = "macos"))]
 use crate::postat_zones::{FORMULA, FROM_MS, NAMED, TO_MS};
 #[cfg(target_os = "macos")]
 use crate::postat_zones_macos::{FORMULA, FROM_MS, NAMED, TO_MS};
-use crate::send::{Code, Stop};
+use crate::send::{arg_str, arg_truthy, token_of, truthy_code, Code, Stop};
 use crate::yargs::Argv;
 use crate::{gate, js, msgfmt, out, resolve, tz, urlguard};
 use serde_json::{json, Map, Value};
@@ -192,10 +192,6 @@ pub fn fmt_post_at(cfg: &Config, post_at: f64) -> Result<String, HandBack> {
     Ok(format!("{local} (local) / {iso} (Unix: {})", js::num_to_string(post_at)))
 }
 
-/// A string positional or option: `None` (hand back) unless it is one.
-fn string(argv: &Argv, key: &str) -> Option<String> {
-    argv.str(key).map(str::to_string)
-}
 
 struct SendArgs {
     target: String,
@@ -256,7 +252,7 @@ fn cmd_schedule_send(api: &Api, cfg: &Config, token: &str, a: &SendArgs) -> Resu
             "--- Scheduling message -----------------------".to_string(),
             gate::from_line(me.as_ref(), a.as_bot, Some(9)),
             format!("  To:      {}{thread}{dest_override}", place.r#ref),
-            format!("  At:      {}", at_text.clone().ok_or(Stop::HandBack)?),
+            format!("  At:      {}", at_text.clone().unwrap_or_default()),
             format!("  Message: {}", a.message),
             "---------------------------------------------".to_string(),
         ];
@@ -294,12 +290,13 @@ fn cmd_schedule_send(api: &Api, cfg: &Config, token: &str, a: &SendArgs) -> Resu
 
 /// The `schedule send` handler.
 pub fn send(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(target_s), Some(message), Some(at)) = (string(argv, "target"), string(argv, "message"), string(argv, "at")) else { out::hand_back() };
+    let (target_s, message) = (arg_str(argv, "target").unwrap_or_default(), arg_str(argv, "message").unwrap_or_default());
     if js::trim(&message).is_empty() {
         out::err("Error: message is empty");
         out::exit(1);
     }
-    let (Ok(code), Ok(channel_id), Ok(user_id)) = (code_of(argv), truthy_str(argv, "channel-id"), truthy_str(argv, "user-id")) else { out::hand_back() };
+    let at = arg_str(argv, "at").unwrap_or_default();
+    let (code, channel_id, user_id) = (truthy_code(argv), arg_truthy(argv, "channel-id"), arg_truthy(argv, "user-id"));
     let mut target_override = channel_id.as_ref().map(|c| format!("--channel-id {c}"));
     if let Some(u) = &user_id {
         target_override = Some(format!("--user-id {u}"));
@@ -318,7 +315,7 @@ pub fn send(ready: &Ready, argv: &Argv) -> ! {
         as_bot: false,
         target_override,
     };
-    let Some(user_token) = ready.token.clone() else { out::hand_back() };
+    let user_token = token_of(ready);
     let token = if js::truthy(argv.get("as-bot")) {
         let bot = require_bot_token(ready);
         if a.channel_id.is_none() && a.user_id.is_none() && a.target.starts_with('@') {
@@ -352,14 +349,18 @@ pub fn send(ready: &Ready, argv: &Argv) -> ! {
 /// botDmForTarget: the handle resolved on the user token, the DM opened on
 /// the bot's.
 fn bot_dm_for_target(api: &Api, ready: &Ready, target_s: &str, bot: &str) -> Result<String, Stop> {
-    let Some(user_token) = ready.token.as_deref() else { return Err(Stop::HandBack) };
+    let user_token = token_of(ready);
     ready.tok();
-    let u = resolve::resolve_user_id(api, user_token, target_s, ready.cookie.as_deref())?;
+    let u = resolve::resolve_user_id(api, &user_token, target_s, ready.cookie.as_deref())?;
     Ok(resolve::open_dm(api, bot, &u, None)?)
 }
 
-/// cmdScheduleList: one line per scheduled message.
-fn cmd_schedule_list(api: &Api, token: &str, target_s: Option<&str>, channel_id: Option<&str>, cookie: Option<&str>) -> Result<Vec<String>, Stop> {
+/// cmdScheduleList: one line per scheduled message, printed as it goes.
+/// What Slack sends is read as the TypeScript's loop reads it: a list that
+/// is not one, a message that is null or not an object, a time that is no
+/// date, a text that is not a string fail with bun's own message (the lines
+/// before it printed).
+fn cmd_schedule_list(api: &Api, token: &str, target_s: Option<&str>, channel_id: Option<&str>, cookie: Option<&str>) -> Result<(), Stop> {
     let channel = match (channel_id.filter(|c| !c.is_empty()), target_s.filter(|t| !t.is_empty())) {
         (Some(c), _) => Some(c.to_string()),
         (None, Some(t)) => Some(resolve::resolve_channel(api, token, t, cookie)?),
@@ -367,46 +368,52 @@ fn cmd_schedule_list(api: &Api, token: &str, target_s: Option<&str>, channel_id:
     };
     let params: Vec<(&str, &str)> = channel.as_deref().filter(|c| !c.is_empty()).map(|c| vec![("channel", c)]).unwrap_or_default();
     let resp = api.get(token, "chat.scheduledMessages.list", &params, cookie)?;
-    let msgs = match js::coalesce(js::get(Some(&resp), "scheduled_messages"), None) {
-        None => return Ok(vec!["(no scheduled messages)".into()]),
-        Some(Value::Array(a)) => a,
-        // Anything else is iterated, or not, in the runtime's words.
-        Some(_) => return Err(Stop::HandBack),
+    let none = || {
+        out::out("(no scheduled messages)");
+        Ok(())
     };
-    if msgs.is_empty() {
-        return Ok(vec!["(no scheduled messages)".into()]);
-    }
-    let mut lines = Vec::new();
+    // `resp.scheduled_messages ?? []`, `msgs.length === 0`, `for (const m of msgs)`.
+    let msgs = match js::coalesce(js::get(Some(&resp), "scheduled_messages"), None) {
+        None => return none(),
+        Some(Value::Array(a)) if a.is_empty() => return none(),
+        Some(Value::Array(a)) => a,
+        Some(Value::String(t)) if t.is_empty() => return none(),
+        // Each character is a message with no post_at.
+        Some(Value::String(_)) => return Err(Stop::Error(INVALID_DATE.into())),
+        Some(Value::Object(o)) if o.get("length").and_then(Value::as_f64) == Some(0.0) => return none(),
+        Some(Value::Object(_)) => return Err(Stop::Error("{} is not iterable".into())),
+        Some(Value::Number(_)) => return Err(Stop::Error("number is not iterable".into())),
+        Some(v) => return Err(Stop::Error(format!("{} is not iterable", js::to_string(Some(v))))),
+    };
     for m in msgs {
-        // `m.post_at * 1000`, `m.text.split`: a null message, or a text that
-        // is not a string, throws in the runtime's words.
-        let Value::Object(_) = m else { return Err(Stop::HandBack) };
-        let Some(Value::String(text)) = js::get(Some(m), "text") else { return Err(Stop::HandBack) };
-        let post_at = match js::get(Some(m), "post_at") {
-            Some(v @ (Value::Number(_) | Value::String(_) | Value::Bool(_) | Value::Null)) => js::to_number(Some(v)),
-            _ => return Err(Stop::HandBack),
+        // `new Date(m.post_at * 1000).toISOString()`.
+        let post_at = match m {
+            Value::Null => return Err(Stop::Error("null is not an object (evaluating 'm.post_at')".into())),
+            Value::Object(_) => js::to_number(js::get(Some(m), "post_at")),
+            _ => f64::NAN,
         };
-        let at = iso_string(post_at * 1000.0).ok_or(Stop::HandBack)?;
+        let at = iso_string(post_at * 1000.0).ok_or_else(|| Stop::Error(INVALID_DATE.into()))?;
+        // `m.text.split("\n")[0]?.slice(0, 80) ?? ""`.
+        let text = match js::get(Some(m), "text") {
+            Some(Value::String(t)) => t,
+            None => return Err(Stop::Error("undefined is not an object (evaluating 'm.text.split')".into())),
+            Some(Value::Null) => return Err(Stop::Error("null is not an object (evaluating 'm.text.split')".into())),
+            Some(_) => return Err(Stop::Error("m.text.split is not a function. (In 'm.text.split(`\n`)', 'm.text.split' is undefined)".into())),
+        };
         let first = js::slice_utf16(text.split('\n').next().unwrap_or(""), 80);
-        lines.push(format!("{}  {at}  [{}]  {first}", js::to_string(js::get(Some(m), "id")), js::to_string(js::get(Some(m), "channel_id"))));
+        out::out(&format!("{}  {at}  [{}]  {first}", js::to_string(js::get(Some(m), "id")), js::to_string(js::get(Some(m), "channel_id"))));
     }
-    Ok(lines)
+    Ok(())
 }
+
+/// The RangeError bun's `toISOString` throws for a time that is no date.
+const INVALID_DATE: &str = "Invalid Date";
 
 /// The `schedule ls` handler.
 pub fn ls(ready: &Ready, argv: &Argv) -> ! {
-    let target_s = match argv.get("target") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(t)) => Some(t.clone()),
-        Some(_) => out::hand_back(),
-    };
-    let channel_arg = match argv.get("channel-id") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(c)) => Some(c.clone()),
-        Some(_) => out::hand_back(),
-    };
+    let (target_s, channel_arg) = (arg_str(argv, "target"), arg_str(argv, "channel-id"));
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
-    let lines = if js::truthy(argv.get("as-bot")) {
+    let listed = if js::truthy(argv.get("as-bot")) {
         let bot = require_bot_token(ready);
         let mut channel_id = channel_arg;
         if channel_id.as_deref().is_none_or(str::is_empty) && target_s.as_deref().is_some_and(|t| t.starts_with('@')) {
@@ -414,17 +421,12 @@ pub fn ls(ready: &Ready, argv: &Argv) -> ! {
         }
         cmd_schedule_list(&api, &bot, target_s.as_deref(), channel_id.as_deref(), None)
     } else {
-        let Some(token) = ready.token.as_deref() else { out::hand_back() };
+        let token = token_of(ready);
         ready.tok();
-        cmd_schedule_list(&api, token, target_s.as_deref(), channel_arg.as_deref(), ready.cookie.as_deref())
+        cmd_schedule_list(&api, &token, target_s.as_deref(), channel_arg.as_deref(), ready.cookie.as_deref())
     };
-    match lines {
-        Ok(lines) => {
-            for line in lines {
-                out::out(&line);
-            }
-            out::exit(0)
-        }
+    match listed {
+        Ok(()) => out::exit(0),
         Err(e) => thrown(e),
     }
 }
@@ -468,8 +470,8 @@ fn cmd_schedule_rm(api: &Api, cfg: &Config, token: &str, a: &RmArgs) -> Result<(
 
 /// The `schedule rm` handler.
 pub fn rm(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(target_s), Some(id)) = (string(argv, "target"), string(argv, "id")) else { out::hand_back() };
-    let (Ok(code), Ok(channel_id)) = (code_of(argv), truthy_str(argv, "channel-id")) else { out::hand_back() };
+    let (target_s, id) = (arg_str(argv, "target").unwrap_or_default(), arg_str(argv, "id").unwrap_or_default());
+    let (code, channel_id) = (truthy_code(argv), arg_truthy(argv, "channel-id"));
     let target_override = channel_id.as_ref().map(|c| format!("--channel-id {c}"));
     let cfg = &ready.cfg;
     let Ok(api) = Api::new(cfg) else { out::hand_back() };
@@ -483,7 +485,7 @@ pub fn rm(ready: &Ready, argv: &Argv) -> ! {
         bot
     } else {
         a.cookie = ready.cookie.clone().filter(|c| !c.is_empty());
-        let Some(t) = ready.token.clone() else { out::hand_back() };
+        let t = token_of(ready);
         ready.tok();
         t
     };
