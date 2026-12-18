@@ -12,7 +12,6 @@
 // Most cases drop the quiet-hours clock (SLACK_QUIET_TZ=Invalid/Zone); the
 // ones about it keep it, with the runner normalising its minute.
 import { describe, expect } from "../harness.ts";
-import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync, zstdCompressSync } from "node:zlib";
@@ -422,11 +421,6 @@ const TERMINAL: Case[] = [
   { name: "terminal: upload, the preview", args: ["upload", "#general", "a.txt"], files: TXT, fixtures: WORLD, check: has("stdout", "\x1b[31mRerun with --code=") },
   { name: "terminal: rename, refused", args: ["channel", "rename", "@alice", "x"], fixtures: WORLD, check: has("stdout", "\x1b[31mError: @alice is a DM") },
 ];
-
-/** ts/cli.ts safetyCode. */
-function safetyCode(...parts: string[]): string {
-  return createHash("sha256").update(parts.join("\n")).digest("hex").slice(0, 4);
-}
 
 /** Only auth.test was asked (the gate's identity). */
 function noRequestsBut(method: string) {
