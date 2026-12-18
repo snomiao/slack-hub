@@ -315,7 +315,6 @@ const HANDED_BACK: Route[] = [
   { name: "news: TZ naming no zone", args: ["news"], env: { TZ: "Foo/Bar" } },
   { name: "news: an empty TZ", args: ["news"], env: { TZ: "" } },
   { name: "news: TZ with a leading colon", args: ["news"], env: { TZ: ":Asia/Tokyo" } },
-  { name: "news: TZ from a dotenv file", args: ["news"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=America/New_York\n" } },
   { name: "news: SLACK_HUB_NO_NATIVE=1", args: ["news"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   { name: "news: a message from before 1970", args: ["news"], fixtures: { "search.messages": page([{ ts: "-86400.000000", text: "old" }]) }, requests: "some" },
   { name: "a write command in a state not served natively", args: ["react", "#general:1700000000.000100", "eyes", "--channel-id", "C00000001", "--channel-id", "C00000002"] },
@@ -345,6 +344,8 @@ const HANDED_BACK: Route[] = [
 // The process's environment and the files read before any command
 // (rs/src/config.rs, rs/src/netenv.rs, rs/src/middleware.rs).
 const ENV_CASES: Case[] = [
+  // bun has `"TZ" in process.env` always, so the CLI's dotenv files never set it.
+  { name: "news: TZ from a dotenv file", args: ["news"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=America/New_York\n" } },
   { name: "search -w with no value", args: ["search", "q", "-w"] },
   { name: "search -w with an empty value", args: ["search", "q", "-w", ""] },
   { name: "search -w that names an Object.prototype key", args: ["search", "q", "-w", "constructor"] },

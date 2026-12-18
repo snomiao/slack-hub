@@ -49,9 +49,11 @@ impl Env {
         self.get(key).filter(|v| !v.is_empty())
     }
 
-    /// `key in process.env`: inherited Object.prototype members count as present.
+    /// `key in process.env`: inherited Object.prototype members count as
+    /// present, and so does `TZ` under bun, set or not: ts/cli.ts's dotenv
+    /// files never set it.
     fn has(&self, key: &str) -> bool {
-        PROTO_KEYS.contains(&key) || self.vars.iter().any(|(k, _)| Env::same(k, key))
+        PROTO_KEYS.contains(&key) || key == "TZ" || self.vars.iter().any(|(k, _)| Env::same(k, key))
     }
 
     /// `process.env[key] = value`.
