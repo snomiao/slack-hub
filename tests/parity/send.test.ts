@@ -20,6 +20,7 @@ import {
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 import { bunGives } from "./write-text.ts";
+import { answers, native as nativeCases } from "./runner.ts";
 
 const QUIET = { SLACK_QUIET_TZ: "Invalid/Zone", SLACK_HUB_ATTRIBUTION: "off" };
 
@@ -355,11 +356,7 @@ sendParity("parity: send's gate, a recipient in Casablanca", [
 // What the binary leaves to the JavaScript: argv values it does not carry,
 // and states it cannot vouch for, before anything is sent.
 const HANDED_BACK: Route[] = [
-  { name: "hand-back: --channel-id given twice", args: ["send", "#general", "x", "--channel-id", "C00000001", "--channel-id", "C00000002"], env: QUIET },
-  { name: "hand-back: --user-id given twice", args: ["send", "@alice", "x", "--user-id", "U1", "--user-id", "U2"], env: QUIET },
-  { name: "hand-back: --to given twice", args: ["send", "#general", "x", "--to", "a", "--to", "b"], env: QUIET },
   { name: "hand-back: a pack whose choice_patterns is an object", args: ["send", "#general", "x"], env: QUIET, files: { "work/.slack-hub/locales/en.json": '{"lang":"en","choice_patterns":{"a":"x"}}' } },
-  { name: "hand-back: auth.test's user id is not a string", args: ["send", "#general", "x"], env: QUIET, fixtures: { ...BASE, "auth.test": { ok: true, user_id: 5, user: "me" } }, requests: "some" },
   { name: "hand-back: a name with a capital sigma to compare", args: ["send", "#general", "@alice"], env: QUIET, fixtures: { ...BASE, "users.list": { ok: true, members: [{ id: "U1", name: "ΣΑΣ" }] } }, requests: "some" },
   { name: "hand-back: a recipient in a zone whose rules the binary does not share", args: ["send", "D00000001", "x"], env: { SLACK_HUB_ATTRIBUTION: "off" }, fixtures: CASABLANCA, requests: "some", skip: { darwin: CASABLANCA_ON_MACOS } },
 ];
@@ -371,6 +368,24 @@ onATerminal("parity: send's gate on a terminal", [
   { name: "terminal: a thread of people, each named", args: ["send", "#general:1700000000.000100", "x"], fixtures: { ...BASE, "conversations.replies": HISTORY([{ user: "U00000001", ts: "1700000000.000100", text: "root" }, { user: "U00000002", ts: "1700000001.000100", text: "two" }, { user: "U00000003", ts: "1700000002.000100", text: "" }, { user: "U00000005", ts: "1700000003.000100", text: "four" }]) }, check: all(has("stdout", "@Ca$&rol $$ $` $'"), has("stdout", "@Alice: root — THREAD REPLY")) },
 ].map(q));
 handedBack("parity: send states handed back", HANDED_BACK);
+
+// An option given twice, which yargs makes an array: the TypeScript carries
+// the array on, into bun's TypeError (`channelId.startsWith is not a
+// function`, `s.match is not a function`) or into the request as it is
+// (conversations.open with `users: ["U1", "U2"]`). The binary refuses it
+// before anything is sent.
+const twice = (key: string) => answers({ stderr: `Error: --${key} was given more than once\n`, exit: 1 });
+nativeCases("native: send's options given twice", [
+  { name: "twice: --channel-id", args: ["send", "#general", "x", "--channel-id", "C00000001", "--channel-id", "C00000002"], fixtures: BASE, expect: all(twice("channel-id"), noRequests) },
+  { name: "twice: --user-id", args: ["send", "@alice", "x", "--user-id", "U1", "--user-id", "U2"], fixtures: BASE, expect: all(twice("user-id"), noRequests) },
+  { name: "twice: --to", args: ["send", "#general", "x", "--to", "a", "--to", "b"], fixtures: BASE, expect: all(twice("to"), noRequests) },
+].map((c) => ({ ...c, env: QUIET })));
+
+// auth.test's fields of another type, as the gate's templates write them.
+sendParity("parity: send, auth.test's ids of another type", [
+  { name: "gate: auth.test's user id is a number", args: ["send", "#general", "x"], fixtures: { ...BASE, "auth.test": { ok: true, user_id: 5, user: "me" } }, check: all(exits(1), has("stdout", "  From: @me (5)\n")) },
+  { name: "gate: auth.test's user id is a number, a code given", args: ["send", "#general", "x", "--code", "abcd"], fixtures: { ...BASE, "auth.test": { ok: true, user_id: 5, user: "me" } }, check: has("stderr", "Code mismatch (got abcd, expected ") },
+].map(q));
 
 // A hand-back after stdin was read: the binary puts the message back where
 // the JavaScript reads it. The real package answers, so only what it prints
