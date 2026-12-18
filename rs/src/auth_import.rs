@@ -7,18 +7,13 @@
 //! and saveImportedSessions, over rs/src/browser (the readers) and
 //! rs/src/readline.rs (the prompts).
 //!
-//! Native on Linux and macOS; on Windows these commands go to the
-//! JavaScript (its writers are the JavaScript's there, and Chrome's
-//! app-bound cookies need an elevated helper).
-//!
-//! An invocation can be handed back until the first prompt or file write:
-//! until then what it prints is held (`out::out_held`), and a state the
-//! readers do not read as the TypeScript does goes to the JavaScript. After
-//! a prompt, stdout has output, so `out::hand_back` ends the command instead
-//! (as after any line printed), and rs/src/api.rs reports what bun says in
-//! its own words (fetchOrSay, jsonOrSay, `null`'s TypeError).
+//! The same on every system, as the TypeScript branches on
+//! `process.platform`: on Windows the Slack app's and Firefox's files are
+//! under APPDATA, Chrome has no user data folder the TypeScript reads (so no
+//! session is ever found there), and `auth cookie` takes Windows' own path
+//! (pickChromeCookieWindows, which ends where that finds no session).
 
-use crate::api::{Api, Fail};
+use crate::api::Fail;
 use crate::auth::{self, field, flag, listed, slugify, string, LoginOpts};
 use crate::browser::scan::Session;
 use crate::browser::{chrome, desktop, firefox, Fault, Platform, PLATFORM};
@@ -27,9 +22,8 @@ use crate::middleware::Ready;
 use crate::profiles_write::{self as pw, Listed, Store};
 use crate::readline::Rl;
 use crate::yargs::Argv;
-use crate::{cli, js, js_fallback, out};
+use crate::{cli, js, out};
 use serde_json::{json, Map, Value};
-use std::cell::Cell;
 use std::io::IsTerminal;
 use std::path::Path;
 
@@ -38,10 +32,10 @@ use std::path::Path;
 /// `auth app [--bot]`.
 pub fn app(ready: &Ready, argv: &Argv) -> ! {
     auth::serve(|| {
+        // `opts.bot !== undefined ? (opts.bot ? "bot" : "user")`.
         let bot = match argv.get("bot") {
             None | Some(Value::Null) => None,
-            Some(Value::Bool(b)) => Some(*b),
-            Some(_) => return Err(HandBack),
+            b => Some(js::truthy(b)),
         };
         check(&ready.cfg, argv)?;
         cmd_app(&ready.cfg, bot)
@@ -51,7 +45,7 @@ pub fn app(ready: &Ready, argv: &Argv) -> ! {
 /// `auth login chrome [-p profile]`.
 pub fn login_chrome(ready: &Ready, argv: &Argv) -> ! {
     auth::serve(|| {
-        let profile = string(argv, "profile")?;
+        let profile = string(argv, "profile");
         check(&ready.cfg, argv)?;
         cmd_login_chrome(&ready.cfg, profile.as_deref())
     })
@@ -61,7 +55,7 @@ pub fn login_chrome(ready: &Ready, argv: &Argv) -> ! {
 /// does not pass `--yes` on).
 pub fn login_firefox(ready: &Ready, argv: &Argv) -> ! {
     auth::serve(|| {
-        let workspace = string(argv, "workspace")?;
+        let workspace = string(argv, "workspace");
         check(&ready.cfg, argv)?;
         cmd_firefox(&ready.cfg, workspace.as_deref(), false)
     })
@@ -70,8 +64,8 @@ pub fn login_firefox(ready: &Ready, argv: &Argv) -> ! {
 /// `auth firefox [-w name] [--yes]`.
 pub fn firefox(ready: &Ready, argv: &Argv) -> ! {
     auth::serve(|| {
-        let workspace = string(argv, "workspace")?;
-        let yes = flag(argv, "yes")?;
+        let workspace = string(argv, "workspace");
+        let yes = flag(argv, "yes");
         check(&ready.cfg, argv)?;
         cmd_firefox(&ready.cfg, workspace.as_deref(), yes)
     })
@@ -80,52 +74,26 @@ pub fn firefox(ready: &Ready, argv: &Argv) -> ! {
 /// `auth cookie` (`chrome`) `[-w name] [-p profile] [--yes]`.
 pub fn cookie(ready: &Ready, argv: &Argv) -> ! {
     auth::serve(|| {
-        let workspace = string(argv, "workspace")?;
+        let workspace = string(argv, "workspace");
         // Only Windows reads `--profile` (ts/auth.ts pickChromeCookieWindows).
-        string(argv, "profile")?;
-        let yes = flag(argv, "yes")?;
+        let profile = string(argv, "profile");
+        let yes = flag(argv, "yes");
         check(&ready.cfg, argv)?;
-        cmd_cookie(&ready.cfg, workspace.as_deref(), yes)
+        cmd_cookie(&ready.cfg, workspace.as_deref(), profile.as_deref(), yes)
     })
 }
 
-/// What every command here needs: Linux or macOS, and a workspace option
-/// that is a string.
+/// What every command here checks first: the global `-w`.
 fn check(cfg: &Config, argv: &Argv) -> Result<(), HandBack> {
-    if !matches!(PLATFORM, Platform::Linux | Platform::Mac) {
-        return Err(HandBack);
-    }
-    let ws = string(argv, "workspace")?;
-    cfg.check_workspace(ws.as_deref())
+    cfg.check_workspace(string(argv, "workspace").as_deref())
 }
 
-// ─────────────────────────────── the way back ───────────────────────────────
-
-thread_local! {
-    /// Set at the first prompt or file write: no handing back after it.
-    static NO_WAY_BACK: Cell<bool> = const { Cell::new(false) };
-}
-
-fn no_way_back() {
-    NO_WAY_BACK.with(|n| n.set(true));
-    js_fallback::commit();
-}
-
-/// A reader's stop, before or after the point of no return. After it,
-/// `out::hand_back` ends the command (a prompt has printed); a file written
-/// with nothing printed yet is said here.
-fn stop<T>(f: Fault) -> Result<T, HandBack> {
+/// A reader's Error, thrown in the handler: its message, exit 1.
+fn stop<T>(f: Fault) -> T {
     match f {
         Fault::Throw(m) => fail(&m),
-        Fault::HandBack if !NO_WAY_BACK.with(Cell::get) => Err(HandBack),
-        Fault::HandBack if out::past_hand_back() => out::hand_back(),
-        Fault::HandBack => fail(UNREAD),
     }
 }
-
-/// What is said when the files read hold something the TypeScript reads in
-/// its runtime's own way, after a file was written.
-const UNREAD: &str = "slack: the browser or Slack app files hold something this binary does not read as the JavaScript does; rerun with SLACK_HUB_NO_NATIVE=1";
 
 /// An Error thrown in the handler: its message, exit 1.
 fn fail(m: &str) -> ! {
@@ -154,7 +122,6 @@ fn interface(cfg: &Config) -> Rl {
 
 /// ts/auth.ts ask: the answer, trimmed; a rejected question is thrown.
 fn ask(rl: &mut Rl, q: &str) -> String {
-    no_way_back();
     match rl.question(q) {
         Ok(a) => js::trim(&a).to_string(),
         Err(m) => fail(&m),
@@ -180,30 +147,23 @@ fn allow_browser_read(rl: Option<&mut Rl>, yes: bool) -> bool {
 // ─────────────────────────────── profiles.json ───────────────────────────────
 
 /// addProfile(name, profile): loaded, changed and saved, each time.
-fn add_profile(cfg: &Config, name: &str, profile: Map<String, Value>) -> Result<(), HandBack> {
-    let mut store = Store::load(&cfg.home())?;
-    store.add(name, profile)?;
-    no_way_back();
+fn add_profile(cfg: &Config, name: &str, profile: Map<String, Value>) {
+    let mut store = Store::load(&cfg.home());
+    store.add(name, profile).unwrap_or_else(|m| fail(m));
     store.save()
 }
 
 /// setCookie(name, cookie).
-fn set_cookie(cfg: &Config, name: &str, cookie: &str) -> Result<(), HandBack> {
-    let mut store = Store::load(&cfg.home())?;
-    match store.set_cookie(name, cookie) {
-        Ok(()) => {}
-        Err(Ok(m)) => fail(&m),
-        Err(Err(h)) => return Err(h),
-    }
-    no_way_back();
+fn set_cookie(cfg: &Config, name: &str, cookie: &str) {
+    let mut store = Store::load(&cfg.home());
+    store.set_cookie(name, cookie).unwrap_or_else(|m| fail(&m));
     store.save()
 }
 
 /// setUserCookie(identity, cookie, source).
-fn set_user_cookie(cfg: &Config, identity: &str, cookie: &str, source: &str) -> Result<(), HandBack> {
-    let mut store = Store::load(&cfg.home())?;
-    store.set_user_cookie(identity, cookie, Some(source))?;
-    no_way_back();
+fn set_user_cookie(cfg: &Config, identity: &str, cookie: &str, source: &str) {
+    let mut store = Store::load(&cfg.home());
+    store.set_user_cookie(identity, cookie, Some(source)).unwrap_or_else(|m| fail(m));
     store.save()
 }
 
@@ -249,7 +209,7 @@ fn pick_workspace(cfg: &Config, profiles: &[Listed], workspace: Option<&str>) ->
 
 /// cmdAuthFirefox: the Firefox `d` cookie, attached to a workspace.
 fn cmd_firefox(cfg: &Config, workspace: Option<&str>, yes: bool) -> Result<i32, HandBack> {
-    let profiles = listed(cfg)?;
+    let profiles = listed(cfg);
     if profiles.is_empty() {
         warn("No workspaces configured. Run: slack auth login");
         return Ok(1);
@@ -259,7 +219,7 @@ fn cmd_firefox(cfg: &Config, workspace: Option<&str>, yes: bool) -> Result<i32, 
         return Ok(0);
     }
     say("Scanning Firefox profiles for Slack session...");
-    let candidates = firefox::discover_cookies(cfg).or_else(stop)?;
+    let candidates = firefox::discover_cookies(cfg).unwrap_or_else(stop);
     if candidates.is_empty() {
         warn("No Slack session found in Firefox. Possible reasons:");
         warn("  - Firefox is not installed");
@@ -285,7 +245,7 @@ fn cmd_firefox(cfg: &Config, workspace: Option<&str>, yes: bool) -> Result<i32, 
             }
         }
     };
-    set_cookie(cfg, &name, &cookie)?;
+    set_cookie(cfg, &name, &cookie);
     say(&format!("Saved xoxd cookie to workspace \"{name}\"."));
     say("RTM WebSocket mode is now available: slack tail @you");
     Ok(0)
@@ -311,26 +271,38 @@ fn confirm_browser_read(cfg: &Config, yes: bool) -> bool {
 
 // ─────────────────────────────── auth cookie ───────────────────────────────
 
-/// cmdAuthChrome on Linux and macOS: Chrome's `d` cookie, decrypted and
-/// attached to a workspace.
-fn cmd_cookie(cfg: &Config, workspace: Option<&str>, yes: bool) -> Result<i32, HandBack> {
-    let profiles = listed(cfg)?;
+/// `<expr>.startsWith(prefix)` of a profile's token, as JavaScriptCore
+/// runs it: a token that is not a string throws its TypeError.
+fn token_starts_with(token: Option<&Value>, expr: &str, prefix: &str) -> bool {
+    match token {
+        Some(Value::String(t)) => t.starts_with(prefix),
+        None => fail(&format!("undefined is not an object (evaluating '{expr}.startsWith')")),
+        Some(Value::Null) => fail(&format!("null is not an object (evaluating '{expr}.startsWith')")),
+        Some(_) => fail(&format!("{expr}.startsWith is not a function. (In '{expr}.startsWith(\"{prefix}\")', '{expr}.startsWith' is undefined)")),
+    }
+}
+
+/// cmdAuthChrome: Chrome's `d` cookie, decrypted and attached to a
+/// workspace; on Windows by pickChromeCookieWindows.
+fn cmd_cookie(cfg: &Config, workspace: Option<&str>, profile: Option<&str>, yes: bool) -> Result<i32, HandBack> {
+    let profiles = listed(cfg);
     if profiles.is_empty() {
         warn("No workspaces configured. Run: slack auth login");
         return Ok(1);
     }
-    // `.token.startsWith(…)` of a token that is not a string throws.
-    if profiles.iter().any(|p| !matches!(p.profile.get("token"), Some(Value::String(_)))) {
-        return Err(HandBack);
-    }
-    let token = |p: &Listed| p.profile.get("token").and_then(Value::as_str).unwrap_or_default().to_string();
     let name = pick_workspace(cfg, &profiles, workspace);
     let selected = profiles.iter().find(|p| p.name == name).expect("picked from the list");
-    if token(selected).starts_with("xoxb-") {
+    if token_starts_with(selected.profile.get("token"), "selected.profile.token", "xoxb-") {
         warn(&format!(
             "\nWorkspace \"{name}\" uses a bot token (xoxb-). A Chrome session cookie only\naugments a user session token (xoxc-) — it has no effect on a bot token, so user-level\nactions (tail @user, DMs, listing users) would still fail."
         ));
-        let users: Vec<&Listed> = profiles.iter().filter(|p| token(p).starts_with("xoxc-") || token(p).starts_with("xoxp-")).collect();
+        let users: Vec<&Listed> = profiles
+            .iter()
+            .filter(|p| {
+                let t = p.profile.get("token");
+                token_starts_with(t, "p.profile.token", "xoxc-") || token_starts_with(t, "p.profile.token", "xoxp-")
+            })
+            .collect();
         if let Some(first) = users.first() {
             warn(&format!("  Target a user-token workspace instead: {}", users.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")));
             warn(&format!("    slack auth chrome -w {}", first.name));
@@ -338,6 +310,13 @@ fn cmd_cookie(cfg: &Config, workspace: Option<&str>, yes: bool) -> Result<i32, H
             warn("  Import your Slack desktop user session instead:  slack auth login");
         }
         return Ok(1);
+    }
+    if PLATFORM == Platform::Windows {
+        let cookie = pick_chrome_cookie_windows(cfg, selected, profile);
+        set_cookie(cfg, &name, &cookie);
+        say(&format!("Saved xoxd cookie to workspace \"{name}\"."));
+        say("RTM WebSocket mode is now available: slack tail @you");
+        return Ok(0);
     }
     if !confirm_browser_read(cfg, yes) {
         return Ok(0);
@@ -352,7 +331,6 @@ fn cmd_cookie(cfg: &Config, workspace: Option<&str>, yes: bool) -> Result<i32, H
             warn(&format!("Failed: {m}"));
             return Ok(1);
         }
-        Err(f) => return stop(f),
     };
     let (candidates, total) = (found.candidates, found.total_profiles);
     if candidates.is_empty() {
@@ -388,10 +366,76 @@ fn cmd_cookie(cfg: &Config, workspace: Option<&str>, yes: bool) -> Result<i32, H
             }
         }
     };
-    set_cookie(cfg, &name, &cookie)?;
+    set_cookie(cfg, &name, &cookie);
     say(&format!("Saved xoxd cookie to workspace \"{name}\"."));
     say("RTM WebSocket mode is now available: slack tail @you");
     Ok(0)
+}
+
+/// pickChromeCookieWindows: the Chrome profile that holds the workspace's
+/// session (by the team id in its xoxc token, else `--profile`, the only
+/// one, or the one chosen), then the elevated (UAC) extraction of its
+/// app-bound cookie (browser/win.rs). As in the TypeScript, Chrome's
+/// sessions are looked for where discoverChromeSessions looks, which on
+/// Windows is nowhere: this ends at "No Slack session found".
+fn pick_chrome_cookie_windows(cfg: &Config, selected: &Listed, profile_opt: Option<&str>) -> String {
+    let found = chrome::discover_sessions(cfg).unwrap_or_else(stop);
+    if found.is_empty() {
+        warn("No Slack session found in Chrome. Sign in to Slack in Chrome (app.slack.com) and retry.");
+        out::exit(1);
+    }
+    let token = field(&selected.profile, "token");
+    let numeric_team = token.split('-').nth(1);
+    let mut chosen = found.iter().find(|p| p.sessions.iter().any(|s| Some(s.team_id.as_str()) == numeric_team));
+    if chosen.is_none() {
+        if let Some(key) = profile_opt.filter(|p| !p.is_empty()) {
+            let numbered = format!("Profile {key}");
+            chosen = found.iter().find(|p| p.email_is(key) || p.profile_dir == key || p.profile_dir == numbered);
+            if chosen.is_none() {
+                let available: Vec<&str> = found.iter().map(|p| p.email.as_deref().unwrap_or(&p.profile_dir)).collect();
+                warn(&format!("Chrome profile \"{key}\" has no Slack session. Available: {}", available.join(", ")));
+                out::exit(1);
+            }
+        }
+    }
+    let chosen = match chosen {
+        Some(c) => c,
+        None if found.len() == 1 => &found[0],
+        None if stdin_is_tty() => {
+            say("Multiple Chrome profiles have a Slack session:");
+            for (i, p) in found.iter().enumerate() {
+                say(&format!("  {}) {}  [{}]", i + 1, p.email_or_label(), p.profile_dir));
+            }
+            let mut rl = interface(cfg);
+            let choice = ask(&mut rl, &format!("Choice [1-{}]: ", found.len()));
+            rl.close();
+            match choice_index(&choice, found.len()) {
+                Some(i) => &found[i],
+                None => {
+                    warn("Invalid choice.");
+                    out::exit(1);
+                }
+            }
+        }
+        None => {
+            warn("Multiple Chrome profiles have a Slack session — choose one with --profile:");
+            for p in &found {
+                warn(&format!("  slack auth cookie -w {} --profile \"{}\"", selected.name, p.email.as_deref().unwrap_or(&p.profile_dir)));
+            }
+            out::exit(1);
+        }
+    };
+    say(&format!("Using Chrome profile: {}  [{}]", chosen.email_or_label(), chosen.profile_dir));
+    say("Chrome's cookie is app-bound encrypted; a Windows elevation (UAC) prompt will appear — approve it.");
+    match crate::browser::win::extract_slack_xoxd(cfg, &chosen.profile_dir) {
+        Ok(cookie) => cookie,
+        Err(e) => {
+            warn(&format!("\nCould not extract the cookie automatically: {e}"));
+            warn("Fallback (manual): Chrome > DevTools (F12) > Application > Cookies > https://app.slack.com > copy the `d` value,");
+            warn("then set it via an env file:  SLACK_COOKIE=xoxd-...  (in .slack-hub/.env.local)");
+            out::exit(1);
+        }
+    }
 }
 
 // ─────────────────────────────── auth login chrome ───────────────────────────────
@@ -404,7 +448,7 @@ fn workspaces(n: usize) -> String {
 /// added under the profile's account as its identity.
 fn cmd_login_chrome(cfg: &Config, profile: Option<&str>) -> Result<i32, HandBack> {
     warn("Scanning Chrome profiles for Slack sessions...");
-    let found = chrome::discover_sessions(cfg).or_else(stop)?;
+    let found = chrome::discover_sessions(cfg).unwrap_or_else(stop);
     if found.is_empty() {
         warn("No Slack session found in Chrome.");
         warn("  Open Slack in Chrome (https://app.slack.com) and sign in, then retry.");
@@ -412,7 +456,7 @@ fn cmd_login_chrome(cfg: &Config, profile: Option<&str>) -> Result<i32, HandBack
     }
     let chosen = if let Some(key) = profile.filter(|p| !p.is_empty()) {
         let numbered = format!("Profile {key}");
-        match found.iter().find(|p| p.email.as_deref() == Some(key) || p.profile_dir == key || p.profile_dir == numbered) {
+        match found.iter().find(|p| p.email_is(key) || p.profile_dir == key || p.profile_dir == numbered) {
             Some(p) => p,
             None => {
                 warn(&format!("Chrome profile \"{key}\" has no Slack session. Available:"));
@@ -455,11 +499,10 @@ fn cmd_login_chrome(cfg: &Config, profile: Option<&str>) -> Result<i32, HandBack
                 cookie = d.candidates.iter().find(|c| c.profile_dir == chosen.profile_dir).or(d.candidates.first()).map(|c| c.cookie.clone());
             }
             Err(Fault::Throw(_)) => {}
-            Err(f) => return stop(f),
         }
     }
     if let Some(c) = cookie.as_deref().filter(|c| !c.is_empty()) {
-        set_user_cookie(cfg, &identity, c, &format!("chrome:{}", chosen.profile_dir))?;
+        set_user_cookie(cfg, &identity, c, &format!("chrome:{}", chosen.profile_dir));
     }
     let cookie = cookie.filter(|c| !c.is_empty());
     for s in &chosen.sessions {
@@ -471,8 +514,8 @@ fn cmd_login_chrome(cfg: &Config, profile: Option<&str>) -> Result<i32, HandBack
         p.insert("teamId".into(), json!(s.team_id));
         p.insert("url".into(), json!(s.url.clone().unwrap_or_default()));
         p.insert("user".into(), json!(""));
-        p.insert("identity".into(), json!(identity));
-        add_profile(cfg, &name, p)?;
+        p.insert("identity".into(), chosen.identity());
+        add_profile(cfg, &name, p);
         say(&format!("Added workspace \"{name}\": {label}  (identity: {identity})"));
     }
     say("");
@@ -492,33 +535,22 @@ fn cmd_login_chrome(cfg: &Config, profile: Option<&str>) -> Result<i32, HandBack
 
 // ─────────────────────────────── saving a token ───────────────────────────────
 
-/// A control character in the token (C0 but tab, DEL, C1): what bun's fetch
-/// makes of it in a header is not known here. A character past U+00FF is
-/// api.rs' (fetch throws: "no answer").
-fn control_in(token: &str) -> bool {
-    token.chars().any(|c| c != '\t' && (u32::from(c) < 0x20 || (0x7F..0xA0).contains(&u32::from(c))))
-}
-
 /// ts/auth.ts saveToken with a readline (after a prompt): verify with
 /// auth.test, ask the workspace's name (unless given) and where to save,
 /// then save.
 fn save_token(cfg: &Config, rl: &mut Rl, token: &str, name_override: Option<&str>, cookie: Option<&str>) -> Result<i32, HandBack> {
     warn("Verifying token...");
-    // A prompt has printed: from here a hand-back ends the command instead.
-    let api = Api::new(cfg).unwrap_or_else(|_| out::hand_back());
-    if control_in(token) {
-        fail(UNREAD_TOKEN);
-    }
+    let api = auth::api(cfg)?;
     let resp = match api.get(token, "auth.test", &[], cookie) {
         Ok(r) => r,
-        Err(Fail::HandBack) => out::hand_back(),
+        Err(Fail::HandBack) => return Err(HandBack),
         Err(e) => fail(&e.message()),
     };
     // What arrived on stdin while auth.test was awaited.
     rl.pump();
     let get = |k: &str| js::coalesce(js::get(Some(&resp), k), None).cloned().unwrap_or_else(|| Value::String(String::new()));
     let team = get("team");
-    let Value::String(team_name) = &team else { fail("s.toLowerCase is not a function. (In 's.toLowerCase()', 's.toLowerCase' is undefined)") };
+    let Value::String(team_name) = &team else { fail(auth::NOT_A_STRING_TEAM) };
     let default_name = slugify(team_name);
     let name = match name_override.filter(|n| !n.is_empty()) {
         Some(n) => n.to_string(),
@@ -555,7 +587,7 @@ fn save_token(cfg: &Config, rl: &mut Rl, token: &str, name_override: Option<&str
             if let Some(c) = cookie.filter(|c| !c.is_empty()) {
                 profile.insert("cookie".into(), json!(c));
             }
-            add_profile(cfg, &name, profile)?;
+            add_profile(cfg, &name, profile);
             say(&format!("Saved workspace \"{name}\" to profiles.json: {team_name} ({})", js::to_string(Some(&user))));
             if cfg.env.truthy("SLACK_MCP_XOXP_TOKEN").is_some() {
                 say("");
@@ -570,16 +602,13 @@ fn save_token(cfg: &Config, rl: &mut Rl, token: &str, name_override: Option<&str
             if let Some(c) = cookie.filter(|c| !c.is_empty()) {
                 updates.push(("SLACK_COOKIE", c));
             }
-            no_way_back();
-            pw::save_to_env_file(Path::new(&path), &updates)?;
+            pw::save_to_env_file(Path::new(&path), &updates);
             say(&format!("Saved token to {path}"));
             say("  SLACK_TOKEN will be picked up automatically in this directory tree.");
         }
     }
     Ok(0)
 }
-
-const UNREAD_TOKEN: &str = "slack: this token holds a control character, which this binary does not send as the JavaScript does; rerun with SLACK_HUB_NO_NATIVE=1";
 
 /// `token.slice(0, 10)`: ten UTF-16 units.
 fn first_ten(token: &str) -> String {
@@ -696,9 +725,6 @@ fn login_existing(cfg: &Config, rl: &mut Rl) -> Result<i32, HandBack> {
 
 /// cmdAuthToken on a terminal (`--token ""`): loginExisting.
 pub fn token_wizard(cfg: &Config) -> Result<i32, HandBack> {
-    if !matches!(PLATFORM, Platform::Linux | Platform::Mac) {
-        return Err(HandBack);
-    }
     let mut rl = interface(cfg);
     let code = login_existing(cfg, &mut rl)?;
     rl.close();
@@ -709,9 +735,6 @@ pub fn token_wizard(cfg: &Config) -> Result<i32, HandBack> {
 
 /// cmdAuthLogin's wizard, on a terminal with no token given.
 pub fn wizard(cfg: &Config, o: &LoginOpts) -> Result<i32, HandBack> {
-    if !matches!(PLATFORM, Platform::Linux | Platform::Mac) {
-        return Err(HandBack);
-    }
     for line in [
         "How would you like to authenticate with Slack?",
         "",
@@ -769,9 +792,6 @@ enum Browser {
 /// cmdAuthLogin with `--from-desktop`, `--from-chrome`, `--from-firefox` or
 /// `--from-all` (after the profiles listed and the one-source check).
 pub fn login_from(cfg: &Config, o: &LoginOpts) -> Result<i32, HandBack> {
-    if !matches!(PLATFORM, Platform::Linux | Platform::Mac) {
-        return Err(HandBack);
-    }
     let tty = stdin_is_tty();
     let confirmation = "Reading browser profiles requires confirmation. Re-run interactively or pass --yes.";
     if o.from_chrome && !o.from_desktop {
@@ -783,11 +803,11 @@ pub fn login_from(cfg: &Config, o: &LoginOpts) -> Result<i32, HandBack> {
             say("Browser profile scan cancelled.");
             return Ok(0);
         }
-        let sessions = chrome::extract_sessions(cfg).or_else(stop)?;
+        let sessions = chrome::extract_sessions(cfg).unwrap_or_else(stop);
         if sessions.is_empty() {
             fail("No Slack session token found in Chrome profiles.");
         }
-        return save_imported(cfg, &sessions);
+        return Ok(save_imported(cfg, &sessions));
     }
     if o.from_all && !o.from_desktop {
         if !o.yes && !tty {
@@ -800,19 +820,19 @@ pub fn login_from(cfg: &Config, o: &LoginOpts) -> Result<i32, HandBack> {
                     say("Browser profile scan cancelled.");
                     return Ok(0);
                 }
-                let mut sessions = chrome::extract_sessions(cfg).or_else(stop)?;
+                let mut sessions = chrome::extract_sessions(cfg).unwrap_or_else(stop);
                 if sessions.is_empty() {
                     fail("No Slack session token found in Chrome profiles.");
                 }
                 if sessions.iter().all(|s| s.cookie.is_none()) {
-                    let ff = firefox::discover_cookies(cfg).or_else(stop)?;
+                    let ff = firefox::discover_cookies(cfg).unwrap_or_else(stop);
                     if ff.len() == 1 {
                         for s in &mut sessions {
                             s.cookie = Some(ff[0].cookie.clone());
                         }
                     }
                 }
-                save_imported(cfg, &sessions)
+                Ok(save_imported(cfg, &sessions))
             }
             other => finish(other),
         };
@@ -835,6 +855,7 @@ pub fn login_from(cfg: &Config, o: &LoginOpts) -> Result<i32, HandBack> {
 
 /// How importFromDesktop ended other than with a code.
 enum Stop {
+    /// What api.rs still leaves to the JavaScript (saveToken's auth.test).
     HandBack,
     /// An Error it threw, for the caller to catch or report.
     Thrown(String),
@@ -854,14 +875,10 @@ fn finish(r: Result<i32, Stop>) -> Result<i32, HandBack> {
     }
 }
 
-/// A reader's fault inside importFromDesktop.
+/// A reader's Error inside importFromDesktop.
 fn thrown(f: Fault) -> Stop {
     match f {
         Fault::Throw(m) => Stop::Thrown(m),
-        f => match stop::<()>(f) {
-            Err(HandBack) => Stop::HandBack,
-            Ok(()) => unreachable!("stop never returns Ok"),
-        },
     }
 }
 
@@ -893,7 +910,6 @@ fn import_from_desktop(cfg: &Config, mut rl: Option<&mut Rl>, yes: bool, browser
                     }
                 }
                 Err(Fault::Throw(m)) => warn(&m),
-                Err(f) => return Err(thrown(f)),
             }
         }
         if found.len() == 1 {
@@ -924,11 +940,11 @@ fn import_from_desktop(cfg: &Config, mut rl: Option<&mut Rl>, yes: bool, browser
             return Ok(code);
         }
     }
-    Ok(save_imported(cfg, &sessions)?)
+    Ok(save_imported(cfg, &sessions))
 }
 
 /// saveImportedSessions' other path: every session added to profiles.json.
-fn save_imported(cfg: &Config, sessions: &[Session]) -> Result<i32, HandBack> {
+fn save_imported(cfg: &Config, sessions: &[Session]) -> i32 {
     for s in sessions {
         let label = s.team_label();
         let name = slugify(label);
@@ -942,7 +958,7 @@ fn save_imported(cfg: &Config, sessions: &[Session]) -> Result<i32, HandBack> {
         if let Some(c) = cookie {
             p.insert("cookie".into(), json!(c));
         }
-        add_profile(cfg, &name, p)?;
+        add_profile(cfg, &name, p);
         say(&format!("Added workspace \"{name}\": {label}{}", if cookie.is_some() { " + xoxd cookie" } else { "" }));
     }
     say("");
@@ -954,7 +970,7 @@ fn save_imported(cfg: &Config, sessions: &[Session]) -> Result<i32, HandBack> {
     say("");
     say("Note: desktop app tokens (xoxc-) are internal Slack tokens.");
     say("If API calls fail, replace with an xoxp- user token by re-running: slack auth login");
-    Ok(0)
+    0
 }
 
 #[cfg(test)]

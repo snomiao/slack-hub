@@ -22,7 +22,13 @@ fn leveldb_paths(cfg: &Config) -> Result<Vec<String>, Fault> {
             vec![join(&[&app_data, "Slack", "Local Storage", "leveldb"])]
         }
         // `Unsupported platform: ${process.platform}`, in Node's names.
-        Platform::Other => return Err(Fault::HandBack),
+        Platform::Other => {
+            let os = match std::env::consts::OS {
+                "solaris" | "illumos" => "sunos",
+                os => os,
+            };
+            return Err(Fault::Throw(format!("Unsupported platform: {os}")));
+        }
     })
 }
 

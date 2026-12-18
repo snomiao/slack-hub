@@ -75,10 +75,129 @@ fn read_stdin(wait: Option<Duration>) -> Input {
             return Input::End;
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        win::read_stdin(wait)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = wait;
         Input::End
+    }
+}
+
+/// stdin and stdout on Windows: what libuv does for bun there.
+#[cfg(windows)]
+mod win {
+    use super::Input;
+    use std::io::Read;
+    use std::os::windows::io::AsRawHandle;
+    use std::time::{Duration, Instant};
+
+    pub type Handle = *mut core::ffi::c_void;
+    const FILE_TYPE_CHAR: u32 = 2;
+    const FILE_TYPE_PIPE: u32 = 3;
+    const WAIT_OBJECT_0: u32 = 0;
+    const INFINITE: u32 = u32::MAX;
+    pub const ENABLE_PROCESSED_INPUT: u32 = 0x1;
+    pub const ENABLE_LINE_INPUT: u32 = 0x2;
+    pub const ENABLE_ECHO_INPUT: u32 = 0x4;
+    pub const ENABLE_WINDOW_INPUT: u32 = 0x8;
+    pub const ENABLE_VIRTUAL_TERMINAL_INPUT: u32 = 0x200;
+    pub const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x4;
+
+    #[repr(C)]
+    #[derive(Default)]
+    pub struct Coord {
+        pub x: i16,
+        pub y: i16,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    pub struct SmallRect {
+        pub left: i16,
+        pub top: i16,
+        pub right: i16,
+        pub bottom: i16,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    pub struct ScreenBufferInfo {
+        pub size: Coord,
+        pub cursor: Coord,
+        pub attributes: u16,
+        pub window: SmallRect,
+        pub max_size: Coord,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetFileType(h: Handle) -> u32;
+        fn PeekNamedPipe(h: Handle, buf: *mut u8, size: u32, read: *mut u32, avail: *mut u32, left: *mut u32) -> i32;
+        fn WaitForSingleObject(h: Handle, ms: u32) -> u32;
+        pub fn GetConsoleMode(h: Handle, mode: *mut u32) -> i32;
+        pub fn SetConsoleMode(h: Handle, mode: u32) -> i32;
+        pub fn GetConsoleScreenBufferInfo(h: Handle, info: *mut ScreenBufferInfo) -> i32;
+    }
+
+    pub fn stdin() -> Handle {
+        std::io::stdin().as_raw_handle().cast()
+    }
+
+    pub fn stdout() -> Handle {
+        std::io::stdout().as_raw_handle().cast()
+    }
+
+    /// Whether stdin has something to read within `wait` (`None`: it does
+    /// not, in time). A pipe is asked how much it holds (a closed one has
+    /// its end to read); a console is waited on; anything else (a file, NUL)
+    /// can always be read.
+    fn ready(wait: Duration) -> bool {
+        let h = stdin();
+        // SAFETY: the process's stdin handle, which stays open.
+        let kind = unsafe { GetFileType(h) };
+        let deadline = Instant::now() + wait;
+        match kind {
+            FILE_TYPE_PIPE => loop {
+                let mut avail = 0u32;
+                // SAFETY: only the count is asked for.
+                let ok = unsafe { PeekNamedPipe(h, std::ptr::null_mut(), 0, std::ptr::null_mut(), &mut avail, std::ptr::null_mut()) };
+                if ok == 0 || avail > 0 {
+                    return true;
+                }
+                let now = Instant::now();
+                if now >= deadline {
+                    return false;
+                }
+                std::thread::sleep((deadline - now).min(Duration::from_millis(2)));
+            },
+            FILE_TYPE_CHAR => {
+                let ms = wait.as_millis().min(u128::from(INFINITE - 1)) as u32;
+                // SAFETY: waiting on the console input handle.
+                unsafe { WaitForSingleObject(h, ms) == WAIT_OBJECT_0 }
+            }
+            _ => true,
+        }
+    }
+
+    pub fn read_stdin(wait: Option<Duration>) -> Input {
+        if let Some(w) = wait {
+            if !ready(w) {
+                return Input::None;
+            }
+        }
+        let mut buf = vec![0u8; 65536];
+        loop {
+            match std::io::stdin().lock().read(&mut buf) {
+                Ok(0) => return Input::End,
+                Ok(n) => {
+                    buf.truncate(n);
+                    return Input::Data(buf);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return Input::End,
+            }
+        }
     }
 }
 
@@ -86,6 +205,9 @@ fn read_stdin(wait: Option<Duration>) -> Input {
 
 #[cfg(unix)]
 static SAVED: std::sync::Mutex<Option<libc::termios>> = std::sync::Mutex::new(None);
+/// The console's input and output modes before raw mode, on Windows.
+#[cfg(windows)]
+static SAVED: std::sync::Mutex<Option<(u32, Option<u32>)>> = std::sync::Mutex::new(None);
 
 /// `process.stdin.setRawMode(on)`, as libuv's (and bun's) raw mode: no echo,
 /// no line editing, no signals; output keeps turning `\n` into `\r\n`.
@@ -116,12 +238,58 @@ fn set_raw_mode(on: bool) {
             }
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use win::*;
+        let mut saved = SAVED.lock().unwrap_or_else(|p| p.into_inner());
+        // SAFETY: console modes of the process's own stdin and stdout.
+        unsafe {
+            if on {
+                let mut input = 0u32;
+                if GetConsoleMode(stdin(), &mut input) == 0 {
+                    return;
+                }
+                let mut output = 0u32;
+                let output = (GetConsoleMode(stdout(), &mut output) != 0).then_some(output);
+                if saved.is_none() {
+                    *saved = Some((input, output));
+                }
+                // libuv's raw mode (UV_TTY_MODE_RAW), the keys as VT
+                // sequences, which it makes of them itself; and the escape
+                // sequences readline writes understood by the console.
+                let raw = (input & !(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT)) | ENABLE_WINDOW_INPUT | ENABLE_VIRTUAL_TERMINAL_INPUT;
+                SetConsoleMode(stdin(), raw);
+                if let Some(o) = output {
+                    SetConsoleMode(stdout(), o | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+                }
+            } else if let Some((input, output)) = *saved {
+                SetConsoleMode(stdin(), input);
+                if let Some(o) = output {
+                    SetConsoleMode(stdout(), o);
+                }
+            }
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     let _ = on;
 }
 
 /// The terminal as it was before raw mode, as bun leaves it when it exits.
 pub fn restore_terminal() {
+    #[cfg(windows)]
+    {
+        use win::*;
+        let saved = SAVED.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((input, output)) = *saved {
+            // SAFETY: as in set_raw_mode.
+            unsafe {
+                SetConsoleMode(stdin(), input);
+                if let Some(o) = output {
+                    SetConsoleMode(stdout(), o);
+                }
+            }
+        }
+    }
     #[cfg(unix)]
     {
         let saved = SAVED.lock().unwrap_or_else(|p| p.into_inner());
@@ -142,8 +310,12 @@ fn is_tty(fd: i32) -> bool {
     }
     #[cfg(not(unix))]
     {
-        let _ = fd;
-        false
+        use std::io::IsTerminal;
+        match fd {
+            0 => std::io::stdin().is_terminal(),
+            1 => std::io::stdout().is_terminal(),
+            _ => std::io::stderr().is_terminal(),
+        }
     }
 }
 
@@ -156,6 +328,18 @@ fn columns() -> Option<usize> {
         let r = unsafe { libc::ioctl(1, libc::TIOCGWINSZ, &mut ws) };
         if r == 0 && ws.ws_col > 0 {
             return Some(usize::from(ws.ws_col));
+        }
+    }
+    #[cfg(windows)]
+    {
+        // libuv: the window's width.
+        let mut info = win::ScreenBufferInfo::default();
+        // SAFETY: fills a CONSOLE_SCREEN_BUFFER_INFO.
+        if unsafe { win::GetConsoleScreenBufferInfo(win::stdout(), &mut info) } != 0 {
+            let cols = i32::from(info.window.right) - i32::from(info.window.left) + 1;
+            if cols > 0 {
+                return Some(cols as usize);
+            }
         }
     }
     None

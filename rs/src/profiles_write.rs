@@ -5,24 +5,14 @@
 //! commands print from. config.rs reads the same files for a token, and has
 //! already handed back a profiles.json the TypeScript would trip over.
 //!
-//! The first file actually written is the point of no return. Until then a
-//! failure leaves nothing the JavaScript would not leave the same way (a
-//! directory made, a mode set), so the invocation is handed back and the
-//! JavaScript fails in its own words. From the first write on
-//! (`js_fallback::commit`), a failure is reported here, as bun's `fs` words
-//! it: `EACCES: permission denied, open '<path>'`, exit 1.
+//! A failure is reported as bun's `fs` words it (`EACCES: permission
+//! denied, open '<path>'`), exit 1, wherever it happens: the files written
+//! before it stay written, as they do in the TypeScript.
 
-use crate::config::HandBack;
-use crate::{cli, js, js_fallback};
+use crate::{cli, js};
 use serde_json::{Map, Value};
-use std::cell::Cell;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-
-thread_local! {
-    /// Set once a file has been written: no handing back after that.
-    static WROTE: Cell<bool> = const { Cell::new(false) };
-}
 
 /// Names a JavaScript object answers to without having them: `name in obj`
 /// is true for them, and `obj[name] = v` on `__proto__` sets the prototype.
@@ -34,6 +24,22 @@ const PROTO_KEYS: &[&str] = &[
 pub fn proto_key(name: &str) -> bool {
     PROTO_KEYS.contains(&name)
 }
+
+/// `${obj[name]}` for a plain object that has no key `name` of its own: the
+/// member every object inherits under that name (Object.prototype, its
+/// constructor or a method), as a template literal writes it in bun.
+pub fn inherited_member(name: &str) -> Option<String> {
+    match name {
+        "__proto__" => Some("[object Object]".into()),
+        "constructor" => Some("function Object() { [native code] }".into()),
+        n if proto_key(n) => Some(format!("function {n}() {{ [native code] }}")),
+        _ => None,
+    }
+}
+
+/// What JavaScriptCore throws when a property is set on a primitive
+/// (strict mode: the TypeScript's modules are).
+const READONLY: &str = "Attempted to assign to readonly property.";
 
 /// Node's description of an errno, as its fs errors spell it.
 fn describe(e: &std::io::Error) -> (String, &'static str) {
@@ -106,13 +112,18 @@ pub fn fs_message(e: &std::io::Error, syscall: &str, path: Option<&Path>) -> Str
     }
 }
 
-/// A file-system step's outcome: before anything was written, a failure hands
-/// back; after, it is the command's error.
-fn step<T>(r: std::io::Result<T>, syscall: &str, path: Option<&Path>) -> Result<T, HandBack> {
+/// A file-system step's outcome: a failure is the command's error, in bun's
+/// words. A directory where a file is read or opened is EISDIR there, on
+/// Windows too (where the open fails first).
+fn step<T>(r: std::io::Result<T>, syscall: &str, path: Option<&Path>) -> T {
     match r {
-        Ok(v) => Ok(v),
-        Err(_) if !WROTE.with(Cell::get) => Err(HandBack),
-        Err(e) => cli::fail(&fs_message(&e, syscall, path)),
+        Ok(v) => v,
+        Err(e) => match path {
+            Some(p) if cfg!(windows) && crate::settings::is_dir_read(&e, &p.to_string_lossy()) => {
+                cli::fail(&format!("EISDIR: illegal operation on a directory, {syscall} '{}'", p.display()))
+            }
+            _ => cli::fail(&fs_message(&e, syscall, path)),
+        },
     }
 }
 
@@ -155,33 +166,30 @@ pub fn bun_mkdir_on_windows(dir: &str) -> Result<(), Option<String>> {
     }
 }
 
-/// `mkdirSync(dir, { recursive: true })`.
-pub fn mkdir_p(dir: &Path) -> Result<(), HandBack> {
-    match bun_mkdir_on_windows(&dir.to_string_lossy()) {
-        Ok(()) => {}
-        Err(Some(message)) if WROTE.with(Cell::get) => cli::fail(&message),
-        Err(_) => return Err(HandBack),
+/// `mkdirSync(dir, { recursive: true })`. On Windows, what bun 1.4.0
+/// throws there (bun_mkdir_on_windows); a form it was not measured on is
+/// made as everywhere else.
+pub fn mkdir_p(dir: &Path) {
+    if let Err(Some(message)) = bun_mkdir_on_windows(&dir.to_string_lossy()) {
+        cli::fail(&message);
     }
     step(std::fs::create_dir_all(dir), "mkdir", Some(dir))
 }
 
 /// `chmodSync(path, mode)`; nothing on Windows, where the TypeScript skips it.
-fn chmod(path: &Path, mode: u32) -> Result<(), HandBack> {
+fn chmod(path: &Path, mode: u32) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         step(std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)), "chmod", Some(path))
     }
     #[cfg(not(unix))]
-    {
-        let _ = (path, mode);
-        Ok(())
-    }
+    let _ = (path, mode);
 }
 
 /// `writeFileSync(path, text, { mode })`: a new file gets `mode` (0o666 without
 /// one) less the umask; an existing one keeps its own.
-pub fn write(path: &Path, text: &str, mode: Option<u32>) -> Result<(), HandBack> {
+pub fn write(path: &Path, text: &str, mode: Option<u32>) {
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -191,19 +199,26 @@ pub fn write(path: &Path, text: &str, mode: Option<u32>) -> Result<(), HandBack>
     }
     #[cfg(not(unix))]
     let _ = mode;
-    let mut file = step(opts.open(path), "open", Some(path))?;
-    WROTE.with(|w| w.set(true));
-    js_fallback::commit();
+    let mut file = match opts.open(path) {
+        Ok(f) => f,
+        // On Windows bun opens a directory and its write fails: no path.
+        Err(e) if cfg!(windows) && crate::settings::is_dir_read(&e, &path.to_string_lossy()) => cli::fail("EISDIR: illegal operation on a directory, write"),
+        Err(e) => step(Err(e), "open", Some(path)),
+    };
     if let Err(e) = file.write_all(text.as_bytes()) {
         cli::fail(&fs_message(&e, "write", None));
     }
-    Ok(())
 }
 
 /// `readFileSync(path, "utf8")`: invalid UTF-8 becomes U+FFFD; a BOM stays.
-fn read_text(path: &Path) -> Result<String, HandBack> {
-    let bytes = step(std::fs::read(path), "read", None)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+/// A directory is bun's EISDIR, which names no path.
+fn read_text(path: &Path) -> String {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if crate::settings::is_dir_read(&e, &path.to_string_lossy()) => cli::fail("EISDIR: illegal operation on a directory, read"),
+        Err(e) => cli::fail(&fs_message(&e, "open", Some(path))),
+    };
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// `path.dirname(path)` for the paths written here, which have a parent.
@@ -224,24 +239,23 @@ pub fn read_lockfile(path: &Path) -> Option<String> {
 
 /// ts/profiles.ts writeLockfile: the directory, a `.gitignore` of `*` unless
 /// there is one, then the name.
-pub fn write_lockfile(path: &Path, name: &str) -> Result<(), HandBack> {
+pub fn write_lockfile(path: &Path, name: &str) {
     let dir = dirname(path);
-    mkdir_p(dir)?;
+    mkdir_p(dir);
     let gi = dir.join(".gitignore");
     if !exists(&gi) {
-        write(&gi, "*\n", None)?;
+        write(&gi, "*\n", None);
     }
     write(path, &format!("{name}\n"), None)
 }
 
 /// ts/cli.ts ensureSlackCliDir.
-pub fn ensure_slack_cli_dir(dir: &Path) -> Result<(), HandBack> {
-    mkdir_p(dir)?;
+pub fn ensure_slack_cli_dir(dir: &Path) {
+    mkdir_p(dir);
     let gi = dir.join(".gitignore");
     if !exists(&gi) {
-        write(&gi, "*\n", None)?;
+        write(&gi, "*\n", None);
     }
-    Ok(())
 }
 
 /// `str.trimEnd()`.
@@ -252,9 +266,9 @@ fn trim_end(s: &str) -> &str {
 /// ts/profiles.ts saveToEnvFile: each `KEY=value` replaces the first line
 /// that (trimmed) starts with `KEY=` or `KEY =`, or is added at the end; the
 /// file is 0600 before and after.
-pub fn save_to_env_file(path: &Path, updates: &[(&str, &str)]) -> Result<(), HandBack> {
-    mkdir_p(dirname(path))?;
-    let content = if exists(path) { read_text(path)? } else { String::new() };
+pub fn save_to_env_file(path: &Path, updates: &[(&str, &str)]) {
+    mkdir_p(dirname(path));
+    let content = if exists(path) { read_text(path) } else { String::new() };
     let mut lines: Vec<String> = if content.is_empty() { Vec::new() } else { content.split('\n').map(str::to_string).collect() };
     for (key, value) in updates {
         let (eq, spaced) = (format!("{key}="), format!("{key} ="));
@@ -268,9 +282,9 @@ pub fn save_to_env_file(path: &Path, updates: &[(&str, &str)]) -> Result<(), Han
         }
     }
     if exists(path) {
-        chmod(path, 0o600)?;
+        chmod(path, 0o600);
     }
-    write(path, &format!("{}\n", trim_end(&lines.join("\n"))), Some(0o600))?;
+    write(path, &format!("{}\n", trim_end(&lines.join("\n"))), Some(0o600));
     chmod(path, 0o600)
 }
 
@@ -281,6 +295,29 @@ pub fn save_to_env_file(path: &Path, updates: &[(&str, &str)]) -> Result<(), Han
 /// nodepath::resolve); on Linux and macOS never `None`.
 pub fn resolve(cwd: &Path, p: &str) -> Option<String> {
     resolve_as(cwd, p, crate::nodepath::WIN)
+}
+
+/// `path.resolve(p)`, always answered. Where `resolve` leaves it to the
+/// JavaScript on Windows: a drive-relative `D:x` against that drive's own
+/// working directory (`process.env["=D:"]`, else its root; the working
+/// directory itself on the same drive), and a device path normalized.
+pub fn resolve_path(cwd: &Path, p: &str) -> String {
+    if let Some(r) = resolve(cwd, p) {
+        return r;
+    }
+    let cwd = cwd.to_string_lossy();
+    let b = p.as_bytes();
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        let drive = &p[..2];
+        let base = if cwd.get(..2).is_some_and(|d| d.eq_ignore_ascii_case(drive)) {
+            cwd.into_owned()
+        } else {
+            std::env::var(format!("={}", drive.to_ascii_uppercase())).ok().filter(|v| v.len() >= 3 && v[..2].eq_ignore_ascii_case(drive)).unwrap_or_else(|| format!("{drive}\\"))
+        };
+        let rest = &p[2..];
+        return crate::nodepath::resolve(&base, if rest.is_empty() { "." } else { rest }).unwrap_or_else(|| crate::nodepath::normalize(&format!("{base}\\{rest}")));
+    }
+    crate::nodepath::normalize(p)
 }
 
 fn resolve_as(cwd: &Path, p: &str, win: bool) -> Option<String> {
@@ -301,6 +338,20 @@ fn resolve_as(cwd: &Path, p: &str, win: bool) -> Option<String> {
     Some(format!("/{}", parts.join("/")))
 }
 
+/// How JavaScriptCore's JSON.parse words what it cannot read, for the
+/// common cases.
+fn json_error(text: &str) -> String {
+    let t = text.trim_start_matches([' ', '\t', '\n', '\r']);
+    match t.chars().next() {
+        None => "JSON Parse error: Unexpected EOF".into(),
+        Some(c) if c.is_ascii_alphabetic() => {
+            let word: String = t.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+            format!("JSON Parse error: Unexpected identifier \"{word}\"")
+        }
+        Some(c) => format!("JSON Parse error: Unrecognized token '{c}'"),
+    }
+}
+
 /// One entry of ts/profiles.ts listProfiles.
 pub struct Listed {
     pub name: String,
@@ -317,22 +368,26 @@ pub struct Store {
 }
 
 impl Store {
-    /// `home` is `process.env.HOME || homedir()`.
-    pub fn load(home: &Path) -> Result<Store, HandBack> {
+    /// `home` is `process.env.HOME || homedir()`. A file that cannot be read
+    /// is bun's error; one that is not JSON, JSON.parse's (in
+    /// JavaScriptCore's words for the common cases); one that is not an
+    /// object holding a `profiles` object, an error of this binary's own
+    /// (what the TypeScript then does depends on the command and the shape).
+    pub fn load(home: &Path) -> Store {
         let path = home.join(".config").join("slack-cli").join("profiles.json");
         let value = if exists(&path) {
-            let text = std::fs::read(&path).map_err(|_| HandBack)?;
-            // config.rs accepted the same file; this is its shape.
-            match serde_json::from_slice::<Value>(&text).map_err(|_| HandBack)? {
+            let text = read_text(&path);
+            let Some(v) = crate::browser::js_json_parse(&text, &|_| "\u{FFFD}".to_string()) else { cli::fail(&json_error(&text)) };
+            match v {
                 Value::Object(m) if matches!(m.get("profiles"), Some(Value::Object(_))) => m,
-                _ => return Err(HandBack),
+                _ => cli::fail(&format!("{} is not a profiles file: it must be a JSON object with a \"profiles\" object", path.display())),
             }
         } else {
             let mut m = Map::new();
             m.insert("profiles".into(), Value::Object(Map::new()));
             m
         };
-        Ok(Store { path, value })
+        Store { path, value }
     }
 
     fn profiles(&self) -> &Map<String, Value> {
@@ -349,12 +404,10 @@ impl Store {
         }
     }
 
-    /// `name in store.profiles`. An inherited member's name hands back.
-    pub fn has(&self, name: &str) -> Result<bool, HandBack> {
-        if proto_key(name) {
-            return Err(HandBack);
-        }
-        Ok(self.profiles().contains_key(name))
+    /// `name in store.profiles`: a profile of that name, or a member every
+    /// object inherits (`toString`, `__proto__`, …).
+    pub fn has(&self, name: &str) -> bool {
+        self.profiles().contains_key(name) || proto_key(name)
     }
 
     /// ts/profiles.ts cookieFor, for a profile of the store's own.
@@ -386,36 +439,65 @@ impl Store {
             .collect()
     }
 
-    /// `store.users ??= {}`, then `store.users[identity]` as an object to
-    /// spread: `{ ...(store.users[identity] ?? {}) }`. Anything but an object
-    /// (whose spread the TypeScript would take apart differently) hands back.
-    fn user_entry(&mut self, identity: &str) -> Result<Map<String, Value>, HandBack> {
-        if identity == "__proto__" {
-            return Err(HandBack);
-        }
+    /// `store.users ??= {}`, then `{ ...(store.users[identity] ?? {}) }`, as
+    /// JavaScript spreads it: an object's own keys, a string's characters
+    /// and an array's elements by index, nothing for the rest (an inherited
+    /// member among them). `Err` is the TypeError of a `users` that is not
+    /// an object, which the assignment after it throws.
+    fn user_entry(&mut self, identity: &str) -> Result<Map<String, Value>, &'static str> {
         if matches!(self.value.get("users"), None | Some(Value::Null)) {
             self.value.insert("users".into(), Value::Object(Map::new()));
         }
-        let Some(Value::Object(users)) = self.value.get("users") else { return Err(HandBack) };
-        match users.get(identity) {
-            None | Some(Value::Null) if !proto_key(identity) => Ok(Map::new()),
-            Some(Value::Object(u)) => Ok(u.clone()),
-            _ => Err(HandBack),
+        let prev = match self.value.get("users") {
+            Some(Value::Object(users)) => users.get(identity),
+            Some(Value::Array(a)) => js::is_index_key(identity).then(|| identity.parse::<usize>().ok().and_then(|i| a.get(i))).flatten(),
+            _ => return Err(READONLY),
+        };
+        let mut entry = Map::new();
+        match prev {
+            Some(Value::Object(u)) => entry = u.clone(),
+            Some(Value::String(s)) => {
+                for (i, unit) in s.encode_utf16().enumerate() {
+                    entry.insert(i.to_string(), Value::String(String::from_utf16_lossy(&[unit])));
+                }
+            }
+            Some(Value::Array(a)) => {
+                for (i, v) in a.iter().enumerate() {
+                    entry.insert(i.to_string(), v.clone());
+                }
+            }
+            _ => {}
         }
+        Ok(entry)
     }
 
+    /// `store.users[identity] = entry`: on an array, an index sets an
+    /// element (JSON.stringify writes no other key of one); `__proto__`
+    /// that is not a key of its own sets the prototype, which JSON.stringify
+    /// does not write.
     fn set_user(&mut self, identity: &str, entry: Map<String, Value>) {
-        if let Some(Value::Object(users)) = self.value.get_mut("users") {
-            users.insert(identity.to_string(), Value::Object(entry));
+        match self.value.get_mut("users") {
+            Some(Value::Object(users)) => {
+                if identity != "__proto__" || users.contains_key(identity) {
+                    users.insert(identity.to_string(), Value::Object(entry));
+                }
+            }
+            Some(Value::Array(a)) => {
+                if let Some(i) = js::is_index_key(identity).then(|| identity.parse::<usize>().ok()).flatten() {
+                    if a.len() <= i {
+                        a.resize(i + 1, Value::Null);
+                    }
+                    a[i] = Value::Object(entry);
+                }
+            }
+            _ => {}
         }
     }
 
     /// ts/profiles.ts addProfile, without the save: a profile that belongs to
-    /// an identity keeps its cookie at the identity, once.
-    pub fn add(&mut self, name: &str, mut profile: Map<String, Value>) -> Result<(), HandBack> {
-        if name == "__proto__" {
-            return Err(HandBack);
-        }
+    /// an identity keeps its cookie at the identity, once. `Err` is the
+    /// TypeError it throws.
+    pub fn add(&mut self, name: &str, mut profile: Map<String, Value>) -> Result<(), &'static str> {
         let identity = profile.get("identity").filter(|v| js::truthy(Some(v))).cloned();
         let cookie = profile.get("cookie").filter(|v| js::truthy(Some(v))).cloned();
         if let (Some(identity), Some(cookie)) = (identity, cookie) {
@@ -425,37 +507,48 @@ impl Store {
             self.set_user(&identity, entry);
             profile.shift_remove("cookie");
         }
-        self.profiles_mut().insert(name.to_string(), Value::Object(profile));
+        // `store.profiles.__proto__ = profile` sets the prototype, unless
+        // the file has a key of that name.
+        if name != "__proto__" || self.profiles().contains_key(name) {
+            self.profiles_mut().insert(name.to_string(), Value::Object(profile));
+        }
         Ok(())
     }
 
-    /// ts/profiles.ts setCookie, without the save. `Err(Ok(message))` is the
-    /// error it throws.
-    pub fn set_cookie(&mut self, name: &str, cookie: &str) -> Result<(), Result<String, HandBack>> {
-        if proto_key(name) {
-            return Err(Err(HandBack));
-        }
-        let identity = match self.profiles().get(name) {
-            Some(Value::Object(p)) => p.get("identity").filter(|v| js::truthy(Some(v))).map(|v| js::to_string(Some(v))),
-            _ => return Err(Ok(format!("Profile not found: {name}"))),
+    /// ts/profiles.ts setCookie, without the save. `Err` is the error it
+    /// throws.
+    pub fn set_cookie(&mut self, name: &str, cookie: &str) -> Result<(), String> {
+        let profile = match self.profiles().get(name) {
+            Some(p) => p.clone(),
+            // An inherited member is truthy and has no `identity`: the
+            // cookie is set on it, where JSON.stringify never writes it.
+            None if proto_key(name) => return Ok(()),
+            None => return Err(format!("Profile not found: {name}")),
         };
+        if !js::truthy(Some(&profile)) {
+            return Err(format!("Profile not found: {name}"));
+        }
+        let identity = js::get(Some(&profile), "identity").filter(|v| js::truthy(Some(v))).map(|v| js::to_string(Some(v)));
         match identity {
             Some(identity) => {
-                let mut entry = self.user_entry(&identity).map_err(Err)?;
+                let mut entry = self.user_entry(&identity).map_err(str::to_string)?;
                 entry.insert("cookie".into(), Value::String(cookie.to_string()));
                 self.set_user(&identity, entry);
             }
-            None => {
-                if let Some(Value::Object(p)) = self.profiles_mut().get_mut(name) {
+            None => match self.profiles_mut().get_mut(name) {
+                Some(Value::Object(p)) => {
                     p.insert("cookie".into(), Value::String(cookie.to_string()));
                 }
-            }
+                // An array takes the key, but JSON.stringify does not write it.
+                Some(Value::Array(_)) => {}
+                _ => return Err(READONLY.into()),
+            },
         }
         Ok(())
     }
 
     /// ts/profiles.ts setUserCookie, without the save.
-    pub fn set_user_cookie(&mut self, identity: &str, cookie: &str, source: Option<&str>) -> Result<(), HandBack> {
+    pub fn set_user_cookie(&mut self, identity: &str, cookie: &str, source: Option<&str>) -> Result<(), &'static str> {
         let mut entry = self.user_entry(identity)?;
         entry.insert("cookie".into(), Value::String(cookie.to_string()));
         if let Some(s) = source.filter(|s| !s.is_empty()) {
@@ -465,19 +558,20 @@ impl Store {
         Ok(())
     }
 
-    /// `delete store.profiles[name]`; the other names keep their order.
+    /// `delete store.profiles[name]`; the other names keep their order (an
+    /// inherited member is no key, so nothing goes).
     pub fn remove(&mut self, name: &str) {
         self.profiles_mut().shift_remove(name);
     }
 
     /// ts/profiles.ts save: `JSON.stringify(store, null, 2)`, 0600 before
     /// and after the write.
-    pub fn save(&self) -> Result<(), HandBack> {
-        mkdir_p(dirname(&self.path))?;
+    pub fn save(&self) {
+        mkdir_p(dirname(&self.path));
         if exists(&self.path) {
-            chmod(&self.path, 0o600)?;
+            chmod(&self.path, 0o600);
         }
-        write(&self.path, &format!("{}\n", js::stringify_pretty(&Value::Object(self.value.clone()))), Some(0o600))?;
+        write(&self.path, &format!("{}\n", js::stringify_pretty(&Value::Object(self.value.clone()))), Some(0o600));
         chmod(&self.path, 0o600)
     }
 
@@ -548,7 +642,10 @@ mod tests {
         // Replacing a profile keeps its place.
         s.add("a", obj(json!({ "token": "xoxp-new" }))).unwrap();
         assert!(s.text().find("xoxp-new").unwrap() < s.text().find("xoxc-b").unwrap());
-        assert!(s.add("__proto__", Map::new()).is_err());
+        // `profiles.__proto__ = …` sets the prototype: nothing is saved.
+        let before = s.text();
+        s.add("__proto__", Map::new()).unwrap();
+        assert_eq!(s.text(), before);
     }
 
     #[test]
@@ -556,7 +653,7 @@ mod tests {
         let mut s = store(json!({ "profiles": { "a": { "token": "t", "identity": "me" }, "b": { "token": "u" }, "c": { "token": "v" } }, "users": { "me": { "source": "x", "cookie": "old" } } }));
         s.set_cookie("a", "new").unwrap();
         s.set_cookie("b", "own").unwrap();
-        assert!(matches!(s.set_cookie("z", "x"), Err(Ok(m)) if m == "Profile not found: z"));
+        assert_eq!(s.set_cookie("z", "x"), Err("Profile not found: z".to_string()));
         s.set_user_cookie("you", "c2", Some("chrome:Default")).unwrap();
         s.remove("a");
         assert_eq!(
@@ -569,13 +666,37 @@ mod tests {
     }
 
     #[test]
+    fn odd_shapes_as_javascript_has_them() {
+        let mut s = store(json!({ "profiles": { "n": 5, "a": [1], "z": 0 }, "users": { "s": "ab", "l": [7] } }));
+        assert_eq!(s.set_cookie("n", "c"), Err(READONLY.to_string()));
+        assert_eq!(s.set_cookie("z", "c"), Err("Profile not found: z".to_string()));
+        assert_eq!(s.set_cookie("a", "c"), Ok(()));
+        assert_eq!(s.set_cookie("toString", "c"), Ok(()));
+        s.set_user_cookie("s", "c", None).unwrap();
+        s.set_user_cookie("l", "c", None).unwrap();
+        s.set_user_cookie("__proto__", "c", None).unwrap();
+        assert_eq!(
+            s.text(),
+            js::stringify_pretty(&json!({ "profiles": { "n": 5, "a": [1], "z": 0 }, "users": { "s": { "0": "a", "1": "b", "cookie": "c" }, "l": { "0": 7, "cookie": "c" } } }))
+        );
+        let mut t = store(json!({ "profiles": {}, "users": 5 }));
+        assert_eq!(t.set_user_cookie("me", "c", None), Err(READONLY));
+        let mut u = store(json!({ "profiles": {}, "users": [] }));
+        u.set_user_cookie("1", "c", None).unwrap();
+        u.set_user_cookie("me", "c", None).unwrap();
+        assert_eq!(u.text(), js::stringify_pretty(&json!({ "profiles": {}, "users": [null, { "cookie": "c" }] })));
+        assert_eq!(inherited_member("constructor").as_deref(), Some("function Object() { [native code] }"));
+        assert_eq!(inherited_member("valueOf").as_deref(), Some("function valueOf() { [native code] }"));
+        assert_eq!(inherited_member("x"), None);
+    }
+
+    #[test]
     fn list_shows_the_identity_cookie() {
         let s = store(json!({ "profiles": { "2": { "token": "t", "identity": "me" }, "1": { "token": "u", "cookie": "" } }, "users": { "me": { "cookie": "shared" } } }));
         let listed = s.list(None);
         assert_eq!(listed.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["1", "2"]);
         assert_eq!(listed[0].profile.get("cookie"), Some(&json!("")));
         assert_eq!(listed[1].profile.get("cookie"), Some(&json!("shared")));
-        assert!(s.has("toString").is_err());
-        assert!(s.has("1").unwrap());
+        assert!(s.has("toString") && s.has("__proto__") && s.has("1") && !s.has("3"));
     }
 }
