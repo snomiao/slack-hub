@@ -1470,7 +1470,6 @@
   },
   {
    "yaml": "prefix: [lane\n",
-   "native": false,
    "parse": {
     "$error": "YAML Parse error: Unexpected token"
    },
@@ -1483,7 +1482,6 @@
   },
   {
    "yaml": "prefix: [la #ne]\n",
-   "native": false,
    "parse": {
     "$error": "YAML Parse error: Unexpected token"
    },
@@ -1724,7 +1722,6 @@
   },
   {
    "yaml": "nudge_after_min: .inf\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -1749,7 +1746,6 @@
   },
   {
    "yaml": "nudge_after_min: 0x1e\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -3703,7 +3699,6 @@
   },
   {
    "yaml": "v: 1234567890123456\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -3721,7 +3716,6 @@
   },
   {
    "yaml": "v: 9007199254740993\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -3739,7 +3733,6 @@
   },
   {
    "yaml": "v: 1.7976931348623157e309\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -3757,7 +3750,6 @@
   },
   {
    "yaml": "v: 1e400\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -3775,7 +3767,6 @@
   },
   {
    "yaml": "v: -1e400\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -3793,7 +3784,6 @@
   },
   {
    "yaml": "v: .inf\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -3811,7 +3801,6 @@
   },
   {
    "yaml": "v: .Inf\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -3829,7 +3818,6 @@
   },
   {
    "yaml": "v: .INF\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -3847,7 +3835,6 @@
   },
   {
    "yaml": "v: +.inf\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -3865,7 +3852,6 @@
   },
   {
    "yaml": "v: -.inf\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -3883,7 +3869,6 @@
   },
   {
    "yaml": "v: .nan\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -3901,7 +3886,6 @@
   },
   {
    "yaml": "v: .NaN\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -3919,7 +3903,6 @@
   },
   {
    "yaml": "v: .NAN\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -3937,7 +3920,6 @@
   },
   {
    "yaml": "v: 0o17\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -3955,7 +3937,6 @@
   },
   {
    "yaml": "v: 0x1F\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -3973,7 +3954,6 @@
   },
   {
    "yaml": "v: -0x10\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -3991,7 +3971,6 @@
   },
   {
    "yaml": "v: +0x10\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -4009,7 +3988,6 @@
   },
   {
    "yaml": "v: 0x7FFFFFFFFFFFFFFFF\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -4025,7 +4003,6 @@
   },
   {
    "yaml": "v: 0o777777777777777777777777\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -4041,7 +4018,6 @@
   },
   {
    "yaml": "v: 1e201\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -4059,7 +4035,6 @@
   },
   {
    "yaml": "v: 1700000000.123456\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -4077,7 +4052,6 @@
   },
   {
    "yaml": "v: ,b\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -4438,7 +4412,6 @@
   },
   {
    "yaml": "a: |\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -4454,7 +4427,6 @@
   },
   {
    "yaml": "a: >-\n\nb: 1\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -4562,7 +4534,6 @@
   },
   {
    "yaml": "g: [\n  a,\n  b\n]\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -4581,7 +4552,6 @@
   },
   {
    "yaml": "h: {\n  x: 1, # c\n  y: 2\n}\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -4612,7 +4582,6 @@
   },
   {
    "yaml": "a: {\n x: 1,\n}\n",
-   "native": false,
    "parse": {
     "$error": "YAML Parse error: Unexpected token"
    },
@@ -4625,7 +4594,6 @@
   },
   {
    "yaml": "a: [x, # c\n  y]\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -4644,7 +4612,6 @@
   },
   {
    "yaml": "a: [\n  x,   # c\n  y\n]\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -4892,7 +4859,6 @@
   },
   {
    "yaml": "[a]: b\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -4908,7 +4874,6 @@
   },
   {
    "yaml": "{a: 1}: b\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -4924,7 +4889,6 @@
   },
   {
    "yaml": ": x\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -4940,7 +4904,6 @@
   },
   {
    "yaml": "0x10: t\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -4956,7 +4919,6 @@
   },
   {
    "yaml": ".inf: r\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -5287,7 +5249,6 @@
   },
   {
    "yaml": "identities: {\n  # comment inside\n  deploy-bot: {kind: bot},\n  alice: {kind: user, profile: acme},\n}\n",
-   "native": false,
    "parse": {
     "$error": "YAML Parse error: Unexpected token"
    },
@@ -5624,7 +5585,6 @@
   },
   {
    "yaml": "a: x\t\nb:\ty\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -5644,7 +5604,6 @@
   },
   {
    "yaml": "a:\tb\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -5660,7 +5619,6 @@
   },
   {
    "yaml": "a:\n  \tb: 1\n",
-   "native": false,
    "parse": {
     "$error": "YAML Parse error: Tab characters cannot be used as indentation"
    },
@@ -5806,7 +5764,6 @@
   },
   {
    "yaml": "a: 1\rb: 2\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -5830,7 +5787,6 @@
   },
   {
    "yaml": "a: \u0001\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -5846,7 +5802,6 @@
   },
   {
    "yaml": "a: x y\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -5862,7 +5817,6 @@
   },
   {
    "yaml": "a: ﻿\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -5912,7 +5866,6 @@
   },
   {
    "yaml": "%YAML 1.2\n---\na: 1\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -5930,7 +5883,6 @@
   },
   {
    "yaml": "a: 1\n...\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -5948,7 +5900,6 @@
   },
   {
    "yaml": "---\na: 1\n---\nb: 2\n",
-   "native": false,
    "parse": [
     {
      "$o": [
@@ -5978,7 +5929,6 @@
   },
   {
    "yaml": "--- a: 1\n",
-   "native": false,
    "parse": {
     "$error": "YAML Parse error: Unexpected token"
    },
@@ -5991,7 +5941,6 @@
   },
   {
    "yaml": "a: 1\n---\n",
-   "native": false,
    "parse": [
     {
      "$o": [
@@ -6012,7 +5961,6 @@
   },
   {
    "yaml": "--- |\n  x\n",
-   "native": false,
    "parse": "x\n",
    "settings": {
     "$o": []
@@ -6021,7 +5969,6 @@
   },
   {
    "yaml": "a: &x 1\nb: *x\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -6045,7 +5992,6 @@
   },
   {
    "yaml": "base: &b {x: 1}\nd:\n  <<: *b\n  y: 2\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -6089,7 +6035,6 @@
   },
   {
    "yaml": "a: !!str 1\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -6105,7 +6050,6 @@
   },
   {
    "yaml": "a: !custom x\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -6121,7 +6065,6 @@
   },
   {
    "yaml": "a: !b\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -6137,7 +6080,6 @@
   },
   {
    "yaml": "a: &b\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -6153,7 +6095,6 @@
   },
   {
    "yaml": "a: *b\n",
-   "native": false,
    "parse": {
     "$error": "YAML Parse error: Unresolved alias"
    },
@@ -6166,7 +6107,6 @@
   },
   {
    "yaml": "! a: 1\n",
-   "native": false,
    "parse": {
     "$o": [
      [
@@ -6572,6 +6512,3125 @@
    "identities": {
     "$error": "<file>: YAML Parse error: Unexpected token"
    }
+  },
+  {
+   "yaml": "a: &x [1, 2]\nb: *x\nc: *x\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      [
+       {
+        "$n": "1"
+       },
+       {
+        "$n": "2"
+       }
+      ]
+     ],
+     [
+      "b",
+      [
+       {
+        "$n": "1"
+       },
+       {
+        "$n": "2"
+       }
+      ]
+     ],
+     [
+      "c",
+      [
+       {
+        "$n": "1"
+       },
+       {
+        "$n": "2"
+       }
+      ]
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: &x {k: v}\nb:\n  <<: *x\n  k: w\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$o": [
+        [
+         "k",
+         "v"
+        ]
+       ]
+      }
+     ],
+     [
+      "b",
+      {
+       "$o": [
+        [
+         "k",
+         "w"
+        ]
+       ]
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: &x {k: v, j: 1}\nb:\n  j: 2\n  <<: *x\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$o": [
+        [
+         "k",
+         "v"
+        ],
+        [
+         "j",
+         {
+          "$n": "1"
+         }
+        ]
+       ]
+      }
+     ],
+     [
+      "b",
+      {
+       "$o": [
+        [
+         "j",
+         {
+          "$n": "2"
+         }
+        ],
+        [
+         "k",
+         "v"
+        ]
+       ]
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: &x {k: 1}\nb: &y {k: 2, m: 3}\nc:\n  <<: [*x, *y]\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$o": [
+        [
+         "k",
+         {
+          "$n": "1"
+         }
+        ]
+       ]
+      }
+     ],
+     [
+      "b",
+      {
+       "$o": [
+        [
+         "k",
+         {
+          "$n": "2"
+         }
+        ],
+        [
+         "m",
+         {
+          "$n": "3"
+         }
+        ]
+       ]
+      }
+     ],
+     [
+      "c",
+      {
+       "$o": [
+        [
+         "k",
+         {
+          "$n": "1"
+         }
+        ],
+        [
+         "m",
+         {
+          "$n": "3"
+         }
+        ]
+       ]
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "\"<<\": {a: 1}\nb: 2\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "1"
+      }
+     ],
+     [
+      "b",
+      {
+       "$n": "2"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: &x 1\n*x : y\n",
+   "parse": {
+    "$o": [
+     [
+      "1",
+      "y"
+     ],
+     [
+      "a",
+      {
+       "$n": "1"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "&a a: &b b\n*b : *a\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "b"
+     ],
+     [
+      "b",
+      "a"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: &x\n  - 1\nb: *x\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      [
+       {
+        "$n": "1"
+       }
+      ]
+     ],
+     [
+      "b",
+      [
+       {
+        "$n": "1"
+       }
+      ]
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: &x\nb: *x\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      null
+     ],
+     [
+      "b",
+      null
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: &x &y 1\n",
+   "parse": {
+    "$error": "YAML Parse error: Multiple anchors"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Multiple anchors"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Multiple anchors"
+   }
+  },
+  {
+   "yaml": "&x\na: 1\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "1"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: *x\n&x b: 1\n",
+   "parse": {
+    "$error": "YAML Parse error: Unresolved alias"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unresolved alias"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unresolved alias"
+   }
+  },
+  {
+   "yaml": "a: &x 1\na2: &x 2\nb: *x\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "1"
+      }
+     ],
+     [
+      "a2",
+      {
+       "$n": "2"
+      }
+     ],
+     [
+      "b",
+      {
+       "$n": "2"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !!str &x 1\nb: *x\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "1"
+     ],
+     [
+      "b",
+      "1"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: &x !!str 1\nb: *x\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "1"
+     ],
+     [
+      "b",
+      "1"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "- &x a\n- *x\n",
+   "parse": [
+    "a",
+    "a"
+   ],
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: &x [1]\nb: {<<: *x}\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      [
+       {
+        "$n": "1"
+       }
+      ]
+     ],
+     [
+      "b",
+      {
+       "$o": []
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "base: &b\n  x: 1\nd:\n  <<: *b\n  <<: {y: 2}\n",
+   "parse": {
+    "$o": [
+     [
+      "base",
+      {
+       "$o": [
+        [
+         "x",
+         {
+          "$n": "1"
+         }
+        ]
+       ]
+      }
+     ],
+     [
+      "d",
+      {
+       "$o": [
+        [
+         "x",
+         {
+          "$n": "1"
+         }
+        ],
+        [
+         "y",
+         {
+          "$n": "2"
+         }
+        ]
+       ]
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: &anchor-with.dots 1\nb: *anchor-with.dots\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "1"
+      }
+     ],
+     [
+      "b",
+      {
+       "$n": "1"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: &x [*x]\n",
+   "rust": "a cyclic alias (an alias inside the node it names) is not supported",
+   "parse": {
+    "$error": "Maximum call stack size exceeded."
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: &x {k: *x}\n",
+   "rust": "a cyclic alias (an alias inside the node it names) is not supported",
+   "parse": {
+    "$error": "Maximum call stack size exceeded."
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "&x [*x, 1]\n",
+   "rust": "a cyclic alias (an alias inside the node it names) is not supported",
+   "parse": {
+    "$error": "Maximum call stack size exceeded."
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !!str 1\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "1"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !!int \"1\"\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "1"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !!int 1\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "1"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !!float 1\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "1"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !!bool true\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      true
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !!bool 1\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "1"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !!null ~\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      null
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !!null x\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "x"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !!str\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      ""
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      ""
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: ! 1\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "1"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !custom x\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "x"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !<tag:yaml.org,2002:str> 1\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "1"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !!str [1]\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      [
+       {
+        "$n": "1"
+       }
+      ]
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !!map {k: v}\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$o": [
+        [
+         "k",
+         "v"
+        ]
+       ]
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !e!x 1\n",
+   "parse": {
+    "$error": "YAML Parse error: Unresolved tag handle"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unresolved tag handle"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unresolved tag handle"
+   }
+  },
+  {
+   "yaml": "%TAG !e! tag:example.com,2000:\n---\na: !e!x 1\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "1"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !!str &x 1\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "1"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "! a: 1\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "1"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !!str !!int 1\n",
+   "parse": {
+    "$error": "YAML Parse error: Multiple tags"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Multiple tags"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Multiple tags"
+   }
+  },
+  {
+   "yaml": "!!str : x\n",
+   "parse": {
+    "$o": [
+     [
+      "",
+      "x"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !!int 0x10\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "16"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !!float .inf\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "Infinity"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !!str true\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "true"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: !!str null\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "null"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "%YAML 1.2\n---\na: 1\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "1"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "%YAML 1.1\n---\na: 1\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "1"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "%YAML 1.2\n%YAML 1.2\n---\na: 1\n",
+   "parse": {
+    "$error": "YAML Parse error: Multiple YAML directives"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Multiple YAML directives"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Multiple YAML directives"
+   }
+  },
+  {
+   "yaml": "%FOO bar baz\n---\na: 1\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "1"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "%YAML 1.2\na: 1\n",
+   "parse": {
+    "$error": "YAML Parse error: Unexpected token"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   }
+  },
+  {
+   "yaml": " %YAML 1.2\n---\n",
+   "parse": {
+    "$error": "YAML Parse error: Invalid directive"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Invalid directive"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Invalid directive"
+   }
+  },
+  {
+   "yaml": "a: 1\n...\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "1"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: 1\n...\n...\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "1"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "---\na: 1\n---\nb: 2\n",
+   "parse": [
+    {
+     "$o": [
+      [
+       "a",
+       {
+        "$n": "1"
+       }
+      ]
+     ]
+    },
+    {
+     "$o": [
+      [
+       "b",
+       {
+        "$n": "2"
+       }
+      ]
+     ]
+    }
+   ],
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "--- a: 1\n",
+   "parse": {
+    "$error": "YAML Parse error: Unexpected token"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   }
+  },
+  {
+   "yaml": "a: 1\n---\n",
+   "parse": [
+    {
+     "$o": [
+      [
+       "a",
+       {
+        "$n": "1"
+       }
+      ]
+     ]
+    },
+    null
+   ],
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "--- |\n  x\n",
+   "parse": "x\n",
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "---\n---\n",
+   "parse": [
+    null,
+    null
+   ],
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "--- 1\n--- 2\n",
+   "parse": [
+    {
+     "$n": "1"
+    },
+    {
+     "$n": "2"
+    }
+   ],
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: 1\n... # c\n---\nb: 2\n",
+   "parse": [
+    {
+     "$o": [
+      [
+       "a",
+       {
+        "$n": "1"
+       }
+      ]
+     ]
+    },
+    {
+     "$o": [
+      [
+       "b",
+       {
+        "$n": "2"
+       }
+      ]
+     ]
+    }
+   ],
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: 1\n... x\n",
+   "parse": {
+    "$error": "YAML Parse error: Unexpected token"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   }
+  },
+  {
+   "yaml": "...\n",
+   "parse": null,
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "---\n- a\n",
+   "parse": [
+    "a"
+   ],
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "--- - a\n",
+   "parse": {
+    "$error": "YAML Parse error: Unexpected token"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   }
+  },
+  {
+   "yaml": "--- [a]\n",
+   "parse": [
+    "a"
+   ],
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "--- {a: 1}\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "1"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "--- \"x\"\n",
+   "parse": "x",
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: \"x\n---\n\"\n",
+   "parse": {
+    "$error": "YAML Parse error: Unexpected character"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unexpected character"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unexpected character"
+   }
+  },
+  {
+   "yaml": "a: 'x\n...\n'\n",
+   "parse": {
+    "$error": "YAML Parse error: Unexpected character"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unexpected character"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unexpected character"
+   }
+  },
+  {
+   "yaml": "v: 0x10\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "16"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: -0x10\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "-16"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: +0x10\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "16"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 0X1F\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "0X1F"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 0x1f\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "31"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 0o17\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "15"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 0O17\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "0O17"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: -0o17\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "-15"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 0o8\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "0o8"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 0x\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "0x"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 0xg\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "0xg"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 0x7FFFFFFFFFFFFFFF\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "9223372036854776000"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 0xFFFFFFFFFFFFFFFF\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "18446744073709552000"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 0x10000000000000000\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "0x10000000000000000"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 0o777777777777777777777777\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "0o777777777777777777777777"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: .inf\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "Infinity"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: .Inf\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "Infinity"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: .INF\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "Infinity"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: +.inf\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "Infinity"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: -.inf\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "-Infinity"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: -.Inf\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "-Infinity"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: .nan\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "NaN"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: .NaN\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "NaN"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: .NAN\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "NaN"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: -.nan\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "-.nan"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: .inF\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      ".inF"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 1234567890123456\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "1234567890123456"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 9007199254740993\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "9007199254740992"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 12345678901234567890\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "12345678901234567000"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 1e400\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "Infinity"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: -1e400\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "-Infinity"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 1e201\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "1e+201"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 1.7976931348623157e309\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "Infinity"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 1700000000.123456\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "1700000000.123456"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 0.1e-400\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "0"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 1e-400\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "0"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: +.5\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "0.5"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: -.5e1\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      {
+       "$n": "-5"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 1e+\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "1e+"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 1.5.5\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "1.5.5"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 1e5e5\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "1e5e5"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 0b101\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "0b101"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 0e\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "0e"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: -\n",
+   "parse": {
+    "$error": "YAML Parse error: Unexpected token"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   }
+  },
+  {
+   "yaml": "v: +\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "+"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: -x\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "-x"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: +x\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "+x"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 1-1\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "1-1"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 1+1\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "1+1"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 0x1.5\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "0x1.5"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 1abc\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "1abc"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "v: 12e3x\n",
+   "parse": {
+    "$o": [
+     [
+      "v",
+      "12e3x"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "[0x10, .inf, -0o7]\n",
+   "parse": [
+    {
+     "$n": "16"
+    },
+    {
+     "$n": "Infinity"
+    },
+    {
+     "$n": "-7"
+    }
+   ],
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "{a: .nan}\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "NaN"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "0x10: hex key\n.inf: inf key\n-0: neg zero\n1e3: e key\n",
+   "parse": {
+    "$o": [
+     [
+      "0",
+      "neg zero"
+     ],
+     [
+      "16",
+      "hex key"
+     ],
+     [
+      "1000",
+      "e key"
+     ],
+     [
+      "Infinity",
+      "inf key"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "g: [\n  a,\n  b\n]\n",
+   "parse": {
+    "$o": [
+     [
+      "g",
+      [
+       "a",
+       "b"
+      ]
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "h: {\n  x: 1, # c\n  y: 2\n}\n",
+   "parse": {
+    "$o": [
+     [
+      "h",
+      {
+       "$o": [
+        [
+         "x",
+         {
+          "$n": "1"
+         }
+        ],
+        [
+         "y",
+         {
+          "$n": "2"
+         }
+        ]
+       ]
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: {\n x: 1,\n}\n",
+   "parse": {
+    "$error": "YAML Parse error: Unexpected token"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   }
+  },
+  {
+   "yaml": "a: [x, # c\n  y]\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      [
+       "x",
+       "y"
+      ]
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: [\n  x,   # c\n  y\n]\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      [
+       "x",
+       "y"
+      ]
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: [\n]\n",
+   "parse": {
+    "$error": "YAML Parse error: Unexpected token"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   }
+  },
+  {
+   "yaml": "a: [\nx]\n",
+   "parse": {
+    "$error": "YAML Parse error: Unexpected token"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   }
+  },
+  {
+   "yaml": "[\na]\n",
+   "parse": [
+    "a"
+   ],
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "{\na: 1}\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "1"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "identities: {\n  # comment inside\n  deploy-bot: {kind: bot},\n  alice: {kind: user, profile: acme},\n}\n",
+   "parse": {
+    "$error": "YAML Parse error: Unexpected token"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   }
+  },
+  {
+   "yaml": "a: [b,\n  c]\nd: e\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      [
+       "b",
+       "c"
+      ]
+     ],
+     [
+      "d",
+      "e"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a:\n  - [b,\n    c]\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      [
+       [
+        "b",
+        "c"
+       ]
+      ]
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: x\t\nb:\ty\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "x"
+     ],
+     [
+      "b",
+      "y"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a:\tb\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "b"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a:\n  \tb: 1\n",
+   "parse": {
+    "$error": "YAML Parse error: Tab characters cannot be used as indentation"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Tab characters cannot be used as indentation"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Tab characters cannot be used as indentation"
+   }
+  },
+  {
+   "yaml": "\ta: 1\n",
+   "parse": {
+    "$error": "YAML Parse error: Tab characters cannot be used as indentation"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Tab characters cannot be used as indentation"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Tab characters cannot be used as indentation"
+   }
+  },
+  {
+   "yaml": "a:\n\t- x\n",
+   "parse": {
+    "$error": "YAML Parse error: Tab characters cannot be used as indentation"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Tab characters cannot be used as indentation"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Tab characters cannot be used as indentation"
+   }
+  },
+  {
+   "yaml": "a: [\tx]\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      [
+       "x"
+      ]
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "- \ta\n",
+   "parse": [
+    "a"
+   ],
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: |\n\tx\n",
+   "parse": {
+    "$error": "YAML Parse error: Tab characters cannot be used as indentation"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Tab characters cannot be used as indentation"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Tab characters cannot be used as indentation"
+   }
+  },
+  {
+   "yaml": "a: \"x\n\ty\"\n",
+   "parse": {
+    "$error": "YAML Parse error: Unexpected character"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unexpected character"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unexpected character"
+   }
+  },
+  {
+   "yaml": "a: |\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      ""
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: >-\n\nb: 1\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      ""
+     ],
+     [
+      "b",
+      {
+       "$n": "1"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: |+\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      ""
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: >\n\n\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      ""
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: |\nb: 1\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      ""
+     ],
+     [
+      "b",
+      {
+       "$n": "1"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: |2\n  x\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "x\n"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: |1\n x\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "x\n"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: |-2\n   x\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      " x"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: |9\n x\n",
+   "parse": {
+    "$error": "YAML Parse error: Unexpected token"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unexpected token"
+   }
+  },
+  {
+   "yaml": "a: |0\n x\n",
+   "parse": {
+    "$error": "YAML Parse error: Unexpected character"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unexpected character"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unexpected character"
+   }
+  },
+  {
+   "yaml": "a: |++\n x\n",
+   "parse": {
+    "$error": "YAML Parse error: Unexpected character"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unexpected character"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unexpected character"
+   }
+  },
+  {
+   "yaml": "a: \"x\r\n  y\"\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "x\ny"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: 'x\r\n  y'\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "x\ny"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: x\r\n  y\r\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "x y"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "[a]: b\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "b"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "{a: 1}: b\n",
+   "parse": {
+    "$o": [
+     [
+      "[object Object]",
+      "b"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "[a, b]: c\n",
+   "parse": {
+    "$o": [
+     [
+      "a,b",
+      "c"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "[1, [2, 3]]: x\n",
+   "parse": {
+    "$o": [
+     [
+      "1,2,3",
+      "x"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "{}: x\n",
+   "parse": {
+    "$o": [
+     [
+      "[object Object]",
+      "x"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "[]: x\n",
+   "parse": {
+    "$o": [
+     [
+      "",
+      "x"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "? [a, b]\n: c\n",
+   "parse": {
+    "$o": [
+     [
+      "a,b",
+      "c"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "? {a: 1}\n: c\n",
+   "parse": {
+    "$o": [
+     [
+      "[object Object]",
+      "c"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": ": x\n",
+   "parse": {
+    "$o": [
+     [
+      "null",
+      "x"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "? a\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      null
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "? \n: x\n",
+   "parse": {
+    "$o": [
+     [
+      "null",
+      "x"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "[a]: 1\n[a]: 2\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "2"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: [b: c]\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      [
+       {
+        "$o": [
+         [
+          "b",
+          "c"
+         ]
+        ]
+       }
+      ]
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: \u0001\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "\u0001"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: x y\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "x y"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: ﻿\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "﻿"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: 1\rb: 2\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      {
+       "$n": "1"
+      }
+     ],
+     [
+      "b",
+      {
+       "$n": "2"
+      }
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: \n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      ""
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: é\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "é"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "é: ü\n",
+   "parse": {
+    "$o": [
+     [
+      "é",
+      "ü"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: \"\\x80\"\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      ""
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: \"\\ud83d\\ude00\"\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "😀"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: \"\\ud83d\"\n",
+   "parse": {
+    "$error": "YAML Parse error: Unexpected character"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unexpected character"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unexpected character"
+   }
+  },
+  {
+   "yaml": "a: \"\\U0010ffff\"\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "􏿿"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
+  },
+  {
+   "yaml": "a: \"\\U00110000\"\n",
+   "parse": {
+    "$error": "YAML Parse error: Unexpected character"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unexpected character"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unexpected character"
+   }
+  },
+  {
+   "yaml": "a: \u0000\n",
+   "parse": {
+    "$error": "YAML Parse error: Unexpected character"
+   },
+   "settings": {
+    "$error": "<file>: YAML Parse error: Unexpected character"
+   },
+   "identities": {
+    "$error": "<file>: YAML Parse error: Unexpected character"
+   }
+  },
+  {
+   "yaml": "a: x\n",
+   "parse": {
+    "$o": [
+     [
+      "a",
+      "x"
+     ]
+    ]
+   },
+   "settings": {
+    "$o": []
+   },
+   "identities": []
   }
  ]
 }

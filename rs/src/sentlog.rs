@@ -220,18 +220,21 @@ pub fn mark_ask_settled(cfg: &Config, channel: &str, ts: &str, exit: i32) {
 
 /// sentDbPath as the TypeScript prints it: SLACK_HUB_SENT_DB as given, else
 /// `path.join(HOME || os.homedir(), ".config", "slack-cli", "sent.sqlite")`.
+/// Never `Err` (the home directory is a string as JavaScript has it).
 pub fn sent_db_path_text(cfg: &Config) -> Result<String, HandBack> {
     match hub_env(cfg, "SENT_DB").filter(|p| !p.is_empty()) {
         Some(p) => Ok(p.to_string()),
-        None => Ok(settings::join(cfg.home().to_str().ok_or(HandBack)?, ".config/slack-cli/sent.sqlite")),
+        None => Ok(settings::join(&cfg.home().to_string_lossy(), ".config/slack-cli/sent.sqlite")),
     }
 }
 
 /// SentRow: one logged message as bun:sqlite reads it (a column's value as
-/// its storage class gives it). A value of a class the column cannot hold as
-/// the TypeScript writes it (a text `sent_at`, a blob anywhere, an integer
-/// past 2^53, text that is not UTF-8) is `HandBack`: what the JavaScript
-/// makes of it is its own.
+/// its storage class gives it). A value of a class the TypeScript never
+/// writes there is taken as JavaScript would coerce it where it is used:
+/// text not in UTF-8 with U+FFFD, a number in a text column as `String(n)`,
+/// text in a number column as `Number(s)`, a blob as `String(bytes)` (its
+/// bytes joined by `,`), an integer past 2^53 rounded, a column the table
+/// lacks as null (and a required one as "" or NaN).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SentRow {
     pub id: f64,
@@ -269,26 +272,30 @@ impl SentRow {
         self.agent_pid.unwrap_or(self.pid)
     }
 
-    fn read(row: &rusqlite::Row) -> Result<SentRow, HandBack> {
+    fn read(row: &rusqlite::Row) -> Result<SentRow, std::convert::Infallible> {
         use rusqlite::types::ValueRef;
-        let value = |name: &str| row.get_ref(name).map_err(|_| HandBack);
-        let text = |name: &str| -> Result<Option<String>, HandBack> {
-            match value(name)? {
-                ValueRef::Null => Ok(None),
-                ValueRef::Text(b) => Ok(Some(std::str::from_utf8(b).map_err(|_| HandBack)?.to_string())),
-                _ => Err(HandBack),
-            }
+        let value = |name: &str| row.get_ref(name).unwrap_or(ValueRef::Null);
+        let blob = |b: &[u8]| b.iter().map(u8::to_string).collect::<Vec<_>>().join(",");
+        let text = |name: &str| -> Result<Option<String>, std::convert::Infallible> {
+            Ok(match value(name) {
+                ValueRef::Null => None,
+                ValueRef::Text(b) => Some(String::from_utf8_lossy(b).into_owned()),
+                ValueRef::Integer(i) => Some(js::num_to_string(i as f64)),
+                ValueRef::Real(f) => Some(js::num_to_string(f)),
+                ValueRef::Blob(b) => Some(blob(b)),
+            })
         };
-        let number = |name: &str| -> Result<Option<f64>, HandBack> {
-            match value(name)? {
-                ValueRef::Null => Ok(None),
-                ValueRef::Integer(i) if i.unsigned_abs() <= 1 << 53 => Ok(Some(i as f64)),
-                ValueRef::Real(f) => Ok(Some(f)),
-                _ => Err(HandBack),
-            }
+        let number = |name: &str| -> Result<Option<f64>, std::convert::Infallible> {
+            Ok(match value(name) {
+                ValueRef::Null => None,
+                ValueRef::Integer(i) => Some(i as f64),
+                ValueRef::Real(f) => Some(f),
+                ValueRef::Text(b) => Some(js::string_to_number(&String::from_utf8_lossy(b))),
+                ValueRef::Blob(b) => Some(js::string_to_number(&blob(b))),
+            })
         };
-        let need = |v: Option<String>| v.ok_or(HandBack);
-        let need_n = |v: Option<f64>| v.ok_or(HandBack);
+        let need = |v: Option<String>| -> Result<String, std::convert::Infallible> { Ok(v.unwrap_or_default()) };
+        let need_n = |v: Option<f64>| -> Result<f64, std::convert::Infallible> { Ok(v.unwrap_or(f64::NAN)) };
         Ok(SentRow {
             id: need_n(number("id")?)?,
             kind: need(text("kind")?)?,
@@ -331,14 +338,20 @@ fn js_number(n: f64) -> rusqlite::types::Value {
     }
 }
 
-/// Every row a query gives. A failing query (a table without the columns it
-/// names) throws in the JavaScript: `HandBack`.
-fn rows(db: &Connection, sql: &str, params: &[&dyn rusqlite::ToSql]) -> Result<Vec<SentRow>, HandBack> {
-    let mut stmt = db.prepare(sql).map_err(|_| HandBack)?;
-    let mut q = stmt.query(params).map_err(|_| HandBack)?;
+/// Every row a query gives; a failing query (a table without the columns it
+/// names) is SQLite's message, which bun:sqlite throws.
+fn rows(db: &Connection, sql: &str, params: &[&dyn rusqlite::ToSql]) -> Result<Vec<SentRow>, String> {
+    let message = |e: rusqlite::Error| match e {
+        rusqlite::Error::SqliteFailure(_, Some(m)) => m,
+        rusqlite::Error::SqliteFailure(f, None) => rusqlite::ffi::code_to_str(f.extended_code).to_string(),
+        e => e.to_string(),
+    };
+    let mut stmt = db.prepare(sql).map_err(message)?;
+    let mut q = stmt.query(params).map_err(message)?;
     let mut out = Vec::new();
-    while let Some(r) = q.next().map_err(|_| HandBack)? {
-        out.push(SentRow::read(r)?);
+    while let Some(r) = q.next().map_err(message)? {
+        let Ok(row) = SentRow::read(r);
+        out.push(row);
     }
     Ok(out)
 }
@@ -360,7 +373,7 @@ pub fn query_sent(cfg: &Config, q: &SentQuery) -> Result<Option<Vec<SentRow>>, F
         return Err(Fail::Error("datatype mismatch".into()));
     }
     let limit = q.limit as i64;
-    let found = (|| -> Result<Vec<SentRow>, HandBack> {
+    let found = (|| -> Result<Vec<SentRow>, String> {
         Ok(match q.channel {
         Some(ch) => rows(
             &db,
@@ -370,12 +383,14 @@ pub fn query_sent(cfg: &Config, q: &SentQuery) -> Result<Option<Vec<SentRow>>, F
         None => rows(&db, "SELECT * FROM sent WHERE kind = ? ORDER BY sent_at DESC, id DESC LIMIT ?", params![q.kind, limit])?,
         })
     })()
-    .map_err(|HandBack| Fail::HandBack)?;
+    .map_err(Fail::Error)?;
     Ok(Some(found))
 }
 
 /// uncollectedAsks: logged asks nobody has collected, oldest first. No log
-/// file is no rows (it is not created); `Ok(None)` when it cannot be opened.
+/// file is no rows (it is not created); `Ok(None)` when it cannot be opened,
+/// or (Rust-only: the JavaScript throws SQLite's error) cannot be queried.
+/// Never `Err`.
 pub fn uncollected_asks(cfg: &Config, since_ms: f64) -> Result<Option<Vec<SentRow>>, HandBack> {
     if !sent_db_path(cfg).exists() {
         return Ok(Some(Vec::new()));
@@ -385,8 +400,8 @@ pub fn uncollected_asks(cfg: &Config, since_ms: f64) -> Result<Option<Vec<SentRo
         &db,
         "SELECT * FROM sent WHERE kind = 'ask' AND collected_at IS NULL AND sent_at >= ? ORDER BY sent_at ASC, id ASC",
         params![js_number(since_ms)],
-    )?;
-    Ok(Some(found))
+    );
+    Ok(found.ok())
 }
 
 /// Days from 1970-01-01 to `y`-`m`-`d` (proleptic Gregorian).
