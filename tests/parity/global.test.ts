@@ -20,7 +20,7 @@
 import { describe, test, expect } from "../harness.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ENABLED, WIN, answers, caseTest, native, HERE, ONE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, parity, run, same, type Case, type InlineFixtures, type Outcome, type Route } from "./runner.ts";
+import { ENABLED, WIN, answers, caseTest, native, seps, HERE, ONE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, parity, run, same, type Case, type InlineFixtures, type Outcome, type Route } from "./runner.ts";
 import { YAML_CASES, bunReads } from "./settings-yaml.ts";
 
 const THREAD: InlineFixtures = { "conversations.replies": { ok: true, messages: [{ user: "U00000001", ts: "1700000000.000100", text: "root" }] }, "users.info__user=U00000001": { ok: true, user: { id: "U00000001", name: "alice" } } };
@@ -165,7 +165,7 @@ const SETTINGS: Case[] = [
 // A document bun reads into an object that holds itself, which the binary
 // cannot hold: an error of its own, exit 1 (bun goes on).
 native("native: settings.yml the binary cannot hold", [
-  { name: "settings.yml: a cyclic alias", args: ["search", "q"], files: { [GLOBAL_SETTINGS]: "a: &x [*x]\n" }, expect: answers({ stderr: "<tmp>/home/.config/slack-hub/settings.yml: a cyclic alias (an alias inside the node it names) is not supported\n", exit: 1 }) },
+  { name: "settings.yml: a cyclic alias", args: ["search", "q"], files: { [GLOBAL_SETTINGS]: "a: &x [*x]\n" }, expect: (o) => answers({ stderr: "<tmp>/home/.config/slack-hub/settings.yml: a cyclic alias (an alias inside the node it names) is not supported\n", exit: 1 })({ ...o, stderr: seps(o.stderr) }) },
 ]);
 
 // ─────────────────────────────── the middleware ───────────────────────────────

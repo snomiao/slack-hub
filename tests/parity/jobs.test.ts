@@ -15,7 +15,7 @@ import { describe, expect } from "../harness.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  caseTest, modeIs, WIN, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, answers, dump, exits, handedBack, has, native, run, same,
+  caseTest, modeIs, seps, WIN, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, answers, dump, exits, handedBack, has, native, run, same,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 
@@ -167,8 +167,8 @@ const FORMERLY_HANDED_BACK: Case[] = [
 
 native("native: job files slack-hub did not write", [
   { name: "_post-worker: a job file that is not JSON", args: ["_post-worker", "bad.json"], files: { "work/bad.json": "{" }, expect: answers({ stderr: "bad.json: not a job file slack-hub wrote\n", exit: 1 }) },
-  { name: "jobs <id>: a job file that is not JSON", args: ["jobs", "m0000001-aaaa"], files: { [`${JOBS}/m0000001-aaaa.json`]: "{" }, expect: answers({ stderr: `<tmp>/home/${JOBS}/m0000001-aaaa.json: not a job file slack-hub wrote\n`, exit: 1 }) },
-  { name: "jobs: a status that is not a string", args: ["jobs"], files: { [`${JOBS}/m0000001-aaaa.json`]: job({ jobId: "m0000001-aaaa", status: 5 }) }, expect: answers({ stderr: `<tmp>/home/${JOBS}/m0000001-aaaa.json: not a job file slack-hub wrote\n`, exit: 1 }) },
+  { name: "jobs <id>: a job file that is not JSON", args: ["jobs", "m0000001-aaaa"], files: { [`${JOBS}/m0000001-aaaa.json`]: "{" }, expect: (o) => answers({ stderr: `<tmp>/home/${JOBS}/m0000001-aaaa.json: not a job file slack-hub wrote\n`, exit: 1 })({ ...o, stderr: seps(o.stderr) }) },
+  { name: "jobs: a status that is not a string", args: ["jobs"], files: { [`${JOBS}/m0000001-aaaa.json`]: job({ jobId: "m0000001-aaaa", status: 5 }) }, expect: (o) => answers({ stderr: `<tmp>/home/${JOBS}/m0000001-aaaa.json: not a job file slack-hub wrote\n`, exit: 1 })({ ...o, stderr: seps(o.stderr) }) },
 ]);
 
 const HANDED_BACK: Route[] = [

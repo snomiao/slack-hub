@@ -362,7 +362,7 @@ const FORMERLY_HANDED_BACK: Case[] = [
   { name: "alias ls: settings.yml with an anchor and an alias", args: ["alias", "ls"], files: { [`${SCOPE}/settings.yml`]: "a: &x {channel: C00000001}\nsubscriptions:\n  b: *x\n  c:\n    <<: *x\n    thread_ts: \"1700000000.000100\"\n" } },
   { name: "alias ls: settings.yml bun fails on", args: ["alias", "ls"], files: { [`${SCOPE}/settings.yml`]: "a: b: c\n" }, check: all(exits(1), has("stderr", "settings.yml: YAML Parse error: Unexpected token")) },
   { name: "alias unset: settings.local.yml bun fails on", args: ["alias", "unset", "x"], files: { [`${SCOPE}/settings.local.yml`]: "a: [b\n" }, check: exits(1) },
-  { name: "init: the registry is a directory", args: ["init"], files: { [`${REGISTRY}/`]: "" }, mask: [/scopes\.tmp-\d+-\d+/g], check: all(exits(1), has("stderr", "EISDIR")) },
+  { name: "init: the registry is a directory", args: ["init"], files: { [`${REGISTRY}/`]: "" }, mask: [/scopes\.tmp-\d+-\d+/g], check: all(exits(1), has("stderr", WIN ? "EPERM" : "EISDIR")) },
   { name: "inbox ls: an inbox file with a tag", args: ["inbox", "ls"], files: { [inboxFile("1")]: "ts: !!str 1\nchannel: C\ntext: x\n" } },
   { name: "inbox ls: an inbox file bun fails on is skipped", args: ["inbox", "ls"], files: { [inboxFile("1")]: "ts: '1\n", [inboxFile("2")]: entry("1700000000.000100") } },
   { name: "inbox ls: several documents", args: ["inbox", "ls", "--json"], files: { [inboxFile("1")]: "ts: '1'\nchannel: C\ntext: x\n---\nb: 2\n" } },
