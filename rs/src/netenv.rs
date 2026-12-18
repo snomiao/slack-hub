@@ -188,8 +188,11 @@ mod tests {
         assert_eq!(via(&[], "https://slack.com/api"), None);
         assert_eq!(via(&[("HTTPS_PROXY", "http://p:8080")], "https://slack.com/api").as_deref(), Some("http://p:8080"));
         assert_eq!(via(&[("HTTPS_PROXY", "http://p:8080")], "http://slack.com/api"), None);
-        assert_eq!(via(&[("https_proxy", "http://low"), ("HTTPS_PROXY", "http://up")], "https://x").as_deref(), Some("http://low"));
-        assert_eq!(via(&[("https_proxy", ""), ("HTTPS_PROXY", "http://up")], "https://x").as_deref(), Some("http://up"));
+        // Windows has one variable for both spellings.
+        if !cfg!(windows) {
+            assert_eq!(via(&[("https_proxy", "http://low"), ("HTTPS_PROXY", "http://up")], "https://x").as_deref(), Some("http://low"));
+            assert_eq!(via(&[("https_proxy", ""), ("HTTPS_PROXY", "http://up")], "https://x").as_deref(), Some("http://up"));
+        }
         assert_eq!(via(&[("HTTPS_PROXY", "\"\"")], "https://x"), None);
         assert_eq!(via(&[("ALL_PROXY", "p:3128")], "https://x").as_deref(), Some("http://p:3128"));
         assert_eq!(via(&[("ALL_PROXY", "socks5://p:1080")], "https://x"), None);

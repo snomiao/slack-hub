@@ -37,7 +37,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   AUTH, DEPLOY, DEPLOY_MATCHES, ENABLED, ONE, PAGED, PROFILES_FILE, RAW_JSON, RS_IMPL, SELF, TS_IMPL, USERS, WIN,
-  all, ch, exits, handedBack, has, nativeWithRoot, onATerminal, page, paged, parity, pkg, pm, run, user,
+  all, ch, exits, handedBack, has, native, nativeWithRoot, onATerminal, page, paged, parity, pkg, pm, run, user,
   type Case, type Impl, type InlineFixtures, type Outcome, type Route,
 } from "./parity/runner.ts";
 
@@ -360,11 +360,12 @@ const ENV_CASES: Case[] = [
   { name: "BUN_OPTIONS", args: ["search", "q"], env: { BUN_OPTIONS: "--smol" } },
   { name: "a cache.json that is not JSON", args: ["search", "q"], files: { ".config/slack-cli/cache.json": "{nope" } },
   // The home is USERPROFILE on Windows.
-  { name: "HOME unset", args: ["search", "q"], env: { HOME: null }, skip: { win32: "libuv gives a child the parent's USERPROFILE where its environment has none" } },
+  // Both runs then share the machine's real home: a search with no matches
+  // looks nobody up, so neither reads nor writes its cache.json.
+  { name: "HOME unset", args: ["search", "q"], env: { HOME: null }, fixtures: { "search.messages": page([]) }, skip: { win32: "libuv gives a child the parent's USERPROFILE where its environment has none" } },
   // Proxies and certificates, read as bun's fetch reads them (rs/src/netenv.rs).
   { name: "HTTPS_PROXY", args: ["search", "q"], env: { HTTPS_PROXY: "http://127.0.0.1:9" } },
   { name: "no_proxy", args: ["search", "q"], env: { no_proxy: "*" } },
-  { name: "a proxy in a dotenv file", args: ["search", "q"], files: { ".config/slack-cli/.env": "HTTP_PROXY=http://127.0.0.1:9\n" } },
   { name: "NODE_EXTRA_CA_CERTS", args: ["search", "q"], env: { NODE_EXTRA_CA_CERTS: "/nonexistent.pem" } },
   { name: "NODE_TLS_REJECT_UNAUTHORIZED in a dotenv file", args: ["search", "q"], files: { ".config/slack-cli/.env": "NODE_TLS_REJECT_UNAUTHORIZED=0\n" } },
 ];
@@ -403,6 +404,17 @@ const NATIVE_WITH_ROOT: Case[] = [
 // ─────────────────────────────── tests ───────────────────────────────
 
 parity("parity: TypeScript against Rust", [...SEARCH, ...NEWS_CASES, ...THREAD_CASES, ...ENV_CASES]);
+
+// A proxy that only a dotenv file of the CLI's own sets (~/.config/slack-cli/.env):
+// bun 1.4.0's fetch looked at proxies only as bun started, later bun at every
+// request; the binary uses it, as the newer bun does. The proxy here listens
+// nowhere, so the search fails at it, in the TypeScript's words.
+native("native: a proxy in a dotenv file is used", [
+  {
+    name: "a proxy in a dotenv file", args: ["search", "q"], files: { ".config/slack-cli/.env": "HTTP_PROXY=http://127.0.0.1:9\n" },
+    expect: (o) => { expect(o.exit).toBe(1); expect(o.stdout).toBe(""); expect(o.stderr).toMatch(/^Slack request failed on search\.messages\?.*: no answer from <mock>\n$/); expect(o.requests).toEqual([]); },
+  },
+]);
 
 handedBack("parity: what the binary hands back to the JavaScript", HANDED_BACK);
 
