@@ -7,7 +7,7 @@ use crate::config::HandBack;
 use crate::msgfmt::{self, Fmt};
 use crate::middleware::Ready;
 use crate::yargs::Argv;
-use crate::{js, newlines, out};
+use crate::{js, newlines, out, tz};
 use serde_json::Value;
 
 /// A count option as the native commands answer it: a whole number up to
@@ -58,102 +58,68 @@ pub fn boolean(argv: &Argv, key: &str) -> Option<bool> {
     argv.get(key)?.as_bool()
 }
 
-// ─────────────── the old narrow parser, for `Native::Legacy` handlers ───────────────
-//
-// Before rs/src/yargs.rs, each native command parsed its own arguments with
-// `parse` below and ran main()'s steps itself (`middleware::ready`). Such a
-// handler can be listed in main.rs' NATIVE table as `Native::Legacy` as it is;
-// move it to `Native::Handler` (read the argv, take the `Ready` it is given)
-// and drop its use of `parse`.
-
-#[allow(dead_code)]
-pub enum Kind {
-    /// A boolean option: `--json`.
-    Flag,
-    /// A number option, given as a plain decimal: `--count 10`, `--count=10`.
-    Number,
-    /// A string option: `-w acme`, `--workspace=acme`.
-    Name,
+/// A number option as the handler gets it, raw: what yargs gives (any
+/// number; the array of an option given twice; NaN or ±Infinity, which
+/// yargs.rs may hold as their `String()`), `null` when absent. The
+/// TypeScript only ever writes it (`String(limit)`, [`js::to_string`]) or
+/// compares and slices with it (`Number(limit)`, [`js::to_number`]).
+pub fn num(argv: &Argv, key: &str) -> Value {
+    argv.get(key).cloned().unwrap_or(Value::Null)
 }
 
-#[allow(dead_code)]
-pub struct Opt {
-    pub names: &'static [&'static str],
-    pub kind: Kind,
-}
-
-/// The global options every command takes (ts/cli.ts main()).
-#[allow(dead_code)]
-pub const GLOBAL: [Opt; 2] = [Opt { names: &["-w", "--workspace"], kind: Kind::Name }, Opt { names: &["--as-user"], kind: Kind::Flag }];
-
-#[allow(dead_code)]
-pub struct Parsed {
-    /// One per option, in the order given: its value, `"true"` for a flag.
-    pub values: Vec<Option<String>>,
-    pub positionals: Vec<String>,
-}
-
-/// Parse the arguments after the command name, or `None` for a shape this
-/// port does not answer (it is handed back then). Every option at most once;
-/// a value never starts with `-`; numbers are plain decimals of up to 9 digits.
-#[allow(dead_code)]
-pub fn parse(args: &[String], opts: &[&Opt], max_positionals: usize) -> Option<Parsed> {
-    let mut values: Vec<Option<String>> = vec![None; opts.len()];
-    let mut positionals = Vec::new();
-    let valid = |kind: &Kind, v: &str| -> bool {
-        match kind {
-            Kind::Number => v == "0" || (!v.starts_with('0') && (1..=9).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_digit())),
-            Kind::Name => !v.is_empty() && !v.starts_with('-'),
-            Kind::Flag => false,
-        }
-    };
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        let next = args.get(i + 1).map(String::as_str);
-        if !a.starts_with('-') {
-            if positionals.len() == max_positionals {
-                return None;
-            }
-            positionals.push(a.to_string());
-            i += 1;
-            continue;
-        }
-        let (name, inline) = match a.split_once('=') {
-            Some((n, v)) if n.starts_with("--") => (n, Some(v)),
-            _ => (a, None),
-        };
-        let k = opts.iter().position(|o| o.names.contains(&name))?;
-        if values[k].is_some() {
-            return None;
-        }
-        match (&opts[k].kind, inline) {
-            // yargs reads a following `true`/`false` as a boolean flag's value.
-            (Kind::Flag, None) if matches!(next, Some("true" | "false")) => return None,
-            (Kind::Flag, None) => values[k] = Some("true".into()),
-            (Kind::Flag, Some(_)) => return None,
-            (kind, Some(v)) => {
-                if !valid(kind, v) {
-                    return None;
-                }
-                values[k] = Some(v.to_string());
-            }
-            (kind, None) => {
-                let v = next?;
-                if !valid(kind, v) {
-                    return None;
-                }
-                values[k] = Some(v.to_string());
-                i += 1;
-            }
-        }
-        i += 1;
+/// `list.slice(0, end)`'s end: ToIntegerOrInfinity of `end` (NaN is 0),
+/// counted from the back when negative.
+pub fn slice_end(len: usize, end: f64) -> usize {
+    let e = if end.is_nan() { 0.0 } else { end.trunc() };
+    if e < 0.0 {
+        (len as f64 + e).max(0.0) as usize
+    } else {
+        e.min(len as f64) as usize
     }
-    Some(Parsed { values, positionals })
 }
 
+/// `list.slice(0, end)` in place.
+pub fn slice_to(list: &mut Vec<Value>, end: f64) {
+    let n = slice_end(list.len(), end);
+    list.truncate(n);
+}
+
+/// The TypeError JavaScriptCore throws calling a method a value does not
+/// have, e.g. `filter.toLowerCase()` on the array yargs makes of an option
+/// given twice: `<callee> is not a function. (In '<call>', '<callee>' is
+/// undefined)`.
+pub fn not_a_function(callee: &str, call: &str) -> Fail {
+    Fail::Error(format!("{callee} is not a function. (In '{call}', '{callee}' is undefined)"))
+}
+
+/// `r` for a check of the local clock (the time slice's `tz::check_local_clock`),
+/// which reads the zone bun would use: handed back while that check can fail.
 pub fn hand_back_on<T>(r: Result<T, HandBack>) -> T {
     r.unwrap_or_else(|HandBack| out::hand_back())
+}
+
+/// `new Date(ms)`'s local getters: [`tz::local_time`], or where that does not
+/// vouch for the moment (before 1970, after 2099), the same reading from the
+/// tz database in the process's zone (TZ, else the system's).
+pub fn local_time(ms: f64) -> Option<tz::LocalTime> {
+    if let Ok(t) = tz::local_time(ms) {
+        return t;
+    }
+    if !ms.is_finite() || ms.abs() > 8.64e15 {
+        return None;
+    }
+    let zone = std::env::var("TZ").ok().and_then(|n| jiff::tz::TimeZone::get(n.trim_start_matches(':')).ok()).unwrap_or_else(jiff::tz::TimeZone::system);
+    let at = jiff::Timestamp::from_millisecond(ms.trunc() as i64).ok()?;
+    let d = zone.to_datetime(at);
+    Some(tz::LocalTime {
+        year: i32::from(d.year()),
+        month0: d.month() as u32 - 1,
+        day: d.day() as u32,
+        weekday: d.weekday().to_sunday_zero_offset() as u32,
+        hour: d.hour() as u32,
+        minute: d.minute() as u32,
+        second: d.second() as u32,
+    })
 }
 
 /// The error a yargs command handler threw: its message, exit 1.
@@ -162,15 +128,33 @@ pub fn fail(message: &str) -> ! {
     out::exit(1)
 }
 
+/// How a handler ends on an error: its message, exit 1. A `Fail::HandBack`
+/// only comes from a helper of another module (rs/src/api.rs, resolve.rs,
+/// newlines.rs) and is passed on as it is.
+pub fn fail_with(e: Fail) -> ! {
+    match e {
+        Fail::HandBack => out::hand_back(),
+        e => fail(&e.message()),
+    }
+}
+
+/// main()'s token for the handler (`tok(argv)`) and the API client.
+pub fn start(ready: &Ready) -> (Api<'_>, &str) {
+    ready.tok();
+    // The middleware has ended the command already where there is no token.
+    let token = ready.token.as_deref().unwrap_or_default();
+    match Api::new(&ready.cfg) {
+        Ok(api) => (api, token),
+        Err(e) => fail_with(e),
+    }
+}
+
 /// What a native read does with main()'s context (`ready`: the token, the
 /// cookie, the config with any `@who` applied): `answer` works out every
 /// line, which is printed only once it is all there. An error is the
-/// handler's (message, exit 1); `Fail::HandBack` gives the invocation to the
-/// JavaScript.
+/// handler's (message, exit 1).
 pub fn serve(ready: &Ready, answer: impl FnOnce(&Api, &str, Option<&str>) -> Result<Vec<String>, Fail>) -> ! {
-    let Some(token) = ready.token.as_deref() else { out::hand_back() };
-    ready.tok();
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let (api, token) = start(ready);
     match answer(&api, token, ready.cookie.as_deref()) {
         Ok(lines) => {
             for line in &lines {
@@ -178,8 +162,7 @@ pub fn serve(ready: &Ready, answer: impl FnOnce(&Api, &str, Option<&str>) -> Res
             }
             out::exit(0)
         }
-        Err(Fail::HandBack) => out::hand_back(),
-        Err(e) => fail(&e.message()),
+        Err(e) => fail_with(e),
     }
 }
 
@@ -187,16 +170,12 @@ pub fn serve(ready: &Ready, answer: impl FnOnce(&Api, &str, Option<&str>) -> Res
 /// fail after printing some: `answer` prints with `out::out_held` and
 /// `out::err`, which hold every line, in order, until the command answers
 /// (or a rate-limit wait shows them, as the TypeScript would have by then).
-/// An error comes after the lines so far (exit 1); `Fail::HandBack` drops
-/// what is held and gives the invocation to the JavaScript.
+/// An error comes after the lines so far (exit 1).
 pub fn serve_as_it_goes(ready: &Ready, answer: impl FnOnce(&Api, &str, Option<&str>) -> Result<(), Fail>) -> ! {
-    let Some(token) = ready.token.as_deref() else { out::hand_back() };
-    ready.tok();
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let (api, token) = start(ready);
     match answer(&api, token, ready.cookie.as_deref()) {
         Ok(()) => out::exit(0),
-        Err(Fail::HandBack) => out::hand_back(),
-        Err(e) => fail(&e.message()),
+        Err(e) => fail_with(e),
     }
 }
 
