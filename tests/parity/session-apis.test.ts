@@ -12,7 +12,7 @@
 // passes the code reads it from the TypeScript's preview first.
 import { describe, expect } from "../harness.ts";
 import {
-  caseTest, ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, run, same, user,
+  caseTest, ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, native, run, same, user,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 
@@ -161,6 +161,9 @@ const TODOS_GATE: Case[] = [
   // --due through schedule.rs's parsePostAt/fmtPostAt port: the gate's `Due:` line.
   { name: "todos add --due <unix>: the gate's due line", args: ["todos", "add", LINK1, "--due", "1800000000"], env: { ...SESSION, ...QUIET }, fixtures: WRITE, check: all(exits(1), has("stdout", "  Due:    ")) },
   { name: "todos add --due <ISO>: parsed as the JavaScript does", args: ["todos", "add", LINK1, "--due", "2026-11-01T18:00"], env: { ...SESSION, ...QUIET }, fixtures: WRITE, check: has("stdout", "  Due:    2026-11-01 18:00:00") },
+  // --due as `new Date(…)` reads it beyond ISO 8601 (rs/src/js_date.rs).
+  { name: "todos add --due Dec 25 2026 10:00 PM", args: ["todos", "add", LINK1, "--due", "Dec 25 2026 10:00 PM"], env: { ...SESSION, ...QUIET }, fixtures: WRITE, check: has("stdout", "  Due:    2026-12-25 22:00:00 GMT+9") },
+  { name: "todos add --due 12/25/2026", args: ["todos", "add", LINK1, "--due", "12/25/2026"], env: { ...SESSION, ...QUIET }, fixtures: WRITE, check: has("stdout", "  Due:    2026-12-25 00:00:00 GMT+9") },
   { name: "todos add --due <ISO with Z>", args: ["todos", "add", LINK1, "--due", "2026-11-01T09:00:00Z"], env: { ...SESSION, ...QUIET }, fixtures: WRITE, check: has("stdout", "  Due:    ") },
   { name: "todos edit --due <ISO>", args: ["todos", "edit", LINK1, "--due", "2026-11-01 18:00"], env: { ...SESSION, ...QUIET }, fixtures: HAVE(), check: has("stdout", "  Due:    ") },
   { name: "todos add: the preview", args: ["todos", "add", LINK1], env: SESSION, fixtures: WRITE, check: all(exits(1), has("stdout", "  Action: add as a to-do"), has("stderr", "Rerun with --code="), notWritten("saved.add")) },
@@ -383,6 +386,15 @@ const MORE: Case[] = [
 
 sessionParity("parity: todos ls", TODOS_LS);
 sessionParity("parity: todos write gates", TODOS_GATE);
+// A --due past what a Date holds: the TypeScript's fmtPostAt dies on Intl's
+// RangeError, under bun's uncaught-error report; the binary says it in one
+// line, before any write.
+native("native: todos --due past what a Date holds", [
+  {
+    name: "todos add --due 99999999999999", args: ["todos", "add", LINK1, "--due", "99999999999999"], env: { ...SESSION, ...QUIET }, fixtures: WRITE,
+    expect: (o) => expect({ stdout: o.stdout, stderr: o.stderr, exit: o.exit, writes: o.requests.filter((r) => r.method.startsWith("saved.") && r.method !== "saved.list").length }).toEqual({ stdout: "", stderr: "RangeError: date value is not finite in DateTimeFormat format()\n", exit: 1, writes: 0 }),
+  },
+]);
 sessionParity("parity: todos write gates with the clock", TODOS_CLOCK);
 confirmed("parity: todos writes", TODOS_WRITTEN);
 sessionParity("parity: drafts reads", DRAFTS_READ);
