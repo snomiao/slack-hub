@@ -411,34 +411,6 @@ pub fn slice_utf16(s: &str, n: usize) -> String {
     String::from_utf16_lossy(&units)
 }
 
-/// Characters whose `toLowerCase` the binary does not answer for, because a
-/// runtime may give another lower case than the one recorded from bun in
-/// rs/src/unicode.rs (rustdesk.skill's reasoning and blocks, whose generator
-/// this crate's is):
-///
-/// - the capital sigma, whose lower case depends on what is around it;
-/// - the blocks whose case pairs came with Unicode 14 or later, which a bun
-///   with an older ICU lower-cases otherwise or not at all;
-/// - every code point the table's Unicode leaves unassigned, which a later
-///   Unicode may give a lower case;
-/// - every code point whose lower case in Rust's own tables is not the
-///   table's: those follow the toolchain that built the binary.
-///
-/// The answer itself always comes from the table, never from Rust's tables.
-pub fn lowercase_unsure(c: char) -> bool {
-    matches!(c as u32,
-        0x3a3 // Σ: σ or ς by its neighbours
-        | 0x1c80..=0x1c8f // Cyrillic Extended-C
-        | 0x2c00..=0x2c5f // Glagolitic
-        | 0xa720..=0xa7ff // Latin Extended-D
-        | 0x10570..=0x105bf // Vithkuqi
-        | 0x10d40..=0x10d8f // Garay
-        | 0x16ea0..=0x16edf // Beria Erfe
-        | 0x1e900..=0x1e95f // Adlam
-    ) || !assigned(c)
-        || !rust_agrees(c)
-}
-
 /// The table's lower case of `c`, `None` where that is `c` itself.
 fn table_lower(c: char) -> Option<&'static str> {
     let at = unicode::LOWER.binary_search_by_key(&(c as u32), |&(code, _)| code).ok()?;
@@ -452,67 +424,71 @@ pub fn assigned(c: char) -> bool {
     at > 0 && code <= unicode::ASSIGNED[at - 1].1
 }
 
-/// Whether Rust's `to_lowercase` gives what the table says.
-fn rust_agrees(c: char) -> bool {
-    match table_lower(c) {
-        Some(lower) => c.to_lowercase().eq(lower.chars()),
-        None => c.to_lowercase().eq([c]),
-    }
+thread_local! {
+    /// Unicode's Final_Sigma context (SpecialCasing.txt), which ICU applies
+    /// to a capital sigma: after a cased letter (case-ignorable ones between)
+    /// and not before one.
+    static FINAL_SIGMA: crate::jsre::Re =
+        crate::jsre::Re::new("(?<=\\p{Cased}\\p{Case_Ignorable}*)\\u03a3(?!\\p{Case_Ignorable}*\\p{Cased})", "gu").expect("a pattern of our own");
 }
 
-/// `text.toLowerCase()`, or `None` where the runtime's answer is not certain
-/// (the caller hands back then).
+/// `text.toLowerCase()`: each character's lower case from the table recorded
+/// under bun (rs/src/unicode.rs), whatever the toolchain's own tables say,
+/// and a capital sigma σ, or ς where it ends a word (Final_Sigma), as ICU
+/// lowers it. Always `Some`.
+///
+/// Where a runtime may differ: a bun whose ICU has another Unicode than the
+/// table's (case pairs added since, code points the table leaves
+/// unassigned), and the Final_Sigma context, read with regress's Cased and
+/// Case_Ignorable, whose Unicode may lag the table's.
 pub fn to_lower(text: &str) -> Option<String> {
     if text.is_ascii() {
         return Some(text.to_ascii_lowercase());
     }
+    let finals: Vec<usize> = if text.contains('\u{3a3}') {
+        let units = crate::jsre::utf16(text);
+        FINAL_SIGMA.with(|re| re.all(&units).into_iter().map(|m| m.start).collect())
+    } else {
+        Vec::new()
+    };
     let mut out = String::with_capacity(text.len());
+    let mut at = 0;
     for c in text.chars() {
-        if lowercase_unsure(c) {
-            return None;
+        if c == '\u{3a3}' {
+            out.push(if finals.contains(&at) { '\u{3c2}' } else { '\u{3c3}' });
+        } else {
+            match table_lower(c) {
+                Some(lower) => out.push_str(lower),
+                None => out.push(c),
+            }
         }
-        match table_lower(c) {
-            Some(lower) => out.push_str(lower),
-            None => out.push(c),
-        }
+        at += c.len_utf16();
     }
     Some(out)
 }
 
-/// `text.toLowerCase()` for comparing with a text whose lower case is known.
-/// A capital sigma becomes σ or ς by its neighbours; it is written σ here
-/// and `sigma` says it was there. Either way it is a letter only a text
-/// holding σ or ς can meet, so `equals` and `includes` are certain unless the
-/// other text holds one (`None` then: hand back).
+/// `text.toLowerCase()` for comparing with another text: `text` the lower
+/// case, `sigma` whether a capital sigma was in it.
 pub struct Lower {
     pub text: String,
     pub sigma: bool,
 }
 
 impl Lower {
-    fn unsure_against(&self, other: &str) -> bool {
-        self.sigma && other.contains(['σ', 'ς'])
-    }
-
-    /// `this === other`.
+    /// `this === other`. Always `Some`.
     pub fn equals(&self, other: &str) -> Option<bool> {
-        (!self.unsure_against(other)).then(|| self.text == other)
+        Some(self.text == other)
     }
 
-    /// `this.includes(needle)`.
+    /// `this.includes(needle)`. Always `Some`.
     pub fn includes(&self, needle: &str) -> Option<bool> {
-        (!self.unsure_against(needle)).then(|| self.text.contains(needle))
+        Some(self.text.contains(needle))
     }
 }
 
-/// `text.toLowerCase()` as a `Lower`; `None` where any other character's
-/// lower case is not certain.
+/// `text.toLowerCase()` as a `Lower`. Always `Some`.
 pub fn to_lower_sigma(text: &str) -> Option<Lower> {
-    if !text.contains('Σ') {
-        return to_lower(text).map(|text| Lower { text, sigma: false });
-    }
-    let parts: Option<Vec<String>> = text.split('Σ').map(to_lower).collect();
-    Some(Lower { text: parts?.join("σ"), sigma: true })
+    Some(Lower { text: to_lower(text)?, sigma: text.contains('\u{3a3}') })
 }
 
 /// String.prototype.replace's GetSubstitution for a match without capture
@@ -569,15 +545,170 @@ pub fn replace_all(haystack: &str, needle: &str, replacement: &str) -> String {
 }
 
 /// `JSON.parse(text)` where a throw is caught: `Ok(None)` when it throws,
-/// `Ok(Some(value))` when serde_json reads it as JSON.parse does, and
-/// `Err(())` for JSON that serde_json does not take (numbers out of range,
-/// lone surrogates, deep nesting): what that JavaScript does with it cannot
-/// be reproduced here.
+/// `Ok(Some(value))` when it reads (see `parse_json`). Never `Err`.
 pub fn json_parse(text: &str) -> Result<Option<Value>, ()> {
+    Ok(parse_json(text))
+}
+
+/// `JSON.parse(text)`, `None` where it throws (a SyntaxError).
+///
+/// serde_json reads what it can; JSON that JSON.parse takes and serde_json
+/// does not is read here as JavaScript holds it, as close as a
+/// `serde_json::Value` can carry it:
+/// - a lone surrogate escape (`"\ud800"`) is U+FFFD, which is what printing
+///   the JavaScript string as UTF-8 writes (`JSON.stringify` would write the
+///   escape instead);
+/// - a number past f64 (`1e400`), Infinity to JavaScript, is `null`, which is
+///   what `JSON.stringify` writes for it (`String()` would write `Infinity`);
+/// - nesting deeper than serde_json's limit is read whole.
+pub fn parse_json(text: &str) -> Option<Value> {
     match serde_json::from_str::<Value>(text) {
-        Ok(v) => Ok(Some(v)),
-        Err(_) if crate::api::js_json_parses(text) => Err(()),
-        Err(_) => Ok(None),
+        Ok(v) => Some(v),
+        Err(_) if crate::api::js_json_parses(text) => Some(Lenient { b: text.as_bytes(), i: 0 }.document()),
+        Err(_) => None,
+    }
+}
+
+/// The reader behind `parse_json`, for text `js_json_parses` has accepted
+/// (so it never meets a syntax error), without recursion.
+struct Lenient<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+/// An array or object being read.
+enum Open {
+    Array(Vec<Value>),
+    Object(Map<String, Value>, String),
+}
+
+impl Lenient<'_> {
+    fn ws(&mut self) {
+        while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\t' | b'\n' | b'\r') {
+            self.i += 1;
+        }
+    }
+
+    fn document(&mut self) -> Value {
+        let mut stack: Vec<Open> = Vec::new();
+        loop {
+            self.ws();
+            let mut value = match self.b[self.i] {
+                b'{' | b'[' => {
+                    let open = self.b[self.i];
+                    self.i += 1;
+                    self.ws();
+                    if self.b[self.i] == if open == b'{' { b'}' } else { b']' } {
+                        self.i += 1;
+                        if open == b'{' { Value::Object(Map::new()) } else { Value::Array(Vec::new()) }
+                    } else {
+                        stack.push(if open == b'{' { Open::Object(Map::new(), self.key()) } else { Open::Array(Vec::new()) });
+                        continue;
+                    }
+                }
+                b'"' => Value::String(self.string()),
+                b't' => {
+                    self.i += 4;
+                    Value::Bool(true)
+                }
+                b'f' => {
+                    self.i += 5;
+                    Value::Bool(false)
+                }
+                b'n' => {
+                    self.i += 4;
+                    Value::Null
+                }
+                _ => self.number(),
+            };
+            // The value ends what it is in, or that goes on.
+            loop {
+                let Some(top) = stack.last_mut() else { return value };
+                match top {
+                    Open::Array(a) => a.push(value),
+                    Open::Object(m, k) => {
+                        m.insert(std::mem::take(k), value);
+                    }
+                }
+                self.ws();
+                let c = self.b[self.i];
+                self.i += 1;
+                if c == b',' {
+                    if let Some(Open::Object(_, k)) = stack.last_mut() {
+                        *k = self.key();
+                    }
+                    break;
+                }
+                value = match stack.pop() {
+                    Some(Open::Array(a)) => Value::Array(a),
+                    Some(Open::Object(m, _)) => Value::Object(m),
+                    None => unreachable!("a closing bracket has its opening one"),
+                };
+            }
+        }
+    }
+
+    /// A key and its colon.
+    fn key(&mut self) -> String {
+        self.ws();
+        let k = self.string();
+        self.ws();
+        self.i += 1;
+        k
+    }
+
+    /// A string at its opening quote: its UTF-16 code units, a lone
+    /// surrogate among them U+FFFD.
+    fn string(&mut self) -> String {
+        self.i += 1;
+        let mut units: Vec<u16> = Vec::new();
+        loop {
+            let c = self.b[self.i];
+            match c {
+                b'"' => break,
+                b'\\' => {
+                    let e = self.b[self.i + 1];
+                    self.i += 2;
+                    let unit = match e {
+                        b'b' => 8,
+                        b'f' => 12,
+                        b'n' => 10,
+                        b'r' => 13,
+                        b't' => 9,
+                        b'u' => {
+                            let hex = std::str::from_utf8(&self.b[self.i..self.i + 4]).expect("hex digits");
+                            self.i += 4;
+                            u16::from_str_radix(hex, 16).expect("hex digits")
+                        }
+                        other => u16::from(other),
+                    };
+                    units.push(unit);
+                }
+                _ => {
+                    let len = match c {
+                        0..=0x7f => 1,
+                        0xc0..=0xdf => 2,
+                        0xe0..=0xef => 3,
+                        _ => 4,
+                    };
+                    let ch = std::str::from_utf8(&self.b[self.i..self.i + len]).expect("the text is UTF-8");
+                    units.extend(ch.encode_utf16());
+                    self.i += len;
+                }
+            }
+        }
+        self.i += 1;
+        String::from_utf16_lossy(&units)
+    }
+
+    /// A number as serde_json reads it, or `null` past f64.
+    fn number(&mut self) -> Value {
+        let start = self.i;
+        while self.i < self.b.len() && matches!(self.b[self.i], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9') {
+            self.i += 1;
+        }
+        let lexeme = std::str::from_utf8(&self.b[start..self.i]).expect("ASCII");
+        serde_json::from_str::<Value>(lexeme).unwrap_or(Value::Null)
     }
 }
 
@@ -590,8 +721,16 @@ mod tests {
         assert_eq!(json_parse(r#"{"a":[1]}"#), Ok(Some(serde_json::json!({ "a": [1] }))));
         assert_eq!(json_parse("{not json"), Ok(None));
         assert_eq!(json_parse("\u{feff}{}"), Ok(None));
-        assert_eq!(json_parse(r#"{"x":1e400}"#), Err(()));
-        assert_eq!(json_parse(r#""\ud800""#), Err(()));
+        assert_eq!(json_parse(r#"{"x":1e400,"y":[1,-1e999,2.5]}"#), Ok(Some(serde_json::json!({ "x": null, "y": [1, null, 2.5] }))));
+        assert_eq!(json_parse(r#"{"s":"a\ud800b\ud83d\ude00\n\u00e9é","t":[{},[]],"s":"\udc00"}"#), Ok(Some(serde_json::json!({ "s": "\u{fffd}", "t": [{}, []] }))));
+        assert_eq!(json_parse(r#"["\ud800", {"k\ud800": true}, false, null, "😀\"\\\/"]"#), Ok(Some(serde_json::json!(["\u{fffd}", { "k\u{fffd}": true }, false, null, "😀\"\\/"]))));
+        let deep = format!("{}1e400{}", "[".repeat(300), "]".repeat(300));
+        let mut v = parse_json(&deep).unwrap();
+        for _ in 0..300 {
+            v = v.as_array().unwrap()[0].clone();
+        }
+        assert_eq!(v, Value::Null);
+        assert_eq!(parse_json(r#"{"a":"\ud800""#), None);
     }
 
     #[test]
@@ -651,10 +790,10 @@ mod tests {
         assert_eq!(slice_utf16("ab", 60), "ab");
         assert_eq!(to_lower("GENERAL-Ünï"), Some("general-ünï".into()));
         assert_eq!(to_lower("İD Kelvin \u{212a}"), Some("i\u{307}d kelvin k".into()));
-        assert_eq!(to_lower("ΣΑ"), None);
-        for unsure in ["\u{ab6c}", "\u{1df40}", "\u{1c89}", "\u{10ffff}"] {
-            assert_eq!(to_lower(unsure), None, "{unsure:?}");
-        }
+        assert_eq!(to_lower("ΣΑ ΟΔΟΣ ΣΣ Σ. ΑΣ'Σ"), Some("σα οδος σς σ. ασ'ς".into()));
+        assert_eq!(to_lower("\u{ab6c}\u{1c89}\u{10ffff}\u{1e900}"), Some("\u{ab6c}\u{1c8a}\u{10ffff}\u{1e922}".into()));
+        let l = to_lower_sigma("ΣΤΑΘΗΣ").unwrap();
+        assert_eq!((l.text.as_str(), l.sigma, l.equals("σταθης"), l.includes("θης")), ("σταθης", true, Some(true), Some(true)));
     }
 
     #[test]
@@ -662,13 +801,10 @@ mod tests {
         assert!(unicode::LOWER.windows(2).all(|w| w[0].0 < w[1].0));
         assert!(unicode::ASSIGNED.windows(2).all(|w| w[0].1 + 1 < w[1].0));
         let mut disagree = 0;
-        for c in (0..=0x10ffffu32).filter_map(char::from_u32) {
+        for c in (0..=0x10ffffu32).filter_map(char::from_u32).filter(|&c| c != '\u{3a3}') {
             let table: String = table_lower(c).map_or_else(|| c.to_string(), String::from);
-            if let Some(ours) = to_lower(&c.to_string()) {
-                assert_eq!(ours, table, "U+{:04X}", c as u32);
-            }
+            assert_eq!(to_lower(&c.to_string()).as_deref(), Some(table.as_str()), "U+{:04X}", c as u32);
             if c.to_lowercase().collect::<String>() != table {
-                assert!(lowercase_unsure(c), "U+{:04X}", c as u32);
                 disagree += 1;
             }
         }

@@ -379,8 +379,8 @@ mod tests {
         assert!(looks_like_channel_id("C00000001") && looks_like_channel_id("G12345678") && !looks_like_channel_id("D12345678") && !looks_like_channel_id("C1234567"));
         assert_eq!(channel_name("#Dev-Ops").as_deref(), Some("dev-ops"));
         assert_eq!(channel_name("##x").as_deref(), Some("#x"));
-        assert_eq!(channel_name("Σ"), None);
-        assert!(resolvable("@alice") && resolvable("U1") && resolvable("@U0000001") && resolvable("bob") && !resolvable("@Σ"));
+        assert_eq!(channel_name("ΣΑΣ").as_deref(), Some("σας"));
+        assert!(resolvable("@alice") && resolvable("U1") && resolvable("@U0000001") && resolvable("bob") && resolvable("@Σ"));
     }
 
     #[test]

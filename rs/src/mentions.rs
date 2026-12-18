@@ -4,9 +4,9 @@
 //! Unicode scripts, so they run on an ECMAScript engine (rs/src/jsre.rs).
 //!
 //! Directory lookups are fail-soft as there: a failed users.list or channel
-//! member read leaves the tokens "unavailable", never fails the send. Only a
-//! name this binary cannot lower-case as the TypeScript's runtime would is a
-//! `HandBack`.
+//! member read leaves the tokens "unavailable", never fails the send. The
+//! `HandBack` in the signatures is never returned (names are lower-cased
+//! from the table, js::to_lower).
 
 use crate::api::{Api, Fail};
 use crate::config::HandBack;

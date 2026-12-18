@@ -80,24 +80,18 @@ pub fn thread_participants(msgs: &[Value]) -> HashSet<String> {
     out
 }
 
-/// `s.toLowerCase()` from the table recorded under bun (js::to_lower);
-/// `HandBack` where this binary cannot be sure the TypeScript's runtime gives
-/// the same — unless a write has been sent, when nothing can be handed back
-/// any more and Rust's own lower case is the best answer left.
+/// `s.toLowerCase()` from the table recorded under bun (js::to_lower).
+/// Never `Err`.
 pub fn to_lower(s: &str) -> Result<String, HandBack> {
-    match crate::js::to_lower(s) {
-        Some(l) => Ok(l),
-        None if crate::out::wrote() => Ok(s.to_lowercase()),
-        None => Err(HandBack),
-    }
+    Ok(crate::js::to_lower(s).unwrap_or_else(|| s.to_lowercase()))
 }
 
 /// normalizeForDup: lower case, Slack's `<@…>`/`<#…>`/`<!…>` markup and
 /// punctuation as spaces, whitespace collapsed, trimmed.
 fn normalize_for_dup(s: &str) -> Result<String, HandBack> {
-    let markup = Re::new("<[@#!][^>]+>", "g").map_err(|_| HandBack)?;
-    let punct = Re::new("[^\\p{L}\\p{N}\\s]", "gu").map_err(|_| HandBack)?;
-    let ws = Re::new("\\s+", "g").map_err(|_| HandBack)?;
+    let markup = Re::new("<[@#!][^>]+>", "g").expect("the TypeScript's own pattern");
+    let punct = Re::new("[^\\p{L}\\p{N}\\s]", "gu").expect("the TypeScript's own pattern");
+    let ws = Re::new("\\s+", "g").expect("the TypeScript's own pattern");
     let t = markup.replace_all_str(&to_lower(s)?, " ");
     let t = punct.replace_all_str(&t, " ");
     let t = ws.replace_all_str(&t, " ");
