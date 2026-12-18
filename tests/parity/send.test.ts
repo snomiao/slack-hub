@@ -16,7 +16,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  STDIN_TEXT_ON_WINDOWS, backOnWindows, caseTest, ENABLED, HERE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, onATerminal, run, same, user,
+  STDIN_TEXT_ON_WINDOWS, backOnWindows, caseTest, ENABLED, HERE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, native, onATerminal, run, same, user,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 import { bunGives } from "./write-text.ts";
@@ -341,15 +341,30 @@ const SHAPES: Case[] = [
 ];
 
 // A recipient in Casablanca: from September 2026 bun's own ICU (Linux,
-// Windows) reads the zone's clock an hour off the binary's tz database, so
-// the binary hands the gate back there (rs/src/tz.rs READ_DIFFERENTLY_ICU).
-// Apple's zone data, which bun reads on macOS, reads it as the binary does:
-// there the binary answers the gate itself.
+// Windows) reads the zone's clock an hour ahead of the binary's tz database
+// (rs/src/tz.rs READ_DIFFERENTLY_ICU), which has Morocco back on UTC; the
+// binary prints its own reading there. Apple's zone data, which bun reads on
+// macOS, reads it as the binary does.
 const CASABLANCA: InlineFixtures = { ...DM_OPEN, "users.info__user=U00000001": user("U00000001", "alice", { tz: "Africa/Casablanca" }) };
-const CASABLANCA_ON_MACOS = "Apple's zone data reads Casablanca's clock as the binary does: answered natively there (`gate: a recipient in Casablanca, on macOS`)";
-const CASABLANCA_HANDED_BACK = "bun's own ICU reads Casablanca's clock an hour off the binary's: handed back here (`hand-back: a recipient in a zone whose rules the binary does not share`)";
+const CASABLANCA_ON_MACOS = "Apple's zone data reads Casablanca's clock as the binary does: compared with bun there (`gate: a recipient in Casablanca, on macOS`)";
+const CASABLANCA_ELSEWHERE = "bun's own ICU reads Casablanca's clock an hour ahead of the binary's: answered natively (`gate: a recipient in Casablanca, the binary's reading`)";
 sendParity("parity: send's gate, a recipient in Casablanca", [
-  { name: "gate: a recipient in Casablanca, on macOS", args: ["send", "D00000001", "x"], env: { SLACK_HUB_ATTRIBUTION: "off" }, fixtures: CASABLANCA, skip: { linux: CASABLANCA_HANDED_BACK, win32: CASABLANCA_HANDED_BACK }, check: has("stdout", "(Africa/Casablanca, recipient)") },
+  { name: "gate: a recipient in Casablanca, on macOS", args: ["send", "D00000001", "x"], env: { SLACK_HUB_ATTRIBUTION: "off" }, fixtures: CASABLANCA, skip: { linux: CASABLANCA_ELSEWHERE, win32: CASABLANCA_ELSEWHERE }, check: has("stdout", "(Africa/Casablanca, recipient)") },
+]);
+native("native: send's gate, a recipient in Casablanca", [
+  {
+    name: "gate: a recipient in Casablanca, the binary's reading", args: ["send", "D00000001", "x"], env: { SLACK_HUB_ATTRIBUTION: "off" }, fixtures: CASABLANCA, skip: { darwin: CASABLANCA_ON_MACOS },
+    // The gate, answered, its clock line in Morocco's time of the tz
+    // database's 2026f: UTC. (The runner writes `<now>` only for the time
+    // bun's Intl gives, which on Linux and Windows is an hour ahead.)
+    expect: (o) => {
+      const utc = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", hour12: false, weekday: "short", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(ms);
+      const line = (stamp: string) => `🕐 ${stamp} (Africa/Casablanca, recipient)`;
+      const clock = o.stdout.split("\n").find((l) => l.startsWith("🕐 "));
+      const now = Date.now();
+      expect({ exit: o.exit, clock: [line("<now>"), line(utc(now)), line(utc(now - 60_000))].includes(clock ?? "") ? "UTC" : clock }).toEqual({ exit: 1, clock: "UTC" });
+    },
+  },
 ]);
 
 // What the binary leaves to the JavaScript: argv values it does not carry,
@@ -361,7 +376,6 @@ const HANDED_BACK: Route[] = [
   { name: "hand-back: a pack whose choice_patterns is an object", args: ["send", "#general", "x"], env: QUIET, files: { "work/.slack-hub/locales/en.json": '{"lang":"en","choice_patterns":{"a":"x"}}' } },
   { name: "hand-back: auth.test's user id is not a string", args: ["send", "#general", "x"], env: QUIET, fixtures: { ...BASE, "auth.test": { ok: true, user_id: 5, user: "me" } }, requests: "some" },
   { name: "hand-back: a name with a capital sigma to compare", args: ["send", "#general", "@alice"], env: QUIET, fixtures: { ...BASE, "users.list": { ok: true, members: [{ id: "U1", name: "ΣΑΣ" }] } }, requests: "some" },
-  { name: "hand-back: a recipient in a zone whose rules the binary does not share", args: ["send", "D00000001", "x"], env: { SLACK_HUB_ATTRIBUTION: "off" }, fixtures: CASABLANCA, requests: "some", skip: { darwin: CASABLANCA_ON_MACOS } },
 ];
 sendParity("parity: send's command lines, as yargs reads them", SHAPES.map(q));
 
