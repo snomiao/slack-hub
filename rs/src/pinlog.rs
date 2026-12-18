@@ -153,6 +153,15 @@ fn fs_fail(e: &std::io::Error, syscall: &str, path: Option<&Path>) -> LockFail {
     LockFail::Other(crate::profiles_write::fs_message(e, syscall, path))
 }
 
+/// `mkdirSync(dir, { recursive: true })`'s error: ENOTDIR where a directory
+/// on the way is a file (on Windows too, where the system says otherwise).
+fn mkdir_fail(e: &std::io::Error, dir: &Path) -> LockFail {
+    if dir.ancestors().skip(1).any(|a| a.exists() && !a.is_dir()) {
+        return LockFail::Other(format!("ENOTDIR: not a directory, mkdir '{}'", dir.display()));
+    }
+    fs_fail(e, "mkdir", Some(dir))
+}
+
 /// `process.kill(pid, 0)` succeeded, or failed with EPERM; `None` for a pid
 /// no process can have (past i32), which process.kill refuses with another
 /// error than EPERM: not alive.
@@ -252,7 +261,7 @@ fn break_stale_lock(path: &Path, dead: &str) -> Result<(), LockFail> {
 /// process ends (out::at_exit) while it still holds this run's content.
 fn acquire_lock(dir: &Path, key: &str) -> Result<(), LockFail> {
     const STALE_MS: f64 = 120_000.0;
-    std::fs::create_dir_all(dir).map_err(|e| fs_fail(&e, "mkdir", Some(dir)))?;
+    std::fs::create_dir_all(dir).map_err(|e| mkdir_fail(&e, dir))?;
     let name: String = key.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' }).collect();
     let path = dir.join(format!("{name}.lock"));
     let since = crate::schedule::iso_string(quiet::now_ms() as f64).unwrap_or_default();
