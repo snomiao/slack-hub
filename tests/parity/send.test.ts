@@ -354,9 +354,16 @@ sendParity("parity: send's gate, a recipient in Casablanca", [
 native("native: send's gate, a recipient in Casablanca", [
   {
     name: "gate: a recipient in Casablanca, the binary's reading", args: ["send", "D00000001", "x"], env: { SLACK_HUB_ATTRIBUTION: "off" }, fixtures: CASABLANCA, skip: { darwin: CASABLANCA_ON_MACOS },
-    // The gate, answered: its clock line (the runner shows the time as
-    // `<now>`; jiff's reading, rs/src/quiet.rs's unit tests pin it).
-    expect: (o) => expect({ exit: o.exit, clock: o.stdout.split("\n").find((l) => l.startsWith("🕐 ")) }).toEqual({ exit: 1, clock: "🕐 <now> (Africa/Casablanca, recipient)" }),
+    // The gate, answered, its clock line in Morocco's time of the tz
+    // database's 2026f: UTC. (The runner writes `<now>` only for the time
+    // bun's Intl gives, which on Linux and Windows is an hour ahead.)
+    expect: (o) => {
+      const utc = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", hour12: false, weekday: "short", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(ms);
+      const line = (stamp: string) => `🕐 ${stamp} (Africa/Casablanca, recipient)`;
+      const clock = o.stdout.split("\n").find((l) => l.startsWith("🕐 "));
+      const now = Date.now();
+      expect({ exit: o.exit, clock: [line("<now>"), line(utc(now)), line(utc(now - 60_000))].includes(clock ?? "") ? "UTC" : clock }).toEqual({ exit: 1, clock: "UTC" });
+    },
   },
 ]);
 

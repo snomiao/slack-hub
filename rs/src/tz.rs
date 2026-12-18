@@ -8,7 +8,7 @@
 //! Apple's ICU, which keeps the older names (`Asia/Calcutta`, `Europe/Kiev`)
 //! and knows no `EST5EDT`: there the table is rs/src/tznames_macos.rs,
 //! recorded on a Mac. What bun makes of a TZ the table does not list was
-//! measured on both systems ([`startup_zone`]): a name in another case is
+//! measured on Linux and macOS ([`startup_zone`]): a name in another case is
 //! that zone, spelled as ICU spells it; a `:` before a name is dropped; a
 //! name ICU knows that the table leaves out is itself; anything else that
 //! looks like a zone name is UTC; and a POSIX rule (`<+09>-9`,
@@ -100,8 +100,12 @@ fn named(name: &str) -> Option<&'static str> {
 /// zone name when it looks like one ([`is_valid_olson_id`]), a `:` before it
 /// dropped; a name it does not know is then UTC. Anything else (a POSIX
 /// rule) is no name, and the zone is the system's.
+///
+/// On Windows ICU does not read TZ itself, and bun takes only a name as the
+/// table has it: a `:` or another case makes it UTC there.
 fn startup_zone(tz: Option<&str>) -> &'static str {
     match tz {
+        Some(raw) if cfg!(windows) && is_valid_olson_id(raw) => canonical_in(&LOCAL_ZONE, raw).or_else(|| jiff_only(raw)).unwrap_or("UTC"),
         Some(raw) if is_valid_olson_id(raw) => named(raw.strip_prefix(':').unwrap_or(raw)).unwrap_or("UTC"),
         _ => system_zone(),
     }
@@ -611,8 +615,9 @@ mod tests {
         let system = system_zone();
         let kolkata = if cfg!(target_os = "macos") { "Asia/Calcutta" } else { "Asia/Kolkata" };
         assert_eq!(startup_zone(Some("Asia/Calcutta")), kolkata);
-        assert_eq!(startup_zone(Some(":Asia/Tokyo")), "Asia/Tokyo");
-        assert_eq!(startup_zone(Some("asia/tokyo")), "Asia/Tokyo");
+        let elsewhere = |name: &'static str| if cfg!(windows) { "UTC" } else { name };
+        assert_eq!(startup_zone(Some(":Asia/Tokyo")), elsewhere("Asia/Tokyo"));
+        assert_eq!(startup_zone(Some("asia/tokyo")), elsewhere("Asia/Tokyo"));
         assert_eq!(startup_zone(Some("UTC")), "UTC");
         // A name ICU does not know: UTC.
         for unknown in ["", "Not/AZone", "JST-9", "UTC0", "GMT+9", "::Asia/Tokyo", "Asia/Tokyo ", "Factory"] {

@@ -252,8 +252,9 @@ const USER_LS: Case[] = [
   { name: "user ls: no one has a zone, any TZ", args: ["user", "ls"], env: { TZ: "Not/AZone" }, fixtures: { [USERS_LIST]: page("members", [MEMBERS[2]]) } },
   // TZ bun's table has no row for (rs/src/tz.rs startup_zone): a `:` before
   // a name is dropped; a name in another case is the zone as ICU spells it
-  // (not canonical: `asia/calcutta` is Asia/Calcutta on Linux too); a name
-  // no zone has is UTC; a POSIX rule is no name, and the machine's zone.
+  // (not canonical: `asia/calcutta` is Asia/Calcutta on Linux too), but on
+  // Windows both are UTC; a name no zone has is UTC; a POSIX rule is no
+  // name, and the machine's zone.
   ...([
     [":Asia/Tokyo", "Asia/Tokyo"], ["asia/calcutta", "Asia/Kolkata"], ["Not/AZone", "UTC"], ["", "UTC"], ["JST-9", "Asia/Tokyo"], ["<+09>-9", "Asia/Tokyo"],
     ["EST5EDT", "America/New_York"], ["est5edt", "America/New_York"], ["Africa/Monrovia", "Africa/Monrovia"], ["Factory", "UTC"],
