@@ -10,7 +10,7 @@
 // (history, replies, every page of a thread).
 import { expect } from "../harness.ts";
 import {
-  AUTH, DEPLOY_MATCHES, PROFILES_FILE, USERS, all, exits, handedBack, has, nativeWithRoot, onATerminal, parity, user,
+  AUTH, DEPLOY_MATCHES, PROFILES_FILE, USERS, all, answers, exits, handedBack, has, native, nativeWithRoot, onATerminal, parity, user,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 
@@ -410,16 +410,9 @@ const HANDED_BACK: Route[] = [
     ["thread", "C00000001", ROOT, "--since", "1", "--since", "2"], ["thread", "C00000001", ROOT, "--format", "jsonl", "--format", "tsv"],
     ["dump", "-d", "1", "-d", "2"], ["dump", "-f", "a", "-f", "b"], ["dump", "-l", "1", "--limit", "2"],
   ].map((args) => ({ name: `hand-back: ${args.join(" ")}`, args })),
-  // A lower case this binary is not sure of, before any request.
-  { name: "hand-back: dump -f with a capital sigma", args: ["dump", "-f", "Σ"] },
   // What only the TypeScript's runtime can say.
   { name: "hand-back: read, an `updated` that is not a number", args: ["read"], fixtures: { [ALL_TYPES]: page("channels", [{ id: "C1", is_member: true, updated: "soon" }, { id: "C2", is_member: true }]) }, requests: "some" },
   { name: "hand-back: dump, an `updated` that is not a number", args: ["dump"], fixtures: { [ALL_TYPES]: page("channels", [{ id: "C1", is_member: true, updated: "soon" }, { id: "C2", is_member: true }]) }, requests: "some" },
-  { name: "hand-back: read, a mention id a RegExp cannot hold", args: ["read", "C00000001"], fixtures: { "conversations.history": { ok: true, messages: [{ text: "<@U1234567(8>" }] } }, requests: "some" },
-  { name: "hand-back: read (overview), a mention id a RegExp cannot hold", args: ["read"], fixtures: { ...OVERVIEW, [hist("C00000001", "5")]: { ok: true, messages: [{ user: "U00000001", text: "hi <@U1234567.8>" }] } }, requests: "some" },
-  { name: "hand-back: dump, a mention id a RegExp cannot hold", args: ["dump"], fixtures: { ...DUMP, [hist("C00000002", "200")]: { ok: true, messages: [{ ts: ago(HOUR), text: "<@U1234567+8>" }] } }, requests: "some" },
-  { name: "hand-back: read, a lone surrogate", args: ["read", "C00000001", "--json"], fixtures: { "conversations.history": { __raw: String.raw`{"ok":true,"messages":[{"text":"\ud800"}]}` } }, requests: "some" },
-  { name: "hand-back: thread --format tsv, a lone surrogate on page 2", args: [...T, "--format", "tsv"], fixtures: { ...THREAD_WORLD, [repl("C00000001", ROOT, "200", "page2")]: { __raw: String.raw`{"ok":true,"messages":[{"ts":"\ud800"}]}` } }, requests: "some" },
   { name: "hand-back: dump, a message from before 1970", args: ["dump", "-d", "30000"], fixtures: { ...DUMP, [hist("C00000002", "200")]: { ok: true, messages: [{ ts: "-86400.000000", text: "old" }] } }, requests: "some" },
   // The local clock bun would read otherwise.
   { name: "hand-back: dump, TZ in POSIX form", args: ["dump"], env: { TZ: "EST5EDT" }, skip: { linux: "native: bun's ICU takes EST5EDT for America/New_York (a case of its own)", win32: "native: bun's ICU takes EST5EDT for America/New_York (a case of its own)" } },
@@ -427,6 +420,17 @@ const HANDED_BACK: Route[] = [
   { name: "hand-back: read, SLACK_HUB_NO_NATIVE=1", args: ["read", "#general"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   { name: "hand-back: dump, SLACK_HUB_NO_NATIVE=1", args: ["dump"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   { name: "hand-back: thread --json, SLACK_HUB_NO_NATIVE=1", args: [...T, "--json"], env: { SLACK_HUB_NO_NATIVE: "1" } },
+];
+
+// What JavaScript itself decides: a capital sigma's lower case, the RegExp a
+// mention id makes, JSON with a lone surrogate (printed as text: U+FFFD).
+const RUNTIME: Case[] = [
+  { name: "runtime: dump -f with a capital sigma", args: ["dump", "-f", "Σ"] },
+  { name: "runtime: read, a mention id a RegExp cannot hold", args: ["read", "C00000001"], fixtures: { "conversations.history": { ok: true, messages: [{ text: "<@U1234567(8>" }] } } },
+  { name: "runtime: read (overview), a mention id a RegExp cannot hold", args: ["read"], fixtures: { ...OVERVIEW, [hist("C00000001", "5")]: { ok: true, messages: [{ user: "U00000001", text: "hi <@U1234567.8>" }] } } },
+  { name: "runtime: dump, a mention id a RegExp cannot hold", args: ["dump"], fixtures: { ...DUMP, [hist("C00000002", "200")]: { ok: true, messages: [{ ts: ago(HOUR), text: "<@U1234567+8>" }] } } },
+  { name: "runtime: read, a lone surrogate", args: ["read", "C00000001", "--json"], fixtures: { "conversations.history": { __raw: String.raw`{"ok":true,"messages":[{"text":"\ud800"}]}` } } },
+  { name: "runtime: thread --format tsv, a lone surrogate on page 2", args: [...T, "--format", "tsv"], fixtures: { ...THREAD_WORLD, [repl("C00000001", ROOT, "200", "page2")]: { __raw: String.raw`{"ok":true,"messages":[{"ts":"\ud800"}]}` } } },
 ];
 
 // ─────────────────────────────── terminals, installs ───────────────────────────────
@@ -452,6 +456,12 @@ parity("parity: read, the overview", OVERVIEW_CASES);
 parity("parity: thread in every format", THREAD_FORMATS);
 parity("parity: dump", DUMP_CASES);
 parity("parity: read/thread/dump with @who", WHO);
+parity("parity: read/thread/dump, what JavaScript itself decides", RUNTIME.filter((c) => c.name !== "runtime: read, a lone surrogate"));
+// JSON.stringify writes a lone surrogate as the escape `\ud800`; the binary
+// has read it as U+FFFD, and writes that character.
+native("native: read/thread/dump, JSON serde_json alone does not read", RUNTIME.filter((c) => c.name === "runtime: read, a lone surrogate").map((c) => ({
+  ...c, expect: answers({ stdout: '{"ts":null,"user":null,"username":null,"bot_id":null,"thread_ts":null,"text":"\ufffd"}\n', exit: 0 }),
+})));
 handedBack("parity: read/thread/dump shapes handed back", HANDED_BACK);
 onATerminal("parity: read/dump on a terminal", TERMINAL);
 nativeWithRoot("parity: read/thread/dump installed from npm", INSTALLED);

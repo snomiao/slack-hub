@@ -365,11 +365,6 @@ const UPLOAD_SENT: Case[] = [
 // ─────────────────────────────── handed back ───────────────────────────────
 
 const HANDED_BACK: Route[] = [
-  // Names whose lower case this binary is not sure of, before any request.
-  { name: "hand-back: channel create Σ", args: ["channel", "create", "Σ-team"] },
-  { name: "hand-back: channel rename to Σ", args: ["channel", "rename", "general", "ΣX"] },
-  { name: "hand-back: channel invite @Σ", args: ["channel", "invite", "#general", "@Σ"] },
-  { name: "hand-back: channel create --invite @Σ", args: ["channel", "create", "x", "--invite", "@Σ"] },
   // Options given twice, which the TypeScript would carry on with as arrays.
   { name: "hand-back: files ls --type a --type b", args: ["files", "ls", "--type", "a", "--type", "b"] },
   { name: "hand-back: upload --title twice", args: ["upload", "#general", "a.txt", "--title", "a", "--title", "b"], files: TXT },
@@ -377,12 +372,21 @@ const HANDED_BACK: Route[] = [
   // What only bun can report: reading a directory, writing where it cannot.
   { name: "hand-back: upload of a directory", args: ["upload", "#general", "docs"], files: TXT },
   { name: "hand-back: download into a directory that is not there", args: ["download", "F00000001", "missing/x.txt"], fixtures: DL_FX, requests: "some" },
-  // What fetch answers itself, or follows, or decodes.
-  { name: "hand-back: download of a file: URL", args: ["download", "F00000002"], fixtures: fileInfo("F00000002", { url_private: "file:///etc/hostname" }), requests: "some" },
-  { name: "hand-back: download that redirects", args: ["download", "F00000002"], fixtures: dlWith({}, { __status: 302, __headers: { location: "{mock}/dl/y" } }), requests: "some" },
+  // What fetch decodes.
   { name: "hand-back: download of a gzip-encoded body", args: ["download", "F00000002"], fixtures: dlWith({}, { __rawBase64: gzipSync("zipped").toString("base64"), __headers: { "content-encoding": "gzip" } }), requests: "some" },
   // Past the gate (its code worked out as safetyCode does), before the upload.
   { name: "hand-back: an upload URL that is not a string", args: ["upload", "#general", "a.txt", `--code=${safetyCode("C00000001", "a.txt", "a.txt", ME)}`], files: TXT, fixtures: urlFx({ ok: true, upload_url: ["x"], file_id: "F1" }), requests: "some" },
+];
+
+// What JavaScript itself decides: a capital sigma's lower case, a file: URL
+// fetch reads, a redirect fetch follows.
+const RUNTIME: Case[] = [
+  { name: "runtime: channel create Σ", args: ["channel", "create", "Σ-team"] },
+  { name: "runtime: channel rename to Σ", args: ["channel", "rename", "general", "ΣX"] },
+  { name: "runtime: channel invite @Σ", args: ["channel", "invite", "#general", "@Σ"] },
+  { name: "runtime: channel create --invite @Σ", args: ["channel", "create", "x", "--invite", "@Σ"] },
+  { name: "runtime: download of a file: URL", args: ["download", "F00000002"], fixtures: fileInfo("F00000002", { url_private: "file:///etc/hostname" }) },
+  { name: "runtime: download that redirects", args: ["download", "F00000002"], fixtures: dlWith({}, { __status: 302, __headers: { location: "{mock}/dl/y" } }) },
 ];
 
 // A workspace's profile: its token, and for a desktop token its cookie.
@@ -423,5 +427,6 @@ native("parity: download", DOWNLOAD);
 native("parity: upload", UPLOAD);
 confirmed("parity: upload, sent", UPLOAD_SENT);
 native("parity: channel writes and files with -w", WORKSPACES);
+native("parity: channel writes and files, what JavaScript itself decides", RUNTIME);
 handedBack("parity: channel writes and files handed back", HANDED_BACK.map((r) => ({ ...r, env: { ...QUIET, ...r.env } })));
 onATerminal("parity: channel writes and files on a terminal", TERMINAL.map(q));

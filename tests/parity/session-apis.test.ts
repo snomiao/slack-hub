@@ -392,11 +392,14 @@ confirmed("parity: drafts written", DRAFTS_WRITTEN);
 sessionParity("parity: lists reads", LISTS_READ);
 sessionParity("parity: session APIs, more", MORE);
 sessionParity("parity: lists gates", LISTS_GATE);
+// The RegExp a mention id makes, as JavaScript builds it (here, one it cannot).
+sessionParity("parity: drafts, what JavaScript itself decides", [
+  { name: "drafts: a mention id the TypeScript makes a RegExp of", args: ["drafts"], env: SESSION, fixtures: { ...DRAFTS, "drafts.list": { ok: true, drafts: [{ id: "x", text: "hi <@U0000000(1>" }] } } },
+]);
 confirmed("parity: lists written", LISTS_WRITTEN);
 
 // What still goes to the JavaScript.
 const HANDED_BACK: Route[] = [
   { name: "todos: two undated items with a ts that is no number", args: ["todos"], env: SESSION, fixtures: { "saved.list": saved([item(C1, "x"), item(C1, "1.0")]) }, requests: "some" },
-  { name: "drafts: a mention id the TypeScript makes a RegExp of", args: ["drafts"], env: SESSION, fixtures: { ...DRAFTS, "drafts.list": { ok: true, drafts: [{ id: "x", text: "hi <@U0000000(1>" }] } }, requests: "some" },
 ];
 handedBack("parity: session APIs handed back", HANDED_BACK);

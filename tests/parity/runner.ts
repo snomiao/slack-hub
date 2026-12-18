@@ -729,9 +729,16 @@ export function backOnWindows<T extends Setup>(c: T, why: string): T {
 }
 
 /** Why a command that reads stdin as ts/cli.ts stdinText does (`await
- *  Bun.stdin.text()`) is handed back on Windows: there bun 1.4 ends it at
- *  that line, exit 0 and nothing said, before it has read a byte. */
+ *  Bun.stdin.text()`) is not compared on Windows: there bun 1.4 ends it at
+ *  that line, exit 0 and nothing said, before it has read a byte, where the
+ *  binary reads stdin as everywhere else (the native cases in send.test.ts
+ *  prove it there). */
 export const STDIN_TEXT_ON_WINDOWS = "bun 1.4's Bun.stdin.text() ends the command, exit 0, nothing said";
+
+/** `c`, not compared on Windows: STDIN_TEXT_ON_WINDOWS. */
+export function stdinOnWindows<T extends Setup>(c: T): T {
+  return { ...c, skip: { ...c.skip, win32: c.skip?.win32 ?? STDIN_TEXT_ON_WINDOWS } };
+}
 
 /** Slack methods that change something: a case the binary hands back must
  *  not have sent any of them first (the JavaScript would send it again). */

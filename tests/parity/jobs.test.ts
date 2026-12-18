@@ -15,7 +15,7 @@ import { describe, expect } from "../harness.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  caseTest, modeIs, WIN, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, run, same,
+  caseTest, modeIs, stdinOnWindows, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, run, same,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 
@@ -95,9 +95,9 @@ const QUEUE: Case[] = [
   queued({ name: "async: what failed last and what is in flight, on stderr", args: ["send", "#general", "hi", "--async"], files: IN_FLIGHT, check: all(has("stderr", "⚠ Last post failed (job: failed-before, target: send #general earlier): Slack error on chat.postMessage: not_in_channel\n"), has("stderr", "⏳ In-flight posts (2): ")) }),
   queued({ name: "async: a last-failed.json that is not JSON", args: ["send", "#general", "hi", "--async"], files: { [`${STATE}/last-failed.json`]: "{nope" }, check: exits(0) }),
   queued({ name: "async: a last-failed.json that is not an object", args: ["send", "#general", "hi", "--async"], files: { [`${STATE}/last-failed.json`]: "7" }, check: has("stderr", "⚠ Last post failed (job: undefined, target: undefined): undefined") }),
-  // On Windows the job's `send … -` ends at Bun.stdin.text() (exit 0,
-  // nothing said: STDIN_TEXT_ON_WINDOWS), which the job records as done.
-  queued({ name: "async: stdin goes in the job, and to the command", args: ["send", "#general", "-", "--async"], stdin: "piped text\n", check: all(jobHas(WIN ? '"status": "done"' : "Rerun with --code="), (o) => expect(jobFile(o)).not.toContain('"stdin"')) }),
+  // On Windows the JavaScript's `send … -` ends at Bun.stdin.text() (exit 0,
+  // nothing said: STDIN_TEXT_ON_WINDOWS), where the binary's reads stdin.
+  queued(stdinOnWindows({ name: "async: stdin goes in the job, and to the command", args: ["send", "#general", "-", "--async"], stdin: "piped text\n", check: all(jobHas("Rerun with --code="), (o) => expect(jobFile(o)).not.toContain('"stdin"')) })),
   queued({ name: "async: as @ops, the worker runs it as @ops", args: ["@ops", "send", "#general", "hi", "--async"], env: { OPS: "xoxb-ops" }, files: IDS, check: all(jobHas('"who": "ops"'), (o) => expect(o.requests.find((r) => r.method === "auth.test")?.auth).toBe("Bearer xoxb-ops")) }),
   queued({ name: "async: the callback is told how it went", args: ["send", "#general", "hi", "--async", "--async-callback", 'printf "%s %s ts=%s" "$SLACK_POST_JOB_ID" "$SLACK_POST_STATUS" "$SLACK_POST_TS" > "$HOME/callback.txt"'], settle: andWrote("callback.txt"), check: (o) => expect(o.files["callback.txt"]).toBe("<masked 1> failed ts=") }),
   queued({ name: "async: --async-callback=…", args: ["search", "deploy", "--async-callback=echo $SLACK_POST_STATUS > \"$HOME/cb\"", "--async"], settle: andWrote("cb"), check: (o) => expect(o.files.cb).toBe("done\n") }),
