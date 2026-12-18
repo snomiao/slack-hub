@@ -4,35 +4,38 @@
 //! names it. bun reads TZ when it starts and gives ICU's canonical name
 //! (`Asia/Calcutta` → `Asia/Kolkata`, `Etc/UTC` → `UTC`), or, without TZ, the
 //! zone ICU finds for the system. rs/src/tznames.rs holds bun's answer for
-//! every name it was asked about (rs/tz.gen.mjs); anything else is handed
-//! back. bun on macOS answers from Apple's ICU, which keeps the older names
-//! (`Asia/Calcutta`, `Europe/Kiev`) and knows no `EST5EDT`: there the table
-//! is rs/src/tznames_macos.rs, recorded on a Mac.
+//! every name it was asked about (rs/tz.gen.mjs). bun on macOS answers from
+//! Apple's ICU, which keeps the older names (`Asia/Calcutta`, `Europe/Kiev`)
+//! and knows no `EST5EDT`: there the table is rs/src/tznames_macos.rs,
+//! recorded on a Mac. What bun makes of a TZ the table does not list was
+//! measured on both systems ([`startup_zone`]): a name in another case is
+//! that zone, spelled as ICU spells it; a `:` before a name is dropped; a
+//! name ICU knows that the table leaves out is itself; anything else that
+//! looks like a zone name is UTC; and a POSIX rule (`<+09>-9`,
+//! `EST5EDT,M3.2.0,M11.1.0`) is no zone name at all, so the system's zone.
+//! A TZ in a dotenv file ts/cli.ts reads is never set ([`effective_zone`]).
 //!
 //! Without TZ, ICU on Linux and macOS names the system's zone after the path
-//! /etc/localtime leads to ([`unix_system_zone`]); on Linux, with no
-//! /etc/localtime at all, the C library's zone is UTC and so is ICU's. bun
-//! on Windows brings the ICU it brings on Linux (bun.exe embeds the same
-//! icudt78l), so TZ is named from rs/src/tznames.rs there too. Without TZ,
-//! ICU asks Windows for its time zone and the user's home region and maps the
-//! two with its windowsZones table: rs/src/winzones.rs, which
-//! [`windows_zone`] reads as ICU does.
+//! /etc/localtime leads to ([`unix_system_zone`]), or, where that names no
+//! zone, after a zone file with the same bytes; with no /etc/localtime, or
+//! one that cannot be read, the zone is UTC. bun on Windows brings the ICU
+//! it brings on Linux (bun.exe embeds the same icudt78l), so TZ is named from
+//! rs/src/tznames.rs there too. Without TZ, ICU asks Windows for its time
+//! zone and the user's home region and maps the two with its windowsZones
+//! table: rs/src/winzones.rs, which [`windows_zone`] reads as ICU does.
 //!
 //! `new Date(ms)`'s local getters (`getFullYear`, `getHours`, …) and every
 //! zone's wall clock (`Intl.DateTimeFormat` with a `timeZone`) come from
 //! the time zone data the runtime carries: bun's own ICU's on Linux and
-//! Windows, the system's ICU's on macOS. This binary carries the tz
-//! database too (jiff's bundled copy), of another edition. Where a country
-//! changed its clocks between the two, they read a stretch of time
-//! differently: [`READ_DIFFERENTLY`] lists every such stretch, found by
-//! comparing every zone with bun (`every_zone_is_read_as_bun_reads_it`,
-//! rs/clock.mjs), and [`vouch`] hands back any moment in one. So on
-//! Linux and Windows the local clock is jiff's, in the zone bun names. On
-//! macOS it is chrono's local zone, which reads the system's own data (the
-//! edition Apple's ICU reads too), where it is the zone bun uses
-//! ([`check_local_clock`]); what is read there by a zone's name (the quiet
-//! hours line, the schedule gate) is jiff's, and answered only on a Mac whose
-//! edition of the data was compared ([`MACOS_EDITIONS_COMPARED`]).
+//! Windows, the system's ICU's on macOS. This binary reads its own copy of
+//! the tz database (jiff's bundled one), of another edition, on every
+//! system. Where a country changed its clocks between the two editions they
+//! read a stretch of time differently, and the binary gives its own, newer
+//! reading: [`READ_DIFFERENTLY_ICU`] and [`READ_DIFFERENTLY_MACOS`] list
+//! every such stretch, found by comparing every zone with bun
+//! (`every_zone_is_read_as_bun_reads_it`, rs/clock.mjs). Past the years
+//! jiff holds (±9999), the clock is read 400 years nearer, where the
+//! Gregorian calendar and the zone's rules repeat.
 
 use crate::config::{Config, HandBack};
 #[cfg(target_os = "macos")]
@@ -41,10 +44,10 @@ use crate::tznames_macos::LOCAL_ZONE;
 use crate::tznames::LOCAL_ZONE;
 #[cfg(any(test, windows))]
 use crate::winzones::WINDOWS_ZONES;
-#[cfg(target_os = "macos")]
-use chrono::{Datelike, TimeZone, Timelike};
+use std::sync::OnceLock;
 
-fn canonical(name: &str) -> Option<&'static str> {
+/// bun's name for a zone by the name TZ gives it, from its table of names.
+pub fn bun_canonical(name: &str) -> Option<&'static str> {
     canonical_in(&LOCAL_ZONE, name)
 }
 
@@ -53,69 +56,167 @@ fn canonical_in(table: &[(&str, &'static str)], name: &str) -> Option<&'static s
     Some(table[at].1)
 }
 
-/// The local zone's name, as the TypeScript's `Intl` gives it.
-pub fn local_zone(cfg: &Config) -> Result<&'static str, HandBack> {
-    if cfg.start_env.get("TZDIR").is_some() {
-        return Err(HandBack);
+/// The names one platform's table lists and the other's does not: what the
+/// table at hand leaves of them, its ICU does not know (Apple's has no
+/// `EST5EDT`, bun's own no `Asia/Choibalsan`). `the_tables_differ_in_these`
+/// keeps it to the tables.
+const LISTED_ELSEWHERE: [&str; 5] = ["Asia/Choibalsan", "CST6CDT", "EST5EDT", "MST7MDT", "PST8PDT"];
+
+fn listed_anywhere(name: &str) -> bool {
+    canonical_in(&LOCAL_ZONE, name).is_some() || LISTED_ELSEWHERE.contains(&name)
+}
+
+/// A zone of jiff's that neither table lists (`Africa/Monrovia`, whose
+/// offset in 1970 is no whole number of minutes, so rs/tz.gen.mjs keeps no
+/// row for it): bun gives it by its own name. `Factory` is no zone to ICU.
+fn jiff_only(name: &str) -> Option<&'static str> {
+    if name == "Factory" || listed_anywhere(name) || jiff::tz::TimeZone::get(name).is_err() {
+        return None;
     }
-    let start = cfg.start_env.get("TZ");
-    // TZ from a dotenv file is set while bun runs, which bun reads otherwise.
-    if cfg.env.get("TZ") != start {
-        return Err(HandBack);
+    let found = jiff::tz::db().available().find(|n| n.as_str() == name)?;
+    Some(Box::leak(found.as_str().to_string().into_boxed_str()))
+}
+
+/// bun's name for the zone ICU takes `name` to be, in a table of bun's
+/// names: the table's row; else a row whose name differs only in ASCII case,
+/// as ICU spells that name (`asia/calcutta` is `Asia/Calcutta`, not the
+/// table's `Asia/Kolkata`), but `gmt+0`, which ICU reads as an offset, UTC;
+/// else a zone of jiff's no table lists. `None`: ICU knows no such zone.
+fn named_in(table: &[(&'static str, &'static str)], name: &str) -> Option<&'static str> {
+    if let Some(found) = canonical_in(table, name) {
+        return Some(found);
     }
-    match start {
-        Some(tz) => canonical(tz).ok_or(HandBack),
-        None => system_zone(),
+    if let Some((spelled, value)) = table.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
+        return Some(if spelled.starts_with("GMT+") || spelled.starts_with("GMT-") { value } else { spelled });
+    }
+    jiff_only(name)
+}
+
+fn named(name: &str) -> Option<&'static str> {
+    named_in(&LOCAL_ZONE, name)
+}
+
+/// The zone bun has from TZ as it starts (`None`: unset). ICU takes TZ as a
+/// zone name when it looks like one ([`is_valid_olson_id`]), a `:` before it
+/// dropped; a name it does not know is then UTC. Anything else (a POSIX
+/// rule) is no name, and the zone is the system's.
+fn startup_zone(tz: Option<&str>) -> &'static str {
+    match tz {
+        Some(raw) if is_valid_olson_id(raw) => named(raw.strip_prefix(':').unwrap_or(raw)).unwrap_or("UTC"),
+        _ => system_zone(),
     }
 }
 
-/// The zone bun's ICU finds without TZ, as bun names it.
-fn system_zone() -> Result<&'static str, HandBack> {
-    #[cfg(windows)]
-    let name = win::system_zone().ok_or(HandBack)?;
-    #[cfg(not(windows))]
-    let name = unix_system_zone(std::path::Path::new("/etc/localtime"))?;
-    canonical(&name).ok_or(HandBack)
+/// The zone bun names for this configuration: TZ as bun started with it.
+/// A TZ in a dotenv file ts/cli.ts reads never reaches bun's clock:
+/// loadDotenv sets only keys not `in process.env`, and bun's process.env
+/// has `TZ` in it even when it is unset.
+fn effective_zone(cfg: &Config) -> &'static str {
+    startup_zone(cfg.start_env.get("TZ"))
+}
+
+/// The local zone's name, as the TypeScript's `Intl` gives it; from here
+/// on the local clock reads this zone. Never `Err`.
+pub fn local_zone(cfg: &Config) -> Result<&'static str, HandBack> {
+    let name = effective_zone(cfg);
+    CLOCK.get_or_init(|| with_zone(name));
+    Ok(name)
+}
+
+/// The zone, as jiff knows it, by bun's name; UTC for a name jiff lacks.
+fn with_zone(name: &'static str) -> (&'static str, jiff::tz::TimeZone) {
+    (name, jiff_zone(name))
+}
+
+/// The zone the local clock is read in: the configuration's, once a command
+/// has asked for it ([`check_local_clock`], [`local_zone`]); until then, TZ
+/// as this process has it, else the system's.
+static CLOCK: OnceLock<(&'static str, jiff::tz::TimeZone)> = OnceLock::new();
+
+fn clock() -> &'static (&'static str, jiff::tz::TimeZone) {
+    CLOCK.get_or_init(|| with_zone(startup_zone(std::env::var("TZ").ok().as_deref())))
+}
+
+/// The zone bun's ICU finds without TZ, as bun names it; UTC where it finds
+/// none. Looked up once.
+fn system_zone() -> &'static str {
+    static SYSTEM: OnceLock<&'static str> = OnceLock::new();
+    SYSTEM.get_or_init(|| {
+        #[cfg(windows)]
+        let name = win::system_zone();
+        #[cfg(not(windows))]
+        let name = unix_system_zone(std::path::Path::new("/etc/localtime"), std::path::Path::new("/usr/share/zoneinfo"));
+        named(&name).unwrap_or("UTC")
+    })
 }
 
 /// ICU's uprv_tzname without TZ, on Linux and macOS: the path /etc/localtime
 /// leads to, with every link followed (`realpath`), names the zone after its
-/// `/zoneinfo/` (`/usr/share/zoneinfo/Asia/Tokyo`; on macOS
-/// `/private/var/db/timezone/tz/2026e.1.0/zoneinfo/Asia/Tokyo`). On Linux,
-/// with no /etc/localtime at all, the C library's zone is `UTC`, and that is
-/// the name ICU falls back to. Not taken: an /etc/localtime that is a file
-/// of its own (ICU then looks for a zone file with the same bytes), a path
-/// that names `/zoneinfo/` twice, and a zone in the `posix/` and `right/`
-/// trees, whose prefix ICU cuts off.
+/// first `/zoneinfo/` (`/usr/share/zoneinfo/Asia/Tokyo`; on macOS
+/// `/private/var/db/timezone/tz/2026e.1.0/zoneinfo/Asia/Tokyo`), the
+/// `posix/` or `right/` before it cut off. Where that names no zone (a file
+/// of its own, a link elsewhere, a name that is no zone's), ICU looks in
+/// `zoneinfo` for a zone file with the same bytes ([`zone_with_bytes`]). An
+/// /etc/localtime that is missing or cannot be read is UTC.
 #[cfg(not(windows))]
-fn unix_system_zone(localtime: &std::path::Path) -> Result<String, HandBack> {
-    match std::fs::symlink_metadata(localtime) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && cfg!(target_os = "linux") => return Ok("UTC".into()),
-        Err(_) => return Err(HandBack),
-        Ok(meta) if !meta.file_type().is_symlink() => return Err(HandBack),
-        Ok(_) => {}
+fn unix_system_zone(localtime: &std::path::Path, zoneinfo: &std::path::Path) -> String {
+    let Ok(meta) = std::fs::symlink_metadata(localtime) else { return "UTC".into() };
+    if meta.file_type().is_symlink() {
+        let real = std::fs::canonicalize(localtime).ok();
+        if let Some(name) = real.as_deref().and_then(std::path::Path::to_str).and_then(zone_after_zoneinfo) {
+            return name;
+        }
     }
-    let real = std::fs::canonicalize(localtime).map_err(|_| HandBack)?;
-    zone_after_zoneinfo(real.to_str().ok_or(HandBack)?)
+    let Ok(bytes) = std::fs::read(localtime) else { return "UTC".into() };
+    zone_with_bytes(zoneinfo, &bytes).unwrap_or_else(|| "UTC".into())
 }
 
-/// The zone a zone file's path names: what follows its one `/zoneinfo/`.
+/// The zone a zone file's path names: what follows its first `/zoneinfo/`,
+/// without a `posix/` or `right/`, when it is a name ICU takes and knows.
 #[cfg(any(test, not(windows)))]
-fn zone_after_zoneinfo(real: &str) -> Result<String, HandBack> {
-    let mut parts = real.split("/zoneinfo/");
-    let (Some(_), Some(name), None) = (parts.next(), parts.next(), parts.next()) else {
-        return Err(HandBack);
-    };
-    if name.is_empty() || name.starts_with("posix/") || name.starts_with("right/") || !is_valid_olson_id(name) {
-        return Err(HandBack);
+fn zone_after_zoneinfo(real: &str) -> Option<String> {
+    let (_, name) = real.split_once("/zoneinfo/")?;
+    let name = name.strip_prefix("posix/").or_else(|| name.strip_prefix("right/")).unwrap_or(name);
+    (!name.is_empty() && is_valid_olson_id(name) && named(name).is_some()).then(|| name.to_string())
+}
+
+/// ICU's searchForTZFile: a zone under `zoneinfo` whose file has these
+/// bytes. ICU takes the first it meets, in the order the directory lists
+/// them; here, of the names that read alike, the zone most of them are
+/// bun's name for (`GB` and `Europe/Belfast` are `Europe/London`), then the
+/// first in sorted order.
+#[cfg(any(test, not(windows)))]
+fn zone_with_bytes(zoneinfo: &std::path::Path, bytes: &[u8]) -> Option<String> {
+    fn walk(dir: &std::path::Path, prefix: &str, bytes: &[u8], found: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in entries {
+            let Some(file) = entry.file_name().to_str().map(str::to_string) else { continue };
+            if prefix.is_empty() && matches!(file.as_str(), "posix" | "right" | "posixrules" | "localtime") {
+                continue;
+            }
+            let name = format!("{prefix}{file}");
+            let path = entry.path();
+            let Ok(meta) = std::fs::metadata(&path) else { continue };
+            if meta.is_dir() {
+                walk(&path, &format!("{name}/"), bytes, found);
+            } else if meta.len() == bytes.len() as u64 && std::fs::read(&path).is_ok_and(|b| b == bytes) {
+                found.push(name);
+            }
+        }
     }
-    Ok(name.to_string())
+    let mut found = Vec::new();
+    walk(zoneinfo, "", bytes, &mut found);
+    let zones: Vec<(String, &'static str)> = found.into_iter().filter(|n| is_valid_olson_id(n)).filter_map(|n| named(&n).map(|z| (n, z))).collect();
+    let votes = |zone: &str| zones.iter().filter(|(_, z)| *z == zone).count();
+    let best = zones.iter().map(|(_, z)| *z).max_by(|a, b| votes(a).cmp(&votes(b)).then(b.cmp(a)))?;
+    zones.into_iter().find(|(_, z)| *z == best).map(|(n, _)| n)
 }
 
 /// ICU's isValidOlsonID: no digits but at most two at the end (`Etc/GMT+10`),
 /// and no comma; or one of the four zones of the United States named by
-/// their rule. ICU looks elsewhere for any other name.
-#[cfg(any(test, not(windows)))]
+/// their rule. ICU reads anything else in TZ as no zone name.
 fn is_valid_olson_id(id: &str) -> bool {
     let b = id.as_bytes();
     let mut i = b.iter().take_while(|c| !c.is_ascii_digit() && **c != b',').count();
@@ -143,27 +244,28 @@ struct WindowsZoneInfo<'a> {
 
 /// ICU's uprv_detectWindowsTimeZone (icu4c/source/common/wintz.cpp, ICU 78):
 /// the zone Windows' time zone is to ICU, for a user whose home region
-/// (GetUserGeoID's ISO 3166 code) is `region`. `None` where ICU finds none,
-/// or would search the registry for the zone's localized name.
+/// (GetUserGeoID's ISO 3166 code) is `region`. Where ICU would search the
+/// registry for the zone's localized name (no key, or a key windowsZones
+/// lacks), the zone of the bias: `Etc/GMT±h` for whole hours, else UTC.
 #[cfg(any(test, windows))]
-fn windows_zone(info: &WindowsZoneInfo, region: Option<&str>) -> Option<String> {
+fn windows_zone(info: &WindowsZoneInfo, region: Option<&str>) -> String {
+    let fixed = || match info.bias {
+        0 => "Etc/UTC".to_string(),
+        // Bias has the sign Etc/GMT names have: UTC+03:00 is Etc/GMT-3.
+        b if b % 60 == 0 => format!("Etc/GMT{:+}", b / 60),
+        _ => "Etc/UTC".to_string(),
+    };
     // Daylight saving time turned off in the Control Panel, as the Control
     // Panel tells: a fixed offset, when it is whole hours.
     let no_dates = info.standard_date == [0; 8];
     let off = if info.key.is_empty() { !no_dates } else { no_dates };
-    if info.dst_disabled && info.standard_date == info.daylight_date && off {
-        if info.bias == 0 {
-            return Some("Etc/UTC".into());
-        }
-        if info.bias % 60 == 0 {
-            // Bias has the sign Etc/GMT names have: UTC+03:00 is Etc/GMT-3.
-            return Some(format!("Etc/GMT{:+}", info.bias / 60));
-        }
+    if info.dst_disabled && info.standard_date == info.daylight_date && off && info.bias % 60 == 0 {
+        return fixed();
     }
     if info.key.is_empty() {
-        return None;
+        return fixed();
     }
-    windows_zone_in(&WINDOWS_ZONES, info.key, region).map(str::to_string)
+    windows_zone_in(&WINDOWS_ZONES, info.key, region).map_or_else(fixed, str::to_string)
 }
 
 /// windowsZones' first zone for the key in `region`, or for `001` (anywhere
@@ -208,15 +310,15 @@ mod win {
     }
 
     /// The system's zone as bun's ICU finds it: [`super::windows_zone`] of
-    /// what Windows says.
-    pub fn system_zone() -> Option<String> {
+    /// what Windows says; UTC when Windows says nothing.
+    pub fn system_zone() -> String {
         // SAFETY: all zeros is a valid DYNAMIC_TIME_ZONE_INFORMATION (ICU
         // starts from one too), and the call writes no more than the struct.
         let mut info: DynamicTimeZoneInformation = unsafe { std::mem::zeroed() };
         if unsafe { GetDynamicTimeZoneInformation(&mut info) } == TIME_ZONE_ID_INVALID {
-            return None;
+            return "Etc/UTC".into();
         }
-        let key = until_nul(&info.time_zone_key_name)?;
+        let key = until_nul(&info.time_zone_key_name).unwrap_or_default();
         let mut iso2 = [0u16; 3];
         // SAFETY: the buffer has the 3 code units the call is told of.
         let n = unsafe { GetGeoInfoW(GetUserGeoID(GEOCLASS_NATION), GEO_ISO2, iso2.as_mut_ptr(), 3, 0) };
@@ -232,48 +334,25 @@ mod win {
     }
 }
 
-/// A zone of jiff's tz database by bun's name for it. Whether bun reads a
-/// moment in it as jiff does is [`vouch`]'s to say.
-fn jiff_zone(name: &str) -> Result<jiff::tz::TimeZone, HandBack> {
-    jiff::tz::TimeZone::get(name).map_err(|_| HandBack)
-}
-
-/// The local zone as `Date` uses it, by bun's name for it and as jiff knows
-/// it; `HandBack` for one this binary cannot name.
-pub fn local_tz(cfg: &Config) -> Result<(&'static str, jiff::tz::TimeZone), HandBack> {
-    let name = local_zone(cfg)?;
-    Ok((name, jiff_zone(name)?))
-}
-
-/// Away from macOS, the zone the local clock is read in: TZ as this process
-/// has it (which [`check_local_clock`] has found to be the TZ bun reads), else
-/// the system's. Looked up once.
-#[cfg(not(target_os = "macos"))]
-fn process_tz() -> Result<&'static (&'static str, jiff::tz::TimeZone), HandBack> {
-    static ZONE: std::sync::OnceLock<Option<(&'static str, jiff::tz::TimeZone)>> = std::sync::OnceLock::new();
-    ZONE.get_or_init(|| {
-        let name = match std::env::var("TZ") {
-            Ok(tz) => canonical(&tz)?,
-            Err(std::env::VarError::NotPresent) => system_zone().ok()?,
-            Err(std::env::VarError::NotUnicode(_)) => return None,
-        };
-        Some((name, jiff_zone(name).ok()?))
-    })
-    .as_ref()
-    .ok_or(HandBack)
+/// A zone of jiff's tz database by bun's name for it; UTC for a name jiff
+/// does not know.
+fn jiff_zone(name: &str) -> jiff::tz::TimeZone {
+    jiff::tz::TimeZone::get(name).unwrap_or(jiff::tz::TimeZone::UTC)
 }
 
 // ───────────── where bun's zone data is not this binary's ─────────────
 
 /// One stretch of time in which bun reads a zone differently from jiff's
 /// tz database: the zone, from and until (RFC 3339).
+#[cfg(test)]
 pub type Listed = (&'static str, &'static str, &'static str);
 
 /// What differs between bun 1.4.0's ICU (78.3, the data inside it, on Linux
 /// and Windows alike) and jiff's tzdb 2026f (`jiff-tzdb` 1.0.0), from 1970 to
 /// 2099, as `every_zone_is_read_as_bun_reads_it` found on Linux. The same as
-/// snomiao/qqdocs measured with bun 1.4.5.
-#[cfg(any(test, not(target_os = "macos")))]
+/// snomiao/qqdocs measured with bun 1.4.5. The binary gives jiff's reading
+/// there, the newer edition's.
+#[cfg(test)]
 pub const READ_DIFFERENTLY_ICU: &[Listed] = &[
     // Morocco, from September 2026 on: bun an hour ahead.
     ("Africa/Casablanca", "2026-09-20T01:00:00Z", "2099-12-31T10:05:09Z"),
@@ -305,7 +384,7 @@ pub const READ_DIFFERENTLY_ICU: &[Listed] = &[
 /// measurements on macOS 27, bun 1.4.4 and 1.4.5, where how far apart the
 /// two are was not recorded; `every_zone_is_read_as_bun_reads_it` runs on the
 /// Mac of CI and fails on anything else).
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(test)]
 pub const READ_DIFFERENTLY_MACOS: &[Listed] = &[
     // Cuba: the winter of 2026, as on Linux.
     ("America/Havana", "2026-11-01T15:19:55Z", "2027-03-13T00:31:27Z"),
@@ -319,31 +398,31 @@ pub const READ_DIFFERENTLY_MACOS: &[Listed] = &[
 ];
 
 /// The stretches of this platform's bun.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(test, not(target_os = "macos")))]
 const READ_DIFFERENTLY: &[Listed] = READ_DIFFERENTLY_ICU;
-#[cfg(target_os = "macos")]
+#[cfg(all(test, target_os = "macos"))]
 const READ_DIFFERENTLY: &[Listed] = READ_DIFFERENTLY_MACOS;
 
-/// How far the binary stays away from a listed stretch, on both sides: the
+/// How far around a listed stretch it counts, on both sides: the
 /// comparison steps through the years in strides shorter than this.
+#[cfg(test)]
 const MARGIN_MS: i64 = 3 * 86_400_000;
 
-/// The years compared, 1970 to 2099, in ms since 1970. Outside them nothing
-/// is known about the two databases.
+/// The years compared, 1970 to 2099, in ms since 1970.
+#[cfg(test)]
 const COMPARED_MS: std::ops::Range<i64> = 0..4_102_444_800_000;
 
 /// The editions of the time zone data that macOS's own ICU has been
 /// compared in. bun on macOS uses the system's ICU (libicucore), which reads
 /// the data from /var/db/timezone/icutz: a link to the edition the system
 /// has installed (`…/tz/2026e.1.0/icutz`), which macOS moves on by itself.
-/// On a Mac whose edition is not listed, what jiff would answer by a zone's
-/// name goes back.
-#[cfg(target_os = "macos")]
+/// `every_zone_is_read_as_bun_reads_it` fails on a Mac with another one.
+#[cfg(all(test, target_os = "macos"))]
 pub const MACOS_EDITIONS_COMPARED: [&str; 2] = ["2026e", "2026f"];
 
 /// The edition of the data in a directory of ICU's time zone files, from
 /// the name of the directory it lies in (`…/2026e.1.0/icutz`).
-#[cfg(any(target_os = "macos", test))]
+#[cfg(test)]
 fn edition_of(icutz: &std::path::Path) -> Option<String> {
     if !std::fs::metadata(icutz.join("icutz44l.dat")).is_ok_and(|meta| meta.is_file()) {
         return None;
@@ -355,54 +434,53 @@ fn edition_of(icutz: &std::path::Path) -> Option<String> {
 }
 
 /// The edition of the time zone data bun reads on this Mac: where
-/// /var/db/timezone/icutz leads. (ICU_TIMEZONE_FILES_DIR, which would point
-/// ICU elsewhere, is handed back by `Config::load`.)
-#[cfg(target_os = "macos")]
+/// /var/db/timezone/icutz leads.
+#[cfg(all(test, target_os = "macos"))]
 fn system_edition() -> Option<String> {
     let target = std::fs::read_link("/var/db/timezone/icutz").ok()?;
     edition_of(&std::path::Path::new("/var/db/timezone").join(target))
 }
 
-/// `Ok` when bun reads the moment `ms` in the zone `name` as jiff's data
-/// does: inside 1970-2099, away from every stretch of [`READ_DIFFERENTLY`],
-/// and on macOS with an edition of the data that was compared.
-pub fn vouch(name: &str, ms: i64) -> Result<(), HandBack> {
-    if !COMPARED_MS.contains(&ms) {
-        return Err(HandBack);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        static EDITION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-        if !EDITION.get_or_init(system_edition).as_deref().is_some_and(|e| MACOS_EDITIONS_COMPARED.contains(&e)) {
-            return Err(HandBack);
-        }
-    }
-    if listed_in(READ_DIFFERENTLY, name, ms) {
-        return Err(HandBack);
-    }
-    Ok(())
-}
-
 /// Whether `ms` lies in a stretch of `list` for the zone `name`, or within
 /// the margin around one.
+#[cfg(test)]
 pub fn listed_in(list: &[Listed], name: &str, ms: i64) -> bool {
     let at = |time: &str| time.parse::<jiff::Timestamp>().map_or(0, jiff::Timestamp::as_millisecond);
     list.iter().any(|(zone, from, until)| *zone == name && (at(from) - MARGIN_MS..at(until) + MARGIN_MS).contains(&ms))
 }
 
-/// [`vouch`] for a zone of jiff's: by the name it was asked for, and by the
-/// name jiff knows it by.
-pub fn vouch_zone(asked: &str, tz: &jiff::tz::TimeZone, ms: i64) -> Result<(), HandBack> {
-    vouch(asked, ms)?;
-    match tz.iana_name() {
-        Some(name) if name != asked => vouch(name, ms),
-        _ => Ok(()),
-    }
-}
-
 /// `Date.now()`.
 pub fn now_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64)
+}
+
+/// 400 Gregorian years in ms: the calendar, the weekdays and a zone's
+/// rules repeat after them.
+const CYCLE_MS: i64 = 146_097 * 86_400_000;
+
+/// `ms` moved by whole 400-year cycles into what jiff holds (a few days
+/// inside its ±9999 years), and the cycles moved.
+fn into_range(ms: i64) -> (i64, i64) {
+    let lo = jiff::Timestamp::MIN.as_millisecond() + 2 * 86_400_000;
+    let hi = jiff::Timestamp::MAX.as_millisecond() - 2 * 86_400_000;
+    if ms > hi {
+        let k = (ms - hi) / CYCLE_MS + 1;
+        (ms - k * CYCLE_MS, k)
+    } else if ms < lo {
+        let k = (lo - ms) / CYCLE_MS + 1;
+        (ms + k * CYCLE_MS, -k)
+    } else {
+        (ms, 0)
+    }
+}
+
+/// A moment in a zone: its wall clock, its offset (seconds east of UTC) and
+/// whether that is daylight saving time. Any moment a Date holds.
+pub fn zoned(tz: &jiff::tz::TimeZone, ms: i64) -> (jiff::civil::DateTime, i64, i32, bool) {
+    let (t, cycles) = into_range(ms);
+    let ts = jiff::Timestamp::from_millisecond(t).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+    let info = tz.to_offset_info(ts);
+    (tz.to_datetime(ts), cycles * 400, info.offset().seconds(), info.dst().is_dst())
 }
 
 /// What `new Date(ms)`'s local getters give.
@@ -420,109 +498,60 @@ pub struct LocalTime {
 }
 
 /// `new Date(ms)` in the local time zone; `Ok(None)` for an Invalid Date.
-/// Only 1970–2099 is answered: older offsets (local mean time and the like)
-/// were not compared. Away from macOS jiff's, in the zone bun names, where
-/// [`vouch`] says bun reads it alike; on macOS chrono's local zone, which
-/// reads the data Apple's ICU reads.
+/// Never `Err`.
 pub fn local_time(ms: f64) -> Result<Option<LocalTime>, HandBack> {
     if !ms.is_finite() || ms.abs() > 8.64e15 {
         return Ok(None);
     }
-    let t = ms.trunc() as i64;
-    if !COMPARED_MS.contains(&t) {
-        return Err(HandBack);
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let (name, tz) = process_tz()?;
-        vouch_zone(name, tz, t)?;
-        local_time_in(tz, t).map(Some)
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let d = chrono::Local.timestamp_millis_opt(t).single().ok_or(HandBack)?;
-        Ok(Some(LocalTime {
-            year: d.year(),
-            month0: d.month0(),
-            day: d.day(),
-            weekday: d.weekday().num_days_from_sunday(),
-            hour: d.hour(),
-            minute: d.minute(),
-            second: d.second(),
-        }))
-    }
+    Ok(Some(local_time_in(&clock().1, ms.trunc() as i64)))
 }
 
 /// `new Date(t)`'s local getters in a zone of jiff's.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
-fn local_time_in(tz: &jiff::tz::TimeZone, t: i64) -> Result<LocalTime, HandBack> {
-    let d = tz.to_datetime(jiff::Timestamp::from_millisecond(t).map_err(|_| HandBack)?);
-    Ok(LocalTime {
-        year: i32::from(d.year()),
+fn local_time_in(tz: &jiff::tz::TimeZone, t: i64) -> LocalTime {
+    let (d, years, _, _) = zoned(tz, t);
+    LocalTime {
+        year: i32::from(d.year()) + years as i32,
         month0: d.month() as u32 - 1,
         day: d.day() as u32,
         weekday: d.weekday().to_sunday_zero_offset() as u32,
         hour: d.hour() as u32,
         minute: d.minute() as u32,
         second: d.second() as u32,
-    })
+    }
+}
+
+/// The local zone's offset, in ms, for a wall-clock time given as the epoch
+/// ms it would be in UTC, as JavaScriptCore takes it (ICU's
+/// getTimeZoneOffsetFromLocal, UCAL_TZ_LOCAL_FORMER both ways): in a gap the
+/// offset before it (2:30 that a spring change skips is 3:30), in a fold the
+/// earlier one.
+pub fn offset_from_local(cfg: &Config, wall: i64) -> i64 {
+    former_offset(&jiff_zone(effective_zone(cfg)), wall)
+}
+
+fn former_offset(tz: &jiff::tz::TimeZone, wall: i64) -> i64 {
+    use jiff::tz::AmbiguousOffset;
+    let (w, _) = into_range(wall);
+    let civil = jiff::tz::TimeZone::UTC.to_datetime(jiff::Timestamp::from_millisecond(w).unwrap_or(jiff::Timestamp::UNIX_EPOCH));
+    let offset = match tz.to_ambiguous_timestamp(civil).offset() {
+        AmbiguousOffset::Unambiguous { offset } => offset,
+        AmbiguousOffset::Gap { before, .. } | AmbiguousOffset::Fold { before, .. } => before,
+    };
+    i64::from(offset.seconds()) * 1000
 }
 
 /// The instant a wall-clock time in the local zone is, the wall clock given
 /// as the epoch ms it would be in UTC (`new Date(y, m, d, h, mi, s, ms)`).
-/// `HandBack` in a gap or a fold, which JavaScriptCore settles its own way.
-/// The caller has checked the local clock ([`check_local_clock`]).
+/// The caller has asked for the local clock ([`check_local_clock`]). Never
+/// `Err`.
 pub fn local_wall_ms(wall: i64) -> Result<f64, HandBack> {
-    #[cfg(not(target_os = "macos"))]
-    {
-        let (name, tz) = process_tz()?;
-        let ms = wall_ms_in(tz, wall)?;
-        vouch_zone(name, tz, ms as i64)?;
-        Ok(ms)
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let naive = chrono::DateTime::from_timestamp_millis(wall).ok_or(HandBack)?.naive_utc();
-        Ok(chrono::Local.from_local_datetime(&naive).single().ok_or(HandBack)?.timestamp_millis() as f64)
-    }
+    Ok((wall - former_offset(&clock().1, wall)) as f64)
 }
 
-/// [`local_wall_ms`] in a zone of jiff's.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
-fn wall_ms_in(tz: &jiff::tz::TimeZone, wall: i64) -> Result<f64, HandBack> {
-    let civil = jiff::tz::TimeZone::UTC.to_datetime(jiff::Timestamp::from_millisecond(wall).map_err(|_| HandBack)?);
-    Ok(tz.to_ambiguous_timestamp(civil).unambiguous().map_err(|_| HandBack)?.as_millisecond() as f64)
-}
-
-/// Whether the local zone bun would use is the one this binary's clock
-/// reads. TZ set from a dotenv file reaches bun but not this process, and
-/// TZDIR moves the system's files. Away from macOS the clock is jiff's
-/// ([`local_time`]), in the zone [`local_zone`] names, so that zone has to
-/// be named. On macOS it is chrono's: TZ unset (the system's), `UTC`, or a
-/// zone name with a tz database file; bun treats any other TZ (POSIX rules
-/// like `EST5EDT`, an unknown name, an empty value) its own way.
+/// Sets the local clock to the zone bun would use for this configuration
+/// (TZ as bun started with it). Never `Err`.
 pub fn check_local_clock(cfg: &Config) -> Result<(), HandBack> {
-    let start = cfg.start_env.get("TZ");
-    if cfg.env.get("TZ") != start || cfg.start_env.get("TZDIR").is_some() {
-        return Err(HandBack);
-    }
-    if !cfg!(target_os = "macos") {
-        return local_tz(cfg).map(drop);
-    }
-    let Some(tz) = start else { return Ok(()) };
-    if tz == "UTC" {
-        return Ok(());
-    }
-    let name_ok = tz.contains('/')
-        && !tz.starts_with('/')
-        && !tz.split('/').any(|p| p.is_empty() || p == "." || p == "..")
-        && tz.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'+'))
-        && tz.as_bytes()[0].is_ascii_uppercase();
-    if name_ok && std::path::Path::new("/usr/share/zoneinfo").join(tz).is_file() {
-        Ok(())
-    } else {
-        Err(HandBack)
-    }
+    local_zone(cfg).map(drop)
 }
 
 #[cfg(test)]
@@ -552,34 +581,51 @@ mod tests {
         assert_eq!(canonical_in(macos, "Europe/Kyiv"), Some("Europe/Kiev"));
         assert_eq!(canonical_in(linux, "EST5EDT"), Some("America/New_York"));
         assert_eq!(canonical_in(macos, "EST5EDT"), None);
-        assert_eq!(canonical("Asia/Calcutta"), Some(if cfg!(target_os = "macos") { "Asia/Calcutta" } else { "Asia/Kolkata" }));
+        assert_eq!(named("Asia/Calcutta"), Some(if cfg!(target_os = "macos") { "Asia/Calcutta" } else { "Asia/Kolkata" }));
+        // In another case: the name as the table spells it, not its zone.
+        assert_eq!(named_in(linux, "ASIA/CALCUTTA"), Some("Asia/Calcutta"));
+        assert_eq!(named_in(linux, "asia/kolkata"), Some("Asia/Kolkata"));
+        assert_eq!(named_in(linux, "etc/utc"), Some("Etc/UTC"));
+        assert_eq!(named_in(linux, "gmt+0"), Some("UTC"));
+        assert_eq!(named_in(linux, "gmt0"), Some("GMT0"));
+        // A zone of jiff's no table lists is itself; one the other table
+        // lists is unknown here.
+        assert_eq!(named_in(linux, "Africa/Monrovia"), Some("Africa/Monrovia"));
+        assert_eq!(named_in(macos, "Africa/Monrovia"), Some("Africa/Monrovia"));
+        assert_eq!(named_in(macos, "EST5EDT"), None);
+        assert_eq!(named_in(linux, "Not/AZone"), None);
     }
 
-    /// TZ is named alike on every platform but macOS, Windows included; and
-    /// what the binary cannot vouch for is handed back.
+    #[test]
+    fn the_tables_differ_in_these() {
+        let keys = |table: &[(&'static str, &'static str)]| table.iter().map(|r| r.0).collect::<std::collections::BTreeSet<_>>();
+        let (linux, macos) = (keys(&crate::tznames::LOCAL_ZONE), keys(&crate::tznames_macos::LOCAL_ZONE));
+        let mut differ: Vec<&str> = linux.symmetric_difference(&macos).copied().collect();
+        differ.sort_unstable();
+        assert_eq!(differ, LISTED_ELSEWHERE);
+    }
+
+    /// TZ as bun reads it when it starts.
     #[test]
     fn local_zone_from_tz() {
-        let zone = |vars: &[(&str, &str)]| local_zone(&Config::for_tests(vars));
+        let system = system_zone();
         let kolkata = if cfg!(target_os = "macos") { "Asia/Calcutta" } else { "Asia/Kolkata" };
-        assert_eq!(zone(&[("TZ", "Asia/Calcutta")]), Ok(kolkata));
-        assert_eq!(zone(&[("TZ", "UTC")]), Ok("UTC"));
-        assert_eq!(zone(&[("TZ", "")]), Err(HandBack));
-        assert_eq!(zone(&[("TZ", "Not/AZone")]), Err(HandBack));
-        assert_eq!(zone(&[("TZ", "Asia/Tokyo"), ("TZDIR", "/somewhere")]), Err(HandBack));
-        let clock = |vars: &[(&str, &str)]| check_local_clock(&Config::for_tests(vars));
-        assert_eq!(clock(&[("TZ", "Asia/Tokyo"), ("TZDIR", "/somewhere")]), Err(HandBack));
-        if !cfg!(target_os = "macos") {
-            assert_eq!(clock(&[("TZ", "Asia/Tokyo")]), Ok(()));
-            assert_eq!(clock(&[("TZ", "Asia/Calcutta")]), Ok(()));
-            assert_eq!(clock(&[("TZ", "EST5EDT")]), Ok(()));
-            assert_eq!(clock(&[("TZ", "Not/AZone")]), Err(HandBack));
-            assert_eq!(clock(&[("TZ", "")]), Err(HandBack));
-            // The zone is named; the moments jiff's rules for Morocco read
-            // otherwise than ICU's are vouch's to refuse.
-            assert_eq!(clock(&[("TZ", "Africa/Casablanca")]), Ok(()));
-            assert_eq!(vouch("Africa/Casablanca", 1_768_478_400_000), Ok(()));
-            assert_eq!(vouch("Africa/Casablanca", 1_792_891_800_000), Err(HandBack));
+        assert_eq!(startup_zone(Some("Asia/Calcutta")), kolkata);
+        assert_eq!(startup_zone(Some(":Asia/Tokyo")), "Asia/Tokyo");
+        assert_eq!(startup_zone(Some("asia/tokyo")), "Asia/Tokyo");
+        assert_eq!(startup_zone(Some("UTC")), "UTC");
+        // A name ICU does not know: UTC.
+        for unknown in ["", "Not/AZone", "JST-9", "UTC0", "GMT+9", "::Asia/Tokyo", "Asia/Tokyo ", "Factory"] {
+            assert_eq!(startup_zone(Some(unknown)), "UTC", "{unknown:?}");
         }
+        // No zone name at all: the system's.
+        for rule in ["<+09>-9", "EST5EDT,M3.2.0,M11.1.0", "est5edt", ":EST5EDT"] {
+            assert_eq!(startup_zone(Some(rule)), system, "{rule:?}");
+        }
+        assert_eq!(startup_zone(Some("EST5EDT")), if cfg!(target_os = "macos") { "UTC" } else { "America/New_York" });
+        assert_eq!(startup_zone(None), system);
+        let zone = |vars: &[(&str, &str)]| effective_zone(&Config::for_tests(vars));
+        assert_eq!(zone(&[("TZ", "Asia/Tokyo"), ("TZDIR", "/somewhere")]), "Asia/Tokyo");
     }
 
     #[test]
@@ -588,10 +634,11 @@ mod tests {
         assert_eq!(name("/usr/share/zoneinfo/Asia/Tokyo").unwrap(), "Asia/Tokyo");
         assert_eq!(name("/usr/share/zoneinfo/Etc/UTC").unwrap(), "Etc/UTC");
         assert_eq!(name("/usr/share/zoneinfo/Etc/GMT+10").unwrap(), "Etc/GMT+10");
-        assert_eq!(name("/usr/share/zoneinfo/EST5EDT").unwrap(), "EST5EDT");
         assert_eq!(name("/private/var/db/timezone/tz/2026e.1.0/zoneinfo/America/New_York").unwrap(), "America/New_York");
-        for odd in ["/etc/localtime", "/usr/share/zoneinfo", "/usr/share/zoneinfo/", "/usr/share/zoneinfo/posix/Asia/Tokyo", "/usr/share/zoneinfo/right/UTC", "/a/zoneinfo/b/zoneinfo/UTC", "/usr/share/zoneinfo/Etc/GMT+100", "/usr/share/zoneinfo/AST4ADT", "/usr/share/zoneinfo/a,b"] {
-            assert!(name(odd).is_err(), "{odd}");
+        assert_eq!(name("/usr/share/zoneinfo/posix/Asia/Tokyo").unwrap(), "Asia/Tokyo");
+        assert_eq!(name("/usr/share/zoneinfo/right/UTC").unwrap(), "UTC");
+        for odd in ["/etc/localtime", "/usr/share/zoneinfo", "/usr/share/zoneinfo/", "/a/zoneinfo/b/zoneinfo/UTC", "/usr/share/zoneinfo/Etc/GMT+100", "/usr/share/zoneinfo/AST4ADT", "/usr/share/zoneinfo/a,b", "/usr/share/zoneinfo/Mars/Base"] {
+            assert!(name(odd).is_none(), "{odd}");
         }
     }
 
@@ -599,23 +646,39 @@ mod tests {
     #[test]
     fn the_system_zone_is_where_the_link_leads() {
         let root = std::env::temp_dir().join(format!("slack-hub-localtime-{}", std::process::id()));
-        let zones = root.join("share/zoneinfo/Asia");
+        let zoneinfo = root.join("share/zoneinfo");
+        let zones = zoneinfo.join("Asia");
         std::fs::create_dir_all(&zones).unwrap();
-        std::fs::write(zones.join("Tokyo"), b"TZif").unwrap();
+        std::fs::create_dir_all(zoneinfo.join("Europe")).unwrap();
+        std::fs::create_dir_all(zoneinfo.join("posix/Asia")).unwrap();
+        std::fs::write(zones.join("Tokyo"), b"TZif tokyo").unwrap();
+        std::fs::write(zoneinfo.join("Japan"), b"TZif tokyo").unwrap();
+        std::fs::write(zoneinfo.join("posix/Asia/Tokyo"), b"TZif tokyo").unwrap();
+        for (name, bytes) in [("GB", "london"), ("Europe/London", "london"), ("Europe/Belfast", "london"), ("Europe/Guernsey", "london")] {
+            std::fs::write(zoneinfo.join(name), format!("TZif {bytes}")).unwrap();
+        }
         let link = |name: &str, to: &std::path::Path| {
             let at = root.join(name);
             std::os::unix::fs::symlink(to, &at).unwrap();
             at
         };
-        assert_eq!(unix_system_zone(&link("direct", &zones.join("Tokyo"))).unwrap(), "Asia/Tokyo");
-        assert_eq!(unix_system_zone(&link("twice", &root.join("direct"))).unwrap(), "Asia/Tokyo");
-        // A file of its own, and a link to nothing.
-        std::fs::write(root.join("copy"), b"TZif").unwrap();
-        assert_eq!(unix_system_zone(&root.join("copy")), Err(HandBack));
-        assert_eq!(unix_system_zone(&link("dangling", &zones.join("Nowhere"))), Err(HandBack));
-        // None at all: the C library's UTC on Linux.
-        let none = unix_system_zone(&root.join("missing"));
-        assert_eq!(none, if cfg!(target_os = "linux") { Ok("UTC".to_string()) } else { Err(HandBack) });
+        let zone = |at: &std::path::Path| unix_system_zone(at, &zoneinfo);
+        assert_eq!(zone(&link("direct", &zones.join("Tokyo"))), "Asia/Tokyo");
+        assert_eq!(zone(&link("twice", &root.join("direct"))), "Asia/Tokyo");
+        // A file of its own: the zone with the same bytes, the one most of
+        // its names are.
+        std::fs::write(root.join("copy"), b"TZif tokyo").unwrap();
+        assert_eq!(named(&zone(&root.join("copy"))), Some("Asia/Tokyo"));
+        std::fs::write(root.join("london"), b"TZif london").unwrap();
+        assert_eq!(named(&zone(&root.join("london"))), Some("Europe/London"));
+        // A link elsewhere: the same.
+        std::fs::write(root.join("elsewhere"), b"TZif tokyo").unwrap();
+        assert_eq!(named(&zone(&link("outside", &root.join("elsewhere")))), Some("Asia/Tokyo"));
+        // A link to nothing, bytes nobody has, none at all: UTC.
+        assert_eq!(zone(&link("dangling", &zones.join("Nowhere"))), "UTC");
+        std::fs::write(root.join("odd"), b"TZif odd").unwrap();
+        assert_eq!(zone(&root.join("odd")), "UTC");
+        assert_eq!(zone(&root.join("missing")), "UTC");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -640,10 +703,8 @@ mod tests {
     }
 
     #[test]
-    fn vouch_keeps_away_from_the_stretches() {
+    fn the_stretches_bun_reads_otherwise() {
         let ms = |t: &str| t.parse::<jiff::Timestamp>().unwrap().as_millisecond();
-        assert_eq!(vouch("Asia/Tokyo", -1), Err(HandBack));
-        assert_eq!(vouch("Asia/Tokyo", COMPARED_MS.end), Err(HandBack));
         assert!(listed_in(READ_DIFFERENTLY_ICU, "Africa/Casablanca", ms("2026-09-17T01:00:01Z")));
         assert!(!listed_in(READ_DIFFERENTLY_ICU, "Africa/Casablanca", ms("2026-09-17T00:59:59Z")));
         assert!(listed_in(READ_DIFFERENTLY_ICU, "America/Bogota", ms("1992-05-05T13:52:58Z")));
@@ -656,14 +717,23 @@ mod tests {
             assert!(jiff::tz::TimeZone::get(zone).is_ok(), "{zone}");
             assert!(ms(from) < ms(until), "{zone}");
         }
-        #[cfg(not(target_os = "macos"))]
-        {
-            assert_eq!(vouch("America/Vancouver", ms("2026-10-01T00:00:00Z")), Ok(()));
-            assert_eq!(vouch("America/Vancouver", ms("2026-11-01T00:00:00Z")), Err(HandBack));
-            // By jiff's name for a zone as well as the one asked for.
-            let tz = jiff::tz::TimeZone::get("Canada/Pacific").unwrap();
-            assert_eq!(vouch_zone("Canada/Pacific", &tz, ms("2027-01-01T00:00:00Z")), Err(HandBack));
-        }
+    }
+
+    /// Past jiff's ±9999 years, 400 years nearer: the moments a Date holds
+    /// at both ends, as bun 1.4.4 reads them in Tokyo and New York.
+    #[test]
+    fn the_clock_at_the_ends_of_time() {
+        let tokyo = jiff_zone("Asia/Tokyo");
+        let ny = jiff_zone("America/New_York");
+        let l = local_time_in(&tokyo, 8_640_000_000_000_000);
+        assert_eq!((l.year, l.month0, l.day, l.hour, l.weekday), (275760, 8, 13, 9, 6));
+        let l = local_time_in(&ny, 8_640_000_000_000_000);
+        assert_eq!((l.year, l.month0, l.day, l.hour, l.weekday), (275760, 8, 12, 20, 5));
+        // Before the zone's first change: its local mean time, +9:18:59.
+        let l = local_time_in(&tokyo, -8_640_000_000_000_000);
+        assert_eq!((l.year, l.month0, l.day, l.hour, l.minute, l.second), (-271821, 3, 20, 9, 18, 59));
+        assert_eq!(former_offset(&tokyo, 8_640_000_000_000_000), 9 * 3_600_000);
+        assert_eq!(former_offset(&ny, 8_637_408_000_000_000), -4 * 3_600_000);
     }
 
     /// The stride of the walk through the years: a day and a bit, so that
@@ -765,7 +835,7 @@ mod tests {
     /// PATH; the one of .bun-version): the local time every 31 hours from
     /// 1970 to 2099, and around every clock change. Where the two differ, the
     /// zone and the stretch of time have to be listed in READ_DIFFERENTLY, so
-    /// that the binary hands back what bun reads otherwise. When this fails
+    /// that every answer of the binary's that is not bun's is known. When this fails
     /// because bun or the `jiff-tzdb` crate has moved to another edition of
     /// the tz database, put the lines it prints into the list. It takes a
     /// minute or two; without bun on PATH (and not on CI) it is skipped.
@@ -814,7 +884,7 @@ mod tests {
             // a difference that comes back every winter is one line.
             let mut stretches: Vec<(i64, i64, &str, bool)> = Vec::new();
             for (at, example) in &zone.differing {
-                // As vouch reads the list: with the margin around each stretch.
+                // As listed_in reads the list: with the margin around each stretch.
                 let covered = listed_in(READ_DIFFERENTLY, &zone.name, at * 1000);
                 match stretches.last_mut() {
                     Some((_, until, _, all_covered)) if at - *until <= 400 * 86400 => {
@@ -841,9 +911,9 @@ mod tests {
             match edition {
                 Some(edition) => assert!(
                     MACOS_EDITIONS_COMPARED.contains(&edition.as_str()),
-                    "every zone agrees with edition {edition} of the time zone data, which this Mac's ICU reads; the binary hands the local clock back on a Mac with it until {edition:?} is added to MACOS_EDITIONS_COMPARED"
+                    "every zone agrees with edition {edition} of the time zone data, which this Mac's ICU reads: add {edition:?} to MACOS_EDITIONS_COMPARED"
                 ),
-                None => panic!("the edition of this Mac's time zone data cannot be told (/var/db/timezone/icutz), and the binary hands the local clock back here"),
+                None => panic!("the edition of this Mac's time zone data cannot be told (/var/db/timezone/icutz)"),
             }
         }
     }
@@ -890,48 +960,53 @@ mod tests {
     #[test]
     fn windows_zone_as_icu_detects_it() {
         let zone = |i: &WindowsZoneInfo, region: Option<&str>| windows_zone(i, region);
-        assert_eq!(zone(&info("Eastern Standard Time", 300), Some("CA")).as_deref(), Some("America/Toronto"));
-        assert_eq!(zone(&info("Eastern Standard Time", 300), None).as_deref(), Some("America/New_York"));
-        assert_eq!(zone(&info("Tokyo Standard Time", -540), Some("JP")).as_deref(), Some("Asia/Tokyo"));
-        // An empty key (some remote desktop sessions): ICU searches the
-        // registry by the localized name; handed back here.
-        assert_eq!(zone(&info("", 300), Some("US")), None);
-        assert_eq!(zone(&info("Mars Standard Time", 0), None), None);
+        assert_eq!(zone(&info("Eastern Standard Time", 300), Some("CA")), "America/Toronto");
+        assert_eq!(zone(&info("Eastern Standard Time", 300), None), "America/New_York");
+        assert_eq!(zone(&info("Tokyo Standard Time", -540), Some("JP")), "Asia/Tokyo");
+        // An empty key (some remote desktop sessions), or one windowsZones
+        // lacks: ICU searches the registry by the localized name; here the
+        // zone of the bias, UTC for one of no whole hours.
+        assert_eq!(zone(&info("", 300), Some("US")), "Etc/GMT+5");
+        assert_eq!(zone(&info("Mars Standard Time", 0), None), "Etc/UTC");
+        assert_eq!(zone(&info("Mars Standard Time", -330), None), "Etc/UTC");
 
         // Daylight saving time turned off: Windows clears both dates.
         let off = |key, bias| WindowsZoneInfo { dst_disabled: true, standard_date: [0; 8], daylight_date: [0; 8], ..info(key, bias) };
-        assert_eq!(zone(&off("Eastern Standard Time", 300), Some("US")).as_deref(), Some("Etc/GMT+5"));
-        assert_eq!(zone(&off("Tokyo Standard Time", -540), Some("JP")).as_deref(), Some("Etc/GMT-9"));
-        assert_eq!(zone(&off("GMT Standard Time", 0), Some("GB")).as_deref(), Some("Etc/UTC"));
+        assert_eq!(zone(&off("Eastern Standard Time", 300), Some("US")), "Etc/GMT+5");
+        assert_eq!(zone(&off("Tokyo Standard Time", -540), Some("JP")), "Etc/GMT-9");
+        assert_eq!(zone(&off("GMT Standard Time", 0), Some("GB")), "Etc/UTC");
         // No Etc/GMT zone for half hours: the key's zone.
-        assert_eq!(zone(&off("India Standard Time", -330), Some("IN")).as_deref(), Some("Asia/Calcutta"));
+        assert_eq!(zone(&off("India Standard Time", -330), Some("IN")), "Asia/Calcutta");
         // Turned off but with the dates still set: not off to the Control Panel.
         let half = WindowsZoneInfo { dst_disabled: true, daylight_date: [0, 11, 0, 1, 2, 0, 0, 0], ..info("Eastern Standard Time", 300) };
-        assert_eq!(zone(&half, Some("US")).as_deref(), Some("America/New_York"));
+        assert_eq!(zone(&half, Some("US")), "America/New_York");
         // No key, dates set alike: off.
         let keyless = WindowsZoneInfo { dst_disabled: true, daylight_date: [0, 11, 0, 1, 2, 0, 0, 0], ..info("", 300) };
-        assert_eq!(zone(&keyless, None).as_deref(), Some("Etc/GMT+5"));
+        assert_eq!(zone(&keyless, None), "Etc/GMT+5");
     }
 
     /// Every zone ICU can find on Windows has a name bun gives (tznames.rs)
     /// and rules in jiff's tz database, but those where jiff's rules are not
     /// ICU's, and Africa/Monrovia (Liberia, under `Greenwich Standard Time`):
     /// its 1970 offset, −00:44:30, is no whole number of minutes, so
-    /// rs/tz.gen.mjs keeps no row for it and the binary hands it back.
+    /// rs/tz.gen.mjs keeps no row for it and the binary names it as jiff does.
     #[test]
     fn windows_zones_are_named() {
-        let named = |z: &str| canonical_in(&crate::tznames::LOCAL_ZONE, z).map(|n| (n, jiff_zone(n).is_ok()));
+        let named = |z: &str| canonical_in(&crate::tznames::LOCAL_ZONE, z).map(|n| (n, jiff::tz::TimeZone::get(n).is_ok()));
         let mut from_icu: Vec<String> = WINDOWS_ZONES.iter().map(|r| r.2.to_string()).collect();
         // With daylight saving time off: Bias runs from UTC+14:00 to UTC-12:00.
         for hours in -14..=12 {
             let off = WindowsZoneInfo { dst_disabled: true, standard_date: [0; 8], daylight_date: [0; 8], ..info("UTC", hours * 60) };
-            from_icu.push(windows_zone(&off, None).unwrap());
+            from_icu.push(windows_zone(&off, None));
         }
         for z in &from_icu {
             match named(z) {
                 Some((name, true)) => assert!(!name.is_empty()),
                 Some((name, false)) => panic!("{z} → {name}: not in jiff"),
-                None => assert_eq!(z, "Africa/Monrovia", "{z}: not in tznames.rs"),
+                None => {
+                    assert_eq!(z, "Africa/Monrovia", "{z}: not in tznames.rs");
+                    assert_eq!(named_in(&crate::tznames::LOCAL_ZONE, z), Some("Africa/Monrovia"));
+                }
             }
         }
     }
@@ -948,23 +1023,25 @@ mod tests {
             ("Etc/GMT+5", [[1969, 11, 31, 3, 19, 0, 0], [1999, 11, 31, 5, 18, 59, 59], [2001, 8, 8, 6, 20, 46, 40], [2024, 2, 10, 0, 2, 0, 0], [2024, 10, 3, 0, 2, 0, 0], [2025, 11, 31, 3, 19, 0, 0], [2099, 11, 31, 4, 18, 59, 59]]),
         ];
         for (zone, rows) in want {
-            let tz = jiff_zone(zone).unwrap();
+            let tz = jiff_zone(zone);
             for (t, w) in T.iter().zip(rows) {
-                let l = local_time_in(&tz, *t).unwrap();
+                let l = local_time_in(&tz, *t);
                 let got = [l.year, l.month0 as i32, l.day as i32, l.weekday as i32, l.hour as i32, l.minute as i32, l.second as i32];
                 assert_eq!(got, w, "{zone} {t}");
             }
         }
         // `Date.parse` of a local time (TZ=America/New_York): bun 1.4.5.
-        let ny = jiff_zone("America/New_York").unwrap();
+        let ny = jiff_zone("America/New_York");
+        let wall_ms_in = |tz: &jiff::tz::TimeZone, w: i64| (w - former_offset(tz, w)) as f64;
         let wall = |s: &str| s.parse::<jiff::civil::DateTime>().unwrap().to_zoned_datetime(jiff::tz::TimeZone::UTC).unwrap().timestamp().as_millisecond();
-        assert_eq!(wall_ms_in(&ny, wall("2024-03-10T01:30")), Ok(1_710_052_200_000.0));
-        assert_eq!(wall_ms_in(&ny, wall("2024-03-10T03:30")), Ok(1_710_055_800_000.0));
-        assert_eq!(wall_ms_in(&ny, wall("2024-11-03T00:30")), Ok(1_730_608_200_000.0));
-        assert_eq!(wall_ms_in(&ny, wall("2026-07-01T12:00")), Ok(1_782_921_600_000.0));
-        // The gap and the fold: handed back, as chrono's `single()` does.
-        assert_eq!(wall_ms_in(&ny, wall("2024-03-10T02:30")), Err(HandBack));
-        assert_eq!(wall_ms_in(&ny, wall("2024-11-03T01:30")), Err(HandBack));
+        assert_eq!(wall_ms_in(&ny, wall("2024-03-10T01:30")), 1_710_052_200_000.0);
+        assert_eq!(wall_ms_in(&ny, wall("2024-03-10T03:30")), 1_710_055_800_000.0);
+        assert_eq!(wall_ms_in(&ny, wall("2024-11-03T00:30")), 1_730_608_200_000.0);
+        assert_eq!(wall_ms_in(&ny, wall("2026-07-01T12:00")), 1_782_921_600_000.0);
+        // The gap: the offset before it (2:30 is 3:30 EDT); the fold: the
+        // earlier one (1:30 EDT), as bun 1.4.4 reads them.
+        assert_eq!(wall_ms_in(&ny, wall("2024-03-10T02:30")), 1_710_055_800_000.0);
+        assert_eq!(wall_ms_in(&ny, wall("2024-11-03T01:30")), 1_730_611_800_000.0);
     }
 
     /// On Windows with bun on PATH (CI installs it): the zone and the clock
@@ -988,9 +1065,9 @@ mod tests {
             Some(serde_json::from_slice(&out.stdout).expect("bun's JSON"))
         };
         let ours = |name: &str| -> serde_json::Value {
-            let tz = jiff_zone(name).unwrap();
+            let tz = jiff_zone(name);
             let local: Vec<_> = T.iter().map(|t| {
-                let l = local_time_in(&tz, *t).unwrap();
+                let l = local_time_in(&tz, *t);
                 serde_json::json!([l.year, l.month0, l.day, l.weekday, l.hour, l.minute, l.second])
             }).collect();
             serde_json::json!({ "z": name, "local": local })
@@ -1000,17 +1077,17 @@ mod tests {
             eprintln!("bun is not on PATH: skipped");
             return;
         };
-        let name = system_zone().unwrap_or_else(|_| panic!("no zone for what bun calls {}", system["z"]));
+        let name = system_zone();
         eprintln!("system zone: {name}");
         assert_eq!(system["z"], name);
-        // Where vouch lets the binary answer, it answers as bun does.
+        // Away from the stretches bun reads otherwise, it answers as bun does.
         let vouched = |v: &serde_json::Value| -> serde_json::Value {
-            let local: Vec<_> = v["local"].as_array().unwrap().iter().zip(T).filter(|(_, t)| vouch(name, *t).is_ok()).map(|(l, _)| l.clone()).collect();
+            let local: Vec<_> = v["local"].as_array().unwrap().iter().zip(T).filter(|(_, t)| !listed_in(READ_DIFFERENTLY, name, *t)).map(|(l, _)| l.clone()).collect();
             serde_json::json!(local)
         };
         assert_eq!(vouched(&ours(name)), vouched(&system));
         for tz in ["Asia/Tokyo", "Asia/Calcutta", "US/Pacific", "Europe/Kiev", "EST5EDT", "UTC", "Etc/GMT+5"] {
-            let name = canonical(tz).unwrap();
+            let name = startup_zone(Some(tz));
             assert_eq!(ours(name), bun(Some(tz)).unwrap(), "TZ={tz}");
         }
     }

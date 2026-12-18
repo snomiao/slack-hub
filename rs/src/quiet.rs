@@ -8,7 +8,9 @@
 //! rs/src/quiet_zones.rs (written by rs/quiet.gen.mjs from bun; on macOS,
 //! where bun uses Apple's ICU, rs/src/quiet_zones_macos.rs); the time in a
 //! zone comes from jiff's copy of the tz database, which `cargo test` checks
-//! against the clock bun printed for every zone, on either platform.
+//! against the clock bun printed for every zone, on either platform (where
+//! the two editions read a zone's clock differently, rs/src/tz.rs's
+//! READ_DIFFERENTLY lists, the line shows jiff's, the newer reading).
 
 use crate::config::HandBack;
 use crate::js;
@@ -66,14 +68,9 @@ const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 /// `new Intl.DateTimeFormat("en-GB", { timeZone, hour12: false, weekday:
 /// "short", year: "numeric", month: "2-digit", day: "2-digit", hour:
 /// "2-digit", minute: "2-digit" })`: its `format(now)` and the hour of its
-/// `formatToParts`. `Ok(None)` where the TypeScript throws.
+/// `formatToParts`. `Ok(None)` where the TypeScript throws. Never `Err`.
 pub fn en_gb(name: &str, now_ms: i64) -> Result<Option<(String, u8)>, HandBack> {
     let Some(tz) = zone(name) else { return Ok(None) };
-    // Where bun's zone data reads the moment otherwise (crate::tz::vouch).
-    // Once a write has gone out nothing can be handed back: jiff's answer then.
-    if utc_offset(name).is_none() && crate::tz::vouch_zone(name, &tz, now_ms).is_err() && !crate::out::wrote() {
-        return Err(HandBack);
-    }
     Ok(en_gb_in(tz, now_ms))
 }
 
@@ -99,6 +96,7 @@ pub fn now_ms() -> i64 {
 
 /// ts/quietHours.ts quietHoursNotice(now, recipientTz): one line, or two
 /// inside quiet hours; `Ok(None)` when the zone is one `Intl` refuses.
+/// Never `Err`.
 pub fn quiet_hours_notice(env: EnvLookup, now_ms: i64, recipient_tz: Option<&str>) -> Result<Option<String>, HandBack> {
     let fallback = env("SLACK_QUIET_TZ").unwrap_or_else(|| "Asia/Tokyo".into());
     let fallback = fallback.as_str();
@@ -162,13 +160,11 @@ mod tests {
         // On the Mac the tables come from, Apple's ICU and jiff agree on Morocco.
         let oct = 1_792_891_800_000; // 2026-10-25T01:30Z
         assert_eq!(en_gb_in(zone_in(&macos::ZONES, "Africa/Casablanca").unwrap(), oct).map(|s| s.0).as_deref(), Some("Sun, 25/10/2026, 01:30"));
-        // bun's own ICU reads Morocco an hour ahead from September 2026 on.
-        if !cfg!(target_os = "macos") {
-            assert_eq!(en_gb("africa/casablanca", oct), Err(HandBack));
-            assert!(en_gb("africa/casablanca", 1_768_478_400_000).is_ok());
-            assert_eq!(en_gb("America/Vancouver", 1_798_000_000_000), Err(HandBack));
-            assert!(en_gb("+09:00", 1_798_000_000_000).is_ok());
-        }
+        // bun's own ICU reads Morocco an hour ahead from September 2026 on
+        // (tz::READ_DIFFERENTLY_ICU); the binary gives jiff's reading there.
+        assert_eq!(en_gb("africa/casablanca", oct).unwrap().map(|s| s.0).as_deref(), Some("Sun, 25/10/2026, 01:30"));
+        // Vancouver on summer time all winter from 2026 on, in jiff's data.
+        assert_eq!(en_gb("America/Vancouver", 1_798_000_000_000).unwrap().map(|s| s.0).as_deref(), Some("Tue, 22/12/2026, 21:26"));
     }
 
     #[test]

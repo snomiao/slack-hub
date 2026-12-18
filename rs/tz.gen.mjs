@@ -5,7 +5,8 @@
 // `America/Los_Angeles`, `Etc/UTC` and `GMT` → `UTC`), from its own ICU, so
 // the binary cannot take the name from TZ as it stands, nor from the system's
 // tz database. `user ls` and `user get` hide a person's zone when it is this
-// one; the binary answers from the table, and hands back any TZ not in it.
+// one; the binary answers from the table (rs/src/tz.rs says what bun makes
+// of a TZ the table has no row for).
 //
 //   bun rs/tz.gen.mjs            rewrite this platform's table (below)
 //   bun rs/tz.gen.mjs --check    fail if this bun says otherwise for any row
