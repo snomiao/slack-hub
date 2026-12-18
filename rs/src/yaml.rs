@@ -214,6 +214,15 @@ const MAX_VALUES: usize = 1 << 20;
 /// made into the values bun gives JavaScript. A stream of several documents
 /// is an array of them.
 pub fn parse(text: &str) -> Result<Js, YamlError> {
+    // The parser recurses as bun's does, up to `MAX_DEPTH` nodes deep: on a
+    // stack of its own, since a Windows main thread has 1 MB.
+    std::thread::scope(|s| match std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(s, || parse_here(text)) {
+        Ok(h) => h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
+        Err(_) => parse_here(text),
+    })
+}
+
+fn parse_here(text: &str) -> Result<Js, YamlError> {
     let stream = parser::parse(text.as_bytes()).map_err(|(e, at_eof)| match e {
         parser::ParseError::StackOverflow | parser::ParseError::OutOfMemory => YamlError(e.message(at_eof).into()),
         e => YamlError(format!("YAML Parse error: {}", e.message(at_eof))),
