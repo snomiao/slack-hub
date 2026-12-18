@@ -15,7 +15,7 @@
 use crate::api::{Api, Fail};
 use crate::config::{Config, HandBack};
 use crate::middleware::Ready;
-use crate::send::{Code, Stop};
+use crate::send::{self, Code, Stop};
 use crate::session::{self, ChLabels};
 use crate::yargs::Argv;
 use crate::{cli, gate, js, newlines, out, resolve, target, tz, writers};
@@ -93,14 +93,10 @@ fn parse_saved_items(resp: &Value) -> Vec<TodoItem> {
 }
 
 /// ts/slackTodos.ts sortTodos: soonest due first, then the items without
-/// one, newest message first. `None` when two of those have a ts that is no
-/// finite number: the comparator says NaN there, whose order is the
-/// runtime's sort's own.
-fn sort_todos(items: &[TodoItem]) -> Option<Vec<TodoItem>> {
-    let undated: Vec<f64> = items.iter().filter(|t| t.due == 0.0).map(|t| js::string_to_number(&t.ts)).collect();
-    if undated.len() > 1 && undated.iter().any(|x| !x.is_finite()) {
-        return None;
-    }
+/// one, newest message first, in a stable sort. A ts that is no number
+/// makes the comparator NaN, which Array.prototype.sort takes as 0 (equal),
+/// as here.
+fn sort_todos(items: &[TodoItem]) -> Vec<TodoItem> {
     let mut out = items.to_vec();
     out.sort_by(|a, b| {
         if a.due != 0.0 && b.due != 0.0 {
@@ -112,7 +108,7 @@ fn sort_todos(items: &[TodoItem]) -> Option<Vec<TodoItem>> {
         // Number(b.ts) - Number(a.ts)
         js::string_to_number(&b.ts).partial_cmp(&js::string_to_number(&a.ts)).unwrap_or(Ordering::Equal)
     });
-    Some(out)
+    out
 }
 
 /// ts/slackTodos.ts todoStatus with formatYmdHm: the checkbox and the due
@@ -139,15 +135,18 @@ fn message_permalink(team_url: &str, channel: &str, ts: &str) -> String {
 }
 
 /// authScopes' `url` and `userId` as cmdTodos and cmdTodosWrite read them (in
-/// a try/catch: `""` when it fails); `Err` for a value that is not a string,
-/// which the TypeScript would use as one.
-fn team_url_and_me(api: &Api, token: &str, cookie: Option<&str>) -> Result<(String, String), HandBack> {
+/// a try/catch: `""` when it fails). A user id of another type is taken as
+/// `String(x)` (a falsy one as none); a url of another type that is truthy,
+/// which the TypeScript would call `replace` on, is refused.
+fn team_url_and_me(api: &Api, token: &str, cookie: Option<&str>) -> Result<(String, String), Stop> {
+    let text = |v: &Value| if js::truthy(Some(v)) { js::to_string(Some(v)) } else { String::new() };
     match api.auth_scopes(token, cookie) {
-        Ok(a) => match (&a.url, &a.user_id) {
-            (Value::String(u), Value::String(me)) => Ok((u.clone(), me.clone())),
-            _ => Err(HandBack),
+        Ok(a) => match &a.url {
+            Value::String(u) => Ok((u.clone(), text(&a.user_id))),
+            u if !js::truthy(Some(u)) => Ok((String::new(), text(&a.user_id))),
+            _ => Err(Stop::Error("Error: auth.test answered with a url that is not a string".into())),
         },
-        Err(Fail::HandBack) => Err(HandBack),
+        Err(Fail::HandBack) => Err(Stop::HandBack),
         Err(_) => Ok((String::new(), String::new())),
     }
 }
@@ -207,11 +206,11 @@ pub fn ls(ready: &Ready, argv: &Argv) -> ! {
             out::exit(2)
         }
     };
-    let (Some(filter), Some(json)) = (argv.str("filter"), cli::boolean(argv, "json")) else { out::hand_back() };
-    let Some(token) = ready.token.as_deref() else { out::hand_back() };
+    let (filter, json) = (send::arg_str(argv, "filter").unwrap_or_default(), opt_bool(argv, "json").unwrap_or(false));
+    let token = send::token_of(ready);
     ready.tok();
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
-    match cmd_todos(&api, &ready.cfg, token, ready.cookie.as_deref(), filter, limit, json) {
+    match cmd_todos(&api, &ready.cfg, &token, ready.cookie.as_deref(), &filter, limit, json) {
         Ok(()) => out::exit(0),
         Err(e) => fail(e),
     }
@@ -236,7 +235,7 @@ fn cmd_todos(api: &Api, cfg: &Config, token: &str, cookie: Option<&str>, filter:
     if cursor.is_some() {
         out::err(&format!("Note: read the first {} items only ({MAX_PAGES} pages); the order covers those.", items.len()));
     }
-    let mut shown = sort_todos(&items).ok_or(Stop::HandBack)?;
+    let mut shown = sort_todos(&items);
     shown.truncate(limit.min(shown.len() as f64) as usize);
 
     if shown.is_empty() {
@@ -392,37 +391,32 @@ fn todo_due(cfg: &Config, v: &Value) -> f64 {
     })
 }
 
-/// `argv[key]` of a boolean option with a default; `None` (hand back) for
-/// anything but a boolean.
-fn bool_of(argv: &Argv, key: &str) -> Option<bool> {
-    argv.get(key)?.as_bool()
-}
-
-/// `argv[key]` of a boolean option without a default: undefined, or a boolean.
-fn opt_bool(argv: &Argv, key: &str) -> Option<Option<bool>> {
+/// `argv[key]` of a boolean option: undefined, or its truthiness; given
+/// twice, `send::given_twice`.
+fn opt_bool(argv: &Argv, key: &str) -> Option<bool> {
     match argv.get(key) {
-        None => Some(None),
-        Some(Value::Bool(b)) => Some(Some(*b)),
-        Some(_) => None,
+        None | Some(Value::Null) => None,
+        Some(Value::Array(_)) => send::given_twice(key),
+        v => Some(js::truthy(v)),
     }
 }
 
 /// `slack todos add <target>`.
 pub fn add(ready: &Ready, argv: &Argv) -> ! {
-    let Some(saved) = bool_of(argv, "saved") else { out::hand_back() };
+    let saved = opt_bool(argv, "saved").unwrap_or(false);
     let due = argv.get("due").map(|v| todo_due(&ready.cfg, v)).filter(|d| *d != 0.0);
     write(ready, argv, Op::Add { due, saved })
 }
 
 /// `slack todos done <target>` (`complete`).
 pub fn done(ready: &Ready, argv: &Argv) -> ! {
-    let Some(undo) = bool_of(argv, "undo") else { out::hand_back() };
+    let undo = opt_bool(argv, "undo").unwrap_or(false);
     write(ready, argv, Op::Done { undo })
 }
 
 /// `slack todos edit <target>`.
 pub fn edit(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(todo), Some(saved)) = (opt_bool(argv, "todo"), opt_bool(argv, "saved")) else { out::hand_back() };
+    let (todo, saved) = (opt_bool(argv, "todo"), opt_bool(argv, "saved"));
     let due = match argv.get("due") {
         None => None,
         Some(Value::String(s)) if s == "none" => Some(0.0),
@@ -444,12 +438,12 @@ pub fn rm(ready: &Ready, argv: &Argv) -> ! {
 }
 
 fn write(ready: &Ready, argv: &Argv, op: Op) -> ! {
-    let Some(target) = argv.str("target") else { out::hand_back() };
+    let target = send::arg_str(argv, "target").unwrap_or_default();
     let Some(code) = session::given_code(argv) else { out::hand_back() };
-    let Some(token) = ready.token.as_deref() else { out::hand_back() };
+    let token = send::token_of(ready);
     ready.tok();
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
-    match cmd_todos_write(&api, &ready.cfg, token, ready.cookie.as_deref(), target, &op, code.as_ref()) {
+    match cmd_todos_write(&api, &ready.cfg, &token, ready.cookie.as_deref(), &target, &op, code.as_ref()) {
         Ok(()) => out::exit(0),
         Err(e) => fail(e),
     }
@@ -620,10 +614,9 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert_eq!((items[0].due, items[0].completed, items[0].archived), (1_700_000_000.0, 0.0, true));
         assert_eq!(items[1].channel, "");
-        let sorted = sort_todos(&[item("3.0", 0.0), item("1.0", 20.0), item("5.0", 0.0), item("2.0", 10.0)]).unwrap();
+        let sorted = sort_todos(&[item("3.0", 0.0), item("1.0", 20.0), item("5.0", 0.0), item("2.0", 10.0)]);
         assert_eq!(sorted.iter().map(|t| t.ts.as_str()).collect::<Vec<_>>(), ["2.0", "1.0", "5.0", "3.0"]);
-        assert!(sort_todos(&[item("x", 0.0), item("1.0", 0.0)]).is_none());
-        assert!(sort_todos(&[item("x", 0.0), item("1.0", 5.0)]).is_some());
+        assert_eq!(sort_todos(&[item("x", 0.0), item("1.0", 0.0)]).len(), 2);
         assert_eq!(message_permalink("https://acme.slack.com//", "C1", "1700000000.000100"), "https://acme.slack.com/archives/C1/p1700000000000100");
     }
 

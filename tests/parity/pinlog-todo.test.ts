@@ -14,8 +14,8 @@ import { describe, expect } from "../harness.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  caseTest, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, page, run, same,
-  type Case, type InlineFixtures, type Outcome, type Route,
+  answers, caseTest, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, has, native, page, run, same,
+  type Case, type InlineFixtures, type Outcome,
 } from "./runner.ts";
 
 const QUIET = { SLACK_QUIET_TZ: "Invalid/Zone", SLACK_HUB_ATTRIBUTION: "off" };
@@ -375,11 +375,36 @@ nativeParity("parity: pinlog get, ls and pin", [...GET, ...LS, ...PIN].map(quiet
 nativeParity("parity: todo ls and mytodo ls", LIST.map(quiet));
 nativeParity("parity: todo set, flag and doctor", [...SET_TODO, ...FLAG, ...DOCTOR].map(quiet));
 
-// What the binary leaves to the JavaScript: a log entry whose time the
-// TypeScript cannot format (it throws once it has printed the HEAD).
-const HANDED_BACK: Route[] = [
-  { name: "get: a log entry with no ts", args: ["pinlog", "get", ID], fixtures: { ...BASE, "conversations.replies": msgs([{ ts: HEAD_TS, text: HEAD_TEXT }, { text: "no ts" }]) }, requests: "some" },
-  { name: "set: the locks directory is a file", args: ["pinlog", "set", ID, "s", "r"], files: { ".config/slack-cli/locks": "x" }, fixtures: BASE },
-  { name: "todo set: reactions that are not a list", args: ["todo", "set", T, "done"], fixtures: { ...BASE, "reactions.get": { ok: true, message: { reactions: "x" } } }, requests: "some" },
-];
-handedBack("parity: pinlog and todo states handed back", HANDED_BACK);
+// What Slack or the disk give in shapes the TypeScript fails on, in bun's
+// own words: a log reply without a ts (formatToParts' RangeError, after the
+// HEAD), an author whose name is not a string (stripTerminalControls'
+// TypeError), a locks directory that cannot be made, a reaction or a
+// history message that is null, lists that are not lists.
+const NO_TS_LOG = (log: unknown[]): InlineFixtures => ({ ...BASE, "conversations.replies": msgs([{ ts: HEAD_TS, text: HEAD_TEXT }, ...log]) });
+const HISTORY_OF = (m: unknown): InlineFixtures => ({ ...BASE, "conversations.history": { ok: true, messages: m } });
+nativeParity("parity: pinlog and todo, odd answers", [
+  { name: "get: a log entry with no ts", args: ["pinlog", "get", ID], fixtures: NO_TS_LOG([{ text: "no ts" }]), check: all(exits(1), has("stdout", "=== log (1) ===\n"), has("stderr", "date value is not finite in DateTimeFormat formatToParts()")) },
+  { name: "get: a log entry, then one with no ts", args: ["pinlog", "get", ID], fixtures: NO_TS_LOG([{ ts: "1700000100.000200", text: "a" }, { text: "no ts" }]), check: all(exits(1), has("stdout", "2023-11-15 07:15 JST  @bot: a\n")) },
+  { name: "get: a log entry with no ts, --json", args: ["pinlog", "get", ID, "--json"], fixtures: NO_TS_LOG([{ text: "no ts" }]), check: exits(0) },
+  { name: "get: an author whose name is a number", args: ["pinlog", "get", ID], fixtures: { ...NO_TS_LOG([{ ts: "1700000100.000200", user: "U00000004", text: "a" }]), "users.info__user=U00000004": { ok: true, user: { id: "U00000004", real_name: 5 } } }, check: all(exits(1), has("stderr", "s.replace is not a function.")) },
+  { name: "get: an author whose display name is a list", args: ["pinlog", "get", ID], fixtures: { ...NO_TS_LOG([{ ts: "1700000100.000200", user: "U00000004", text: "a" }]), "users.info__user=U00000004": { ok: true, user: { id: "U00000004", profile: { display_name: ["x"] } } } }, check: exits(1) },
+  { name: "set: the locks directory is a file", args: ["pinlog", "set", ID, "s", "r"], files: { ".config/slack-cli/locks": "x" }, fixtures: BASE, check: all(exits(1), has("stderr", "EEXIST: file already exists, mkdir")) },
+  { name: "set: the config directory is a file", args: ["pinlog", "set", ID, "s", "r"], files: { ".config/slack-cli": "x" }, fixtures: BASE, check: all(exits(1), has("stderr", "ENOTDIR: not a directory, mkdir")) },
+  { name: "new: a --file under a file", args: ["pinlog", "new", CH, "--file", "board.md/x", "r"], files: { "work/board.md": "x" }, fixtures: NO_BOARDS, skip: { win32: "Windows says ENOENT there, which the binary reads as a missing file" }, check: all(exits(2), has("stderr", "Error: cannot read --file board.md/x: ENOTDIR: not a directory, open 'board.md/x'")) },
+  { name: "todo set: a null reaction", args: ["todo", "set", T, "done"], fixtures: REACTIONS([null]), check: all(exits(1), has("stderr", "null is not an object (evaluating 'r.name')")) },
+  { name: "todo set: a reaction that is no object", args: ["todo", "set", T, "done"], fixtures: REACTIONS([5]), check: exits(0) },
+  { name: "todo doctor: messages that are a text", args: ["todo", "doctor", "--in", "#gtm"], fixtures: HISTORY_OF("xy"), check: has("stdout", "in 2 message(s)") },
+  { name: "todo doctor: messages that are a number", args: ["todo", "doctor", "--in", "#gtm"], fixtures: HISTORY_OF(5), check: has("stderr", "number is not iterable") },
+  { name: "todo doctor: messages that are an object", args: ["todo", "doctor", "--in", "#gtm"], fixtures: HISTORY_OF({ length: 2 }), check: has("stderr", "{} is not iterable") },
+  { name: "todo doctor: a null message", args: ["todo", "doctor", "--in", "#gtm"], fixtures: HISTORY_OF([null]), check: has("stderr", "null is not an object (evaluating 'm.ts')") },
+  { name: "todo doctor: a message that is no object", args: ["todo", "doctor", "--in", "#gtm"], fixtures: HISTORY_OF([5]), check: exits(0) },
+  { name: "todo doctor: reactions that are a text", args: ["todo", "doctor", "--in", "#gtm"], fixtures: HISTORY_OF([{ ts: "1.000001", reactions: "x" }]), check: has("stderr", "(m.reactions ?? []).filter is not a function.") },
+  { name: "todo doctor: a null reaction", args: ["todo", "doctor", "--in", "#gtm"], fixtures: HISTORY_OF([{ ts: "1.000001", reactions: [null] }]), check: has("stderr", "null is not an object (evaluating 'r.users')") },
+  { name: "todo doctor: users that are a number", args: ["todo", "doctor", "--in", "#gtm"], fixtures: HISTORY_OF([{ ts: "1.000001", reactions: [{ name: "a", users: 5 }] }]), check: has("stderr", "(r.users ?? []).map is not a function.") },
+].map(quiet));
+
+// reactions.get's reactions that are not a list: the TypeScript's TypeError
+// quotes its own transpiled source; the binary says it plainly.
+native("native: todo set, reactions that are not a list", [
+  { name: "todo set: reactions that are not a list", args: ["todo", "set", T, "done"], fixtures: REACTIONS("x"), expect: answers({ stderr: "Error: reactions.get answered with reactions that are not a list\n", exit: 1 }) },
+].map((c) => ({ ...c, env: QUIET })));

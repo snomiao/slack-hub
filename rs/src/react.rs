@@ -4,7 +4,7 @@
 //! invalid_name, …), exit 1.
 
 use crate::api::Api;
-use crate::delete::{ref_and_ts, truthy_str};
+use crate::delete::ref_and_ts;
 use crate::middleware::Ready;
 use crate::send::{self, Stop};
 use crate::yargs::Argv;
@@ -42,13 +42,13 @@ fn cmd_react(api: &Api, token: &str, target_s: &str, emoji: &str, remove: bool, 
 
 /// The `react` handler.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(target_s), Some(emoji)) = (argv.str("target"), argv.str("emoji")) else { out::hand_back() };
-    let Ok(channel_id) = truthy_str(argv, "channel-id") else { out::hand_back() };
-    let Some(token) = ready.token.as_deref() else { out::hand_back() };
+    let (target_s, emoji) = (send::arg_str(argv, "target").unwrap_or_default(), send::arg_str(argv, "emoji").unwrap_or_default());
+    let channel_id = send::arg_truthy(argv, "channel-id");
+    let token = send::token_of(ready);
     ready.tok();
     let cookie = ready.cookie.clone().filter(|c| !c.is_empty());
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
-    match cmd_react(&api, token, target_s, emoji, js::truthy(argv.get("remove")), channel_id.as_deref(), cookie.as_deref()) {
+    match cmd_react(&api, &token, &target_s, &emoji, js::truthy(argv.get("remove")), channel_id.as_deref(), cookie.as_deref()) {
         Ok(()) => out::exit(0),
         Err(e) => send::fail(e),
     }
