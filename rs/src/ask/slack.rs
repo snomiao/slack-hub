@@ -79,7 +79,7 @@ pub fn reaction_remove(api: &Api, token: &str, channel: &str, ts: &Value, name: 
 /// reactionsGet.
 pub fn reactions_get(api: &Api, token: &str, channel: &str, ts: &str, cookie: Option<&str>) -> Result<Vec<Reaction>, Fail> {
     let resp = api.get(token, "reactions.get", &[("channel", channel), ("timestamp", ts), ("full", "true")], cookie)?;
-    reactions_of(&resp).map_err(|_| Fail::HandBack)
+    reactions_of(&resp).map_err(Fail::Error)
 }
 
 /// userLocale: the person's Slack locale; `None` when it cannot be read.

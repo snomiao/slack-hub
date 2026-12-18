@@ -141,7 +141,7 @@ pub fn cmd_ask(c: &Ctx, token: &str, a: &AskArgs) -> Result<(), Stop> {
 
     let text_both = format!("{question}\n{body}");
     let tagged_self = !self_id.is_empty()
-        && (resolved.iter().any(|r| r.user_id == self_id) || jsre::Re::new(&format!(r"<@{self_id}(?:\|[^>]*)?>"), "").map_err(|_| Stop::HandBack)?.test(&text_both));
+        && (resolved.iter().any(|r| r.user_id == self_id) || jsre::Re::new(&format!(r"<@{self_id}(?:\|[^>]*)?>"), "").map_err(|e| Stop::Error(format!("Invalid regular expression: {e}")))?.test(&text_both));
     if agent && !a.as_bot && tagged_self {
         die(
             &format!(
