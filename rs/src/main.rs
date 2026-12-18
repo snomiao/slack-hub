@@ -75,6 +75,7 @@ mod identity;
 mod inbox;
 mod jobs;
 mod js;
+mod js_date;
 mod js_fallback;
 mod jsre;
 mod legacy;
