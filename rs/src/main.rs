@@ -77,7 +77,6 @@ mod jobs;
 mod js;
 mod js_fallback;
 mod jsre;
-mod legacy;
 mod lists;
 mod locales;
 mod mentions;
