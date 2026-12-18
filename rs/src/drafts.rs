@@ -8,7 +8,7 @@ use crate::cache::Cache;
 use crate::config::{Config, HandBack};
 use crate::middleware::Ready;
 use crate::msgfmt::{self, Fmt};
-use crate::send::Stop;
+use crate::send::{arg_str, Stop};
 use crate::session::{self, ChLabels};
 use crate::yargs::Argv;
 use crate::{cli, gate, js, out, resolve, urlguard, writers};
@@ -90,11 +90,19 @@ fn fail(e: Stop) -> ! {
 }
 
 /// The API client, the token and the cookie a drafts handler works with.
-fn client(ready: &Ready) -> (Api<'_>, &str, Option<&str>) {
-    let Some(token) = ready.token.as_deref() else { out::hand_back() };
+fn client(ready: &Ready) -> (Api<'_>, String, Option<&str>) {
+    let token = crate::send::token_of(ready);
     ready.tok();
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
     (api, token, ready.cookie.as_deref())
+}
+
+/// A boolean option as JavaScript tests it; given twice, `given_twice`.
+fn flag(argv: &Argv, key: &str) -> bool {
+    match argv.get(key) {
+        Some(Value::Array(_)) => crate::send::given_twice(key),
+        v => js::truthy(v),
+    }
 }
 
 fn cache(cfg: &Config) -> Cache {
@@ -103,8 +111,9 @@ fn cache(cfg: &Config) -> Cache {
 
 /// `slack drafts [ls]`: cmdDrafts.
 pub fn ls(ready: &Ready, argv: &Argv) -> ! {
-    let Some(all) = cli::boolean(argv, "all") else { out::hand_back() };
+    let all = flag(argv, "all");
     let (api, token, cookie) = client(ready);
+    let token = token.as_str();
     match cmd_drafts(&api, &ready.cfg, token, cookie, all) {
         Ok(()) => out::exit(0),
         Err(e) => fail(e),
@@ -142,9 +151,10 @@ fn cmd_drafts(api: &Api, cfg: &Config, token: &str, cookie: Option<&str>, show_a
 
 /// `slack drafts get <id>`: cmdDraftGet.
 pub fn get(ready: &Ready, argv: &Argv) -> ! {
-    let Some(id) = argv.str("id") else { out::hand_back() };
+    let id = arg_str(argv, "id").unwrap_or_default();
     let (api, token, cookie) = client(ready);
-    match cmd_draft_get(&api, &ready.cfg, token, cookie, id) {
+    let token = token.as_str();
+    match cmd_draft_get(&api, &ready.cfg, token, cookie, &id) {
         Ok(()) => out::exit(0),
         Err(e) => fail(e),
     }
@@ -176,10 +186,11 @@ fn cmd_draft_get(api: &Api, cfg: &Config, token: &str, cookie: Option<&str>, dra
 
 /// `(argv.text as string[]).join(" ")`; `None` (hand back) unless it is an
 /// array of strings.
-fn joined_text(argv: &Argv) -> Option<String> {
-    match argv.get("text")? {
-        Value::Array(a) => a.iter().map(|v| v.as_str().map(str::to_string)).collect::<Option<Vec<_>>>().map(|v| v.join(" ")),
-        _ => None,
+fn joined_text(argv: &Argv) -> String {
+    match argv.get("text") {
+        Some(Value::Array(a)) => a.iter().map(|v| if v.is_null() { String::new() } else { js::to_string(Some(v)) }).collect::<Vec<_>>().join(" "),
+        // yargs always gives `[text..]` as a list.
+        v => js::to_string(v),
     }
 }
 
@@ -200,14 +211,15 @@ fn draft_id_of(resp: &Value) -> String {
 
 /// `slack drafts new <channel> [text..]` (`save`).
 pub fn new(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(channel), Some(text), Some(allow)) = (argv.str("channel"), joined_text(argv), cli::boolean(argv, "allow-url-adjacent")) else { out::hand_back() };
+    let (channel, text, allow) = (arg_str(argv, "channel").unwrap_or_default(), joined_text(argv), flag(argv, "allow-url-adjacent"));
     let (api, token, cookie) = client(ready);
+    let token = token.as_str();
     if text.is_empty() {
         out::err("Usage: slack drafts new <#channel|@user> <text>");
         out::exit(2)
     }
     guard(&text, allow);
-    let channel_id = match resolve::resolve_channel(&api, token, channel, cookie) {
+    let channel_id = match resolve::resolve_channel(&api, token, &channel, cookie) {
         Ok(c) => c,
         Err(e) => fail(e.into()),
     };
@@ -221,10 +233,11 @@ pub fn new(ready: &Ready, argv: &Argv) -> ! {
 
 /// `slack drafts edit <id> [text..]` (`update`).
 pub fn edit(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(id), Some(text), Some(allow), Some(code)) = (argv.str("id"), joined_text(argv), cli::boolean(argv, "allow-url-adjacent"), session::given_code(argv)) else {
-        out::hand_back()
-    };
+    let (id, text, allow) = (arg_str(argv, "id").unwrap_or_default(), joined_text(argv), flag(argv, "allow-url-adjacent"));
+    let Some(code) = session::given_code(argv) else { out::hand_back() };
+    let id = id.as_str();
     let (api, token, cookie) = client(ready);
+    let token = token.as_str();
     if text.is_empty() {
         out::err("Usage: slack drafts edit <id> <new-text>");
         out::exit(2)
@@ -262,8 +275,11 @@ pub fn edit(ready: &Ready, argv: &Argv) -> ! {
 
 /// `slack drafts delete <id>` (`rm`).
 pub fn delete(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(id), Some(code)) = (argv.str("id"), session::given_code(argv)) else { out::hand_back() };
+    let id = arg_str(argv, "id").unwrap_or_default();
+    let id = id.as_str();
+    let Some(code) = session::given_code(argv) else { out::hand_back() };
     let (api, token, cookie) = client(ready);
+    let token = token.as_str();
     let run = || -> Result<(), Stop> {
         let resp = session::list_drafts(&api, token, cookie)?;
         let Some(d) = find_draft(&resp, id) else {
