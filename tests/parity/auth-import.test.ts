@@ -22,9 +22,9 @@ import { Database } from "bun:sqlite";
 import { createCipheriv, createHash, pbkdf2Sync } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import {
-  AUTH, PROFILES_FILE, backOnWindows, modeIs,
+  AUTH, PROFILES_FILE, WIN, modeIs, withoutCheck,
   all, exits, handedBack, has, onATerminal, parity,
   type Case, type Outcome, type Route, type Setup,
 } from "./runner.ts";
@@ -217,7 +217,7 @@ function firefoxCookies(home: string, rel: string, rows: Row[]) {
 
 // ─────────────────────────────── the stubs ───────────────────────────────
 
-const STUB_PATH = { PATH: `{home}/bin:${process.env.PATH ?? ""}` };
+const STUB_PATH = { PATH: `{home}/bin${delimiter}${process.env.PATH ?? ""}` };
 /** `secret-tool` printing the v11 password (or failing), logging each call. */
 const secretTool = (ok = true) => ({
   files: { "bin/secret-tool": `#!/bin/sh\necho "$*" >> "$HOME/secret-tool.calls"\n${ok ? `printf '%s\\n' '${V11_PASSWORD}'` : "exit 1"}\n` },
@@ -235,9 +235,11 @@ const security = (passwords: Record<string, string>) => ({
 
 // ─────────────────────────────── where things are ───────────────────────────────
 
-const CHROME = MAC ? "Library/Application Support/Google/Chrome" : ".config/google-chrome";
-const SLACK_APP = MAC ? "Library/Application Support/Slack" : ".config/Slack";
-const FIREFOX = MAC ? "Library/Application Support/Firefox/Profiles" : ".mozilla/firefox";
+// On Windows the TypeScript reads the Slack app and Firefox under APPDATA
+// (the run's home's AppData/Roaming), and Chrome nowhere.
+const CHROME = MAC ? "Library/Application Support/Google/Chrome" : WIN ? "AppData/Local/Google/Chrome/User Data" : ".config/google-chrome";
+const SLACK_APP = MAC ? "Library/Application Support/Slack" : WIN ? "AppData/Roaming/Slack" : ".config/Slack";
+const FIREFOX = MAC ? "Library/Application Support/Firefox/Profiles" : WIN ? "AppData/Roaming/Mozilla/Firefox/Profiles" : ".mozilla/firefox";
 
 const LOCAL_STATE = JSON.stringify({
   profile: { info_cache: { Default: { name: "Person 1", user_name: "alice@example.com" }, "Profile 1": { name: "Work", user_name: "" }, "Profile 2": { name: "", user_name: "bob@example.com" } } },
@@ -690,19 +692,18 @@ const MAC_CASES: Case[] = !MAC ? [] : [
   },
 ];
 
-// ─────────────────────────────── handed back ───────────────────────────────
-// What the readers here do not read as the TypeScript does goes to the
-// JavaScript, as long as nothing has been prompted, read or written yet.
+// ─────────────────────────────── odd states ───────────────────────────────
+// What the readers once left to the JavaScript, read as JavaScript reads it.
 
-const HANDED_BACK: Route[] = [
-  { name: "auth login chrome --profile twice", args: ["auth", "login", "chrome", "--profile", "a", "--profile", "b"] },
+const ODD: Case[] = [
+  { name: "auth login chrome --profile twice: joined", args: ["auth", "login", "chrome", "--profile", "a", "--profile", "b"], files: { [`${CHROME}/Local State`]: LOCAL_STATE }, build: (h) => chromeSessions(h, "Default", [ACME]) },
   {
     name: "auth login chrome: an account that is not text", args: ["auth", "login", "chrome"],
     files: { [`${CHROME}/Local State`]: JSON.stringify({ profile: { info_cache: { Default: { user_name: 5 } } } }) }, build: (h) => chromeSessions(h, "Default", [ACME]),
   },
   {
     name: "auth login chrome: a Local State JSON.parse reads and serde_json does not", args: ["auth", "login", "chrome"],
-    files: { [`${CHROME}/Local State`]: '{"x":1e400,"profile":{}}' }, build: (h) => chromeSessions(h, "Default", [ACME]),
+    files: { [`${CHROME}/Local State`]: String.raw`{"x":1e400,"profile":{"info_cache":{"Default":{"name":"a\ud800","user_name":"alice@example.com"}}}}` }, build: (h) => chromeSessions(h, "Default", [ACME]),
   },
   {
     name: "auth firefox --yes: a profile folder named as an Object member", args: ["auth", "firefox", "--yes"], files: profiles(),
@@ -711,7 +712,14 @@ const HANDED_BACK: Route[] = [
   {
     name: "auth firefox --yes: profiles.ini naming one", args: ["auth", "firefox", "--yes"], files: { ...profiles(), [`${FIREFOX}/profiles.ini`]: "[Profile0]\nName=x\nPath=__proto__\n" }, build: ffOne,
   },
-  { name: "auth cookie: a token that is not text", args: ["auth", "cookie", "--yes"], files: { [PROFILES_JSON]: JSON.stringify({ profiles: { a: { token: 5, team: "A" } } }) } },
+  {
+    name: "auth firefox --yes: two folders named as Object members", args: ["auth", "firefox", "--yes"], files: { ...profiles(), [`${FIREFOX}/profiles.ini`]: "[Profile0]\nName=Mine\nPath=toString\n" }, stdin: "2\n",
+    build: (h) => { firefoxCookies(h, `${FIREFOX}/__proto__/cookies.sqlite`, [{ value: COOKIE }]); firefoxCookies(h, `${FIREFOX}/toString/cookies.sqlite`, [{ value: "xoxd-two" }]); },
+  },
+];
+
+// Only the override sends an invocation to the JavaScript now.
+const HANDED_BACK: Route[] = [
   { name: "auth cookie: no-native override", args: ["auth", "cookie", "--yes"], files: profiles(), env: { SLACK_HUB_NO_NATIVE: "1" } },
 ];
 
@@ -732,17 +740,17 @@ function noRealKeychain<T extends Setup>(cases: T[]): T[] {
   }));
 }
 
-/** On Windows the browsers' files (and their encryption, DPAPI's there) and
- *  the prompts' readline are the JavaScript's: each case is handed back. */
-const onWindows = (why: string) => <T extends Setup>(cases: T[]): T[] => cases.map((c) => backOnWindows(c, why));
-const browsersOnWindows = onWindows("the browsers' and the Slack app's files are read by the JavaScript there");
+/** On Windows the TypeScript finds no Chrome session, wherever the case put
+ *  one: the outcomes are compared, the checks (written for what Linux and
+ *  macOS find) are not. */
+const onWindows = <T extends Case>(cases: T[]): T[] => (WIN ? cases.map((c) => withoutCheck(c) as T) : cases);
 
-parity("parity: auth login chrome", browsersOnWindows(noRealKeychain(LOGIN_CHROME)));
-parity("parity: auth cookie", browsersOnWindows(noRealKeychain(COOKIE_CASES)));
-parity("parity: auth firefox and auth login firefox", browsersOnWindows(noRealKeychain(FIREFOX_CASES)));
-parity("parity: auth login --from-*", browsersOnWindows(noRealKeychain(FROM)));
-parity("parity: auth app (prompts off a terminal)", onWindows("its prompts are the JavaScript's readline there")(noRealKeychain(APP)));
+parity("parity: auth login chrome", onWindows(noRealKeychain(LOGIN_CHROME)));
+parity("parity: auth cookie", onWindows(noRealKeychain(COOKIE_CASES)));
+parity("parity: auth firefox and auth login firefox", onWindows(noRealKeychain(FIREFOX_CASES)));
+parity("parity: auth login --from-*", onWindows(noRealKeychain(FROM)));
+parity("parity: auth app (prompts off a terminal)", noRealKeychain(APP));
+parity("parity: what the readers read as JavaScript does", onWindows(noRealKeychain(ODD)));
 parity("parity: macOS' Keychain", MAC_CASES);
 onATerminal("parity: auth's prompts on a terminal", noRealKeychain(TERMINAL));
 handedBack("parity: auth imports handed back", noRealKeychain(HANDED_BACK));
-

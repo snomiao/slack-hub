@@ -54,9 +54,9 @@ jobs:
       # The binary answers natively on macOS too (auth's Keychain readers
       # among them: tests/parity/auth-import.test.ts has cases only a Mac
       # runs, with a `security` stub), and on Windows: the suites run on all
-      # three. What Windows still hands back (a message read from stdin, the
-      # browser imports, relay init) each case marks (`handback: { win32 }`)
-      # and shows reaching the JavaScript there.
+      # three. What Windows still hands back (a message read from stdin) each
+      # case marks (`handback: { win32 }`) and shows reaching the JavaScript
+      # there.
       parity-platforms: '["linux-x64", "darwin-arm64", "win32-x64"]'
       # Close to 3,000 cases, two runs each, and the zone runs: some 18
       # minutes on a developer machine, more on a hosted runner.
