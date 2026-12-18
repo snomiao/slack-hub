@@ -262,6 +262,8 @@ const LS: Case[] = [
   { name: "ls: none, at the limit", args: ["pinlog", "ls", CH, "-n", "1"], fixtures: NO_BOARDS, check: has("stdout", "No pinlogs in the last 1 messages of #gtm (C00000001). (Older ones: --limit 2)\n") },
   { name: "ls: a fractional limit", args: ["pinlog", "ls", CH, "--limit", "0.5"], fixtures: NO_BOARDS, check: has("stdout", "(Older ones: --limit 1)") },
   { name: "ls: a zero limit", args: ["pinlog", "ls", CH, "--limit", "0"], fixtures: NO_BOARDS, check: has("stdout", "No pinlogs in the last 1 messages of #gtm (C00000001). (Older ones: --limit 0)") },
+  // Given twice: NaN to Math.min and the comparisons (rs/src/cli.rs number).
+  { name: "ls: a limit given twice", args: ["pinlog", "ls", CH, "-n", "1", "-n", "2"], fixtures: NO_BOARDS },
   { name: "ls: over pages", args: ["pinlog", "ls", CH, "-n", "3"], fixtures: { ...BASE, "conversations.history__channel=C00000001&limit=3": msgs([{ ts: "1700000001.000100", text: `a\n${FOOTER}` }, { ts: "1700000002.000100", text: "b" }], { response_metadata: { next_cursor: "p2" } }), "conversations.history__channel=C00000001&cursor=p2&limit=1": msgs([{ ts: "1700000003.000100", text: `c\n${FOOTER}` }], { response_metadata: { next_cursor: "p3" } }) }, check: all(has("stdout", "  C00000001:1700000003.000100  updated 2026-10-08 15:00 JST  log 0\n"), called("conversations.history", 2)) },
   { name: "ls: a board, not a channel", args: ["pinlog", "ls", ID], fixtures: BASE, check: all(exits(2), has("stderr", "Error: `pinlog ls` takes a channel. For one board:  slack pinlog get 'C00000001:1700000000.000100'\n")) },
   { name: "ls: a message", args: ["pinlog", "ls", `#gtm:${HEAD_TS}`], fixtures: BASE, check: exits(2) },

@@ -319,6 +319,8 @@ const LISTS_READ: Case[] = [
   { name: "lists <url> --json -l 2", args: ["lists", `https://acme.slack.com/lists/${LIST_ID}`, "--json", "-l", "2"], env: SESSION, fixtures: LISTS },
   { name: "lists: paged up to the limit", args: ["lists", LIST_ID, "--limit", "3"], env: SESSION, fixtures: { ...LISTS, "lists.records.list": { __sequence: [{ ok: true, records: RECORDS.slice(0, 2), response_metadata: { next_cursor: "n1" } }, { ok: true, items: RECORDS.slice(2), response_metadata: { next_cursor: "n2" } }, { ok: true, records: [] }] } }, check: body("lists.records.list", "token=xoxc-session&list_id=F0000LIST1&limit=200") },
   { name: "lists: a negative limit", args: ["lists", LIST_ID, "--limit", "-1"], env: SESSION, fixtures: LISTS },
+  // Given twice: NaN, which reads every page and slices to nothing (rs/src/cli.rs number).
+  { name: "lists: a limit given twice", args: ["lists", LIST_ID, "-l", "1", "-l", "2"], env: SESSION, fixtures: LISTS },
   { name: "lists: not a list", args: ["lists", "https://acme.slack.com/archives/C1"], env: SESSION, fixtures: LISTS, check: all(exits(1), has("stderr", "Not a list ID or list URL: https://acme.slack.com/archives/C1\nExpected F…"), noRequests) },
   { name: "lists: the session refuses", args: ["lists", LIST_ID], fixtures: { "lists.records.list": { ok: false, error: "not_authed" } }, check: has("stderr", "lists.records.list requires a desktop app session token") },
   { name: "lists: missing_scope, friendly", args: ["lists", LIST_ID], env: SESSION, fixtures: { "lists.records.list": { ok: false, error: "missing_scope" } }, check: has("stderr", "Error: token lacks the the required scope (needed for lists.records.list)") },

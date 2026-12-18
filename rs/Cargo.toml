@@ -31,6 +31,10 @@ unicode-width = "0.2.3"
 # aws-lc-rs and the platform's verifier (both already in the tree through it).
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws-lc-rs"] }
 rustls-platform-verifier = "0.6"
+# What fetch decodes in a download (Content-Encoding gzip, deflate, br, zstd).
+flate2 = "1"
+brotli-decompressor = "6"
+ruzstd = "0.9"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

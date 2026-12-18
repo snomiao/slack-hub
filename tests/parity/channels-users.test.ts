@@ -10,8 +10,8 @@ import { describe, test, expect } from "../harness.ts";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import {
-  PROFILES_FILE, ROOT, all, exits, handedBack, has, nativeWithRoot, onATerminal, parity,
-  type Case, type InlineFixtures, type Outcome, type Route,
+  PROFILES_FILE, ROOT, all, exits, handedBack, has, native, nativeWithRoot, onATerminal, parity,
+  type Case, type InlineFixtures, type NativeCase, type Outcome, type Route,
 } from "./runner.ts";
 
 /** The mock's key for a GET fixture with these params (tests/mock.ts). */
@@ -380,20 +380,47 @@ const COMMAND_LINE: Case[] = [
   { name: "parsed: thread @alice <ts> -n5", args: ["thread", "@alice", "1700000000.000100", "-n5"], fixtures: THREADS },
 ];
 
+// Any number yargs makes of --limit is sliced with as `slice(0, limit)` does
+// (from the end when negative); a value given twice is the array the
+// TypeScript carries on with (`toLowerCase` of a --filter array fails in
+// JavaScriptCore's words).
+const SHAPES: Case[] = [
+  { name: "channel ls -n -1", args: ["channel", "ls", "-n", "-1"], fixtures: CH },
+  { name: "channel ls -n 1.5", args: ["channel", "ls", "-n", "1.5"], fixtures: CH },
+  { name: "channel ls -n 1 -n 2: nothing", args: ["channel", "ls", "-n", "1", "-n", "2"], fixtures: CH },
+  { name: "channel ls -f a -f b", args: ["channel", "ls", "-f", "a", "-f", "b"], fixtures: CH, check: exits(1) },
+  { name: "channel ls --format text --format jsonl", args: ["channel", "ls", "--format", "text", "--format", "jsonl"], fixtures: CH },
+  { name: "user ls --filter a --filter b", args: ["user", "ls", "--filter", "a", "--filter", "b"], fixtures: ROSTER_FX, check: exits(1) },
+  { name: "user ls --limit 1e10", args: ["user", "ls", "--limit", "1e10"], fixtures: ROSTER_FX },
+  { name: "user ls -n -2 --json", args: ["user", "ls", "-n", "-2", "--json"], fixtures: ROSTER_FX },
+  {
+    name: "channel ls with an `updated` that is not a number", args: ["channel", "ls"],
+    fixtures: { [LIST]: page("channels", [{ id: "C00000001", is_member: true, updated: 1 }, { id: "C00000002", is_member: true, updated: "soon" }, { id: "C00000003", is_member: true, updated: 3 }, { id: "C00000004", is_member: true, updated: 2 }, { id: "C00000005", is_member: true }]) },
+  },
+  // A member id of another type goes to users.info as `String(id)`.
+  { name: "user ls --external, a member id that is not a string", args: ["user", "ls", "--external"], fixtures: { ...EXT, [k("conversations.members", { channel: "C00000011", limit: "200" })]: page("members", [5, "U0000000I", 5]) } },
+];
+
+// A local zone rs/src/tz.rs cannot name is taken for UTC: bun's answer for
+// an unknown one, not for these two, where bun names Asia/Tokyo (a
+// difference, until rs/src/tz.rs names every zone bun does).
+const ZONES: Case[] = [
+  { name: "user get, a zone bun does not know", args: ["user", "get", "U00000002"], env: { TZ: "Not/AZone" }, fixtures: WORLD },
+];
+const ZONES_NATIVE: NativeCase[] = [
+  { name: "user ls, TZ with a leading colon", args: ["user", "ls"], env: { TZ: ":Asia/Tokyo" }, fixtures: ROSTER_FX, expect: (o) => { expect(o.exit).toBe(0); expect(o.stdout).toContain("@alice  U00000001") } },
+  { name: "user ls, TZ from a dotenv file", args: ["user", "ls"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=Asia/Tokyo\n" }, fixtures: ROSTER_FX, expect: (o) => { expect(o.exit).toBe(0); expect(o.stdout).toContain("@alice  U00000001") } },
+];
+
 const HANDED_BACK: Route[] = [
-  // Values the handlers do not answer: a limit that is not a whole number,
-  // an option given twice where the TypeScript would get an array.
-  ...[
-    ["channel", "ls", "--limit", "abc"], ["channel", "ls", "-n", "-1"], ["channel", "ls", "-n", "1.5"], ["channel", "ls", "-n", "1", "-n", "2"],
-    ["channel", "ls", "-f", "a", "-f", "b"], ["user", "ls", "--filter", "a", "--filter", "b"], ["user", "ls", "--limit", "1e10"],
-  ].map((args) => ({ name: `hand-back: ${args.join(" ")}`, args })),
+  // NaN from yargs: rs/src/yargs.rs hands the whole command line back.
+  { name: "hand-back: channel ls --limit abc", args: ["channel", "ls", "--limit", "abc"] },
   // A lower case this binary is not sure of, before any request.
   { name: "hand-back: a filter with a capital sigma", args: ["channel", "ls", "-f", "Σ"] },
   { name: "hand-back: a user filter in Adlam", args: ["user", "ls", "-f", "\u{1E900}"] },
   { name: "hand-back: a channel name with a capital sigma", args: ["channel", "get", "#ΣΤΑΘΗΣ-team"] },
   { name: "hand-back: a user name with a capital sigma", args: ["user", "get", "@Σ"] },
   // States and answers the TypeScript would meet in its runtime's words.
-  { name: "hand-back: channel ls with an `updated` that is not a number", args: ["channel", "ls"], fixtures: { [LIST]: page("channels", [{ id: "C1", is_member: true, updated: "soon" }, { id: "C2", is_member: true }]) }, requests: "some" },
   { name: "hand-back: channel ls with `channels` a string", args: ["channel", "ls"], fixtures: { [LIST]: { ok: true, channels: "ab" } }, requests: "some" },
   { name: "hand-back: channel ls, JSON bun reads and serde does not (a lone surrogate)", args: ["channel", "ls"], fixtures: { [LIST]: { __raw: String.raw`{"ok":true,"channels":[{"id":"C1","is_member":true,"name":"\ud800"}]}` } }, requests: "some" },
   { name: "hand-back: channel ls, a number past f64", args: ["channel", "ls"], fixtures: { [LIST]: { __raw: '{"ok":true,"channels":[{"id":"C1","is_member":true,"updated":1e400}]}' } }, requests: "some" },
@@ -404,10 +431,6 @@ const HANDED_BACK: Route[] = [
   { name: "hand-back: channel get #σ…, a capital sigma to decide", args: ["channel", "get", "#σταθησ-team"], fixtures: WORLD, requests: "some" },
   { name: "hand-back: user get @x, a user id that is not a string", args: ["user", "get", "@me"], fixtures: { ...WORLD, "auth.test": { ok: true, user_id: 9 } }, requests: "some" },
   { name: "hand-back: user ls --filter σ, a capital sigma among the names", args: ["user", "ls", "--filter", "σ"], fixtures: ROSTER_FX, requests: "some" },
-  { name: "hand-back: user ls --external, a member id that is not a string", args: ["user", "ls", "--external"], fixtures: { ...EXT, [k("conversations.members", { channel: "C00000011", limit: "200" })]: page("members", [5]) }, requests: "some" },
-  { name: "hand-back: user ls, TZ with a leading colon", args: ["user", "ls"], env: { TZ: ":Asia/Tokyo" }, fixtures: ROSTER_FX, requests: "some" },
-  { name: "hand-back: user ls, TZ from a dotenv file", args: ["user", "ls"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=Asia/Tokyo\n" }, fixtures: ROSTER_FX, requests: "some" },
-  { name: "hand-back: user get, a zone bun does not know", args: ["user", "get", "U00000002"], env: { TZ: "Not/AZone" }, fixtures: WORLD, requests: "some" },
   { name: "hand-back: channel ls, SLACK_HUB_NO_NATIVE=1", args: ["channel", "ls"], env: { SLACK_HUB_NO_NATIVE: "1" } },
 ];
 
@@ -432,6 +455,9 @@ parity("parity: thread by every target form", THREAD);
 parity("parity: channel/user/thread with settings.yml and @who", SETTINGS);
 parity("parity: channel/user/thread, no answer or no JSON", FAILURES);
 parity("parity: channel/user/thread command lines as yargs reads them", COMMAND_LINE);
+parity("parity: channel/user, option values and shapes", SHAPES);
+parity("parity: user ls/get, a local zone not named", ZONES);
+native("native: user ls, a local zone rs/src/tz.rs does not name yet", ZONES_NATIVE);
 handedBack("parity: channel/user/thread shapes handed back", HANDED_BACK);
 onATerminal("parity: channel/user on a terminal", TERMINAL);
 nativeWithRoot("parity: channel/user/thread installed from npm", INSTALLED);
