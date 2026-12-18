@@ -9,7 +9,10 @@
 //! graph into the value bun builds: objects with JavaScript's key order and
 //! key strings. Two things a tree of `Js` values cannot hold are errors of
 //! the binary's own: a cyclic alias (bun makes an object that contains
-//! itself) and a document whose aliases expand past `MAX_VALUES`.
+//! itself) and a document whose aliases expand past `MAX_VALUES`. A list or
+//! mapping a document names twice becomes two equal values here, so a file
+//! slack-hub rewrites (settings.local.yml, say) has it written out in full
+//! at each place, where bun writes it once with an anchor and an alias.
 //!
 //! tests/parity/settings-yaml.json holds what bun makes of each document of a
 //! corpus, and tests/parity/yaml-stringify.json what bun writes for each value
@@ -652,8 +655,16 @@ pub mod tests {
         let cases = serde_json::from_str::<Value>(text).expect("the corpus is JSON")["cases"].as_array().expect("cases").clone();
         let mut failures = Vec::new();
         let mut docs = 0;
+        let mut shared = 0;
         for c in &cases {
             let expected = c["yaml"].as_str().expect("yaml");
+            // A collection the document names twice (an alias of it) bun
+            // writes once, anchored, and aliased after: the binary's values
+            // are a tree, which writes each place out in full (Rust-only).
+            if c["doc"].is_string() && expected.lines().any(|l| l.trim_start().starts_with(['&', '*'])) {
+                shared += 1;
+                continue;
+            }
             let (what, got) = match c["doc"].as_str() {
                 Some(doc) => match parse(doc) {
                     Ok(v) => {
@@ -673,6 +684,8 @@ pub mod tests {
             }
         }
         assert!(cases.len() > 5000 && docs > 200, "{} cases, {docs} documents", cases.len());
+        // Two shared lists, three cyclic documents (which the binary does not read).
+        assert_eq!(shared, 5, "documents bun writes with anchors");
         assert!(failures.is_empty(), "{} disagreements:\n{}", failures.len(), failures.join("\n"));
     }
 

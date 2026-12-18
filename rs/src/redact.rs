@@ -10,11 +10,11 @@
 //! stopwords; spans are in UTF-16 code units. tests/parity/redact.json holds
 //! what bun finds in a corpus of texts, which `cargo test` compares against.
 //!
-//! What the binary cannot be sure of hands back: a regex regress does not
-//! take, a lower case the table cannot answer (rs/src/js.rs), and a redacted
-//! text that would hold half a surrogate pair.
+//! Nothing here hands back. A lower case rs/src/js.rs's table is unsure of is
+//! Rust's (the needles it is searched for are ASCII, which no Unicode version
+//! lowers differently); half a surrogate pair is U+FFFD, as bun writes it to
+//! a UTF-8 file; every rule compiles (`every_rule_compiles`).
 
-use crate::config::HandBack;
 use crate::gitleaks::{self, Pat, Rule};
 use crate::jsre::{utf16, Re};
 use crate::js;
@@ -43,14 +43,23 @@ thread_local! {
     static COMPILED: RefCell<HashMap<(&'static str, &'static str), Rc<Re>>> = RefCell::new(HashMap::new());
 }
 
-fn compiled(p: &'static Pat) -> Result<Rc<Re>, HandBack> {
+fn compiled(p: &'static Pat) -> Rc<Re> {
     let (source, flags) = (p.source.as_str(), p.flags.as_str());
     if let Some(re) = COMPILED.with(|c| c.borrow().get(&(source, flags)).cloned()) {
-        return Ok(re);
+        return re;
     }
-    let re = Rc::new(Re::new(source, flags).map_err(|_| HandBack)?);
+    let re = Rc::new(Re::new(source, flags).expect("every rule compiles (redact::tests::every_rule_compiles)"));
     COMPILED.with(|c| c.borrow_mut().insert((source, flags), re.clone()));
-    Ok(re)
+    re
+}
+
+/// `text.toLowerCase().includes(needle)`: rs/src/js.rs's lower case, or
+/// Rust's where that table is unsure.
+fn lower_includes(text: &str, lower: Option<&js::Lower>, needle: &str) -> bool {
+    match lower.and_then(|l| l.includes(needle)) {
+        Some(found) => found,
+        None => text.to_lowercase().contains(needle),
+    }
 }
 
 /// The code units regress, without the `u` flag, matches otherwise than
@@ -169,7 +178,7 @@ impl Found<'_> {
     }
 
     /// Whether the rule keeps this match as a secret, and its span.
-    fn secret_span(&self) -> Result<Option<(usize, usize)>, HandBack> {
+    fn secret_span(&self) -> Option<(usize, usize)> {
         let r = self.rule;
         // gitleaks' secret: the configured group, else the first that matched
         // (`!!g`: not an empty one), else the whole match.
@@ -181,9 +190,9 @@ impl Found<'_> {
             Some(g) => self.group(g),
             None => self.group(0),
         };
-        let Some(secret) = secret.filter(|s| !s.is_empty()) else { return Ok(None) };
+        let secret = secret.filter(|s| !s.is_empty())?;
         if r.entropy.is_some_and(|e| shannon(secret) < e) {
-            return Ok(None);
+            return None;
         }
         let probe_secret = match gi {
             Some(g) => self.probe_group(g),
@@ -191,13 +200,13 @@ impl Found<'_> {
         }
         .unwrap_or_default();
         for a in &r.allow {
-            if compiled(a)?.exec(probe_secret, 0).is_some() {
-                return Ok(None);
+            if compiled(a).exec(probe_secret, 0).is_some() {
+                return None;
             }
         }
         for a in &r.allow_match {
-            if compiled(a)?.exec(&self.probe[self.start..self.end], 0).is_some() {
-                return Ok(None);
+            if compiled(a).exec(&self.probe[self.start..self.end], 0).is_some() {
+                return None;
             }
         }
         if !r.allow_line.is_empty() {
@@ -208,23 +217,22 @@ impl Found<'_> {
             // newline) is empty.
             let line = &self.probe[ls.min(le)..le];
             for a in &r.allow_line {
-                if compiled(a)?.exec(line, 0).is_some() {
-                    return Ok(None);
+                if compiled(a).exec(line, 0).is_some() {
+                    return None;
                 }
             }
         }
         let stop = &r.stop;
         if !stop.is_empty() {
-            let lower = js::to_lower_sigma(&String::from_utf16(secret).map_err(|_| HandBack)?).ok_or(HandBack)?;
-            for s in stop {
-                if lower.includes(s).ok_or(HandBack)? {
-                    return Ok(None);
-                }
+            let secret = String::from_utf16_lossy(secret);
+            let lower = js::to_lower_sigma(&secret);
+            if stop.iter().any(|s| lower_includes(&secret, lower.as_ref(), s)) {
+                return None;
             }
         }
         if let Some(g) = r.group {
             if let Some(Some(span)) = self.groups.get(g - 1) {
-                return Ok(Some(*span));
+                return Some(*span);
             }
         }
         // gitleaks' patterns end (and some start) with a boundary that is
@@ -244,48 +252,39 @@ impl Found<'_> {
                 break;
             }
         }
-        Ok(Some((a, b)))
+        Some((a, b))
     }
 }
 
 /// ts/redact.ts findSecrets over the default rules: every secret span in
 /// `text` (UTF-16 code units), the known values' first.
-pub fn find_secrets(text: &[u16], known: &[&str]) -> Result<Vec<Hit>, HandBack> {
-    let s = String::from_utf16(text).map_err(|_| HandBack)?;
-    let lower = js::to_lower_sigma(&s).ok_or(HandBack)?;
+pub fn find_secrets(text: &[u16], known: &[&str]) -> Vec<Hit> {
+    let s = String::from_utf16_lossy(text);
+    let lower = js::to_lower_sigma(&s);
     let mut out = if known.is_empty() { Vec::new() } else { find_known(text, known) };
     let probe = probe(text);
-    for rule in gitleaks::rules().ok_or(HandBack)? {
-        if !rule.keywords.is_empty() {
-            let mut any = false;
-            for k in &rule.keywords {
-                if lower.includes(k).ok_or(HandBack)? {
-                    any = true;
-                    break;
-                }
-            }
-            if !any {
-                continue;
-            }
+    for rule in gitleaks::rules().expect("the TOML the package ships reads (gitleaks::tests)") {
+        if !rule.keywords.is_empty() && !rule.keywords.iter().any(|k| lower_includes(&s, lower.as_ref(), k)) {
+            continue;
         }
-        let re = compiled(&rule.re)?;
+        let re = compiled(&rule.re);
         for m in re.all(&probe) {
             let found = Found { rule, text, probe: &probe, start: m.start, end: m.end, groups: m.groups };
-            if let Some((start, end)) = found.secret_span()? {
+            if let Some((start, end)) = found.secret_span() {
                 out.push(Hit { id: rule.id.clone(), start, end });
             }
         }
     }
-    Ok(out)
+    out
 }
 
 /// ts/redact.ts redact: `text` with every secret replaced by
 /// `[redacted:<rule id>]` (overlapping hits merge into one span, named by
 /// the longest), as UTF-16 code units, and the rules that fired.
-pub fn redact_utf16(text: &[u16], known: &[&str]) -> Result<(Vec<u16>, Vec<String>), HandBack> {
-    let mut hits = find_secrets(text, known)?;
+pub fn redact_utf16(text: &[u16], known: &[&str]) -> (Vec<u16>, Vec<String>) {
+    let mut hits = find_secrets(text, known);
     if hits.is_empty() {
-        return Ok((text.to_vec(), Vec::new()));
+        return (text.to_vec(), Vec::new());
     }
     // `(a, b) => a.start - b.start || b.end - a.end`, a stable sort.
     hits.sort_by(|a, b| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
@@ -313,16 +312,15 @@ pub fn redact_utf16(text: &[u16], known: &[&str]) -> Result<(Vec<u16>, Vec<Strin
         }
     }
     out.extend_from_slice(&text[at.min(text.len())..]);
-    Ok((out, kinds))
+    (out, kinds)
 }
 
 /// ts/redact.ts redact(text, { known }).
-pub fn redact(text: &str, known: &[&str]) -> Result<Redacted, HandBack> {
-    let (out, kinds) = redact_utf16(&utf16(text), known)?;
+pub fn redact(text: &str, known: &[&str]) -> Redacted {
+    let (out, kinds) = redact_utf16(&utf16(text), known);
     // A span that ends inside a surrogate pair leaves half of it behind,
-    // which the files the text goes to would spell in bun's own way.
-    let text = String::from_utf16(&out).map_err(|_| HandBack)?;
-    Ok(Redacted { text, kinds })
+    // which bun writes to a UTF-8 file as U+FFFD.
+    Redacted { text: String::from_utf16_lossy(&out), kinds }
 }
 
 #[cfg(test)]
@@ -366,7 +364,7 @@ mod tests {
     fn folds_as_javascript_without_u() {
         // /secret/i does not match ſecret, nor /key/i Kelvin-sign-ey, nor /pin/i pın.
         for t in ["\u{17F}ecret = \"Uz0LIPIHya5isDUfBgeB\"", "\u{212A}ey=6gPRaE8PPSXnSIOs93bO", "p\u{131}n 123456"] {
-            assert_eq!(find_secrets(&utf16(t), &[]).unwrap(), vec![], "{t}");
+            assert_eq!(find_secrets(&utf16(t), &[]), vec![], "{t}");
         }
     }
 
@@ -419,18 +417,12 @@ mod tests {
                 .map(|h| (h[0].as_str().unwrap().to_string(), h[1].as_u64().unwrap() as usize, h[2].as_u64().unwrap() as usize))
                 .collect();
             hits_seen += want_hits.len();
-            let got_hits: Vec<(String, usize, usize)> = match find_secrets(&u, &known) {
-                Ok(h) => h.into_iter().map(|h| (h.id, h.start, h.end)).collect(),
-                Err(HandBack) => {
-                    wrong.push(format!("{t:?}: handed back"));
-                    continue;
-                }
-            };
+            let got_hits: Vec<(String, usize, usize)> = find_secrets(&u, &known).into_iter().map(|h| (h.id, h.start, h.end)).collect();
             if got_hits != want_hits {
                 wrong.push(format!("{t:?}: hits {got_hits:?}, bun {want_hits:?}"));
                 continue;
             }
-            let (out, kinds) = redact_utf16(&u, &known).expect("redact");
+            let (out, kinds) = redact_utf16(&u, &known);
             let want_out = text(&r["out"]);
             let want_kinds: Vec<String> = r["kinds"].as_array().expect("kinds").iter().map(|k| k.as_str().unwrap().to_string()).collect();
             if lone(&out) != want_out || kinds != want_kinds {
@@ -443,8 +435,8 @@ mod tests {
 
     #[test]
     fn shapes() {
-        assert_eq!(redact("plain prose", &[]).unwrap(), Redacted { text: "plain prose".into(), kinds: vec![] });
-        let r = redact("see https://example.com/x?secret=secret&y=1", &[]).unwrap();
+        assert_eq!(redact("plain prose", &[]), Redacted { text: "plain prose".into(), kinds: vec![] });
+        let r = redact("see https://example.com/x?secret=secret&y=1", &[]);
         assert_eq!(r.text, "see https://example.com/x?secret=[redacted:url-secret-param]&y=1");
         assert!((shannon(&utf16("aabb")) - 1.0).abs() < 1e-12);
         assert_eq!(index_of(&utf16("abcabc"), &utf16("bc"), 2), Some(4));
