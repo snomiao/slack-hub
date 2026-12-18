@@ -4,10 +4,10 @@
 //! message model they post and read back (model.rs for ts/ask.ts,
 //! poll_model.rs for ts/poll.ts) and ts/tick.ts, which `edit`/`tick` share.
 //!
-//! `ask --ls` and `ask --pending` (with `--push`) read the sent log: ls.rs,
-//! pending.rs and push.rs. Before the first write anything this port cannot
-//! vouch for is handed back; from the first write on, every failure is
-//! reported here as the TypeScript reports it.
+//! `ask --ls` and `ask --pending` (with `--push`, and `--watch` over the
+//! relay: relay.rs) read the sent log: ls.rs, pending.rs and push.rs.
+//! Every invocation is answered here; what is still handed back comes from
+//! another module's helper (`hand_back_on`, `Fail::HandBack`), passed on.
 
 pub mod model;
 pub mod poll_model;
@@ -24,6 +24,7 @@ mod push;
 mod slack;
 mod void;
 mod wait;
+mod watch;
 
 use crate::api::{Api, Fail};
 use crate::config::{Config, HandBack};
@@ -67,7 +68,8 @@ pub fn die(line: &str, code: i32) -> ! {
     out::exit(code)
 }
 
-/// The handler's `catch`: `friendlySlackError(e)`, exit `code`.
+/// The handler's `catch`: `friendlySlackError(e)`, exit `code`. (A
+/// `Stop::HandBack` only another module's helper gives is passed on.)
 pub fn fail(e: Stop, code: i32) -> ! {
     match e {
         Stop::HandBack => out::hand_back(),
@@ -75,14 +77,25 @@ pub fn fail(e: Stop, code: i32) -> ! {
     }
 }
 
+/// The value of another module's helper that may still hand back (settings,
+/// sent log, time zones): its hand-back passed on.
 pub fn hand_back_on<T>(r: Result<T, HandBack>) -> T {
     r.unwrap_or_else(|HandBack| out::hand_back())
+}
+
+/// What authScopes' field holds, as the code that reads it uses it: a
+/// string, `""` for null, anything else by `String(…)`.
+fn field_text(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        v => js::to_string(Some(v)),
+    }
 }
 
 /// selfIdentity: auth.test for the acting token; `None` when it fails.
 pub fn self_identity(api: &Api, token: &str, cookie: Option<&str>) -> Result<Option<SelfId>, Stop> {
     match api.auth_scopes(token, cookie) {
-        Ok(a) => Ok(Some(SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team).ok_or(Stop::HandBack)?)),
+        Ok(a) => Ok(Some(SelfId { user_id: field_text(&a.user_id), user: field_text(&a.user), bot_id: field_text(&a.bot_id), team: field_text(&a.team) })),
         Err(Fail::HandBack) => Err(Stop::HandBack),
         Err(_) => Ok(None),
     }
@@ -225,24 +238,40 @@ pub fn no_bot_token(code: i32) -> ! {
     die("Error: --as-bot needs a bot token, but no xoxb- token was found.\n  Set SLACK_BOT_TOKEN=xoxb-... in ~/.config/slack-cli/.env (or your shell).", code)
 }
 
-/// A string positional as the handler reads it: `None` when absent; any
-/// value but a string is `HandBack`.
-pub fn text_of(v: Option<&Value>) -> Result<Option<String>, HandBack> {
+/// A string positional as the handler reads it: `None` when absent. yargs
+/// gives these as strings; anything else is read by `String(…)`.
+pub fn text_of(v: Option<&Value>) -> Option<String> {
     match v {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) => Ok(Some(s.clone())),
-        Some(_) => Err(HandBack),
+        None | Some(Value::Null) => None,
+        v => Some(js::to_string(v)),
     }
 }
 
-/// An option kept only when truthy and used as a string: `None` when
-/// falsy; a truthy value that is not a string (the array of a repeated
-/// option) would travel on as one, so it is `HandBack`.
-pub fn truthy_text(v: Option<&Value>) -> Result<Option<String>, HandBack> {
+/// An option kept only when truthy and used as a string: `None` when falsy.
+/// A repeated option is an array, which `String(…)` joins with commas
+/// where the TypeScript passes it on as a request parameter.
+pub fn truthy_text(v: Option<&Value>) -> Option<String> {
     match v {
-        Some(Value::String(s)) if !s.is_empty() => Ok(Some(s.clone())),
-        v if js::truthy(v) => Err(HandBack),
-        _ => Ok(None),
+        v if js::truthy(v) => Some(js::to_string(v)),
+        _ => None,
+    }
+}
+
+/// A list option or variadic positional (`array: true`): its elements by
+/// `String(…)`; a lone value is a list of one.
+pub fn list_of(v: Option<&Value>) -> Vec<String> {
+    match v {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(a)) => a.iter().map(|v| js::to_string(Some(v))).collect(),
+        v => vec![js::to_string(v)],
+    }
+}
+
+/// An option the TypeScript uses as a string where a repeated one (an
+/// array) is a TypeError in its runtime's words: here, that plain refusal.
+pub fn once(argv: &Argv, key: &str, code: i32) {
+    if let Some(Value::Array(a)) = argv.get(key) {
+        die(&format!("Error: --{key} takes one value (given {} times)", a.len()), code);
     }
 }
 
@@ -327,11 +356,13 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
         lists(ready, argv)
     }
     let cfg = &ready.cfg;
+    // Only another module's hand-back comes back from these two.
     let Ok(api) = Api::new(cfg) else { out::hand_back() };
     let packs = hand_back_on(Packs::new(cfg));
-    let copies = hand_back_on(Copies::load(&packs));
+    let copies = Copies::new(&packs);
     let c = Ctx { api: &api, cfg, copies: &copies };
-    let Some(user_token) = ready.token.clone() else { out::hand_back() };
+    // `ask` is never let through without a token (middleware.rs).
+    let user_token = ready.token.clone().unwrap_or_default();
     let user_cookie = ready.cookie.clone().filter(|c| !c.is_empty());
     let as_bot = flag("as-bot");
     // askTokenFor: the user's token (and cookie), or the bot's.
@@ -345,13 +376,9 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
             None => no_bot_token(EXIT_ERROR),
         }
     };
-    let mut target = hand_back_on(text_of(argv.get("target")));
-    let mut question = hand_back_on(text_of(argv.get("question")));
-    let mut choices: Vec<String> = match argv.get("choices") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(a)) => a.iter().map(|v| js::to_string(Some(v))).collect(),
-        Some(_) => out::hand_back(),
-    };
+    let mut target = text_of(argv.get("target"));
+    let mut question = text_of(argv.get("question"));
+    let mut choices: Vec<String> = list_of(argv.get("choices"));
     // `--choices "A|B"` (taken out before yargs) after the positional ones.
     choices.extend(ready.ask_choices.iter().cloned());
     // Positionals after a lifecycle flag are the new question and choices.
@@ -381,11 +408,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
         }
     }
 
-    let void_flag: Vec<String> = match argv.get("void") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(a)) => a.iter().map(|v| js::to_string(Some(v))).filter(|v| !v.is_empty()).collect(),
-        Some(_) => out::hand_back(),
-    };
+    let void_flag: Vec<String> = list_of(argv.get("void")).into_iter().filter(|v| !v.is_empty()).collect();
     let mut body = argv.get("body").cloned().filter(|v| !v.is_null());
     let mut lang = argv.get("lang").cloned().filter(|v| !v.is_null());
     let mut explain = argv.get("explain").cloned().filter(|v| !v.is_null());
@@ -507,6 +530,15 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     if question.is_empty() {
         die("Error: question is empty", EXIT_ERROR);
     }
+    // Used as strings from here on, where an array is a TypeError.
+    // (--reask sets --channel-id itself.)
+    once(argv, "body", EXIT_ERROR);
+    if void_after.is_none() {
+        once(argv, "channel-id", EXIT_ERROR);
+    }
+    // A repeated --user-id reaches conversations.open as a JSON array there
+    // (a group DM); the DM opened here takes one user.
+    once(argv, "user-id", EXIT_ERROR);
     let mut args = post::AskArgs {
         allow_url_adjacent: argv.get("allow-url-adjacent") == Some(&Value::Bool(true)),
         void_after,
@@ -514,10 +546,10 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
         target: target.clone(),
         question,
         choices: choices.iter().map(|s| js::trim(s).to_string()).filter(|s| !s.is_empty()).collect(),
-        body: hand_back_on(truthy_text(body.as_ref())),
+        body: truthy_text(body.as_ref()),
         code: code_of(argv.get("code")),
-        channel_id: hand_back_on(truthy_text(channel_id.as_ref())),
-        user_id: hand_back_on(truthy_text(argv.get("user-id"))),
+        channel_id: truthy_text(channel_id.as_ref()),
+        user_id: truthy_text(argv.get("user-id")),
         as_bot: false,
         wait: flag("wait"),
         explain: match explain {
@@ -570,7 +602,7 @@ fn lists(ready: &Ready, argv: &Argv) -> ! {
     let tokens = Tokens { user: some(&ready.token), bot: some(&ready.bot_token), cookie: some(&ready.cookie) };
     let Ok(mut api) = Api::new(cfg) else { out::hand_back() };
     let packs = hand_back_on(Packs::new(cfg));
-    let copies = hand_back_on(Copies::load(&packs));
+    let copies = Copies::new(&packs);
     if !flag("pending") {
         let c = Ctx { api: &api, cfg, copies: &copies };
         let n = js::to_number(argv.get("limit"));
@@ -607,17 +639,13 @@ fn lists(ready: &Ready, argv: &Argv) -> ! {
         skip: None,
         undelivered: flag("undelivered"),
     };
-    let Some(ids) = ready.identities.as_deref() else { out::hand_back() };
+    // Read by the middleware for every command that needs a token, as `ask` does.
+    let ids = ready.identities.as_deref().unwrap_or_default();
     let watch_minutes = if flag("watch") {
         let min = js::to_number(argv.get("interval"));
         // `!(min > 0)`: NaN is refused too.
         if min.is_nan() || min <= 0.0 {
             die("Error: --interval needs a number of minutes above 0.", EXIT_ERROR);
-        }
-        // The relay (WebSocket/SSE) is not this port's; a wait past
-        // setTimeout's range (2^31-1 ms) is one millisecond to bun.
-        if (cfg.env.truthy("SLACK_RELAY_URL").is_some() && cfg.env.truthy("SLACK_RELAY_TOKEN").is_some()) || min * 60_000.0 > 2_147_483_647.0 {
-            out::hand_back()
         }
         Some(min)
     } else {
@@ -627,7 +655,7 @@ fn lists(ready: &Ready, argv: &Argv) -> ! {
     api.set_rate_limit_wait(0.0);
     let c = Ctx { api: &api, cfg, copies: &copies };
     if let Some(min) = watch_minutes {
-        pending::watch(&c, &tokens, ids, &opts, &since, min)
+        watch::watch(&c, &tokens, ids, &opts, &since, min)
     }
     match pending::cmd_ask_pending(&c, &tokens, ids, &opts) {
         Ok(_) => out::exit(0),

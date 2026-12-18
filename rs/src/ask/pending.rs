@@ -8,8 +8,9 @@
 //! says how many it skipped). With `--push` the answers go to their askers
 //! (push.rs).
 //!
-//! Everything a pass prints comes after its last read, so until then it can
-//! still hand the invocation back. The sent-log marks a push pass makes while
+//! Everything a pass prints comes after its last read (until then only
+//! another module's helper may still hand the invocation back). The sent-log
+//! marks a push pass makes while
 //! reading (an identity found, a question found settled) are kept until the
 //! reads are done and applied, in their order, just before the pushes.
 
@@ -358,8 +359,7 @@ pub fn cmd_ask_pending(c: &Ctx, tokens: &Tokens, ids: &[(String, Identity)], opt
     }
 
     if opts.push {
-        let lock = push::prepare_lock(c.cfg)?;
-        // From here on the pass writes: no hand-back.
+        // From here on the pass writes.
         out::commit_write("ask --pending --push");
         for m in &marks {
             match m {
@@ -367,6 +367,7 @@ pub fn cmd_ask_pending(c: &Ctx, tokens: &Tokens, ids: &[(String, Identity)], opt
                 Mark::Settled(ch, ts, exit) => sentlog::mark_ask_settled(c.cfg, ch, ts, *exit),
             }
         }
+        let lock = push::prepare_lock(c.cfg)?;
         if let Err(e) = push::push_all(c, &lock, &mut pending, &opts.self_args, &mut problems) {
             return Err(Stop::Error(e));
         }
@@ -506,37 +507,6 @@ pub fn cmd_ask_pending(c: &Ctx, tokens: &Tokens, ids: &[(String, Identity)], opt
     summary += &format!(" — checked {} uncollected question(s) (log: {log_path})", n_rows);
     out::err(&summary);
     Ok(pass)
-}
-
-/// askPushWatch without a relay (with one it is handed back): a full pass
-/// now and every `--interval` minutes (2 mid-round, after a pass a 429 cut
-/// short), printing only what each pushed. Never returns.
-pub fn watch(c: &Ctx, tokens: &Tokens, ids: &[(String, Identity)], base: &PendingOpts, since: &str, minutes: f64) -> ! {
-    out::err("slack ask --watch: no SLACK_RELAY_URL / SLACK_RELAY_TOKEN — checking every interval only");
-    // A round: full passes until every question has been looked at once.
-    let mut round: Vec<String> = Vec::new();
-    loop {
-        let since_ms = match sentlog::parse_since(c.cfg, since, tz::now_ms()) {
-            Ok(Some(t)) => t,
-            Ok(None) => base.since_ms,
-            Err(_) => out::hand_back(),
-        };
-        let opts = PendingOpts { since_ms, watch: true, only: None, skip: Some(round.clone()), ..base.clone() };
-        match cmd_ask_pending(c, tokens, ids, &opts) {
-            Ok(pass) if pass.throttled => {
-                for k in pass.checked {
-                    if !round.contains(&k) {
-                        round.push(k);
-                    }
-                }
-            }
-            Ok(_) => round.clear(),
-            Err(Stop::Error(m)) => out::err(&format!("slack ask --watch: pass failed: {}", gate::friendly_slack_error(&m))),
-            Err(Stop::HandBack) => out::hand_back(),
-        }
-        let wait = if round.is_empty() { minutes } else { minutes.min(2.0) } * 60_000.0;
-        std::thread::sleep(std::time::Duration::from_secs_f64(wait / 1000.0));
-    }
 }
 
 #[cfg(test)]

@@ -496,7 +496,7 @@ impl<'a> Poller<'a> {
         let copy = self.c.copies.of(self.ctx.lang);
         if picks.len() == 1 {
             let (index, users) = &picks[0];
-            let how = copy.how_reaction(ASK_KEYCAPS[*index].1).map_err(|_| Fail::HandBack)?;
+            let how = copy.how_reaction(ASK_KEYCAPS[*index].1);
             return Ok(Some(AskFound { answer: self.ctx.reactable[*index].clone(), how, who: Some(users[0].clone()), ts: None, choice: Some(index + 1) }));
         }
         let glyphs = picks.iter().map(|(i, _)| ASK_KEYCAPS[*i].1).collect::<Vec<_>>().join(" / ");
@@ -551,9 +551,9 @@ impl<'a> Poller<'a> {
             if candidates.is_empty() {
                 return Ok(Some(AskFound { answer: t, how: copy.how_reply.clone(), who: Some(user), ts: Some(ts_str(m)), choice: None }));
             }
-            let ambiguous = match ask_match_choice(&t, &candidates).map_err(|_| Fail::HandBack)? {
+            let ambiguous = match ask_match_choice(&t, &candidates) {
                 ChoiceMatch::Chosen(i) => {
-                    let how = copy.how_reply_n(i).map_err(|_| Fail::HandBack)?;
+                    let how = copy.how_reply_n(i);
                     return Ok(Some(AskFound { answer: candidates[i - 1].clone(), how, who: Some(user), ts: Some(ts_str(m)), choice: Some(i) }));
                 }
                 ChoiceMatch::Ambiguous(_) => true,
@@ -824,7 +824,7 @@ fn mark_resolved(c: &Ctx, token: &str, ctx: &WaitCtx, state: &PollState, found: 
         out::err(&format!("  Answered by: {}", strip_terminal_controls(&who)));
     }
     let keep = state.own_text.as_deref().and_then(|t| ask_resolved_keep(c.copies, t, found.choice));
-    let text = ask_build_resolved_text(c.copies, &ctx.question, found, &who, ctx.lang, keep.as_ref()).unwrap_or_else(|_| out::hand_back());
+    let text = ask_build_resolved_text(c.copies, &ctx.question, found, &who, ctx.lang, keep.as_ref());
     if let Err(e) = slack::edit_plain(c.api, token, &ctx.channel_id, &ctx.ts_v, &text, cookie) {
         out::err(&format!("  (failed to update the original message: {})", slack::message(e)));
         return;
@@ -942,11 +942,8 @@ pub fn cmd_ask_wait_for(c: &Ctx, token: &str, a: &WaitForArgs) -> Result<(), Sto
             let edited_ts = gate::string(js::get(Some(&msg), "edited"), "ts").map(str::to_string);
             let how = ask_resolved_how(&q.text);
             let mut skipped = false;
-            let n_re = match how.n {
-                Some(n) if n > 1000.0 => return Err(Stop::HandBack),
-                Some(n) => Some(jsre::Re::new(&format!("^[(（]?{}(?![0-9])", js::num_to_string(n)), "").map_err(|_| Stop::HandBack)?),
-                None => None,
-            };
+            // `String(n)` is digits or, past 1e21, `1e+21`: a pattern either way.
+            let n_re = how.n.map(|n| jsre::Re::new(&format!("^[(（]?{}(?![0-9])", js::num_to_string(n)), "").expect("digits, or a number's exponent form"));
             let is_answer_reply = |m: &Value| -> Result<bool, Stop> {
                 if skipped || !how.by_reply {
                     return Ok(false);
@@ -959,7 +956,7 @@ pub fn cmd_ask_wait_for(c: &Ctx, token: &str, a: &WaitForArgs) -> Result<(), Sto
                 let t = js::trim(gate::string(Some(m), "text").unwrap_or("")).to_string();
                 let hit = t == *answer
                     || match (&n_re, how.n) {
-                        (Some(re), Some(n)) => re.test(&t) || ask_reply_picked(&t, answer, n as usize).map_err(|_| Stop::HandBack)?,
+                        (Some(re), Some(n)) => re.test(&t) || ask_reply_picked(&t, answer, n as usize),
                         _ => false,
                     };
                 if hit {
