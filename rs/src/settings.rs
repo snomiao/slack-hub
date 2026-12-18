@@ -2,9 +2,10 @@
 //! findScope, globalScopeDir, readSettingsFile, readSettings, listAliases,
 //! lookupAlias, isRestricted.
 //!
-//! A file is parsed by rs/src/yaml.rs. What it cannot prove bun reads the same
-//! way — and a file bun fails on with its own parse error — is `Fail::HandBack`;
-//! a file that cannot be read is the error ts/scope.ts throws.
+//! A file is parsed by rs/src/yaml.rs, bun's own parser: a file bun fails on
+//! is the error ts/scope.ts throws with bun's message, as is a file that
+//! cannot be read. Nothing here hands back (`Fail::HandBack` is never made
+//! here; other modules still match on it until the hand-back is gone).
 
 use crate::config::Config;
 use crate::yaml::{self, Js};
@@ -112,8 +113,9 @@ fn join_as(a: &str, b: &str, win: bool) -> String {
     normalize_as(&joined, false)
 }
 
+/// A path as JavaScript has it: a string (what is not UTF-8 replaced).
 fn path_str(p: &Path) -> Result<String, Fail> {
-    p.to_str().map(str::to_string).ok_or(Fail::HandBack)
+    Ok(p.to_string_lossy().into_owned())
 }
 
 /// ts/brand.ts preferExisting: `existsSync`, which follows symlinks.
@@ -148,7 +150,32 @@ pub fn find_scope(cfg: &Config) -> Result<Scope, Fail> {
 
 /// ts/scope.ts findScope(cwd): the same walk from `path.resolve(start)`.
 pub fn find_scope_at(cfg: &Config, start: &str) -> Result<Scope, Fail> {
-    find_scope_from(cfg, &crate::profiles_write::resolve(&cfg.cwd, start).ok_or(Fail::HandBack)?)
+    find_scope_from(cfg, &resolve(cfg, start))
+}
+
+/// `path.resolve(p)` from the working directory.
+pub fn resolve(cfg: &Config, p: &str) -> String {
+    crate::profiles_write::resolve(&cfg.cwd, p)
+        .or_else(|| crate::profiles_write::resolve(Path::new(&*cfg.cwd.to_string_lossy()), p))
+        .unwrap_or_else(|| normalize(&join(&cfg.cwd.to_string_lossy(), p)))
+}
+
+/// `realpathSync(p)`, else `p` when it cannot be resolved (it is not there).
+pub fn realpath(p: &str) -> String {
+    if let Some(real) = nodepath::realpath_sync(p) {
+        return real;
+    }
+    // A real path bun's Windows realpathSync spells as the system does.
+    match std::fs::canonicalize(p) {
+        Ok(c) => {
+            let c = c.to_string_lossy().into_owned();
+            match c.strip_prefix("\\\\?\\UNC\\") {
+                Some(rest) => format!("\\\\{rest}"),
+                None => c.strip_prefix("\\\\?\\").map_or(c.clone(), str::to_string),
+            }
+        }
+        Err(_) => p.to_string(),
+    }
 }
 
 fn find_scope_from(cfg: &Config, start: &str) -> Result<Scope, Fail> {
@@ -190,22 +217,24 @@ pub fn is_dir_read(e: &std::io::Error, path: &str) -> bool {
     }
 }
 
-/// `readFileSync(path, "utf8")`: the text, `Ok(None)` for ENOENT, or the
-/// message Node gives the error.
+/// `readFileSync(path, "utf8")`: the text (what is not UTF-8 replaced, as
+/// the decoder does), `Ok(None)` for ENOENT, or the message bun gives the
+/// error.
 pub fn read_file(path: &str) -> Result<Option<String>, Fail> {
     match std::fs::read(path) {
-        Ok(bytes) => String::from_utf8(bytes).map(Some).map_err(|_| Fail::HandBack),
+        Ok(bytes) => Ok(Some(match String::from_utf8(bytes) {
+            Ok(s) => s,
+            Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+        })),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) if is_dir_read(&e, path) => Err(Fail::Error("EISDIR: illegal operation on a directory, read".into())),
-        Err(e) if cfg!(unix) && e.raw_os_error() == Some(20) => Err(Fail::Error(format!("ENOTDIR: not a directory, open '{path}'"))),
-        Err(_) => Err(Fail::HandBack),
+        Err(e) => Err(Fail::Error(crate::profiles_write::fs_message(&e, "open", Some(Path::new(path))))),
     }
 }
 
-/// `Bun.YAML.parse(text)`; what bun might read differently, or fail on, is
-/// for the JavaScript.
+/// `Bun.YAML.parse(text)`; a document bun fails on is its error's message.
 pub fn parse(text: &str) -> Result<Js, Fail> {
-    yaml::parse(text).map_err(|yaml::Unproven| Fail::HandBack)
+    yaml::parse(text).map_err(|yaml::YamlError(m)| Fail::Error(m))
 }
 
 fn string(v: Option<&Js>) -> Option<&str> {
@@ -244,11 +273,9 @@ const PROTO_KEYS: &[&str] = &[
     "toString", "valueOf", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__",
 ];
 
-/// `o[k] = v` on an object literal: `__proto__` would set its prototype.
+/// `o[k] = v` on an object literal (`__proto__`, which would set its
+/// prototype, is no valid alias name and never comes here).
 fn assign<T>(items: &mut Vec<(String, T)>, k: &str, v: T) -> Result<(), Fail> {
-    if k == "__proto__" {
-        return Err(Fail::HandBack);
-    }
     match items.iter_mut().find(|(n, _)| n == k) {
         Some(slot) => slot.1 = v,
         None => items.push((k.to_string(), v)),
@@ -306,7 +333,10 @@ pub fn read_settings_file(path: &str) -> Result<Settings, Fail> {
         Err(Fail::Error(m)) => return Err(Fail::Error(format!("{path}: {m}"))),
         Err(f) => return Err(f),
     };
-    settings_of(&parse(&text)?)
+    settings_of(&parse(&text).map_err(|f| match f {
+        Fail::Error(m) => Fail::Error(format!("{path}: {m}")),
+        f => f,
+    })?)
 }
 
 /// ts/scope.ts readSettings: settings.yml with settings.local.yml over it.
@@ -450,11 +480,20 @@ pub mod tests {
         let mut failures = Vec::new();
         for c in corpus() {
             let yaml = c["yaml"].as_str().unwrap();
-            let Ok(raw) = yaml::parse(yaml) else { continue };
-            match settings_of(&raw) {
-                Ok(s) if enc_settings(&s) == c["settings"] => {}
-                Ok(s) => failures.push(format!("{yaml:?}: {} != bun's {}", enc_settings(&s), c["settings"])),
-                Err(f) => failures.push(format!("{yaml:?}: {f:?}; bun: {}", c["settings"])),
+            let got = match yaml::parse(yaml) {
+                Ok(raw) => match settings_of(&raw) {
+                    Ok(s) => enc_settings(&s),
+                    Err(f) => json!({ "$fail": format!("{f:?}") }),
+                },
+                // readSettingsFile's message: `<file>: ` and bun's.
+                Err(yaml::YamlError(m)) => json!({ "$error": format!("<file>: {m}") }),
+            };
+            let expected = match c["rust"].as_str() {
+                Some(own) => json!({ "$error": format!("<file>: {own}") }),
+                None => c["settings"].clone(),
+            };
+            if got != expected {
+                failures.push(format!("{yaml:?}: {got} != bun's {expected}"));
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));

@@ -18,9 +18,9 @@
 // bottom checks that bun still reads each as settings-yaml.json records,
 // which is what the Rust's unit tests (`cargo test`) compare against.
 import { describe, test, expect } from "../harness.ts";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ENABLED, WIN, caseTest, HERE, ONE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, parity, run, same, type Case, type InlineFixtures, type Outcome, type Route } from "./runner.ts";
+import { ENABLED, WIN, answers, caseTest, native, HERE, ONE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, parity, run, same, type Case, type InlineFixtures, type Outcome, type Route } from "./runner.ts";
 import { YAML_CASES, bunReads } from "./settings-yaml.ts";
 
 const THREAD: InlineFixtures = { "conversations.replies": { ok: true, messages: [{ user: "U00000001", ts: "1700000000.000100", text: "root" }] }, "users.info__user=U00000001": { ok: true, user: { id: "U00000001", name: "alice" } } };
@@ -144,7 +144,29 @@ const SETTINGS: Case[] = [
   { name: "settings: the token is resolved before settings are read", args: ["search", "q"], env: { SLACK_TOKEN: null }, files: { [`${GLOBAL_SETTINGS}/`]: "" }, check: has("stderr", "No Slack token found") },
   { name: "settings: the legacy-token warning, then the settings error", args: ["search", "q"], env: { SLACK_TOKEN: null, SLACK_MCP_XOXP_TOKEN: "xoxp-legacy" }, files: { ...PROFILES_FILE, ".slack-cli/workspace": "other", [`${GLOBAL_SETTINGS}/`]: "" }, check: all(has("stderr", "Warning:"), exits(1)) },
   { name: "settings: a settings.local.yml that is a directory is skipped", args: ["search", "q"], files: { [GLOBAL_SETTINGS]: "x: 1\n", ".config/slack-hub/settings.local.yml/": "" }, fixtures: ONE(), check: exits(0) },
+
+  // What bun's own parser reads (the binary runs a port of it), and the
+  // documents it fails on, in its words (`<file>: YAML Parse error: …`, exit 1).
+  ...[
+    "a: &x 1\nb: *x\n", "a: !!str 1\n", "%YAML 1.2\n---\na: 1\n", "---\na: 1\n---\nb: 2\n", "a: 1\n...\n", "x: .inf\n", "x: 0x10\n", "x: 12345678901234567\n",
+    "a: [\n  x\n]\n", "[a]: b\n", "a: |\n", "base: &b {prefix: \"[x]\"}\n<<: *b\n", "prefix: !!str 5\n", "- a\n- b\n", "a:\tb\n",
+  ].map((yaml): Case => ({ name: `settings.yml: ${JSON.stringify(yaml)}`, args: ["search", "q"], files: { [GLOBAL_SETTINGS]: yaml }, fixtures: ONE(), check: exits(0) })),
+  ...[
+    ["\ta: 1\n", "Tab characters cannot be used as indentation"], ["a: b\n- c\n", "Unexpected token"], ["a: [b\n", "Unexpected token"], ["a: b: c\n", "Unexpected token"],
+    ["a: \"x\n", "Unexpected EOF"], ["a: *b\n", "Unresolved alias"], ["a: \"\\q\"\n", "Unexpected character"], ["%YAML 1.2\n%YAML 1.2\n---\n", "Multiple YAML directives"],
+    ["a: &x &y 1\n", "Multiple anchors"], ["a: !e!x 1\n", "Unresolved tag handle"],
+  ].map(([yaml, why]): Case => ({ name: `settings.yml: ${JSON.stringify(yaml)}`, args: ["search", "q"], files: { [GLOBAL_SETTINGS]: yaml }, check: all(exits(1), has("stderr", `settings.yml: YAML Parse error: ${why}\n`), noRequests) })),
+  { name: "settings.local.yml bun fails on (it skips it)", args: ["search", "q"], files: { ".config/slack-hub/settings.local.yml": "a: [b\n" }, fixtures: ONE(), check: exits(0) },
+  { name: "@who: settings.yml bun fails on", args: ["@x", "search", "q"], files: { [GLOBAL_SETTINGS]: "a: b: c\n" }, check: all(exits(1), has("stderr", "YAML Parse error: Unexpected token")) },
+  { name: "@who: identities through an alias and a merge key", args: ["@nobody", "search", "q"], files: { [GLOBAL_SETTINGS]: "bot: &bot {kind: bot}\nidentities:\n  a: *bot\n  b:\n    <<: *bot\n    env: B\n" }, check: has("stderr", "Known: @a, @b") },
+  { name: "settings.yml: a settings.yml that is not UTF-8", args: ["@nobody", "search", "q"], build: (home) => (mkdirSync(join(home, ".config/slack-hub"), { recursive: true }), writeFileSync(join(home, GLOBAL_SETTINGS), Buffer.from("identities:\n  a\xff: {kind: bot}\n  b: {kind: bot}\n", "latin1"))), check: has("stderr", "Known: @b") },
 ];
+
+// A document bun reads into an object that holds itself, which the binary
+// cannot hold: an error of its own, exit 1 (bun goes on).
+native("native: settings.yml the binary cannot hold", [
+  { name: "settings.yml: a cyclic alias", args: ["search", "q"], files: { [GLOBAL_SETTINGS]: "a: &x [*x]\n" }, expect: answers({ stderr: "<tmp>/home/.config/slack-hub/settings.yml: a cyclic alias (an alias inside the node it names) is not supported\n", exit: 1 }) },
+]);
 
 // ─────────────────────────────── the middleware ───────────────────────────────
 
@@ -237,13 +259,6 @@ const HANDED_BACK: Route[] = [
   ].map((text) => ({ name: `bun .env: ${JSON.stringify(text)}`, args: ["search", "q"], files: { "work/.env": text } })),
   { name: "bun .env: TZ, when the environment has none", args: ["search", "q"], env: { TZ: null }, files: { "work/.env": "TZ=UTC\n" } },
   { name: "bun .env: a .env that is a directory", args: ["search", "q"], files: { "work/.env.local/": "" } },
-  // settings.yml bun might read differently, or fails on with its own message.
-  ...[
-    "a: &x 1\nb: *x\n", "a: !!str 1\n", "%YAML 1.2\n---\na: 1\n", "---\na: 1\n---\nb: 2\n", "a: 1\n...\n", "x: .inf\n", "x: 0x10\n", "x: 12345678901234567\n",
-    "a: [\n  x\n]\n", "\ta: 1\n", "a:\tb\n", "a: [b\n", "a: b: c\n", "a: \"x\n", "[a]: b\n", "a: |\n",
-  ].map((yaml) => ({ name: `settings.yml: ${JSON.stringify(yaml)}`, args: ["search", "q"], files: { [GLOBAL_SETTINGS]: yaml } })),
-  { name: "settings.local.yml bun fails on (it skips it)", args: ["search", "q"], files: { ".config/slack-hub/settings.local.yml": "a: [b\n" } },
-  { name: "@who: settings.yml bun fails on", args: ["@x", "search", "q"], files: { [GLOBAL_SETTINGS]: "a: b: c\n" } },
   { name: "@who: a command not served natively", args: ["@b", "stream", "-e", "("], files: { [GLOBAL_SETTINGS]: "identities: {b: {kind: bot}}\n" }, env: { SLACK_BOT_TOKEN: "xoxb-b" } },
 ];
 
