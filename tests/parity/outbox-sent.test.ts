@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  STDIN_TEXT_ON_WINDOWS, backOnWindows, caseTest, WIN, ENABLED, HERE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, run, same,
+  STDIN_TEXT_ON_WINDOWS, backOnWindows, caseTest, WIN, ENABLED, HERE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, answers, dump, exits, handedBack, has, native, run, same,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 import { redactJson } from "./redact-corpus.ts";
@@ -404,15 +404,50 @@ nativeParity("parity: sent", SENT);
 
 // ─────────────────────────────── hand-backs ───────────────────────────────
 
+// What the binary used to hand back, answered as the TypeScript answers it.
+const FORMERLY_HANDED_BACK: Case[] = [
+  { name: "outbox ls: a file with an anchor and an alias", args: ["outbox", "ls"], files: { [`${OUTBOX}/a.yml`]: "to: &x board\ntext: *x\n" } },
+  { name: "outbox ls: a file bun fails on is skipped", args: ["outbox", "ls"], files: { [`${OUTBOX}/a.yml`]: "to: [board\n", [`${OUTBOX}/b.yml`]: "to: board\ntext: x\n" } },
+  {
+    name: "outbox flush: an in_reply_to that is not a string",
+    args: ["outbox", "flush", "--code", flushCode(false, ["C00000001", "1700000000.000100", "ok"])],
+    files: { ...SCOPE_DIRS, [SETTINGS]: SUBS, ...queued("a", "to: board\ntext: ok\nin_reply_to: 1700000000.0002\n"), [INBOX_ENTRY]: ENTRY },
+    fixtures: FLUSH_FIX, env: QUIET, check: exits(0),
+  },
+  {
+    // `${ref}` names the file: a list is its items joined by `,`.
+    name: "outbox flush: an in_reply_to that is a list naming the entry",
+    args: ["outbox", "flush", "--code", flushCode(false, ["C00000001", "1700000000.000100", "ok"])],
+    files: { ...SCOPE_DIRS, [SETTINGS]: SUBS, ...queued("a", "to: board\ntext: ok\nin_reply_to: [C00000001-1700000000.000200]\n"), [INBOX_ENTRY]: ENTRY },
+    fixtures: FLUSH_FIX, env: QUIET, check: gone(INBOX_ENTRY),
+  },
+  {
+    name: "outbox flush: attempts that are a list, counted up",
+    args: ["outbox", "flush", "--code", flushCode(false, ["C00000001", "1700000000.000100", "ok"])],
+    files: { ...SCOPE_DIRS, [SETTINGS]: SUBS, ...queued("a", "to: board\ntext: ok\nattempts: [1, 2]\n") },
+    fixtures: { ...FLUSH_FIX, "chat.postMessage": { ok: false, error: "channel_not_found" } }, env: QUIET, check: exits(1),
+  },
+  { name: "sent: --count 1.5 (SQLite's datatype mismatch)", args: ["sent", "--count", "1.5"], check: all(exits(1), has("stderr", "datatype mismatch")) },
+  { name: "sent: --count past what SQLite holds", args: ["sent", "--count", "1e20"], check: exits(1) },
+  { name: "sent: --channel twice", args: ["sent", "--channel", "C1", "--channel", "C2"], sqlite: SEEDED },
+  { name: "sent: a blob in the log, as JSON", args: ["sent", "--json"], sqlite: { [DB]: `${SCHEMA}INSERT INTO sent (kind, channel, ts, text, sent_at, pid, cwd) VALUES ('send', 'C1', '1.2', x'00ff', 1, 2, '/');\n` } },
+  { name: "sent: text that is not UTF-8", args: ["sent"], env: { TZ: "Asia/Tokyo" }, sqlite: { [DB]: `${SCHEMA}INSERT INTO sent (kind, channel, ts, text, sent_at, pid, cwd) VALUES ('send', 'C1', '1.2', CAST(x'61ff62' AS TEXT), 1, 2, '/');\n` } },
+];
+
+nativeParity("parity: outbox and sent, formerly handed back", FORMERLY_HANDED_BACK);
+
+// The binary's own answers: an option given twice (which the TypeScript goes
+// on with as an array), a row the text format would meet with a TypeError.
+native("native: outbox and sent", [
+  { name: "outbox add: --in-reply-to twice", args: ["outbox", "add", "board", "x", "--in-reply-to", "1", "--in-reply-to", "2"], expect: answers({ stderr: "Error: --in-reply-to was given more than once\n", exit: 1 }) },
+  { name: "outbox flush: --code twice", args: ["outbox", "flush", "--code", "a", "--code", "b"], files: ONE_ITEM, fixtures: FLUSH_FIX, expect: answers({ stderr: "Error: --code was given more than once\n", exit: 1 }) },
+  { name: "sent: a blob in the log", args: ["sent"], sqlite: { [DB]: `${SCHEMA}INSERT INTO sent (kind, channel, ts, text, sent_at, pid, cwd) VALUES ('send', 'C1', '1.2', x'00ff', 1, 2, '/');\n` }, expect: answers({ stderr: "Error: the sent log holds a row slack-hub did not write (a blob, or a number where text belongs)\n", exit: 1 }) },
+]);
+
+// What JavaScript's free-form date parser alone reads is still its own.
 const HANDED_BACK: Route[] = [
-  { name: "outbox add: --in-reply-to twice", args: ["outbox", "add", "board", "x", "--in-reply-to", "1", "--in-reply-to", "2"] },
-  { name: "outbox ls: a file the YAML reader does not prove", args: ["outbox", "ls"], files: { [`${OUTBOX}/a.yml`]: "to: &x board\ntext: *x\n" } },
-  { name: "outbox flush: --code twice", args: ["outbox", "flush", "--code", "a", "--code", "b"], files: ONE_ITEM, fixtures: FLUSH_FIX },
-  { name: "outbox flush: an in_reply_to that is not a string", args: ["outbox", "flush"], files: { ...ONE_ITEM, ...queued("a", "to: board\ntext: x\nin_reply_to: 1700000000.0002\n") }, fixtures: FLUSH_FIX },
   { name: "sent: --since a date bun's fallback parser reads", args: ["sent", "--since", "Jan 1 2026"] },
   { name: "sent: --since a long fraction", args: ["sent", "--since", "2026-01-01T10:00:00.0661Z"] },
-  { name: "sent: --count 1.5", args: ["sent", "--count", "1.5"] },
-  { name: "sent: a blob in the log", args: ["sent"], sqlite: { [DB]: `${SCHEMA}INSERT INTO sent (kind, channel, ts, text, sent_at, pid, cwd) VALUES ('send', 'C1', '1.2', x'00ff', 1, 2, '/');\n` } },
 ];
 
 handedBack("parity: outbox and sent handed back to the JavaScript", HANDED_BACK);
