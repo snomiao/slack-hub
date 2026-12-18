@@ -247,6 +247,10 @@ parity("cli: an identity, then the command line", [
   { name: "@bot: auth token prints the identity's token", args: ["@ops-bot", "auth", "token"], env: { OPS_TOKEN: "xoxb-ops", SLACK_TOKEN: null }, files: OPS_BOT, check: exits(0) },
   { name: "@bot: auth ls", args: ["@ops-bot", "auth", "ls"], env: { OPS_TOKEN: "xoxb-ops" }, files: { ...OPS_BOT, ...PROFILES_FILE }, check: exits(0) },
   { name: "a .env in the cwd, then --help", args: ["--help"], files: { "work/.env": "X=1\n" }, check: exits(0) },
+  // Past the middleware and yargs, into the handler (stream's --grep, which
+  // does not compile).
+  { name: "a command's handler", args: ["stream", "-e", "("], check: fails("slack stream: Invalid regular expression: missing )") },
+  { name: "an identity before a command's handler", args: ["@ops-bot", "stream", "-e", "("], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT, check: fails("slack stream: Invalid regular expression: missing )") },
 ]);
 
 // ─────────────────────────────── on a terminal ───────────────────────────────
@@ -289,10 +293,6 @@ describe.skipIf(!ENABLED || SELF || !HAVE_PTY)("cli: terminal width", () => {
 // ─────────────────────────────── handed back ───────────────────────────────
 
 const HANDED_BACK: Route[] = [
-  // A command in a state not served natively (stream's --grep in a form only
-  // JavaScriptCore words the error of): it passes the middleware and yargs, then goes.
-  { name: "a command handed back", args: ["stream", "-e", "("] },
-  { name: "an identity before a command handed back", args: ["@ops-bot", "stream", "-e", "("], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT },
   // Values the native commands do not take.
   { name: "search --count NaN", args: ["search", "q", "--count", "abc"] },
   { name: "search --count Infinity", args: ["search", "q", "--count", "Infinity"] },
