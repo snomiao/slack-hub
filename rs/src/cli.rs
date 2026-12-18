@@ -10,21 +10,21 @@ use crate::yargs::Argv;
 use crate::{js, newlines, out, tz};
 use serde_json::Value;
 
-/// A count option as the native commands answer it: a whole number up to
-/// 999,999,999 (`--count 10`, `-n10`, `--count=1e3`). Anything else yargs
-/// lets through (NaN, a fraction, a negative number, an array when the option
-/// is repeated) goes to the JavaScript.
-pub fn count(argv: &Argv, key: &str) -> Option<usize> {
-    argv.get(key)?.as_u64().filter(|n| *n <= 999_999_999).map(|n| n as usize)
+/// A count option as the handler gets it: `Number(argv[key])`, whatever
+/// yargs made of it (a fraction, a negative number, NaN or ±Infinity, which
+/// yargs.rs may hold as their `String()`, or NaN for the array of an option
+/// given twice). Always `Some`.
+pub fn count(argv: &Argv, key: &str) -> Option<f64> {
+    number(argv, key)
 }
 
-/// A number option as the TypeScript's handler gets it, for a value it only
-/// writes (`String(limit)` into a query) or does arithmetic with: any finite
-/// number yargs gives (`1.5`, `-1`, `1e21`). NaN and the infinities never get
-/// here (yargs.rs hands them back); an array (the option given twice) is
-/// handed back too.
+/// A number option as the TypeScript's handler gets it, for a value it
+/// compares or does arithmetic with: `Number(argv[key])`, NaN for the array
+/// of an option given twice (`Number([1, 2])`). A handler that writes the
+/// value itself (`String(limit)`, "1,2" for that array) reads it with
+/// [`num`]. Always `Some`.
 pub fn number(argv: &Argv, key: &str) -> Option<f64> {
-    argv.get(key)?.as_f64().filter(|n| n.is_finite())
+    Some(js::to_number(Some(&num(argv, key))))
 }
 
 /// `argv[key]` read as JavaScript reads a flag: its truthiness (`--json`,
@@ -33,13 +33,15 @@ pub fn flag(argv: &Argv, key: &str) -> bool {
     js::truthy(argv.get(key))
 }
 
-/// An optional string option or positional: `Some(None)` when it is
-/// undefined, `None` (hand back) when it is not a string (given twice).
+/// An optional string option or positional: `None` inside when it is
+/// undefined; another value (the array of an option given twice, a number)
+/// as `String()` writes it, "a,b", the way a handler that puts it into a
+/// template or a query sees it. Always `Some`.
 pub fn opt_str(argv: &Argv, key: &str) -> Option<Option<String>> {
     match argv.get(key) {
         None | Some(Value::Null) => Some(None),
         Some(Value::String(s)) => Some(Some(s.clone())),
-        Some(_) => None,
+        Some(v) => Some(Some(js::to_string(Some(v)))),
     }
 }
 
@@ -53,9 +55,10 @@ pub fn workspace(argv: &Argv) -> Option<Option<String>> {
     }
 }
 
-/// A boolean option (always set: they all have a default here).
+/// A boolean option as `if (argv[key])` reads it: its truthiness (an array
+/// when it is given twice is truthy). Always `Some`.
 pub fn boolean(argv: &Argv, key: &str) -> Option<bool> {
-    argv.get(key)?.as_bool()
+    Some(flag(argv, key))
 }
 
 /// A number option as the handler gets it, raw: what yargs gives (any
@@ -217,5 +220,25 @@ pub fn channel_label(fmt: &mut Fmt, token: &str, m: &Value, cookie: Option<&str>
         format!("@{raw_name}")
     } else {
         format!("#{raw_name}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn options_as_javascript_coerces_them() {
+        let argv = Argv(json!({ "n": [1, 2], "x": "NaN", "s": ["a", "b"], "b": [true, false], "k": 1.5 }).as_object().unwrap().clone());
+        assert!(number(&argv, "n").unwrap().is_nan());
+        assert!(count(&argv, "x").unwrap().is_nan());
+        assert_eq!(number(&argv, "k"), Some(1.5));
+        assert_eq!(js::to_string(Some(&num(&argv, "n"))), "1,2");
+        assert_eq!(opt_str(&argv, "s"), Some(Some("a,b".into())));
+        assert_eq!(opt_str(&argv, "none"), Some(None));
+        assert_eq!(boolean(&argv, "b"), Some(true));
+        assert_eq!(boolean(&argv, "none"), Some(false));
+        assert_eq!((slice_end(5, f64::NAN), slice_end(5, -1.0), slice_end(5, 2.9), slice_end(5, f64::INFINITY)), (0, 4, 2, 5));
     }
 }

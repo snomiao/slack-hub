@@ -96,7 +96,8 @@ fn list_field_value(f: &Value) -> String {
 
 /// `s.slice(0, n)`'s end for an array of `len`.
 fn slice_end(len: usize, n: f64) -> usize {
-    let n = n.trunc();
+    // ToIntegerOrInfinity: NaN (an option given twice) is 0.
+    let n = if n.is_nan() { 0.0 } else { n.trunc() };
     if n < 0.0 {
         (len as f64 + n).max(0.0) as usize
     } else {

@@ -79,22 +79,17 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     let count = js::to_number(Some(&opts.count));
     let (api, token) = cli::start(ready);
     let cache = Cache::new(api.cfg().home().join(".config").join("slack-cli").join("cache.json"));
-    match search(&api, token, &opts.query, count, opts.json, ready.cookie.as_deref(), cache) {
+    match cmd_search(&api, token, &opts.query, count, opts.json, ready.cookie.as_deref(), cache) {
         Ok(()) => out::exit(0),
         Err(e) => cli::fail_with(e),
     }
-}
-
-/// [`search`] with a whole-number count (`todo ls`).
-pub fn cmd_search(api: &Api, token: &str, query: &str, count: usize, json: bool, cookie: Option<&str>, cache: Cache) -> Result<(), Fail> {
-    search(api, token, query, count as f64, json, cookie, cache)
 }
 
 /// ts/cli.ts cmdSearch: every match (or the response, `json`) on stdout.
 /// What it throws is the `Err` (a RateLimitError as `Fail::RateLimit`, which
 /// `todo ls` retries); a bot token without a user-token profile to fall back
 /// to ends the command here, as there.
-fn search(api: &Api, token: &str, query: &str, count: f64, json: bool, cookie: Option<&str>, cache: Cache) -> Result<(), Fail> {
+pub fn cmd_search(api: &Api, token: &str, query: &str, count: f64, json: bool, cookie: Option<&str>, cache: Cache) -> Result<(), Fail> {
     let cfg = api.cfg();
     let mut search_token = token.to_string();
     let mut search_cookie = cookie.map(str::to_string);
@@ -160,6 +155,17 @@ mod tests {
         assert_eq!(p(&["q", "--count", "5", "-n", "6"]), some("q", "5,6", false, None));
         for bad in [&["q", "-w", ""][..], &["q", "-w"], &["q", "-w", "a", "-w", "b"], &["q", "--workspace=-x"]] {
             assert_eq!(p(bad), None, "{bad:?}");
+        }
+    }
+
+    // NaN and ±Infinity as yargs.rs gives a handler them: their `String()`.
+    #[test]
+    fn non_finite_counts() {
+        for (given, want) in [("NaN", f64::NAN), ("Infinity", f64::INFINITY), ("-Infinity", f64::NEG_INFINITY)] {
+            let mut argv = handler_argv(&["search", "q"]).unwrap();
+            argv.0.insert("count".into(), serde_json::Value::String(given.into()));
+            let n = js::to_number(Some(&opts(&argv).unwrap().count));
+            assert!(n == want || (n.is_nan() && want.is_nan()), "{given}");
         }
     }
 }

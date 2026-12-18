@@ -461,7 +461,9 @@ fn pinlogs_in(api: &Api, token: &str, channel: &str, limit: f64, cookie: Option<
     let mut cursor: Option<String> = None;
     let mut found = Vec::new();
     loop {
-        let n = js::num_to_string(200f64.min(limit - scanned as f64));
+        // Math.min: NaN (a --limit given twice) stays NaN.
+        let left = limit - scanned as f64;
+        let n = js::num_to_string(if left.is_nan() { left } else { 200f64.min(left) });
         let mut params = vec![("channel", channel), ("limit", n.as_str())];
         if let Some(c) = &cursor {
             params.push(("cursor", c));
