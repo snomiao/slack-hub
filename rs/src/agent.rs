@@ -45,14 +45,19 @@ fn finish(r: Result<i32, Stop>) -> ! {
     }
 }
 
-/// ts/agent.ts validateTitle.
-fn validate_title(title: Option<&str>) -> Result<(), Stop> {
-    if let Some(t) = title {
-        if js::trim(t).is_empty() || t.chars().count() > 200 {
-            return Err(Stop::Error("--title must contain 1–200 characters.".into()));
+/// ts/agent.ts validateTitle: the title, when there is one. Given twice it
+/// is an array, which has no `trim`.
+fn validate_title(title: Option<&Value>) -> Result<Option<String>, Stop> {
+    match title {
+        None => Ok(None),
+        Some(Value::String(t)) => {
+            if js::trim(t).is_empty() || t.chars().count() > 200 {
+                return Err(Stop::Error("--title must contain 1–200 characters.".into()));
+            }
+            Ok(Some(t.clone()))
         }
+        Some(_) => Err(Stop::Error("title.trim is not a function. (In 'title.trim()', 'title.trim' is undefined)".into())),
     }
-    Ok(())
 }
 
 /// ts/agent.ts botToken.
@@ -106,22 +111,28 @@ fn rename(api: &Api, token: &str, thread: &Value, title: &str) -> Result<Value, 
     api.post_within(token, RENAME, &with(thread, "title", title), LIMIT_MS)
 }
 
-/// The options both subcommands take: `--title` and `--bot-token-env`
-/// (`None`: given twice, which only the JavaScript answers).
-fn common(argv: &Argv) -> Option<(Option<String>, Option<String>)> {
-    Some((cli::opt_str(argv, "title")?, cli::opt_str(argv, "bot-token-env")?))
+/// The options both subcommands take: `--title` as given (an array when
+/// given twice) and `--bot-token-env` as its RegExp test reads it (`a,b`).
+fn common(argv: &Argv) -> (Option<Value>, Option<String>) {
+    let given = |k: &str| argv.get(k).filter(|v| !v.is_null()).cloned();
+    (given("title"), given("bot-token-env").map(|v| js::to_string(Some(&v))))
+}
+
+/// A positional as the handler passes it on.
+fn positional(argv: &Argv, key: &str) -> String {
+    js::to_string(argv.get(key))
 }
 
 /// `slack agent status <target> <status>`.
 pub fn status(ready: &Ready, argv: &Argv) -> ! {
-    let Some((title, env_name)) = common(argv) else { out::hand_back() };
-    let (Some(t), Some(status)) = (argv.str("target"), argv.str("status")) else { out::hand_back() };
+    let (title, env_name) = common(argv);
+    let (t, status) = (positional(argv, "target"), positional(argv, "status"));
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
     finish((|| {
-        validate_title(title.as_deref())?;
+        let title = validate_title(title.as_ref())?;
         let token = bot_token(ready, env_name.as_deref())?;
-        let thread = thread_target(ready, &api, &token, t)?;
-        set_status(&api, &token, &thread, status)?;
+        let thread = thread_target(ready, &api, &token, &t)?;
+        set_status(&api, &token, &thread, &status)?;
         if let Some(title) = &title {
             rename(&api, &token, &thread, title)?;
         }
@@ -131,23 +142,25 @@ pub fn status(ready: &Ready, argv: &Argv) -> ! {
 
 /// The command after the first `--` of the command line, as
 /// `process.argv.slice(process.argv.indexOf("--") + 1)` takes it.
-fn command_line() -> Option<Vec<String>> {
-    let args = std::env::args_os().skip(1).map(|a| a.into_string()).collect::<Result<Vec<String>, _>>().ok()?;
+/// An argument that is not UTF-8 reaches it with U+FFFD, as bun decodes it.
+fn command_line() -> Vec<String> {
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     // bun drops a `--` right after the script: process.argv never has it.
     let args = if args.first().is_some_and(|a| a == "--") { &args[1..] } else { &args[..] };
-    Some(args.iter().position(|a| a == "--").map_or_else(Vec::new, |i| args[i + 1..].to_vec()))
+    args.iter().position(|a| a == "--").map_or_else(Vec::new, |i| args[i + 1..].to_vec())
 }
 
 /// `slack agent run <target> -- <command…>`.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    let Some((title, env_name)) = common(argv) else { out::hand_back() };
-    let Some(t) = argv.str("target") else { out::hand_back() };
-    let Some(every) = argv.get("every").and_then(Value::as_f64) else { out::hand_back() };
+    let (title, env_name) = common(argv);
+    let t = positional(argv, "target");
+    // `Number(argv.every)`: NaN for an array (the option given twice).
+    let every = js::to_number(argv.get("every"));
     let close = cli::flag(argv, "close");
-    let Some(command) = command_line() else { out::hand_back() };
+    let command = command_line();
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
     finish((|| {
-        validate_title(title.as_deref())?;
+        let title = validate_title(title.as_ref())?;
         if !every.is_finite() || every <= 0.0 || every >= 3600.0 {
             return Err(Stop::Error("--every must be greater than 0 and less than 3600 seconds.".into()));
         }
@@ -155,7 +168,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
             return Err(Stop::Error("agent run requires -- <command...>".into()));
         }
         let token = bot_token(ready, env_name.as_deref())?;
-        let thread = thread_target(ready, &api, &token, t)?;
+        let thread = thread_target(ready, &api, &token, &t)?;
         Ok(run_agent(&api, &token, &thread, &command, every, title.as_deref(), close))
     })())
 }

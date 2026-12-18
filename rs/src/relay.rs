@@ -224,15 +224,23 @@ fn number(v: &Value) -> f64 {
 }
 
 /// How JavaScriptCore's JSON.parse words what it cannot read (the common
-/// cases).
-fn json_error(text: &str) -> String {
-    let t = text.trim_start_matches([' ', '\t', '\n', '\r']);
+/// cases: what a bell, a hello or a hand-edited file holds).
+pub(crate) fn json_error(text: &str) -> String {
+    let ws = [' ', '\t', '\n', '\r'];
+    let t = text.trim_start_matches(ws);
     match t.chars().next() {
         None => "JSON Parse error: Unexpected EOF".into(),
         Some(c) if c.is_ascii_alphabetic() => {
             let word: String = t.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
             format!("JSON Parse error: Unexpected identifier \"{word}\"")
         }
+        Some('{') => match t[1..].trim_start_matches(ws).chars().next() {
+            Some('\'') => "JSON Parse error: Single quotes (') are not allowed in JSON".into(),
+            Some('}') => "JSON Parse error: Unable to parse JSON string".into(),
+            _ => "JSON Parse error: Expected '}'".into(),
+        },
+        Some('[') if t[1..].trim_start_matches(ws).is_empty() => "JSON Parse error: Unexpected EOF".into(),
+        Some('"') if !t[1..].contains('"') => "JSON Parse error: Unterminated string".into(),
         Some(c) => format!("JSON Parse error: Unrecognized token '{c}'"),
     }
 }

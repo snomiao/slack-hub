@@ -51,6 +51,38 @@ pub fn timer_ms(ms: f64) -> f64 {
     }
 }
 
+/// What bun prints when `setTimeout` is given a delay it cannot use (it
+/// waits 1 ms then, `timer_ms`), in its words: an overflow every time, a
+/// negative delay or NaN once per process, and after the first warning the
+/// hint to trace it. Called where the TypeScript passes a delay the user
+/// chose (`tail --interval`, `stream --interval` and `--reconcile`).
+pub fn warn_timer(ms: f64) {
+    use std::sync::atomic::AtomicBool;
+    static ANY: AtomicBool = AtomicBool::new(false);
+    static NEGATIVE: AtomicBool = AtomicBool::new(false);
+    static NAN: AtomicBool = AtomicBool::new(false);
+    let what = if ms.is_nan() {
+        if NAN.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        "TimeoutNaNWarning: NaN is not a number.".to_string()
+    } else if ms > 2_147_483_647.0 {
+        format!("TimeoutOverflowWarning: {} does not fit into a 32-bit signed integer.", crate::js::num_to_string(ms))
+    } else if ms < 0.0 {
+        if NEGATIVE.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        format!("TimeoutNegativeWarning: {} is a negative number.", crate::js::num_to_string(ms))
+    } else {
+        return;
+    };
+    let mut text = format!("({}:{}) {what}\nTimeout duration was set to 1.", "node", std::process::id());
+    if !ANY.swap(true, Ordering::SeqCst) {
+        text.push_str("\n(Use `bun --trace-warnings ...` to show where the warning was created)");
+    }
+    crate::out::err_plain(&text);
+}
+
 // ─────────────────────────────── the bell ───────────────────────────────
 
 /// How many times the bell has rung.
