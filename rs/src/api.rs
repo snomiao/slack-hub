@@ -415,7 +415,7 @@ impl<'a> Api<'a> {
     pub fn new(cfg: &'a Config) -> Result<Api<'a>, Fail> {
         // bun's fetch sets no time limit; reqwest's blocking client would
         // give up after 30 s, where the JavaScript is still waiting.
-        let client = reqwest::blocking::Client::builder().timeout(None).build().map_err(|_| Fail::HandBack)?;
+        let client = crate::netenv::client_builder(&cfg.env).timeout(None).build().map_err(|_| Fail::HandBack)?;
         // A base URL whose scheme bun's fetch answers itself (`file:`,
         // `data:`, `s3:`) or rejects in its own words: the JavaScript's. One
         // that is no URL at all makes every request fail with fetchOrSay's
@@ -712,7 +712,7 @@ impl<'a> Api<'a> {
         if let Some(c) = self.raw_client.get() {
             return Ok(c);
         }
-        let c = reqwest::blocking::Client::builder().timeout(None).redirect(reqwest::redirect::Policy::none()).build().map_err(|_| Fail::HandBack)?;
+        let c = crate::netenv::client_builder(&self.cfg.env).timeout(None).redirect(reqwest::redirect::Policy::none()).build().map_err(|_| Fail::HandBack)?;
         Ok(self.raw_client.get_or_init(|| c))
     }
 
