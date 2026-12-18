@@ -834,6 +834,37 @@ export function handedBack(title: string, routes: Route[]): void {
   });
 }
 
+/** A case the binary answers on its own where the TypeScript's answer comes
+ *  from its runtime (bun's error report, a file only bun reads, a JavaScript
+ *  quirk not carried over): what the binary must answer is `expect`, checked
+ *  on its outcome alone. The binary runs from an installed package whose
+ *  JavaScript only says it was reached, so a hand-back fails the case. Each
+ *  such case is a difference from the TypeScript; the ledger says so. */
+export type NativeCase = Case & { expect: (o: Outcome) => void };
+export function native(title: string, cases: NativeCase[]): void {
+  describe.skipIf(!ENABLED || SELF)(title, () => {
+    for (const c of cases) {
+      caseTest(c, 60_000, async () => {
+        const root = pkg();
+        try {
+          const out = await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: root });
+          expect(out.stdout).not.toContain('"handedBack"');
+          expect(out.stderr).not.toContain("handed back to dist/cli.js");
+          c.expect(out);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      });
+    }
+  });
+}
+
+/** `expect` for a native case: exactly this on stdout and stderr, and this
+ *  exit code, as the outcome has them: the run's temp directory as `<tmp>`
+ *  (`<tmp>/home` is HOME), the mock's URL as `<mock>`. */
+export const answers = (want: { stdout?: string; stderr?: string; exit: number }) => (o: Outcome) =>
+  expect({ stdout: o.stdout, stderr: o.stderr, exit: o.exit }).toEqual({ stdout: want.stdout ?? "", stderr: want.stderr ?? "", exit: want.exit });
+
 /** Cases served natively from an installed package (with a package root). */
 export function nativeWithRoot(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED || SELF)(title, () => {
