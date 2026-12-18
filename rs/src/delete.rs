@@ -104,7 +104,7 @@ pub fn self_identity(api: &Api, token: &str, cookie: Option<&str>) -> Result<Opt
 /// `ts`; `None` when it is not there.
 pub fn original(api: &Api, token: &str, channel: &str, ts: &str, cookie: Option<&str>) -> Result<Option<Value>, Stop> {
     let mut resp = api.get(token, "conversations.replies", &[("channel", channel), ("ts", ts), ("limit", "1")], cookie)?;
-    newlines::repair_messages(&mut resp).map_err(|_| Stop::HandBack)?;
+    newlines::repair_messages(&mut resp)?;
     Ok(js::array(js::get(Some(&resp), "messages")).iter().find(|m| js::to_string(js::get(Some(m), "ts")) == ts).cloned())
 }
 

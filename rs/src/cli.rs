@@ -205,7 +205,7 @@ pub fn search_page(api: &Api, token: &str, query: &str, page: usize, cookie: Opt
     let page = page.to_string();
     let params = [("query", query), ("sort", "timestamp"), ("sort_dir", "desc"), ("count", "100"), ("page", page.as_str())];
     let mut resp = api.get(token, "search.messages", &params, cookie)?;
-    newlines::repair_messages(&mut resp).map_err(|HandBack| Fail::HandBack)?;
+    newlines::repair_messages(&mut resp)?;
     Ok(resp)
 }
 

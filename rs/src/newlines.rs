@@ -2,10 +2,10 @@
 //!
 //! Applied to every message of a search response at the fetch, as the
 //! TypeScript does, so `--json` prints the repaired text too. Where the
-//! TypeScript would throw (a `null` block, an emoji code point past U+10FFFF),
-//! this returns `HandBack`.
+//! TypeScript throws (a `null` block, an emoji code point past U+10FFFF),
+//! this fails with the error bun throws there, in its words.
 
-use crate::config::HandBack;
+use crate::api::Fail;
 use crate::js;
 use serde_json::Value;
 
@@ -17,7 +17,12 @@ enum Anchor {
 
 const ESC: &[(char, &str)] = &[('&', "&amp;"), ('<', "&lt;"), ('>', "&gt;")];
 
-fn emoji_glyphs(unicode: Option<&Value>) -> Result<Vec<Vec<u32>>, HandBack> {
+/// What bun throws reading `what` of `null` (a TypeError).
+fn null_read(what: &str) -> Fail {
+    Fail::Error(format!("null is not an object (evaluating '{what}')"))
+}
+
+fn emoji_glyphs(unicode: Option<&Value>) -> Result<Vec<Vec<u32>>, Fail> {
     let Some(Value::String(u)) = unicode else { return Ok(Vec::new()) };
     let valid = !u.is_empty() && u.split('-').all(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit()));
     if !valid {
@@ -30,7 +35,8 @@ fn emoji_glyphs(unicode: Option<&Value>) -> Result<Vec<Vec<u32>>, HandBack> {
         let v = u64::from_str_radix(h.trim_start_matches('0'), 16).unwrap_or(u64::MAX);
         let v = if h.trim_start_matches('0').is_empty() { 0 } else { v };
         if v > 0x10FFFF {
-            return Err(HandBack);
+            // String.fromCodePoint's RangeError.
+            return Err(Fail::Error("Arguments contain a value that is out of range of code points".into()));
         }
         cps.push(v as u32);
     }
@@ -75,9 +81,9 @@ impl Anchors {
         }
     }
 
-    fn inline(&mut self, e: &Value) -> Result<(), HandBack> {
+    fn inline(&mut self, e: &Value) -> Result<(), Fail> {
         if e.is_null() {
-            return Err(HandBack);
+            return Err(null_read("e.type"));
         }
         let field = |k: &str| js::to_string(Some(js::coalesce(js::get(Some(e), k), Some(&Value::String(String::new()))).unwrap()));
         match js::get(Some(e), "type").and_then(Value::as_str) {
@@ -100,9 +106,9 @@ impl Anchors {
         Ok(())
     }
 
-    fn container(&mut self, b: &Value) -> Result<(), HandBack> {
+    fn container(&mut self, b: &Value) -> Result<(), Fail> {
         if b.is_null() {
-            return Err(HandBack);
+            return Err(null_read("b.elements"));
         }
         let els = js::array(js::get(Some(b), "elements"));
         let t = js::get(Some(b), "type").and_then(Value::as_str);
@@ -171,7 +177,7 @@ fn has_type(v: Option<&Value>, t: &str) -> bool {
 }
 
 /// ts/newlines.ts restoreNewlines.
-pub fn restore_newlines(text: &str, blocks: Option<&Value>) -> Result<String, HandBack> {
+pub fn restore_newlines(text: &str, blocks: Option<&Value>) -> Result<String, Fail> {
     let Some(Value::Array(blocks)) = blocks else { return Ok(text.to_string()) };
     if text.contains('\n') || !blocks.iter().any(|b| has_type(Some(b), "rich_text")) {
         return Ok(text.to_string());
@@ -182,7 +188,7 @@ pub fn restore_newlines(text: &str, blocks: Option<&Value>) -> Result<String, Ha
             a.out.push(None);
         }
         if b.is_null() {
-            return Err(HandBack);
+            return Err(null_read("r.type"));
         }
         if has_type(Some(b), "rich_text") {
             a.container(b)?;
@@ -255,7 +261,7 @@ pub fn restore_newlines(text: &str, blocks: Option<&Value>) -> Result<String, Ha
 
 /// ts/slack.ts repairMessages: every message of a history/replies/search
 /// response, in place.
-pub fn repair_messages(resp: &mut Value) -> Result<(), HandBack> {
+pub fn repair_messages(resp: &mut Value) -> Result<(), Fail> {
     let msgs: &mut Vec<Value> = match resp.get_mut("messages") {
         Some(Value::Array(a)) => a,
         Some(Value::Object(m)) => match m.get_mut("matches") {
