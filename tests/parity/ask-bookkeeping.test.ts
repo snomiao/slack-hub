@@ -22,7 +22,7 @@ import { describe, expect } from "../harness.ts";
 import { dirname, join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { cpSync, rmSync } from "node:fs";
-import { ENABLED, WIN, withoutCheck, caseTest, modeIs, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, native, pkg, run, same, user, type Case, type InlineFixtures, type NativeCase, type Outcome } from "./runner.ts";
+import { ENABLED, WIN, withoutCheck, caseTest, modeIs, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, has, native, pkg, run, same, user, type Case, type InlineFixtures, type NativeCase, type Outcome } from "./runner.ts";
 import { VERSION } from "../../sdk/version.ts";
 import { askBuildResolvedText, askBuildText, askBuildVoidText } from "../../ts/ask.ts";
 
@@ -476,8 +476,9 @@ native("ask --pending: answered natively", [
 
 // ─────────────────────────── what still hands back ───────────────────────────
 
-// sentlog.ts parseSince's Date.parse forms are read by rs/src/sentlog.rs,
-// which hands them back until it reads them itself.
-handedBack("ask --pending: hands back what it cannot answer", [
+// sentlog.ts parseSince's Date.parse forms, read as bun reads them
+// (rs/src/js_date.rs, V8's DateParser).
+bookParity("ask --pending --since in Date.parse's own forms", [
   { name: "--since in a form only Date.parse reads", args: ["ask", "--pending", "--since", "Dec 1 2026"] },
+  { name: "--since a weekday and a month name", args: ["ask", "--pending", "--since", "Tue, 01 Dec 2026 09:00:00 GMT"] },
 ]);

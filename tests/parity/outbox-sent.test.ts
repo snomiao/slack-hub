@@ -23,8 +23,8 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  stdinOnWindows, caseTest, WIN, ENABLED, HERE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, answers, dump, exits, handedBack, has, native, run, same,
-  type Case, type InlineFixtures, type Outcome, type Route,
+  stdinOnWindows, caseTest, WIN, ENABLED, HERE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, answers, dump, exits, has, native, run, same,
+  type Case, type InlineFixtures, type Outcome,
 } from "./runner.ts";
 import { redactJson } from "./redact-corpus.ts";
 
@@ -444,13 +444,12 @@ native("native: outbox and sent", [
   { name: "sent: a blob in the log", args: ["sent"], sqlite: { [DB]: `${SCHEMA}INSERT INTO sent (kind, channel, ts, text, sent_at, pid, cwd) VALUES ('send', 'C1', '1.2', x'00ff', 1, 2, '/');\n` }, expect: answers({ stderr: "Error: the sent log holds a row slack-hub did not write (a blob, or a number where text belongs)\n", exit: 1 }) },
 ]);
 
-// What JavaScript's free-form date parser alone reads is still its own.
-const HANDED_BACK: Route[] = [
+// JavaScript's free-form date parser, as bun runs it (rs/src/js_date.rs).
+nativeParity("parity: sent --since in Date.parse's own forms", [
   { name: "sent: --since a date bun's fallback parser reads", args: ["sent", "--since", "Jan 1 2026"] },
   { name: "sent: --since a long fraction", args: ["sent", "--since", "2026-01-01T10:00:00.0661Z"] },
-];
-
-handedBack("parity: outbox and sent handed back to the JavaScript", HANDED_BACK);
+  { name: "sent: --since a slash date", args: ["sent", "--since", "2026/01/01 10:00"] },
+]);
 
 // ─────────────────────────────── redaction ───────────────────────────────
 

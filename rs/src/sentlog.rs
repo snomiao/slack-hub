@@ -415,98 +415,13 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// A wall-clock time in the local zone (bun's, where this binary's clock
-/// answers for it: `tz::check_local_clock`) as epoch ms; 1970-2099 only.
-fn local_ms(cfg: &Config, year: i64, wall: i64) -> Result<f64, HandBack> {
-    crate::tz::check_local_clock(cfg)?;
-    if !(1970..=2099).contains(&year) {
-        return Err(HandBack);
-    }
-    crate::tz::local_wall_ms(wall)
-}
-
-/// `Date.parse(s)` for the ISO shapes JavaScriptCore's ES5 parser takes
-/// (measured under bun 1.4.0): `YYYY`, `YYYY-MM`, `YYYY-MM-DD` (UTC), or a
-/// date with `THH:mm`, `:ss` and 1-3 digits of `.sss`, then `Z` or
-/// `±HH:mm`/`±HHmm`, or nothing for local time. Its checks are kept: a day
-/// up to 31 in any month (the 31st of February is the 3rd of March), hour
-/// 24 only on the hour. `Ok(None)` is NaN; any other string is handed back
-/// (bun's fallback parser reads many more).
+/// `Date.parse(s)` as bun gives it: JavaScriptCore with V8's DateParser
+/// (rs/src/js_date.rs), a local time in the local zone by JavaScriptCore's
+/// rule for a gap or a fold. `Ok(None)` is NaN.
 pub fn date_parse(cfg: &Config, s: &str) -> Result<Option<f64>, HandBack> {
-    let b = s.as_bytes();
-    let digits = |from: usize, n: usize| -> Option<i64> {
-        let part = b.get(from..from + n)?;
-        part.iter().all(u8::is_ascii_digit).then(|| part.iter().fold(0, |acc, d| acc * 10 + i64::from(d - b'0')))
-    };
-    let year = digits(0, 4).ok_or(HandBack)?;
-    let mut at = 4;
-    let mut month = 1;
-    let mut day = 1;
-    if b.get(at) == Some(&b'-') {
-        month = digits(at + 1, 2).ok_or(HandBack)?;
-        at += 3;
-        if b.get(at) == Some(&b'-') {
-            day = digits(at + 1, 2).ok_or(HandBack)?;
-            at += 3;
-        }
-    }
-    let (mut hour, mut minute, mut second, mut ms) = (0, 0, 0, 0);
-    let mut fraction_zero = true;
-    let mut offset_min: Option<i64> = Some(0);
-    if matches!(b.get(at), Some(b'T' | b't')) {
-        hour = digits(at + 1, 2).ok_or(HandBack)?;
-        if b.get(at + 3) != Some(&b':') {
-            return Err(HandBack);
-        }
-        minute = digits(at + 4, 2).ok_or(HandBack)?;
-        at += 6;
-        if b.get(at) == Some(&b':') {
-            second = digits(at + 1, 2).ok_or(HandBack)?;
-            at += 3;
-            if b.get(at) == Some(&b'.') {
-                let n = b[at + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
-                if !(1..=3).contains(&n) {
-                    return Err(HandBack);
-                }
-                let frac = &s[at + 1..at + 1 + n];
-                fraction_zero = frac.bytes().all(|c| c == b'0');
-                ms = format!("{frac:0<3}").parse::<i64>().map_err(|_| HandBack)?;
-                at += 1 + n;
-            }
-        }
-        offset_min = match b.get(at) {
-            None => None,
-            Some(b'Z' | b'z') => {
-                at += 1;
-                Some(0)
-            }
-            Some(&sign @ (b'+' | b'-')) => {
-                let hh = digits(at + 1, 2).ok_or(HandBack)?;
-                let (mm, len) = if b.get(at + 3) == Some(&b':') { (digits(at + 4, 2).ok_or(HandBack)?, 6) } else { (digits(at + 3, 2).ok_or(HandBack)?, 5) };
-                at += len;
-                if hh > 23 || mm > 59 {
-                    return Ok(None);
-                }
-                Some(if sign == b'-' { -(hh * 60 + mm) } else { hh * 60 + mm })
-            }
-            Some(_) => return Err(HandBack),
-        };
-    }
-    if at != b.len() {
-        return Err(HandBack);
-    }
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 24 || minute > 59 || second > 59 {
-        return Ok(None);
-    }
-    if hour == 24 && (minute != 0 || second != 0 || !fraction_zero) {
-        return Ok(None);
-    }
-    let days = days_from_civil(year, month, 1) + day - 1;
-    let wall = (((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + ms;
-    match offset_min {
-        Some(off) => Ok(Some((wall - off * 60_000) as f64)),
-        None => local_ms(cfg, year, wall).map(Some),
-    }
+    let Some((date, local)) = crate::js_date::parse(s) else { return Ok(None) };
+    let ms = if local { date - crate::tz::offset_from_local(cfg, date as i64) as f64 } else { date };
+    Ok(crate::js_date::time_clip(ms))
 }
 
 /// parseSince: `30m`, `2h`, `7d`, `1w` (or seconds) before `now`, or an ISO
@@ -533,7 +448,7 @@ pub fn parse_since(cfg: &Config, s: &str, now: f64) -> Result<Option<f64>, HandB
             _ => None,
         };
         if let Some(unit) = unit {
-            let n: f64 = t[..num_len].parse().map_err(|_| HandBack)?;
+            let n: f64 = t[..num_len].parse().unwrap_or(f64::NAN);
             return Ok(Some(now - n * unit));
         }
     }
@@ -566,34 +481,13 @@ pub fn pid_alive(pid: f64) -> bool {
     }
 }
 
-/// `Date.parse(line.slice(0, 24))` of `ps -o lstart=`'s start time: the
-/// fixed `Www Mmm dd hh:mm:ss yyyy` ps prints, in local time; `None` (NaN)
-/// for nothing at all. Any other text is read by JavaScriptCore's lenient
-/// parser in ways of its own: `HandBack`.
+/// `Date.parse(line.slice(0, 24))` of `ps -o lstart=`'s start time (`Www
+/// Mmm dd hh:mm:ss yyyy` in local time); `None` (NaN) for nothing at all.
 fn lstart_ms(cfg: &Config, head: &str) -> Result<Option<f64>, HandBack> {
     if head.is_empty() {
         return Ok(None);
     }
-    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let b = head.as_bytes();
-    if b.len() != 24 || !DAYS.contains(&&head[..3]) || b[3] != b' ' || b[7] != b' ' || b[10] != b' ' || b[13] != b':' || b[16] != b':' || b[19] != b' ' {
-        return Err(HandBack);
-    }
-    let month = MONTHS.iter().position(|m| *m == &head[4..7]).ok_or(HandBack)? as i64 + 1;
-    let num = |from: usize, n: usize| -> Result<i64, HandBack> {
-        let part = &b[from..from + n];
-        part.iter().all(u8::is_ascii_digit).then(|| part.iter().fold(0, |acc, d| acc * 10 + i64::from(d - b'0'))).ok_or(HandBack)
-    };
-    let day = if b[8] == b' ' { num(9, 1)? } else { num(8, 2)? };
-    let (hour, minute, second, year) = (num(11, 2)?, num(14, 2)?, num(17, 2)?, num(20, 4)?);
-    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    let month_days = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month as usize - 1];
-    if !(1..=month_days).contains(&day) || hour > 23 || minute > 59 || second > 59 {
-        return Err(HandBack);
-    }
-    let wall = (((days_from_civil(year, month, day) * 24 + hour) * 60 + minute) * 60 + second) * 1000;
-    local_ms(cfg, year, wall).map(Some)
+    date_parse(cfg, head)
 }
 
 /// senderAlive: is the agent that sent this row still the process at its
@@ -643,10 +537,14 @@ mod tests {
         let a = lstart_ms(&c, "Thu Dec  3 10:00:00 2026").unwrap().unwrap();
         assert_eq!(lstart_ms(&c, "Thu Dec 03 10:00:01 2026"), Ok(Some(a + 1000.0)));
         assert!(lstart_ms(&c, "Sat Feb 29 23:59:59 2028").unwrap().is_some());
-        // What JavaScriptCore reads its own way (an unknown day name, a 30th of
-        // February, a 60th second, lower case) is not answered here.
-        for s in ["Xyz Dec  3 10:00:00 2026", "Thu Feb 30 10:00:00 2026", "Thu Dec  3 10:00:60 2026", "thu dec  3 10:00:00 2026", "Thu Dec  3 10:00:00 1969", "Thu Dec 3 10:00:00 2026"] {
-            assert_eq!(lstart_ms(&c, s), Err(HandBack), "{s}");
+        // What JavaScriptCore reads its own way, as bun 1.4.0 gives it (TZ=UTC).
+        let utc = Config::for_tests(&[("TZ", "UTC")]);
+        for (s, want) in [
+            ("Xyz Dec  3 10:00:00 2026", 1_796_292_000_000.0), ("Thu Feb 30 10:00:00 2026", 1_772_445_600_000.0),
+            ("Thu Dec  3 10:00:60 2026", -286_466_400_000.0), ("thu dec  3 10:00:00 2026", 1_796_292_000_000.0),
+            ("Thu Dec  3 10:00:00 1969", -2_469_600_000.0), ("Thu Dec 3 10:00:00 2026", 1_796_292_000_000.0),
+        ] {
+            assert_eq!(lstart_ms(&utc, s), Ok(Some(want)), "{s}");
         }
     }
 
@@ -660,7 +558,8 @@ mod tests {
         assert_eq!(parse_since(&c, "2026-12-01", now), Ok(Some(1_796_083_200_000.0)));
         assert_eq!(parse_since(&c, "2026-01-01T10:00Z", now), Ok(Some(1_767_261_600_000.0)));
         assert_eq!(parse_since(&c, "2026-13-01", now), Ok(None));
-        assert_eq!(parse_since(&c, "Dec 1 2026", now), Err(HandBack));
-        assert_eq!(parse_since(&c, "1.h", now), Err(HandBack));
+        let utc = Config::for_tests(&[("TZ", "UTC")]);
+        assert_eq!(parse_since(&utc, "Dec 1 2026", now), Ok(Some(1_796_083_200_000.0)));
+        assert_eq!(parse_since(&utc, "1.h", now), Ok(None));
     }
 }
