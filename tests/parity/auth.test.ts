@@ -7,14 +7,17 @@
 //
 // Help and usage errors are rs/src/yargs.rs's, as for every command. What
 // prompts (stdin is a terminal), imports from the Slack app or a browser,
-// and `auth app` have their cases in tests/parity/auth-import.test.ts; the
-// last sections here list what is still handed back.
+// and `auth app` have their cases in tests/parity/auth-import.test.ts. The
+// binary answers every invocation here on Linux, macOS and Windows; where
+// the TypeScript's answer is bun's own (a relay that cannot be reached, a
+// language yargs.rs does not print yet) its answer is checked on its own
+// (`native`).
 import { describe, test, expect } from "../harness.ts";
 import { createServer, type Socket } from "node:net";
 import {
-  backOnWindows, caseTest, modeIs, WIN, AUTH, ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL,
-  all, exits, handedBack, has, parity, run, same,
-  type Case, type InlineFixtures, type Outcome, type Route,
+  modeIs, WIN, AUTH, ENABLED, PROFILES_FILE, ROOT, RS_IMPL, TS_IMPL,
+  all, answers, exits, handedBack, has, native, parity, run, same,
+  type Case, type InlineFixtures, type NativeCase, type Outcome, type Route,
 } from "./runner.ts";
 import { VERSION } from "../../sdk/version.ts";
 
@@ -156,6 +159,21 @@ const SAVES: Case[] = [
     name: `login ${flags.join(" ")}: off a terminal, without --yes`, args: ["login", ...flags], check: all(exits(1), has("stderr", "requires confirmation")),
   })),
   { name: "auth login --from-all: the same", args: ["auth", "login", "--from-all"], files: PROFILES_FILE, check: has("stderr", "requires confirmation") },
+
+  // Options given twice: the arrays yargs makes, used as JavaScript does.
+  { name: "auth token --token a --token b: the read cache's TypeError", args: ["auth", "token", "--token", "a", "--token", "b"], check: all(exits(1), has("stderr", "token.startsWith is not a function")) },
+  { name: "login --token twice, profiles listed first", args: ["login", "--token", "a", "--token", "b"], files: PROFILES_FILE, check: exits(1) },
+  { name: "auth token --name twice: joined", args: ["auth", "token", "--token", "xoxp-new", "--name", "a", "--name", "b"], fixtures: AUTH, check: saved("a,b") },
+  // A name every JavaScript object answers to: `profiles.__proto__ = …`
+  // sets the prototype, so nothing is saved under it.
+  { name: "auth token --token --name __proto__", args: ["auth", "token", "--token", "xoxp-x", "--name", "__proto__"], fixtures: AUTH, files: PROFILES_FILE, check: exits(0) },
+  { name: "auth token --token --name toString", args: ["auth", "token", "--token", "xoxp-x", "--name", "toString"], fixtures: AUTH, check: saved("toString") },
+  // Tokens as bun's fetch sends them: a space as it is, latin1 a byte each.
+  { name: "auth token --token with a space", args: ["auth", "token", "--token", "xoxp-a b"], fixtures: AUTH, check: (o) => expect(o.requests[0]?.auth).toBe("Bearer xoxp-a b") },
+  { name: "login --token past latin1: no answer", args: ["login", "--token", "xoxp-あ"], check: all(exits(1), (o) => expect(o.requests).toEqual([])) },
+  { name: "auth token --token: a team that is not a string", args: ["auth", "token", "--token", "xoxp-x"], fixtures: { "auth.test": { ok: true, team: 5 } }, check: all(exits(1), has("stderr", "s.toLowerCase is not a function")) },
+  { name: "login: stdin's token, a team that is not a string, profiles listed", args: ["login"], stdin: "  xoxp-piped\n", files: PROFILES_FILE, fixtures: { "auth.test": { ok: true, team: 5 } }, check: exits(1) },
+  { name: "login: stdin's token with a space", args: ["login"], stdin: "xoxp-a b\n", fixtures: AUTH, check: (o) => expect(o.requests[0]?.auth).toBe("Bearer xoxp-a b") },
 ];
 
 // ─────────────────────────────── save, use, logout ───────────────────────────────
@@ -178,6 +196,14 @@ const WRITES: Case[] = [
   { name: "auth save: the only profile, unselected", args: ["auth", "save", "--envfile", "solo.env"], files: ONE_PROFILE },
   { name: "auth save -w: no cookie", args: ["auth", "save", "--envfile", "x.env", "-w", "other"], files: PROFILES_FILE, check: all(exits(1), has("stderr", "has no session cookie")) },
   { name: "auth save -w: not there", args: ["auth", "save", "--envfile", "x.env", "--workspace", "gone"], files: PROFILES_FILE, check: has("stderr", 'Workspace "gone" not found. Run: slack auth ls') },
+  { name: "auth save --envfile: a directory", args: ["auth", "save", "--envfile", "dir"], files: { ...SELECTED_ALICE, "work/dir/": "" }, check: all(exits(1), has("stderr", "EISDIR")) },
+  { name: "auth save --envfile \"\": the working directory", args: ["auth", "save", "--envfile", ""], files: SELECTED_ALICE, check: exits(1) },
+  { name: "auth save --envfile twice", args: ["auth", "save", "--envfile", "a", "--envfile", "b"], files: SELECTED_ALICE, check: all(exits(1), has("stderr", "paths[0]")) },
+  // Names a JavaScript object answers to without having them.
+  { name: "auth use toString", args: ["auth", "use", "toString"], files: PROFILES_FILE, check: exits(0) },
+  { name: "auth use -g __proto__", args: ["auth", "use", "-g", "__proto__"], files: PROFILES_FILE },
+  { name: "auth logout __proto__: nothing to remove", args: ["auth", "logout", "__proto__"], files: PROFILES_FILE, check: exits(0) },
+  { name: "auth logout constructor", args: ["auth", "logout", "constructor"], files: PROFILES_FILE },
   { name: "auth save: none selected", args: ["auth", "save", "--envfile", "x.env"], files: PROFILES_FILE, check: has("stderr", "Select a workspace") },
   { name: "auth save: no profiles", args: ["auth", "save", "--envfile", "x.env"], check: exits(1) },
 
@@ -209,7 +235,9 @@ const ROOTED = { SLACK_HUB_PACKAGE_ROOT: ROOT };
 const tokenTwice = (o: Outcome) => expect(o.stdout.split("<masked 1>").length).toBe(4);
 
 const RELAY: Case[] = [
-  { name: "relay init: the default folder", args: ["relay", "init"], env: ROOTED, mask: TOKEN, check: all(exits(0), tokenTwice, has("stdout", "0. cd slack-hub-relay\n")) },
+  // On Windows the TypeScript's report names the folder by its whole path:
+  // its test for `${cwd}/` never holds with `\` (ts/relayInit.ts initReport).
+  { name: "relay init: the default folder", args: ["relay", "init"], env: ROOTED, mask: TOKEN, check: all(exits(0), tokenTwice, has("stdout", WIN ? "home/work/slack-hub-relay\n" : "0. cd slack-hub-relay\n")) },
   { name: "relay init DIR --slack-hub", args: ["relay", "init", "my-relay", "--slack-hub", "latest"], mask: TOKEN, check: tokenTwice },
   { name: "relay init: a name made from the folder", args: ["relay", "init", "My Relay_v2!", "--slack-hub=file:../slack-hub"], mask: TOKEN, check: has("stdout", 'worker "my-relay-v2"') },
   { name: "relay init --name", args: ["relay", "init", "x", "--name", "relay-1", "--slack-hub", 'a "quoted" spec'], mask: TOKEN },
@@ -227,6 +255,14 @@ const RELAY: Case[] = [
     name: "relay init --force: replaced, modes kept", args: ["relay", "init", "r", "--force", "--slack-hub", "latest"], mask: TOKEN,
     files: { "work/r/package.json": "{}\n", "work/r/src/index.ts": "old\n" }, modes: { "work/r/package.json": 0o640 }, check: wrote("work/r/package.json", "640"),
   },
+  // What cannot be written is bun's error, after the files before it.
+  { name: "relay init --force: a directory where a file goes", args: ["relay", "init", "r", "--force", "--slack-hub", "x"], mask: TOKEN, files: { "work/r/README.md/": "" }, check: exits(1) },
+  { name: "relay init: src is a file", args: ["relay", "init", "r", "--slack-hub", "x"], mask: TOKEN, files: { "work/r/src": "file" }, check: exits(1) },
+  { name: "relay init: the folder is a file", args: ["relay", "init", "r", "--slack-hub", "x"], mask: TOKEN, files: { "work/r": "file" }, check: exits(1) },
+  // Options given twice: the arrays yargs makes, used as JavaScript does.
+  { name: "relay init --slack-hub twice: an array in package.json", args: ["relay", "init", "r", "--slack-hub", "a", "--slack-hub", "b"], mask: TOKEN, check: exits(0) },
+  { name: "relay init --name twice", args: ["relay", "init", "r", "--name", "a", "--name", "b"], check: all(exits(2), has("stderr", 'invalid worker name "a,b"')) },
+  { name: "relay init --dir twice", args: ["relay", "init", "--dir", "a", "--dir", "b"], check: exits(1) },
 
   { name: "relay health: not configured", args: ["relay", "health"], check: all(exits(2), has("stderr", "set SLACK_RELAY_URL")) },
   { name: "relay health: only a URL", args: ["relay", "health"], env: { SLACK_RELAY_URL: "{mock}" } },
@@ -256,28 +292,20 @@ const RELAY: Case[] = [
   { name: "relay health: what does not read as a version or a protocol", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { ok: true, version: "\u001b[2J1.0", protocol: "2" } }, check: (o) => expect(o.stderr).toBe("") },
   { name: "relay health: protocols that are not one", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { __raw: `{"ok":true,"version":"1.0.0-a..b","protocol":2.5}` } } },
   { name: "relay health: an old relay", args: ["relay", "health", "--url", "{mock}", "--token", "t"], fixtures: { health: { ok: true, latest: 3 } }, check: has("stderr", `slack relay health: the relay does not report its version, so it is older than this slack-hub (${VERSION})`) },
+  // JSON.parse's answers that serde_json reads otherwise.
+  { name: "relay health: null", args: ["relay", "health"], env: { SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "t" }, fixtures: { health: { __raw: "null" } }, check: all(exits(1), has("stderr", "null is not an object (evaluating 'json.ok')")) },
+  { name: "relay health: a number past f64's range", args: ["relay", "health"], env: { SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "t" }, fixtures: { health: { __raw: '{"ok":true,"x":1e400,"y":-1e999}' } }, check: all(exits(0), has("stdout", '"x": null')) },
+  { name: "relay health: a lone surrogate", args: ["relay", "health"], env: { SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "t" }, fixtures: { health: { __raw: String.raw`{"ok":true,"s":"a\ud800b","t":"\udfff"}` } }, check: has("stdout", String.raw`"s": "a\ud800b"`) },
+  { name: "relay health --url twice", args: ["relay", "health", "--url", "{mock}", "--url", "{mock}", "--token", "t"], check: all(exits(1), has("stderr", "url.replace is not a function")) },
+  { name: "relay health --token twice: joined", args: ["relay", "health", "--url", "{mock}", "--token", "a", "--token", "b"], fixtures: { health: { ok: true } }, check: (o) => expect(o.requests[0]?.auth).toBe("Bearer a,b") },
 ];
 
 // ─────────────────────────────── tests ───────────────────────────────
 
-/** What Windows leaves to the JavaScript: a browser's files, a token read
- *  from stdin (none given with --token), and relay init's files. */
-const BROWSER = /^--from-(chrome|firefox|all|desktop)$/;
-const tokenGiven = (args: string[]) =>
-  args.some((a, i) => (a.startsWith("--token=") && a.length > "--token=".length) || (args[i - 1] === "--token" && a !== "" && !a.startsWith("-")));
-function savedOnWindows(c: Case): Case {
-  // Two browsers are refused before either is read.
-  if (c.args.filter((a) => BROWSER.test(a) && a !== "--from-desktop").length > 1) return c;
-  if (c.args.some((a) => BROWSER.test(a))) return backOnWindows(c, "the browsers' files are read by the JavaScript there");
-  if (!tokenGiven(c.args)) return backOnWindows(c, "a token piped in is read by the JavaScript there");
-  return c;
-}
-const relayOnWindows = (c: Case): Case => (c.args[1] === "init" ? backOnWindows(c, "relay init's paths and files are the JavaScript's there") : c);
-
 parity("parity: auth (reading)", READS);
-parity("parity: auth token and login (saving a token)", SAVES.map(savedOnWindows));
+parity("parity: auth token and login (saving a token)", SAVES);
 parity("parity: auth save, use and logout", WRITES);
-parity("parity: relay init and health", RELAY.map(relayOnWindows));
+parity("parity: relay init and health", RELAY);
 
 // ─────────────────────────────── handed back ───────────────────────────────
 
@@ -295,64 +323,55 @@ const YARGS: Case[] = [
 ];
 parity("parity: auth and relay help and usage errors", YARGS);
 
+// Only the override sends an invocation to the JavaScript now.
 const HANDED_BACK: Route[] = [
-  // A string option given twice: an array.
-  { name: "auth token --token a --token b", args: ["auth", "token", "--token", "a", "--token", "b"] },
-  // Names a JavaScript object answers to without having them.
-  { name: "auth use toString", args: ["auth", "use", "toString"], files: PROFILES_FILE },
-  { name: "auth logout __proto__", args: ["auth", "logout", "__proto__"], files: PROFILES_FILE },
-  // After auth.test; on Windows, where the binary leaves saving a token to
-  // the JavaScript, before it.
-  { name: "auth token --token --name __proto__", args: ["auth", "token", "--token", "xoxp-x", "--name", "__proto__"], fixtures: AUTH, ...(WIN ? {} : { requests: "some" as const }) },
-  // A token bun's fetch would send otherwise, or not at all.
-  { name: "auth token --token with a space", args: ["auth", "token", "--token", "xoxp-a b"] },
-  { name: "login --token with non-ASCII", args: ["login", "--token", "xoxp-ü"] },
-  // Answers the TypeScript reports in its runtime's words. (No answer, or one
-  // that is not JSON, is in its own words now: see SAVES.)
-  { name: "auth token --token: a team that is not a string", args: ["auth", "token", "--token", "xoxp-x"], fixtures: { "auth.test": { ok: true, team: 5 } }, ...(WIN ? {} : { requests: "some" as const }) },
-  { name: "auth save --envfile: a directory", args: ["auth", "save", "--envfile", "dir"], files: { ...SELECTED_ALICE, "work/dir/": "" } },
-  { name: "auth save --envfile \"\"", args: ["auth", "save", "--envfile", ""], files: SELECTED_ALICE },
   { name: "auth: no-native override", args: ["auth", "token"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-  // relay
-  { name: "relay init: the package's version is not known", args: ["relay", "init"] },
-  { name: "relay init --force: a directory where a file goes", args: ["relay", "init", "r", "--force", "--slack-hub", "x"], files: { "work/r/README.md/": "" } },
-  { name: "relay init: src is a file", args: ["relay", "init", "r", "--slack-hub", "x"], files: { "work/r/src": "file" } },
-  { name: "relay init: the folder is a file", args: ["relay", "init", "r", "--slack-hub", "x"], files: { "work/r": "file" } },
-  { name: "relay health: nothing listening", args: ["relay", "health", "--url", "http://127.0.0.1:1", "--token", "t"] },
-  { name: "relay health: not http", args: ["relay", "health", "--url", "file:///etc", "--token", "t"] },
-  { name: "relay health: credentials in the URL", args: ["relay", "health", "--url", "http://u:p@127.0.0.1:1", "--token", "t"] },
-  { name: "relay health: a redirect", args: ["relay", "health"], env: { SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "t" }, fixtures: { health: { __status: 302, __headers: { location: "http://127.0.0.1:1/" } } }, requests: "some" },
-  { name: "relay health: null", args: ["relay", "health"], env: { SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "t" }, fixtures: { health: { __raw: "null" } }, requests: "some" },
-  { name: "relay health: a number JSON.parse takes and serde_json does not", args: ["relay", "health"], env: { SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "t" }, fixtures: { health: { __raw: '{"ok":true,"x":1e400}' } }, requests: "some" },
-  { name: "relay health: a lone surrogate", args: ["relay", "health"], env: { SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "t" }, fixtures: { health: { __raw: String.raw`{"ok":true,"s":"\ud800"}` } }, requests: "some" },
-  { name: "relay health: a body sent compressed", args: ["relay", "health"], env: { SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "t" }, fixtures: { health: { ok: true, __headers: { "content-encoding": "gzip" } } }, requests: "some" },
 ];
 
 handedBack("parity: auth and relay invocations handed back", HANDED_BACK);
 
-// ─────────────────── a hand-back after reading stdin ───────────────────
-// A piped token is read before the answer is known; when the Rust then hands
-// back, the JavaScript must find the same token on its stdin. Here the Rust
-// hands back to this checkout's ts/cli.ts, which must end as it does run alone:
-// same output (after the binary's trace line), same files, and its own
-// auth.test after the Rust's.
+// ─────────────────── answered by the binary alone ───────────────────
+// Where the TypeScript's answer is its runtime's: yargs' help in another
+// language (rs/src/yargs.rs prints English; bare `auth` follows it), the
+// version of a package.json without one, and a relay bun's fetch cannot
+// reach (its words kept for a refused connection and a name that does not
+// resolve, plain words otherwise).
 
-const AFTER_STDIN: Case[] = [
-  { name: "login: a team that is not a string, profiles listed", args: ["login"], stdin: "  xoxp-piped\n", files: PROFILES_FILE, fixtures: { "auth.test": { ok: true, team: 5 } } },
-  { name: "login: a token with a space", args: ["login"], stdin: "xoxp-a b\n", fixtures: AUTH },
+const HELP = "slack auth\n\nAuthentication and workspace management\n\nCommands:\n";
+const helpInEnglish = (o: Outcome) => {
+  expect(o.exit).toBe(0);
+  expect(o.stdout).toBe("");
+  expect(o.stderr.startsWith(HELP)).toBe(true);
+};
+const REFUSED = "ECONNREFUSED: Unable to connect. Is the computer able to access the url?";
+const unreachable = (target: string, why: string) => answers({ stderr: `slack relay health: cannot reach ${target}: ${why}\n`, exit: 1 });
+
+const NATIVE: NativeCase[] = [
+  { name: "auth: help in German, printed in English", args: ["auth"], env: { LANG: "de_DE.UTF-8" }, expect: helpInEnglish },
+  { name: "auth: help in Japanese, from LANGUAGE, printed in English", args: ["auth"], env: { LANGUAGE: "ja_JP:en" }, expect: helpInEnglish },
+  {
+    name: "relay init: a package.json without a version: the binary's own", args: ["relay", "init"], mask: TOKEN,
+    expect: (o) => {
+      expect(o.exit).toBe(0);
+      expect(Object.entries(o.files).some(([k, v]) => k.endsWith("slack-hub-relay/package.json") && v.includes(`"slack-hub": "^${VERSION}"`))).toBe(true);
+    },
+  },
+  { name: "relay health: nothing listening", args: ["relay", "health", "--url", "http://127.0.0.1:1", "--token", "t"], expect: unreachable("http://127.0.0.1:1/health", REFUSED) },
+  { name: "relay health: credentials in the URL are not sent", args: ["relay", "health", "--url", "http://u:p@127.0.0.1:1", "--token", "t"], expect: unreachable("http://u:p@127.0.0.1:1/health", REFUSED) },
+  { name: "relay health: a name that does not resolve", args: ["relay", "health", "--url", "http://relay.invalid", "--token", "t"], expect: unreachable("http://relay.invalid/health", "getaddrinfo ENOTFOUND relay.invalid") },
+  { name: "relay health: not http", args: ["relay", "health", "--url", "file:///etc", "--token", "t"], expect: unreachable("file:///etc/health", "the relay URL must be http:// or https://") },
+  { name: "relay health: not a URL", args: ["relay", "health", "--url", "relay", "--token", "t"], expect: unreachable("relay/health", "fetch() URL is invalid") },
+  {
+    name: "relay health: a redirect is followed", args: ["relay", "health"], env: { SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "t" },
+    fixtures: { health: { __status: 302, __headers: { location: "http://127.0.0.1:1/" } } }, expect: unreachable("<mock>/health", REFUSED),
+  },
+  {
+    name: "relay health: a body sent compressed", args: ["relay", "health"], env: { SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "t" },
+    fixtures: { health: { ok: true, __headers: { "content-encoding": "gzip" } } }, expect: unreachable("<mock>/health", "the answer is compressed (gzip), which this slack does not decode"),
+  },
 ];
 
-describe.skipIf(!ENABLED || SELF)("parity: a hand-back after reading stdin gives the JavaScript the same stdin", () => {
-  for (const c of AFTER_STDIN) {
-    caseTest(c, 60_000, async () => {
-      const tsOut = await run(TS_IMPL, c);
-      const rsOut = await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
-      expect(rsOut.stderr).toBe(`rustify: handed back to the JavaScript\n${tsOut.stderr}`);
-      expect({ ...rsOut, stderr: "", requests: rsOut.requests.slice(-tsOut.requests.length) }).toEqual({ ...tsOut, stderr: "" });
-      expect(rsOut.requests.length).toBeGreaterThanOrEqual(tsOut.requests.length);
-    });
-  }
-});
+native("native: auth and relay", NATIVE);
 
 // ─────────────────── relay health that gets no answer ───────────────────
 // A relay that takes the connection and never answers: after 10 s both say
