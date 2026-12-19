@@ -446,3 +446,10 @@ native("parity: channel writes and files with -w", WORKSPACES);
 native("parity: channel writes and files, what JavaScript itself decides", RUNTIME);
 handedBack("parity: channel writes and files handed back", HANDED_BACK.map((r) => ({ ...r, env: { ...QUIET, ...r.env } })));
 onATerminal("parity: channel writes and files on a terminal", TERMINAL.map(q));
+
+// A rename refused with an error named like one of Object.prototype's
+// properties: the handler's `hint[errCode]` finds the function (or the
+// prototype), and console.error prints it as bun inspects it.
+confirmed("parity: channel rename, refused with a prototype's name", [
+  "constructor", "__proto__", "toString", "hasOwnProperty", "valueOf", "__lookupSetter__",
+].map((error) => renameRefused(error, error === "constructor" ? "[Function: Object]" : error === "__proto__" ? "[Object: null prototype] {}" : `[Function: ${error}]`)));

@@ -414,6 +414,19 @@ confirmed("parity: lists written", LISTS_WRITTEN);
 
 // What still goes to the JavaScript.
 const HANDED_BACK: Route[] = [
-  { name: "todos: two undated items with a ts that is no number", args: ["todos"], env: SESSION, fixtures: { "saved.list": saved([item(C1, "x"), item(C1, "1.0")]) }, requests: "some" },
 ];
 handedBack("parity: session APIs handed back", HANDED_BACK);
+
+// sortTodos with a ts that is no number: the comparator's NaN is 0 (equal)
+// to Array.prototype.sort, and both sorts are stable.
+sessionParity("parity: todos, a ts that is no number", [
+  { name: "todos: two undated items with a ts that is no number", args: ["todos", "--json"], env: SESSION, fixtures: { "saved.list": saved([item(C1, "x"), item(C1, "1.0")]) }, check: exits(0) },
+  { name: "todos: undated items around one with no number", args: ["todos", "--json"], env: SESSION, fixtures: { "saved.list": saved([item(C1, "2.0"), item(C1, "x"), item(C1, "3.0"), item(C1, "1.0", { date_due: 1800000000 })]) }, check: exits(0) },
+]);
+
+// The plain List writes: a cell set by --set, and a share with users.
+confirmed("parity: lists set and share, written", [
+  { name: "lists set: --set, written", args: ["lists", "set", LIST_ID, "Rec001", "--set", "Points=12", "--set", "状態=done"], env: BOT_ENV, fixtures: LISTS, check: all(exits(0), has("stdout", "✓ Updated row Rec001\n"), body("slackLists.items.update", '{"list_id":"F0000LIST1","cells":[{"row_id":"Rec001","column_id":"Col003","number":[12]},{"row_id":"Rec001","column_id":"Col002","select":["Opt2"]}]}')) },
+  { name: "lists share --user: written", args: ["lists", "share", LIST_URL, "--user", "U00000001", "--user", "U00000002"], env: BOT_ENV, fixtures: LISTS, check: all(exits(0), has("stdout", "✓ Granted write on F0000LIST1 to U00000001, U00000002\n"), body("slackLists.access.set", '{"list_id":"F0000LIST1","access_level":"write","user_ids":["U00000001","U00000002"]}')) },
+  { name: "lists share --user --level owner: written", args: ["lists", "share", LIST_ID, "--user", "U00000001", "--level", "owner"], env: BOT_ENV, fixtures: LISTS, check: all(exits(0), body("slackLists.access.set", '"access_level":"owner","user_ids":["U00000001"]')) },
+]);

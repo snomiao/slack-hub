@@ -11,7 +11,7 @@
 
 use crate::config::Config;
 use crate::middleware::Ready;
-use crate::send::{self, Code, Opts, Stop};
+use crate::send::{self, Opts, Stop};
 use crate::settings::{self, Scope, Settings};
 use crate::yargs::Argv;
 use crate::{api::Api, js, out, resolve, target};
@@ -145,22 +145,11 @@ pub fn resolve_reply_target(
     Ok(Ok((channel, thread_ts)))
 }
 
-/// A string option read as `argv[key]`: `Ok(None)` when absent (or
-/// `undefined`), `Err(())` for a value that is not a string (an option given
-/// twice), which the TypeScript would carry on with as it is.
-fn opt_str(argv: &Argv, key: &str) -> Result<Option<String>, ()> {
-    match argv.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) => Ok(Some(s.clone())),
-        Some(_) => Err(()),
-    }
-}
-
 /// The `reply` handler.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
     let hand_back = || -> ! { send::hand_back() };
     let args = send::process_args();
-    let (Ok(mut dest), Ok(mut message), Ok(to)) = (opt_str(argv, "dest"), opt_str(argv, "message"), opt_str(argv, "to")) else { hand_back() };
+    let (mut dest, mut message, to) = (send::arg_str(argv, "dest"), send::arg_str(argv, "message"), send::arg_str(argv, "to"));
     let to = to.filter(|t| !t.is_empty());
     // `slack reply --to <link> 'text'`: the one positional is the text.
     if to.is_some() && message.is_none() {
@@ -178,7 +167,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
         out::exit(2);
     }
     let cfg = &ready.cfg;
-    let Some(token) = ready.token.clone() else { hand_back() };
+    let token = send::token_of(ready);
     ready.tok();
     let cookie = ready.cookie.clone();
     let thrown = |e: Stop| -> ! {
@@ -209,20 +198,14 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     }
     let prefix = match argv.get("prefix") {
         None | Some(Value::Null) => settings.prefix.clone(),
-        Some(Value::String(p)) => Some(p.clone()),
-        Some(_) => hand_back(),
+        Some(_) => send::arg_str(argv, "prefix"),
     };
     let text = apply_prefix(&message, prefix.as_deref());
     if js::trim(&text).is_empty() {
         out::err("Error: message is empty (only the prefix)");
         out::exit(1);
     }
-    let code = match argv.get("code") {
-        Some(Value::String(c)) if !c.is_empty() => Some(Code { text: c.clone(), matchable: true }),
-        Some(v @ Value::Array(_)) => Some(Code { text: js::to_string(Some(v)), matchable: false }),
-        v if js::truthy(v) => hand_back(),
-        _ => None,
-    };
+    let code = send::truthy_code(argv);
     let as_bot = match as_bot_arg {
         Some(v) => js::truthy(Some(v)),
         None => settings.as_bot.unwrap_or(false),

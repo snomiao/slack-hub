@@ -338,7 +338,6 @@ const HANDED_BACK: Route[] = [
   // NaN from yargs: rs/src/yargs.rs hands the whole command line back.
   { name: "news --limit abc", args: ["news", "--limit", "abc"] },
   { name: "news: SLACK_HUB_NO_NATIVE=1", args: ["news"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-  { name: "a write command in a state not served natively", args: ["react", "#general:1700000000.000100", "eyes", "--channel-id", "C00000001", "--channel-id", "C00000002"] },
   // NaN from yargs: rs/src/yargs.rs hands the whole command line back.
   { name: "search --count abc", args: ["search", "q", "--count", "abc"] },
   { name: "SLACK_HUB_NO_NATIVE=1", args: ["search", "q"], env: { SLACK_HUB_NO_NATIVE: "1" } },

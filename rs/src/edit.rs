@@ -20,7 +20,7 @@ use crate::ask::poll_model::poll_parse_message;
 use crate::ask::tick::{keep_lane_prefix, tick_text, TickResult};
 use crate::attribution::{attribution_enabled, attribution_metadata, capture_attribution};
 use crate::config::Config;
-use crate::delete::{as_bot_target, code_of, confirms, original, ref_and_ts, self_identity, thrown, truthy_str};
+use crate::delete::{as_bot_target, confirms, original, ref_and_ts, self_identity, thrown};
 use crate::locales::Packs;
 use crate::middleware::Ready;
 use crate::reply::settings_stop;
@@ -193,14 +193,10 @@ fn cmd_edit(api: &Api, cfg: &Config, copies: &Copies, token: &str, a: &EditArgs)
 /// runEdit, shared by `edit` and `tick` (`tick`: `Some(n)`).
 fn run_edit(ready: &Ready, argv: &Argv, tick: Option<Option<f64>>) -> ! {
     let cfg = &ready.cfg;
-    let Some(target_s) = argv.str("target").map(str::to_string) else { out::hand_back() };
-    let new_text = match argv.get("newText") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(t)) => Some(t.clone()),
-        Some(_) => out::hand_back(),
-    };
-    let (Ok(code), Ok(channel_id)) = (code_of(argv), truthy_str(argv, "channel-id")) else { out::hand_back() };
-    let Some(user_token) = ready.token.clone() else { out::hand_back() };
+    let target_s = send::arg_str(argv, "target").unwrap_or_default();
+    let new_text = send::arg_str(argv, "newText");
+    let (code, channel_id) = (send::truthy_code(argv), send::arg_truthy(argv, "channel-id"));
+    let user_token = send::token_of(ready);
     let Ok(api) = Api::new(cfg) else { out::hand_back() };
     // ASK_COPY, which the ask and poll parsers read: from the language packs.
     let Ok(copies) = Packs::new(cfg).and_then(|p| Copies::load(&p)) else { out::hand_back() };
@@ -271,8 +267,8 @@ pub fn edit(ready: &Ready, argv: &Argv) -> ! {
 pub fn tick(ready: &Ready, argv: &Argv) -> ! {
     let n = match argv.get("n") {
         None | Some(Value::Null) => None,
-        Some(Value::Number(n)) => n.as_f64(),
-        Some(_) => out::hand_back(),
+        Some(Value::Array(_)) => send::given_twice("n"),
+        v => Some(js::to_number(v)),
     };
     run_edit(ready, argv, Some(n))
 }

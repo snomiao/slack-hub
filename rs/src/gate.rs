@@ -130,16 +130,15 @@ pub struct SelfId {
 }
 
 impl SelfId {
-    /// From authScopes' fields (`?? ""` of what Slack sent). `None` for a
-    /// value that is not a string: the TypeScript would then fail in its
-    /// runtime's words somewhere along the gate, so the caller hands back.
+    /// From authScopes' fields (`?? ""` of what Slack sent). A value of
+    /// another type is taken as `String(x)` writes it, as the gate's
+    /// templates and the safety hash do (`(${me.userId})`). Never `None`.
     pub fn from_values(user_id: &Value, user: &Value, bot_id: &Value, team: &Value) -> Option<SelfId> {
         let s = |v: &Value| match v {
-            Value::String(s) => Some(s.clone()),
-            Value::Null => Some(String::new()),
-            _ => None,
+            Value::Null => String::new(),
+            v => js::to_string(Some(v)),
         };
-        Some(SelfId { user_id: s(user_id)?, user: s(user)?, bot_id: s(bot_id)?, team: s(team)? })
+        Some(SelfId { user_id: s(user_id), user: s(user), bot_id: s(bot_id), team: s(team) })
     }
 }
 

@@ -17,6 +17,7 @@ import {
   stdinOnWindows, caseTest, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, onATerminal, run, same, user,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
+import { answers, native as nativeCases } from "./runner.ts";
 import { askBuildResolvedText, askBuildText, askBuildVoidText } from "../../ts/ask.ts";
 import { pollBuildText } from "../../ts/poll.ts";
 
@@ -454,10 +455,6 @@ onATerminal("parity: edit on a terminal", [
 // ─────────────────────────────── hand-backs ───────────────────────────────
 
 const HANDED_BACK: Route[] = [
-  { name: "hand-back: schedule send --at given twice", args: ["schedule", "send", "#general", "x", "--at", AT, "--at", AT], env: QUIET },
-  { name: "hand-back: reply --prefix given twice", args: ["reply", `#general:${TS1}`, "x", "--prefix", "a", "--prefix", "b"], env: QUIET, fixtures: REPLY_FX, requests: "some" },
-  { name: "hand-back: schedule ls, a list that is not one", args: ["schedule", "ls"], env: QUIET, fixtures: { ...BASE, "chat.scheduledMessages.list": { ok: true, scheduled_messages: "x" } }, requests: "some" },
-  { name: "hand-back: delete --channel-id given twice", args: ["delete", `#general:${TS1}`, "--channel-id", "C1", "--channel-id", "C2"], env: QUIET },
 ];
 handedBack("parity: the send family's states handed back", HANDED_BACK);
 
@@ -470,6 +467,44 @@ familyParity("parity: reply, a capital sigma among the names", [
     check: has("stdout", "Message: [ops] piped reply @alice\n"),
   }),
 ].map(q));
+
+// What Slack lists for `schedule ls` in shapes the TypeScript's loop fails
+// on: bun's own words (a RangeError for a time that is no date, a TypeError
+// for a null message or a text that is not a string), the lines before them
+// printed.
+const LISTED = (v: unknown): InlineFixtures => ({ ...BASE, "chat.scheduledMessages.list": { ok: true, scheduled_messages: v } });
+const ONE = { id: "Q00000001", channel_id: "C00000001", post_at: 1800000000, text: "hi\nthere" };
+familyParity("parity: schedule ls, odd answers", [
+  { name: "schedule ls: a list that is a text", args: ["schedule", "ls"], fixtures: LISTED("x"), check: all(exits(1), has("stderr", "Invalid Date\n")) },
+  { name: "schedule ls: an empty text", args: ["schedule", "ls"], fixtures: LISTED(""), check: has("stdout", "(no scheduled messages)\n") },
+  { name: "schedule ls: a number", args: ["schedule", "ls"], fixtures: LISTED(5), check: has("stderr", "number is not iterable") },
+  { name: "schedule ls: true", args: ["schedule", "ls"], fixtures: LISTED(true), check: has("stderr", "true is not iterable") },
+  { name: "schedule ls: an object", args: ["schedule", "ls"], fixtures: LISTED({ a: 1 }), check: has("stderr", "{} is not iterable") },
+  { name: "schedule ls: an object of length 0", args: ["schedule", "ls"], fixtures: LISTED({ length: 0 }), check: has("stdout", "(no scheduled messages)\n") },
+  { name: "schedule ls: one, then null", args: ["schedule", "ls"], fixtures: LISTED([ONE, null]), check: all(has("stdout", "Q00000001  2027-01-15T08:00:00.000Z  [C00000001]  hi\n"), has("stderr", "null is not an object (evaluating 'm.post_at')")) },
+  { name: "schedule ls: an entry that is no object", args: ["schedule", "ls"], fixtures: LISTED([5]), check: has("stderr", "Invalid Date") },
+  { name: "schedule ls: no text", args: ["schedule", "ls"], fixtures: LISTED([{ ...ONE, text: undefined }]), check: has("stderr", "undefined is not an object (evaluating 'm.text.split')") },
+  { name: "schedule ls: a null text", args: ["schedule", "ls"], fixtures: LISTED([{ ...ONE, text: null }]), check: has("stderr", "null is not an object (evaluating 'm.text.split')") },
+  { name: "schedule ls: a text that is a number", args: ["schedule", "ls"], fixtures: LISTED([{ ...ONE, text: 5 }]), check: has("stderr", "m.text.split is not a function.") },
+  { name: "schedule ls: times that are lists and objects", args: ["schedule", "ls"], fixtures: LISTED([{ ...ONE, post_at: [1800000000] }, { ...ONE, post_at: {} }]), check: has("stderr", "Invalid Date") },
+  { name: "schedule ls: ids of other types", args: ["schedule", "ls"], fixtures: LISTED([{ ...ONE, id: [1, null, 2], channel_id: { a: 1 } }, { post_at: "1800000000", text: "" }]), check: has("stdout", "1,,2  2027-01-15T08:00:00.000Z  [[object Object]]  hi\n") },
+].map(q));
+
+// An option given twice, which yargs makes an array: the TypeScript carries
+// the array on, into bun's TypeError (`at.replace is not a function`,
+// `prefix?.trim is not a function`) or into the request as it is
+// (`channel: ["C1", "C2"]`). The binary refuses it before it would be used.
+const twice = (key: string) => answers({ stderr: `Error: --${key} was given more than once\n`, exit: 1 });
+nativeCases("native: the send family's options given twice", [
+  { name: "twice: schedule send --at", args: ["schedule", "send", "#general", "x", "--at", AT, "--at", AT], fixtures: BASE, expect: twice("at") },
+  { name: "twice: reply --prefix", args: ["reply", `#general:${TS1}`, "x", "--prefix", "a", "--prefix", "b"], fixtures: REPLY_FX, expect: twice("prefix") },
+  { name: "twice: reply --to", args: ["reply", "x", "--to", LINK1, "--to", LINK1], fixtures: REPLY_FX, expect: twice("to") },
+  { name: "twice: delete --channel-id", args: ["delete", `#general:${TS1}`, "--channel-id", "C1", "--channel-id", "C2"], fixtures: BASE, expect: twice("channel-id") },
+  { name: "twice: edit --channel-id", args: ["edit", `#general:${TS1}`, "new", "--channel-id", "C1", "--channel-id", "C2"], fixtures: BASE, expect: twice("channel-id") },
+  { name: "twice: react --channel-id", args: ["react", `#general:${TS1}`, "eyes", "--channel-id", "C1", "--channel-id", "C2"], fixtures: BASE, expect: all(twice("channel-id"), (o: Outcome) => expect(o.requests).toEqual([])) },
+  { name: "twice: schedule rm --channel-id", args: ["schedule", "rm", "#general", "Q00000001", "--channel-id", "C1", "--channel-id", "C2"], fixtures: BASE, expect: twice("channel-id") },
+].map((c) => ({ ...c, env: QUIET })));
+
 
 // ─────────────────────────────── the corpus ───────────────────────────────
 

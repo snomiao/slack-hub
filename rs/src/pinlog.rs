@@ -19,7 +19,7 @@
 use crate::api::{Api, Fail};
 use crate::attribution::{attribution_enabled, attribution_metadata, capture_attribution, Attribution};
 use crate::config::{Config, HandBack};
-use crate::delete::{code_of, confirms, require_bot_token, self_identity};
+use crate::delete::{confirms, require_bot_token, self_identity};
 use crate::escapes::{escape_arg, sh_quote, unescape_arg};
 use crate::gate::{self, SelfId};
 use crate::jsre::Re;
@@ -50,16 +50,19 @@ thread_local! {
 
 /// formatJst: `2026-10-08 15:10 JST` for a time in ms; `None` for one this
 /// binary does not vouch for (an Invalid Date, a year outside 1900-9999).
-pub fn format_jst(ms: f64) -> Option<String> {
+pub fn format_jst(ms: f64) -> Result<String, String> {
     if !ms.is_finite() || ms.abs() > 8.64e15 {
-        return None;
+        return Err("date value is not finite in DateTimeFormat formatToParts()".into());
     }
-    let tz = jiff::tz::TimeZone::get("Asia/Tokyo").ok()?;
-    let t = jiff::Timestamp::from_millisecond(ms.trunc() as i64).ok()?.to_zoned_datetime(tz);
-    if !(1900..=9999).contains(&t.year()) {
-        return None;
+    // From the Gregorian calendar's first day (ICU's calendar is Julian
+    // before it) to the last year of four digits.
+    let out_of_range = || format!("Error: the time {} is outside the years 1583 to 9999, which this command shows", js::num_to_string(ms));
+    let tz = jiff::tz::TimeZone::get("Asia/Tokyo").map_err(|_| out_of_range())?;
+    let t = jiff::Timestamp::from_millisecond(ms.trunc() as i64).map_err(|_| out_of_range())?.to_zoned_datetime(tz);
+    if !(1583..=9999).contains(&t.year()) {
+        return Err(out_of_range());
     }
-    Some(format!("{:04}-{:02}-{:02} {:02}:{:02} JST", t.year(), t.month(), t.day(), t.hour(), t.minute()))
+    Ok(format!("{}-{:02}-{:02} {:02}:{:02} JST", t.year(), t.month(), t.day(), t.hour(), t.minute()))
 }
 
 /// pinlogFooter.
@@ -132,7 +135,7 @@ fn slack_unescape(s: &str) -> String {
 }
 
 /// tsJst: `formatJst(new Date(Number(ts.split(".")[0]) * 1000))`.
-fn ts_jst(ts: &str) -> Option<String> {
+fn ts_jst(ts: &str) -> Result<String, String> {
     format_jst(js::string_to_number(ts.split('.').next().unwrap_or("")) * 1000.0)
 }
 
@@ -142,12 +145,26 @@ fn ts_jst(ts: &str) -> Option<String> {
 enum LockFail {
     /// LockBusyError: who holds it.
     Busy(String),
-    /// Anything the TypeScript would report in its runtime's words.
-    Other,
+    /// A file-system error, as bun's fs functions word it.
+    Other(String),
+}
+
+fn fs_fail(e: &std::io::Error, syscall: &str, path: Option<&Path>) -> LockFail {
+    LockFail::Other(crate::profiles_write::fs_message(e, syscall, path))
+}
+
+/// `mkdirSync(dir, { recursive: true })`'s error: ENOTDIR where a directory
+/// on the way is a file (on Windows too, where the system says otherwise).
+fn mkdir_fail(e: &std::io::Error, dir: &Path) -> LockFail {
+    if dir.ancestors().skip(1).any(|a| a.exists() && !a.is_dir()) {
+        return LockFail::Other(format!("ENOTDIR: not a directory, mkdir '{}'", dir.display()));
+    }
+    fs_fail(e, "mkdir", Some(dir))
 }
 
 /// `process.kill(pid, 0)` succeeded, or failed with EPERM; `None` for a pid
-/// this binary does not vouch for.
+/// no process can have (past i32), which process.kill refuses with another
+/// error than EPERM: not alive.
 #[cfg(unix)]
 fn pid_alive(pid: &str) -> Option<bool> {
     let n: i32 = pid.parse().ok()?;
@@ -180,7 +197,7 @@ fn holder_pid(content: &str) -> Option<&str> {
 fn holder_alive(content: &str) -> Result<bool, LockFail> {
     match holder_pid(content) {
         None => Ok(true),
-        Some(pid) => pid_alive(pid).ok_or(LockFail::Other),
+        Some(pid) => Ok(pid_alive(pid).unwrap_or(false)),
     }
 }
 
@@ -224,11 +241,11 @@ fn break_stale_lock(path: &Path, dead: &str) -> Result<(), LockFail> {
             }
             return Ok(());
         }
-        Err(_) => return Err(LockFail::Other),
+        Err(e) => return Err(fs_fail(&e, "open", Some(&mutex))),
     };
     use std::io::Write;
-    if f.write_all(mine.as_bytes()).is_err() {
-        return Err(LockFail::Other);
+    if let Err(e) = f.write_all(mine.as_bytes()) {
+        return Err(fs_fail(&e, "write", None));
     }
     if std::fs::read_to_string(path).is_ok_and(|c| c == dead) {
         let _ = std::fs::remove_file(path);
@@ -244,7 +261,7 @@ fn break_stale_lock(path: &Path, dead: &str) -> Result<(), LockFail> {
 /// process ends (out::at_exit) while it still holds this run's content.
 fn acquire_lock(dir: &Path, key: &str) -> Result<(), LockFail> {
     const STALE_MS: f64 = 120_000.0;
-    std::fs::create_dir_all(dir).map_err(|_| LockFail::Other)?;
+    std::fs::create_dir_all(dir).map_err(|e| mkdir_fail(&e, dir))?;
     let name: String = key.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' }).collect();
     let path = dir.join(format!("{name}.lock"));
     let since = crate::schedule::iso_string(quiet::now_ms() as f64).unwrap_or_default();
@@ -253,9 +270,9 @@ fn acquire_lock(dir: &Path, key: &str) -> Result<(), LockFail> {
         match create_new(&path) {
             Ok(mut f) => {
                 use std::io::Write;
-                if f.write_all(content.as_bytes()).is_err() {
+                if let Err(e) = f.write_all(content.as_bytes()) {
                     let _ = std::fs::remove_file(&path);
-                    return Err(LockFail::Other);
+                    return Err(fs_fail(&e, "write", None));
                 }
                 drop(f);
                 let (p, c) = (path.clone(), content.clone());
@@ -268,7 +285,7 @@ fn acquire_lock(dir: &Path, key: &str) -> Result<(), LockFail> {
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 let (Ok(existing), Some(age)) = (std::fs::read(&path), age_ms(&path)) else { continue };
-                let Ok(existing) = String::from_utf8(existing) else { return Err(LockFail::Other) };
+                let existing = String::from_utf8_lossy(&existing).into_owned();
                 let dead = if holder_pid(&existing).is_some() { !holder_alive(&existing)? } else { age > STALE_MS };
                 if dead {
                     break_stale_lock(&path, &existing)?;
@@ -277,7 +294,7 @@ fn acquire_lock(dir: &Path, key: &str) -> Result<(), LockFail> {
                 let holder = strip_nonce(js::trim(&existing));
                 return Err(LockFail::Busy(if holder.is_empty() { "another process".into() } else { holder }));
             }
-            Err(_) => return Err(LockFail::Other),
+            Err(e) => return Err(fs_fail(&e, "open", Some(&path))),
         }
     }
     Err(LockFail::Busy("another process".into()))
@@ -321,7 +338,7 @@ struct Picked {
 /// pick: `--as-bot` acts with the bot token (refused when `-w` names
 /// another workspace than the bot's); otherwise the `-w` user token.
 fn pick(api: &Api, ready: &Ready, argv: &Argv) -> Picked {
-    let Some(user_token) = ready.token.clone() else { send::hand_back() };
+    let user_token = send::token_of(ready);
     if js::truthy(argv.get("as-bot")) {
         let bot = require_bot_token(ready);
         if let Some(Value::String(w)) = argv.get("workspace") {
@@ -381,6 +398,23 @@ fn write_rejected(e: &Fail) -> bool {
     }
 }
 
+/// The message of a failure a helper returns, whichever error type it uses.
+trait ErrText {
+    fn text(&self) -> String;
+}
+
+impl ErrText for Fail {
+    fn text(&self) -> String {
+        self.message()
+    }
+}
+
+impl ErrText for HandBack {
+    fn text(&self) -> String {
+        String::new()
+    }
+}
+
 fn friendly(e: &Fail) -> String {
     gate::friendly_slack_error(&e.message())
 }
@@ -393,10 +427,9 @@ fn quiet_warning(cfg: &Config, now_ms: i64, what: &str) -> Result<Option<String>
     Ok(n.filter(|n| n.contains("QUIET HOURS")).map(|_| format!("⚠ Quiet hours (JST): {what}.")))
 }
 
-/// The HEAD for `state` at `now_ms`, `None` (hand back) when its JST stamp
-/// is one this binary does not vouch for.
-fn head_at(state: &str, now_ms: i64) -> Option<String> {
-    Some(compose_head(state, &format_jst(now_ms as f64)?))
+/// The HEAD for `state` at `now_ms`.
+fn head_at(state: &str, now_ms: i64) -> Result<String, Stop> {
+    Ok(compose_head(state, &format_jst(now_ms as f64).map_err(Stop::Error)?))
 }
 
 /// The preview lines of a multi-line text: `  ` and the line, controls
@@ -405,9 +438,9 @@ fn indented(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split('\n').map(|l| format!("  {}", gate::strip_terminal_controls(l)))
 }
 
-/// `typeof v === "string" ? v : undefined`, as an option of the handler's argv.
+/// `argv[key]` as the handler reads a string (`send::arg_str`).
 fn opt(argv: &Argv, key: &str) -> Option<String> {
-    crate::cli::opt_str(argv, key).unwrap_or_else(|| send::hand_back())
+    send::arg_str(argv, key)
 }
 
 /// pinlogStateArg with `--file`: the file (`-`: stdin) without its trailing
@@ -426,7 +459,7 @@ fn state_from_file(file: &str) -> String {
                     (true, true) => "ENOENT: no such file or directory, open".to_string(),
                     (true, false) => format!("ENOENT: no such file or directory, open '{file}'"),
                     _ if crate::settings::is_dir_read(&e, file) => "EISDIR: illegal operation on a directory, read".to_string(),
-                    _ => send::hand_back(),
+                    _ => crate::profiles_write::fs_message(&e, "open", Some(Path::new(file))),
                 };
                 out::err(&format!("Error: cannot read --file {file}: {why}"));
                 out::exit(2)
@@ -580,7 +613,7 @@ fn cmd_create(api: &Api, cfg: &Config, token: &str, a: &CreateArgs) -> Result<()
     let me = self_identity(api, token, cookie)?;
     let code = gate::safety_code(&["pinlog-create", &channel_id, &a.state, a.log.as_deref().unwrap_or(""), self_user(me.as_ref())]);
     let now = quiet::now_ms();
-    let head = head_at(&a.state, now).ok_or(Stop::HandBack)?;
+    let head = head_at(&a.state, now)?;
     check_size("HEAD (state + footer)", &head);
     if !confirms(a.code.as_ref(), &code) {
         let dest = gate::dest_label(api, token, &channel_id, &r.r#ref, cookie);
@@ -614,7 +647,6 @@ fn cmd_create(api: &Api, cfg: &Config, token: &str, a: &CreateArgs) -> Result<()
     out::commit_write("chat.postMessage");
     let head_ts = match post_plain(api, token, &channel_id, &head, None, attr.metadata(), cookie) {
         Ok(t) => t,
-        Err(Fail::HandBack) => out::hand_back(),
         Err(e) => {
             if write_rejected(&e) {
                 out::err(&format!("✗ HEAD was NOT posted: {}", friendly(&e)));
@@ -642,7 +674,6 @@ fn cmd_create(api: &Api, cfg: &Config, token: &str, a: &CreateArgs) -> Result<()
 
     match api.post(token, "pins.add", &json!({ "channel": channel_id, "timestamp": head_ts }), cookie) {
         Ok(_) => out::out("✓ Pinned"),
-        Err(Fail::HandBack) => out::hand_back(),
         Err(e) => {
             let why = if e.message().contains("missing_scope") {
                 format!("the {} token lacks the pins:write scope", if a.as_bot { "bot" } else { "user" })
@@ -657,8 +688,7 @@ fn cmd_create(api: &Api, cfg: &Config, token: &str, a: &CreateArgs) -> Result<()
     if let Some(log) = a.log.as_deref().filter(|l| !l.is_empty()) {
         match post_plain(api, token, &channel_id, log, Some(&head_ts), None, cookie) {
             Ok(log_ts) => out::out(&format!("✓ Reason posted in the thread (ts: {})", js::to_string(Some(&log_ts)))),
-            Err(Fail::HandBack) => out::hand_back(),
-            Err(e) => {
+                Err(e) => {
                 let note_code = gate::safety_code(&["pinlog-log", &channel_id, &head_ts_s, log, self_user(me.as_ref())]);
                 out::err(&format!(
                     "{}: {}\n  The board IS posted. Retry just the reason (check the thread first):\n    slack pinlog note {id} {}{}{bot} --code={note_code}",
@@ -676,10 +706,10 @@ fn cmd_create(api: &Api, cfg: &Config, token: &str, a: &CreateArgs) -> Result<()
 
 /// The `pinlog new` handler.
 pub fn new(ready: &Ready, argv: &Argv) -> ! {
-    let Some(target_s) = argv.str("channel").map(str::to_string) else { out::hand_back() };
+    let target_s = opt(argv, "channel").unwrap_or_default();
     let file = opt(argv, "file");
     let (state_pos, reason_pos) = (opt(argv, "state"), opt(argv, "reason"));
-    let Ok(code) = code_of(argv) else { out::hand_back() };
+    let code = send::truthy_code(argv);
     if file.is_some() && state_pos.is_some() && reason_pos.is_some() {
         out::err("Error: with --file, pass only the reason after <channel> (the state comes from the file).");
         out::exit(2);
@@ -756,7 +786,7 @@ fn cmd_update(api: &Api, cfg: &Config, token: &str, a: &UpdateArgs) -> Result<()
             ));
             out::exit(1)
         }
-        Err(LockFail::Other) => return Err(Stop::HandBack),
+        Err(LockFail::Other(m)) => return Err(Stop::Error(m)),
     }
     let head = fetch_pinlog_head(api, token, &channel, &ts, cookie)?;
     let current = gate::string(Some(&head), "text").unwrap_or("").to_string();
@@ -799,7 +829,7 @@ fn cmd_update(api: &Api, cfg: &Config, token: &str, a: &UpdateArgs) -> Result<()
     } else {
         let state = a.state.as_deref().unwrap_or("");
         // Read back after the edit, normalised (NFC): only where bun's is sure.
-        let new_head = head_at(state, now).filter(|h| readback::nfc_sure(h)).ok_or(Stop::HandBack)?;
+        let new_head = head_at(state, now)?;
         check_size("new HEAD (state + footer)", &new_head);
         let adopting = !is_pinlog_head(&current);
         let code = gate::safety_code(&["pinlog-update", &channel, &ts, &current, state, &a.log, self_user(me.as_ref())]);
@@ -836,8 +866,7 @@ fn cmd_update(api: &Api, cfg: &Config, token: &str, a: &UpdateArgs) -> Result<()
         out::commit_write("chat.update");
         match send::post_with_metadata(api, token, "chat.update", body, attr.metadata(), cookie) {
             Ok(_) => {}
-            Err(Fail::HandBack) => out::hand_back(),
-            Err(e) => {
+                Err(e) => {
                 let hint = if e.message().contains("cant_update_message") {
                     format!("\n  Only the HEAD's author can edit it{}.", if a.as_bot { "" } else { " — if the bot created this board, add --as-bot" })
                 } else {
@@ -855,18 +884,22 @@ fn cmd_update(api: &Api, cfg: &Config, token: &str, a: &UpdateArgs) -> Result<()
         attr.record(cfg, &channel, &a.target, &ts, &new_head);
         // Read it back: Slack rewrites what it stores, so compare normalised.
         let stored = match api.get(token, "conversations.replies", &[("channel", &channel), ("ts", &ts), ("limit", "1")], cookie) {
-            Ok(mut resp) => {
-                if newlines::repair_messages(&mut resp).is_err() {
-                    out::hand_back()
+            // The line-break repair runs inside replies(): what it throws is
+            // the read-back's failure.
+            Ok(mut resp) => match newlines::repair_messages(&mut resp) {
+                Err(e) => {
+                    out::err(&format!("⚠ HEAD updated, but it could not be read back to check: {}", gate::friendly_slack_error(&e.text())));
+                    None
                 }
-                let found = js::array(js::get(Some(&resp), "messages")).iter().find(|m| js::get(Some(*m), "ts") == Some(&Value::String(ts.clone()))).cloned();
-                if found.is_none() {
-                    out::err("⚠ HEAD updated, but the read-back did not return it, so it was not checked");
+                Ok(()) => {
+                    let found = js::array(js::get(Some(&resp), "messages")).iter().find(|m| js::get(Some(*m), "ts") == Some(&Value::String(ts.clone()))).cloned();
+                    if found.is_none() {
+                        out::err("⚠ HEAD updated, but the read-back did not return it, so it was not checked");
+                    }
+                    found
                 }
-                found
-            }
-            Err(Fail::HandBack) => out::hand_back(),
-            Err(e) => {
+            },
+                Err(e) => {
                 out::err(&format!("⚠ HEAD updated, but it could not be read back to check: {}", friendly(&e)));
                 None
             }
@@ -886,7 +919,6 @@ fn cmd_update(api: &Api, cfg: &Config, token: &str, a: &UpdateArgs) -> Result<()
     out::commit_write("chat.postMessage");
     let log_ts = match post_plain(api, token, &channel, &a.log, Some(&Value::String(ts.clone())), attr.metadata(), cookie) {
         Ok(t) => t,
-        Err(Fail::HandBack) => out::hand_back(),
         Err(e) => {
             let rejected = write_rejected(&e);
             let mut msg = if rejected {
@@ -927,10 +959,10 @@ fn run_update(ready: &Ready, argv: &Argv, a: UpdateArgs) -> ! {
 
 /// The `pinlog set` handler.
 pub fn set(ready: &Ready, argv: &Argv) -> ! {
-    let Some(target_s) = argv.str("board").map(str::to_string) else { out::hand_back() };
+    let target_s = opt(argv, "board").unwrap_or_default();
     let file = opt(argv, "file");
     let (state_pos, reason_pos) = (opt(argv, "state"), opt(argv, "reason"));
-    let Ok(code) = code_of(argv) else { out::hand_back() };
+    let code = send::truthy_code(argv);
     if file.is_some() && state_pos.is_some() && reason_pos.is_some() {
         out::err("Error: with --file, pass only the reason after <board> (the state comes from the file).");
         out::exit(2);
@@ -960,8 +992,8 @@ pub fn set(ready: &Ready, argv: &Argv) -> ! {
 
 /// The `pinlog note` handler.
 pub fn note(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(target_s), Some(reason)) = (argv.str("board").map(str::to_string), argv.str("reason").map(str::to_string)) else { out::hand_back() };
-    let Ok(code) = code_of(argv) else { out::hand_back() };
+    let (target_s, reason) = (opt(argv, "board").unwrap_or_default(), opt(argv, "reason").unwrap_or_default());
+    let code = send::truthy_code(argv);
     let a = UpdateArgs {
         target: target_s,
         state: None,
@@ -979,8 +1011,12 @@ pub fn note(ready: &Ready, argv: &Argv) -> ! {
 
 // ─────────────────────────────── pinlog get / ls / pin ───────────────────────────────
 
-/// pinlogAuthor's name for a user id (ts/slack.ts userName), `Err` (hand
-/// back) where the TypeScript would get a name that is not a string.
+/// What bun throws when stripTerminalControls is given a name that is not
+/// a string (`s.replace(…)`).
+const STRIP_NOT_A_STRING: &str = "s.replace is not a function. (In 's.replace(/\\x1b\\[[0-9;:?]*[ -/]*[@-~]/g, \"\")', 's.replace' is undefined)";
+
+/// pinlogAuthor's name for a user id (ts/slack.ts userName); `Err` where
+/// the name it finds is not a string, which stripTerminalControls throws on.
 fn author_name(api: &Api, token: &str, user_id: &str, cookie: Option<&str>) -> Result<String, Stop> {
     let resp = match api.get(token, "users.info", &[("user", user_id)], cookie) {
         Ok(r) => r,
@@ -988,22 +1024,23 @@ fn author_name(api: &Api, token: &str, user_id: &str, cookie: Option<&str>) -> R
         Err(_) => return Ok(user_id.to_string()),
     };
     let user = js::get(Some(&resp), "user");
+    // `display && display.length > 0`.
     match js::get(js::get(user, "profile"), "display_name") {
         Some(Value::String(d)) if !d.is_empty() => return Ok(d.clone()),
-        Some(Value::Array(a)) if !a.is_empty() => return Err(Stop::HandBack),
-        Some(Value::Object(o)) if o.contains_key("length") => return Err(Stop::HandBack),
+        Some(Value::Array(a)) if !a.is_empty() => return Err(Stop::Error(STRIP_NOT_A_STRING.into())),
+        Some(Value::Object(o)) if js::to_number(o.get("length")) > 0.0 => return Err(Stop::Error(STRIP_NOT_A_STRING.into())),
         _ => {}
     }
     match js::coalesce(js::coalesce(js::get(user, "real_name"), js::get(user, "name")), None) {
         None => Ok(user_id.to_string()),
         Some(Value::String(s)) => Ok(s.clone()),
-        Some(_) => Err(Stop::HandBack),
+        Some(_) => Err(Stop::Error(STRIP_NOT_A_STRING.into())),
     }
 }
 
-/// cmdPinlogShow: the HEAD and its log, read whole before anything is
-/// printed (every author looked up in the TypeScript's order), so that what
-/// this binary cannot print alike is handed back.
+/// cmdPinlogShow: the HEAD and its log, each entry printed once its author
+/// is known; an entry the TypeScript throws on (no ts, an author that is not
+/// a string) ends the command there, with bun's message.
 fn cmd_show(api: &Api, token: &str, target_s: &str, cookie: Option<&str>, json: bool) -> Result<(), Stop> {
     let (channel, ts, _) = resolve_pinlog_target(api, token, target_s, cookie)?;
     let mut msgs: Vec<Value> = Vec::new();
@@ -1055,10 +1092,15 @@ fn cmd_show(api: &Api, token: &str, target_s: &str, cookie: Option<&str>, json: 
         out::out(&js::stringify(&json!({ "id": id, "isPinlog": is_pinlog_head(&text), "updated": updated, "complete": complete, "head": text, "log": entries })));
         return Ok(());
     }
-    // Every line worked out first: a time or a name the TypeScript would
-    // fail on is handed back before anything is printed.
+    if !is_pinlog_head(&text) {
+        out::err(&format!("⚠ {id} has no \"{PINLOG_MARKER}\" footer — showing it anyway, but it is not a pinlog HEAD."));
+    }
+    out::out(&format!("=== HEAD {id} ==="));
+    for l in slack_unescape(&text).split('\n') {
+        out::out(&gate::strip_terminal_controls(l));
+    }
+    out::out(&format!("=== log ({}{}) ===", log.len(), if complete { "" } else { " — INCOMPLETE: the newest entries are not shown" }));
     let mut authors: HashMap<String, String> = HashMap::new();
-    let mut entries: Vec<String> = Vec::new();
     for m in &log {
         let author = match js::get(Some(m), "user") {
             Some(Value::String(u)) => match authors.get(u) {
@@ -1078,27 +1120,18 @@ fn cmd_show(api: &Api, token: &str, target_s: &str, cookie: Option<&str>, json: 
         let author = gate::strip_terminal_controls(&author);
         let body = gate::string(Some(m), "text").unwrap_or("");
         let lines: Vec<String> = slack_unescape(body).split('\n').map(gate::strip_terminal_controls).collect();
-        let stamp = ts_jst(&js::to_string(js::get(Some(m), "ts"))).ok_or(Stop::HandBack)?;
-        entries.push(format!("{stamp}  @{author}: {}", lines[0]));
-        entries.extend(lines[1..].iter().map(|l| format!("    {l}")));
-    }
-    if !is_pinlog_head(&text) {
-        out::err(&format!("⚠ {id} has no \"{PINLOG_MARKER}\" footer — showing it anyway, but it is not a pinlog HEAD."));
-    }
-    out::out(&format!("=== HEAD {id} ==="));
-    for l in slack_unescape(&text).split('\n') {
-        out::out(&gate::strip_terminal_controls(l));
-    }
-    out::out(&format!("=== log ({}{}) ===", log.len(), if complete { "" } else { " — INCOMPLETE: the newest entries are not shown" }));
-    for e in &entries {
-        out::out(e);
+        let stamp = ts_jst(&js::to_string(js::get(Some(m), "ts"))).map_err(Stop::Error)?;
+        out::out(&format!("{stamp}  @{author}: {}", lines[0]));
+        for l in &lines[1..] {
+            out::out(&format!("    {l}"));
+        }
     }
     Ok(())
 }
 
 /// The `pinlog get` (`show`) handler.
 pub fn get(ready: &Ready, argv: &Argv) -> ! {
-    let Some(board) = argv.str("board").map(str::to_string) else { out::hand_back() };
+    let board = opt(argv, "board").unwrap_or_default();
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
     let t = pick(&api, ready, argv);
     match cmd_show(&api, &t.token, &board, t.cookie.as_deref(), js::truthy(argv.get("json"))) {
@@ -1138,7 +1171,7 @@ fn cmd_list(api: &Api, token: &str, target_s: &str, limit: f64, cookie: Option<&
 
 /// The `pinlog ls` (`list`) handler.
 pub fn ls(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(channel), Some(limit)) = (argv.str("channel").map(str::to_string), crate::cli::number(argv, "limit")) else { out::hand_back() };
+    let (channel, limit) = (opt(argv, "channel").unwrap_or_default(), send::arg_number(argv, "limit").unwrap_or(f64::NAN));
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
     let t = pick(&api, ready, argv);
     match cmd_list(&api, &t.token, &channel, limit, t.cookie.as_deref()) {
@@ -1154,7 +1187,7 @@ pub fn ls(ready: &Ready, argv: &Argv) -> ! {
 
 /// The `pinlog pin` handler (cmdPinlogPin): `already_pinned` counts as done.
 pub fn pin(ready: &Ready, argv: &Argv) -> ! {
-    let Some(board) = argv.str("board").map(str::to_string) else { out::hand_back() };
+    let board = opt(argv, "board").unwrap_or_default();
     let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
     let t = pick(&api, ready, argv);
     let cookie = t.cookie.as_deref();
@@ -1163,7 +1196,6 @@ pub fn pin(ready: &Ready, argv: &Argv) -> ! {
     out::commit_write("pins.add");
     match api.post(&t.token, "pins.add", &json!({ "channel": channel, "timestamp": ts }), cookie) {
         Ok(_) => out::out(&format!("✓ Pinned {id}")),
-        Err(Fail::HandBack) => out::hand_back(),
         Err(e) if e.message().contains("already_pinned") => out::out(&format!("✓ Already pinned: {id}")),
         Err(e) => {
             out::err(&format!("✗ NOT pinned: {}", friendly(&e)));
@@ -1182,10 +1214,10 @@ mod tests {
     // tests/pinlog.test.ts's cases for the pure part.
     #[test]
     fn footer_and_head() {
-        assert_eq!(format_jst(1_791_439_800_000.0).as_deref(), Some("2026-10-08 15:10 JST"));
+        assert_eq!(format_jst(1_791_439_800_000.0).as_deref(), Ok("2026-10-08 15:10 JST"));
         // Midnight is 00, never 24.
-        assert_eq!(format_jst(1_791_385_200_000.0).as_deref(), Some("2026-10-08 00:00 JST"));
-        assert_eq!(format_jst(f64::NAN), None);
+        assert_eq!(format_jst(1_791_385_200_000.0).as_deref(), Ok("2026-10-08 00:00 JST"));
+        assert_eq!(format_jst(f64::NAN), Err("date value is not finite in DateTimeFormat formatToParts()".to_string()));
         let head = format!("状態: 青\n\n{FOOTER}");
         assert!(is_pinlog_head(&head));
         assert!(is_pinlog_head(FOOTER));
