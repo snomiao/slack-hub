@@ -96,15 +96,6 @@ pub fn list_conversation_members(api: &Api, token: &str, channel: &str, cookie: 
     }
 }
 
-/// A failure inside one of `--external`'s `try { … } catch {}`: skipped, as
-/// there. A `Fail::HandBack` from rs/src/api.rs (a body it could not read)
-/// is passed on as it is.
-fn skip_or_hand_back(e: Fail) -> Result<(), Fail> {
-    match e {
-        _ => Ok(()),
-    }
-}
-
 /// `--external`: the members of the externally shared channels that
 /// users.list does not have, looked up one by one.
 fn external(api: &Api, token: &str, cookie: Option<&str>, all: &mut Vec<Value>) -> Result<(), Fail> {
@@ -129,7 +120,7 @@ fn external(api: &Api, token: &str, cookie: Option<&str>, all: &mut Vec<Value>) 
                     }
                 }
             }
-            Err(e) => skip_or_hand_back(e)?,
+            Err(_) => {}
         }
     }
     for id in &extra {
@@ -141,7 +132,7 @@ fn external(api: &Api, token: &str, cookie: Option<&str>, all: &mut Vec<Value>) 
                     all.push(u);
                 }
             }
-            Err(e) => skip_or_hand_back(e)?,
+            Err(_) => {}
         }
     }
     Ok(())

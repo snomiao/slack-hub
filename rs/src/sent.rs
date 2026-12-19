@@ -9,8 +9,7 @@
 //! in UTF-8 is read with U+FFFD, a blob is the Uint8Array bun gives (in
 //! `--json`). A row the text format would trip over with a TypeError (a blob
 //! or a number where it splits or pads text) is a plain error (Rust-only).
-//! Only a `--since` JavaScript's free-form date parser alone reads (`Jan 1
-//! 2026`) still goes to the JavaScript (sentlog::parse_since).
+//! A `--since` date is read as Date.parse reads it (sentlog::parse_since).
 
 use crate::attribution::hub_env;
 use crate::config::Config;

@@ -12,7 +12,7 @@
 //!    listIdentities and userSessionRefusal.
 //!
 //! Either step returns a `Stop` — the exit the TypeScript makes, with its
-//! exact message, or a hand-back — or what the handler needs (`Ready`).
+//! exact message — or what the handler needs (`Ready`).
 //!
 //! main.rs runs them for every command line, in ts/cli.ts' order: `prelude`,
 //! yargs.rs' parse of `Prelude::rest`, `run` with the argv yargs gives the
@@ -37,7 +37,7 @@ pub enum Stop {
 }
 
 impl Stop {
-    /// Make the exit (or hand back).
+    /// Make the exit.
     pub fn finish(self) -> ! {
         match self {
             Stop::Exit { code, message } => {
@@ -270,23 +270,4 @@ pub fn run(pre: Prelude, argv: &mut Value) -> Result<Ready, Stop> {
         return Err(Stop::Exit { code: 2, message });
     }
     Ok(Ready { cfg, who, kind, workspace, token: Some(active), bot_token: bot, cookie, identities: Some(ids), ask_choices })
-}
-
-/// For a handler written before yargs.rs (main.rs' `Native::Legacy`), which
-/// parses its arguments itself: main()'s steps before it, with the argv its
-/// parse gives (`_` and, when given, `workspace`). Exits or hands back
-/// itself. A handler in main.rs' NATIVE table as `Native::Handler` is given
-/// its `Ready` instead.
-#[allow(dead_code)]
-pub fn ready(args: &[String], path: &[&str], workspace: Option<&str>) -> Ready {
-    let go = || -> Result<Ready, Stop> {
-        let pre = prelude(args)?;
-        let mut argv = serde_json::json!({ "_": path });
-        if let Some(w) = workspace {
-            argv["workspace"] = Value::String(w.to_string());
-            argv["w"] = Value::String(w.to_string());
-        }
-        run(pre, &mut argv)
-    };
-    go().unwrap_or_else(|s| s.finish())
 }

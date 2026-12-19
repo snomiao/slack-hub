@@ -2,8 +2,7 @@
 //! `setCookie`, `setUserCookie`, `removeProfile`), the workspace lockfiles
 //! (`useProfile`, `writeLockfile`), env files (`saveToEnvFile`), and
 //! ts/cli.ts `ensureSlackCliDir`; with `listProfiles`, which the writers'
-//! commands print from. config.rs reads the same files for a token, and has
-//! already handed back a profiles.json the TypeScript would trip over.
+//! commands print from. config.rs reads the same files for a token.
 //!
 //! A failure is reported as bun's `fs` words it (`EACCES: permission
 //! denied, open '<path>'`), exit 1, wherever it happens: the files written
@@ -290,15 +289,15 @@ pub fn save_to_env_file(path: &Path, updates: &[(&str, &str)]) {
 
 /// `path.resolve(p)`: against the working directory, with `.` and `..`
 /// taken away by the letter, as Node does it, without looking at the file
-/// system. On Windows `path.win32.resolve`, which is `None` for a path only
-/// the JavaScript can resolve (a drive-relative `D:x`, see
+/// system. On Windows `path.win32.resolve`, which is `None` for a path that
+/// needs more than the working directory (a drive-relative `D:x`, see
 /// nodepath::resolve); on Linux and macOS never `None`.
 pub fn resolve(cwd: &Path, p: &str) -> Option<String> {
     resolve_as(cwd, p, crate::nodepath::WIN)
 }
 
-/// `path.resolve(p)`, always answered. Where `resolve` leaves it to the
-/// JavaScript on Windows: a drive-relative `D:x` against that drive's own
+/// `path.resolve(p)`, always answered. Where `resolve` gives `None` on
+/// Windows: a drive-relative `D:x` against that drive's own
 /// working directory (`process.env["=D:"]`, else its root; the working
 /// directory itself on the same drive), and a device path normalized.
 pub fn resolve_path(cwd: &Path, p: &str) -> String {
@@ -607,7 +606,7 @@ mod tests {
         assert_eq!(resolve(cwd, "/x/../../.."), "/");
         assert_eq!(resolve(cwd, "/"), "/");
         assert_eq!(resolve(cwd, ".env.local"), "/home/u/work/.env.local");
-        // On Windows: path.win32.resolve, and what only the JavaScript resolves.
+        // On Windows: path.win32.resolve, and what needs more than the working directory.
         let cwd = Path::new("C:\\Users\\alice\\work");
         assert_eq!(resolve_as(cwd, "../a//b/./c/", true).as_deref(), Some("C:\\Users\\alice\\a\\b\\c"));
         assert_eq!(resolve_as(cwd, ".", true).as_deref(), Some("C:\\Users\\alice\\work"));

@@ -5,9 +5,7 @@
 //! `channels`, `ch`). tests/parity/channel-files.test.ts holds the proof.
 //!
 //! Each handler prints its own failures and exits (none reaches yargs'
-//! `.fail`). Up to the write, whatever only the JavaScript can answer is
-//! handed back; from it on (`out::commit_write`), every failure is reported
-//! here.
+//! `.fail`).
 
 use crate::api::Api;
 use crate::gate::{self, SelfId};

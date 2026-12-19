@@ -12,7 +12,7 @@
 //! permalink, archiving the inbox entry it answers; a failure stays queued
 //! with `attempts` and `error`.
 //!
-//! Nothing here hands back of its own: an option given twice is refused
+//! An option given twice is refused
 //! (`alias::given_twice`), a queued file bun cannot parse is skipped, as
 //! listDir skips it.
 

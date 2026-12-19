@@ -86,11 +86,7 @@ pub fn user_locale(api: &Api, token: &str, user_id: &str, cookie: Option<&str>) 
     }
 }
 
-/// An error's message (`e instanceof Error ? e.message : String(e)`); what
-/// only the JavaScript could say is a hand-back (after a write: the note
-/// that says so).
+/// An error's message (`e instanceof Error ? e.message : String(e)`).
 pub fn message(e: Fail) -> String {
-    match e {
-        e => e.message(),
-    }
+    e.message()
 }

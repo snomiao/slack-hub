@@ -4,8 +4,7 @@
 //!
 //! A file is parsed by rs/src/yaml.rs, bun's own parser: a file bun fails on
 //! is the error ts/scope.ts throws with bun's message, as is a file that
-//! cannot be read. Nothing here hands back (`Fail::HandBack` is never made
-//! here; other modules still match on it until the hand-back is gone).
+//! cannot be read.
 
 use crate::config::Config;
 use crate::yaml::{self, Js};

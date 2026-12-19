@@ -712,7 +712,7 @@ impl<'a> Api<'a> {
 
     /// ts/slack.ts `post`: `JSON.stringify(body)` as an application/json
     /// body. A write may change what the lookups answer: the read cache is
-    /// emptied first. A write calls `out::commit_write` before it.
+    /// emptied first.
     pub fn post(&self, token: &str, method: &str, body: &Value, cookie: Option<&str>) -> Res {
         READS.with(|r| r.borrow_mut().clear());
         let how = How::Post { content_type: "application/json", body: js::stringify(body), deadline: None };

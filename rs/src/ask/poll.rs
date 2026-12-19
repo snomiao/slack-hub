@@ -302,11 +302,11 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
         die(&format!("Error: poll needs 2..{POLL_MAX_CHOICES} choices (got {}). For a free-text question use `slack ask`.", choices.len()), EXIT_ERROR);
     }
     // Used as strings from here on, where an array is a TypeError.
-    once(argv, "body", EXIT_ERROR);
-    once(argv, "channel-id", EXIT_ERROR);
+    once(argv, "body");
+    once(argv, "channel-id");
     // A repeated --user-id reaches conversations.open as a JSON array there
     // (a group DM); the DM opened here takes one user.
-    once(argv, "user-id", EXIT_ERROR);
+    once(argv, "user-id");
     let mut a = PollArgs {
         target: target.clone(),
         question,

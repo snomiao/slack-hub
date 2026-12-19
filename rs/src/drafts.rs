@@ -180,8 +180,7 @@ fn cmd_draft_get(api: &Api, cfg: &Config, token: &str, cookie: Option<&str>, dra
     Ok(())
 }
 
-/// `(argv.text as string[]).join(" ")`; `None` (hand back) unless it is an
-/// array of strings.
+/// `(argv.text as string[]).join(" ")`.
 fn joined_text(argv: &Argv) -> String {
     match argv.get("text") {
         Some(Value::Array(a)) => a.iter().map(|v| if v.is_null() { String::new() } else { js::to_string(Some(v)) }).collect::<Vec<_>>().join(" "),

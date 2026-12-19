@@ -21,8 +21,7 @@ const RENAME: &str = "agents.sessions.rename";
 /// agentPost's `AbortSignal.timeout(10_000)`.
 const LIMIT_MS: u64 = 10_000;
 
-/// What ends the handler: a thrown error (its message, exit 1), or the
-/// JavaScript's turn.
+/// What ends the handler: a thrown error (its message, exit 1).
 enum Stop {
     Error(String),
 }

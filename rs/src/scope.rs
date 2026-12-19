@@ -5,9 +5,7 @@
 //! settings.rs reads the same files; yaml.rs writes their YAML.
 //!
 //! Every failure is reported here, in the words bun's `fs` uses
-//! (`ENOENT: no such file or directory, rename 'a' -> 'b'`). Nothing here
-//! hands back: `Fail::HandBack` only carries one up from a helper of another
-//! module (the HTTP client's, say) to `serve`.
+//! (`ENOENT: no such file or directory, rename 'a' -> 'b'`).
 
 use crate::config::Config;
 use crate::settings::{self, Alias, Scope, Subscription};
@@ -562,8 +560,7 @@ pub fn unset_alias(cfg: &Config, scope: &Scope, name: &str, shared: bool) -> Res
 
 /// Runs a scope command (init, alias, inbox, done) to its exit code. A
 /// `Fail::Error` or `Restricted` that reaches here is what yargs' fail
-/// handler prints for a thrown Error: the message, exit 1. A hand-back from
-/// another module's helper is passed on.
+/// handler prints for a thrown Error: the message, exit 1.
 pub fn serve(command: impl FnOnce() -> Result<i32, Fail>) -> ! {
     match command() {
         Ok(code) => out::exit(code),
@@ -571,8 +568,7 @@ pub fn serve(command: impl FnOnce() -> Result<i32, Fail>) -> ! {
     }
 }
 
-/// A failure as the handler's end: the message, exit 1; a hand-back made by
-/// another module's helper is passed on.
+/// A failure as the handler's end: the message, exit 1.
 pub fn exit_with(f: Fail) -> ! {
     match f {
         Fail::Error(m) | Fail::Restricted(m) => {

@@ -8,7 +8,7 @@
 //! (markNudged). `inbox listen` polls inbox/ every 500 ms until its
 //! --timeout, printing each new entry once. Each command is a
 //! `Native::Handler`. `deliver` is ts/inbox.ts's, for `slack stream --inbox`:
-//! it returns its errors, never a hand-back of its own.
+//! it returns its errors.
 
 use crate::alias::truthy as arg;
 use crate::api::Api;
@@ -338,7 +338,6 @@ fn cmd_nudge(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
         for i in items.iter_mut().filter(|i| !truthy(i.entry.get("nudged_at"))) {
             match api.reaction_add(&token, i.str("channel"), &json!(i.str("ts")), "eyes", cookie.as_deref()) {
                 Ok(_) => {}
-                // What only the JavaScript's runtime would put in words.
                 Err(e) if e.message().contains("already_reacted") => {}
                 Err(e) => {
                     out::err(&format!("⚠ {}:{}: could not add 👀: {}", i.str("channel"), i.str("ts"), gate::friendly_slack_error(&e.message())));

@@ -11,7 +11,7 @@
 //! itself, with the environment the TypeScript's children inherit (the
 //! dotenv files and `@who` applied).
 //!
-//! Nothing here hands back. A job file of a shape slack-hub never writes,
+//! A job file of a shape slack-hub never writes,
 //! which the JavaScript would trip over with a TypeError of its runtime's
 //! wording, is a plain error (`not_a_job`); JSON only JavaScript reads
 //! (numbers past a double, lone surrogates) is taken as no JSON.
@@ -192,8 +192,6 @@ pub fn queue(cfg: &Config, who: Option<&str>, q: Queued) -> ! {
     let state = state_dir(cfg);
     let jobs_dir = settings::join(&state, "jobs");
     let last_failed_file = settings::join(&state, "last-failed.json");
-    // What is read back does not depend on the order: what only bun can
-    // read is handed back before stdin is taken.
     if let Err(e) = make_private_dirs(&jobs_dir) {
         cli::fail(&fs_fail(&e, "mkdir", &jobs_dir))
     }

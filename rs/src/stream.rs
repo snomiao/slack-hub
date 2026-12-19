@@ -52,8 +52,7 @@ const SKIP_SUBTYPES: [&str; 6] = ["message_changed", "message_deleted", "channel
 
 // ─────────────────────────────── small things ───────────────────────────────
 
-/// What stops a step: a StreamFatal, a RateLimitError, any other Error,
-/// or something only the JavaScript can answer.
+/// What stops a step: a StreamFatal, a RateLimitError, any other Error.
 enum E {
     Fatal(String),
     RateLimit(f64, String),
@@ -421,8 +420,7 @@ struct RelayOpts {
 
 // ─────────────────────────────── the handler ───────────────────────────────
 
-/// The setup's end: a message and an exit code (or a hand-back a helper
-/// of another module asked for).
+/// The setup's end: a message and an exit code.
 enum Stop {
     Exit(String, i32),
 }
@@ -2115,7 +2113,7 @@ mod tests {
     }
 
     /// What bun 1.4 gives for `new RegExp(p).test(t)` over these texts (one
-    /// digit each; "ERR": it throws). A pattern regress refuses is handed back,
+    /// digit each; "ERR": it throws). A pattern regress refuses is refused,
     /// whatever bun does with it; one it takes must match bun exactly, and
     /// one bun refuses must be refused.
     #[test]

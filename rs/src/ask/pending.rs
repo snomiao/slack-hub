@@ -342,8 +342,7 @@ pub fn cmd_ask_pending(c: &Ctx, tokens: &Tokens, ids: &[(String, Identity)], opt
         }
     }
 
-    // What printing needs that only the JavaScript may know: asked first,
-    // while the invocation can still be handed back.
+    // The local clock the text times are read in.
     let text_out = !opts.json;
     if text_out {
         tz::check_local_clock(c.cfg);

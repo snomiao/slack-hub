@@ -272,7 +272,7 @@ fn tmpdir(cfg: &Config) -> String {
 /// for a shared directory (temp, home).
 pub fn lane_agent(cfg: &Config, cwd: &str, agents: &[Agent]) -> Option<f64> {
     let home = cfg.homedir().to_string_lossy().into_owned();
-    // `None` only on Windows, for what only the JavaScript resolves.
+    // `None` only on Windows, for a path that needs more than the working directory.
     let dir = resolve(&cfg.cwd, cwd)?;
     let tmp = resolve(&cfg.cwd, &tmpdir(cfg))?;
     if dir == resolve(&cfg.cwd, &home)? || dir == tmp || dir.starts_with(&format!("{tmp}/")) {

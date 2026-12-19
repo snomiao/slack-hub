@@ -6,8 +6,6 @@
 //!
 //! `ask --ls` and `ask --pending` (with `--push`, and `--watch` over the
 //! relay: relay.rs) read the sent log: ls.rs, pending.rs and push.rs.
-//! Every invocation is answered here; what is still handed back comes from
-//! another module's helper (`hand_back_on`, `Fail::HandBack`), passed on.
 
 pub mod model;
 pub mod poll_model;
@@ -68,8 +66,7 @@ pub fn die(line: &str, code: i32) -> ! {
     out::exit(code)
 }
 
-/// The handler's `catch`: `friendlySlackError(e)`, exit `code`. (A
-/// `Stop::HandBack` only another module's helper gives is passed on.)
+/// The handler's `catch`: `friendlySlackError(e)`, exit `code`.
 pub fn fail(e: Stop, code: i32) -> ! {
     match e {
         Stop::Error(m) => die(&gate::friendly_slack_error(&m), code),
@@ -258,10 +255,11 @@ pub fn list_of(v: Option<&Value>) -> Vec<String> {
 }
 
 /// An option the TypeScript uses as a string where a repeated one (an
-/// array) is a TypeError in its runtime's words: here, that plain refusal.
-pub fn once(argv: &Argv, key: &str, code: i32) {
-    if let Some(Value::Array(a)) = argv.get(key) {
-        die(&format!("Error: --{key} takes one value (given {} times)", a.len()), code);
+/// array) is a TypeError in its runtime's words: here, the plain refusal
+/// every command gives (`send::given_twice`).
+pub fn once(argv: &Argv, key: &str) {
+    if let Some(Value::Array(_)) = argv.get(key) {
+        crate::send::given_twice(key)
     }
 }
 
@@ -346,7 +344,6 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
         lists(ready, argv)
     }
     let cfg = &ready.cfg;
-    // Only another module's hand-back comes back from these two.
     let api = Api::open(cfg);
     let packs = Packs::new(cfg);
     let copies = Copies::new(&packs);
@@ -521,13 +518,13 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     }
     // Used as strings from here on, where an array is a TypeError.
     // (--reask sets --channel-id itself.)
-    once(argv, "body", EXIT_ERROR);
+    once(argv, "body");
     if void_after.is_none() {
-        once(argv, "channel-id", EXIT_ERROR);
+        once(argv, "channel-id");
     }
     // A repeated --user-id reaches conversations.open as a JSON array there
     // (a group DM); the DM opened here takes one user.
-    once(argv, "user-id", EXIT_ERROR);
+    once(argv, "user-id");
     let mut args = post::AskArgs {
         allow_url_adjacent: argv.get("allow-url-adjacent") == Some(&Value::Bool(true)),
         void_after,

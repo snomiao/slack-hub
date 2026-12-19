@@ -10,7 +10,7 @@
 //! stopwords; spans are in UTF-16 code units. tests/parity/redact.json holds
 //! what bun finds in a corpus of texts, which `cargo test` compares against.
 //!
-//! Nothing here hands back. A lower case rs/src/js.rs's table is unsure of is
+//! A lower case rs/src/js.rs's table is unsure of is
 //! Rust's (the needles it is searched for are ASCII, which no Unicode version
 //! lowers differently); half a surrogate pair is U+FFFD, as bun writes it to
 //! a UTF-8 file; every rule compiles (`every_rule_compiles`).

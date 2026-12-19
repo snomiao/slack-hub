@@ -9,7 +9,7 @@
 //! `null` where it reads a property, a name that is not a string, a list
 //! that is not one) the message is bun's TypeError. An id of another type
 //! than a string goes on as `String(id)`. The one write is `open_dm`
-//! (conversations.open), which commits first: see `out::commit_write`.
+//! (conversations.open).
 
 use crate::api::{Api, Fail};
 use crate::cache::{Kind, Lookups};
@@ -308,8 +308,7 @@ pub fn dm_with_user(api: &Api, token: &str, user_id: &str, cookie: Option<&str>,
     Err(Fail::Error(format!("No existing DM with {who}. Open it once in Slack first.")))
 }
 
-/// ts/slack.ts openDm: conversations.open, a write. From here on the
-/// command cannot be handed back (`out::commit_write`).
+/// ts/slack.ts openDm: conversations.open, a write.
 pub fn open_dm(api: &Api, token: &str, user_id: &str, cookie: Option<&str>) -> Result<String, Fail> {
     let resp = api.post(token, "conversations.open", &json!({ "users": user_id }), cookie)?;
     let id = js::get(js::get(Some(&resp), "channel"), "id");

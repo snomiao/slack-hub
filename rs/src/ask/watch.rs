@@ -141,7 +141,6 @@ impl Watch<'_> {
             Ok(_) if full => self.round.clear(),
             Ok(_) => {}
             Err(Stop::Error(m)) => out::err(&format!("slack ask --watch: pass failed: {}", gate::friendly_slack_error(&m))),
-            // Only another module's helper hands back: passed on.
         }
     }
 

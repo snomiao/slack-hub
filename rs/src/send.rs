@@ -9,9 +9,7 @@
 //!
 //! main() has parsed the command line (rs/src/yargs.rs) and run the global
 //! middleware before `run` is called; `opts` reads the argv as runSend does.
-//! Before the post (or a conversations.open) anything this port cannot vouch
-//! for is handed back, with stdin given back if it was read; from the post
-//! on, every failure is reported here, as the TypeScript reports it.
+//! Every failure is reported here, as the TypeScript reports it.
 
 use crate::api::{Api, Fail};
 use crate::attribution::{attribution_enabled, attribution_metadata, capture_attribution};
@@ -560,7 +558,7 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
         gate::require_code(a.code.as_ref().map(|c| c.text.as_str()), &code, &lines, clock.as_deref());
     }
 
-    // The post: from here on nothing is handed back.
+    // The post.
     let attribution = attribution_enabled(cfg).then(|| capture_attribution(cfg));
     let metadata = attribution.as_ref().map(|at| attribution_metadata("send", at));
     let ts = post_message(api, token, Post { channel: &channel_id, text: &message, thread_ts: thread_ts.as_deref(), broadcast: a.broadcast, metadata }, cookie)?;

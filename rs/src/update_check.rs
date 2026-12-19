@@ -30,8 +30,7 @@
 //! Skip `start` for `upgrade` (`is_upgrade`): it checks for itself, and its
 //! install must not meet one a background check would start.
 //!
-//! A command handed back to the JavaScript never reaches `finish`; the
-//! JavaScript's `onStart` prints the notice there instead. Long-running
+//! Long-running
 //! processes (level U2) call `poll` now and then and log what it returns.
 
 use std::collections::BTreeMap;

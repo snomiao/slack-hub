@@ -1,13 +1,6 @@
 //! ts/escapes.ts (`\n`, `\t`, `\\` and their `¥` spellings in a message
 //! argument), the shell quoting of the retry commands ts/cli.ts prints
 //! (shQuote), and a message read from stdin (isStdinArg, stdinText).
-//!
-//! stdin can be read once. A command that read it and then hands the
-//! invocation to the JavaScript first puts what it read back where the
-//! JavaScript will read it (`give_back_stdin`), so it reads the same text:
-//! on Linux and macOS at fd 0, which the JavaScript inherits as it replaces
-//! this process; on Windows, where it is a child process, through a pipe
-//! (`js_fallback::feed_stdin`).
 
 use crate::js;
 

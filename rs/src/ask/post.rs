@@ -265,7 +265,7 @@ pub fn cmd_ask(c: &Ctx, token: &str, a: &AskArgs) -> Result<(), Stop> {
         gate::require_code(a.code.as_ref().map(|c| c.text.as_str()), &code, &lines, clock.as_deref());
     }
 
-    // The post: from here on nothing is handed back.
+    // The post.
     let attribution = attribution_enabled(c.cfg).then(|| capture_attribution(c.cfg));
     let metadata = attribution.as_ref().map(|at| attribution_metadata("ask", at));
     let ts_v = slack::send_plain(c.api, token, &channel_id, &message, thread_ts.as_deref(), cookie, metadata)?;

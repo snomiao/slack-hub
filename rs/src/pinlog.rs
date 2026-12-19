@@ -12,9 +12,7 @@
 //! show what was sent.
 //!
 //! What the TypeScript throws inside a subcommand is printed through
-//! friendlySlackError (`fail`), exit 1; argument errors exit 2. Before the
-//! first write anything this port cannot vouch for is handed back; from the
-//! write on, every failure is reported here.
+//! friendlySlackError (`fail`), exit 1; argument errors exit 2.
 
 use crate::api::{Api, Fail};
 use crate::attribution::{attribution_enabled, attribution_metadata, capture_attribution, Attribution};

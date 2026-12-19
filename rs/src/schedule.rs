@@ -169,7 +169,6 @@ fn cmd_schedule_send(api: &Api, cfg: &Config, token: &str, a: &SendArgs) -> Resu
     urlguard::guard_url_boundaries(&a.message, a.allow_url_adjacent, &mut warn, &urlguard::ALL_SIDES, true).map_err(Stop::Error)?;
     let place = crate::send::target_thread(cfg, &a.target)?;
     let thread_ts = place.ts.clone().filter(|t| !t.is_empty());
-    // What only the JavaScript can say is known before anything is sent.
     let post_at = parse_post_at(cfg, &a.at);
     let post_at_ms = match post_at {
         PostAt::At(s) => Some(s * 1000.0),

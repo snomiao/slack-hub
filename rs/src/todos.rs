@@ -184,8 +184,7 @@ fn head_of(msg: Option<&Value>) -> String {
     }
 }
 
-/// A failure of the TypeScript's: a thrown Error (its message, exit 1), or
-/// the JavaScript's to answer.
+/// A failure of the TypeScript's: a thrown Error (its message, exit 1).
 fn fail(e: Stop) -> ! {
     match e {
         Stop::Error(m) => cli::fail(&m),
