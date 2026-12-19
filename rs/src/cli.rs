@@ -43,13 +43,15 @@ pub fn opt_str(argv: &Argv, key: &str) -> Option<Option<String>> {
     }
 }
 
-/// `--workspace`/`-w`: `Some(None)` when not given; `None` (hand back) for an
-/// empty name, one that starts with `-`, or the option given twice.
+/// `--workspace`/`-w`, as `if (argv.workspace)` reads it: `Some(None)` when
+/// not given or empty; given twice, the array's `String()` ("a,b"). Always
+/// `Some`.
 pub fn workspace(argv: &Argv) -> Option<Option<String>> {
     match argv.get("workspace") {
-        None => Some(None),
-        Some(Value::String(w)) if !w.is_empty() && !w.starts_with('-') => Some(Some(w.clone())),
-        Some(_) => None,
+        None | Some(Value::Null) => Some(None),
+        Some(Value::String(w)) if w.is_empty() => Some(None),
+        Some(Value::String(w)) => Some(Some(w.clone())),
+        Some(v) => Some(Some(js::to_string(Some(v))).filter(|w| !w.is_empty())),
     }
 }
 

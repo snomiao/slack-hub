@@ -315,7 +315,6 @@ const HANDED_BACK: Route[] = [
   { name: "news: TZ naming no zone", args: ["news"], env: { TZ: "Foo/Bar" } },
   { name: "news: an empty TZ", args: ["news"], env: { TZ: "" } },
   { name: "news: TZ with a leading colon", args: ["news"], env: { TZ: ":Asia/Tokyo" } },
-  { name: "news: TZ from a dotenv file", args: ["news"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=America/New_York\n" } },
   { name: "news: SLACK_HUB_NO_NATIVE=1", args: ["news"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   { name: "news: a message from before 1970", args: ["news"], fixtures: { "search.messages": page([{ ts: "-86400.000000", text: "old" }]) }, requests: "some" },
   { name: "a write command in a state not served natively", args: ["react", "#general:1700000000.000100", "eyes", "--channel-id", "C00000001", "--channel-id", "C00000002"] },
@@ -323,36 +322,43 @@ const HANDED_BACK: Route[] = [
   { name: "search --count -1", args: ["search", "q", "--count", "-1"] },
   { name: "search --count 1.5", args: ["search", "q", "--count", "1.5"] },
   { name: "search --count twice", args: ["search", "q", "--count", "5", "--count", "7"] },
+  { name: "SLACK_HUB_NO_NATIVE=1", args: ["search", "q"], env: { SLACK_HUB_NO_NATIVE: "1" } },
+
+  // Responses the JavaScript would fail on with the runtime's own message.
+  // Nothing is printed before it, so the JavaScript simply runs the search again.
+  // (An answer that is not JSON, or no answer at all, is reported in the
+  // TypeScript's own words now, natively: see SEARCH.)
+  { name: "`messages` that is a string", args: ["search", "q"], fixtures: { "search.messages": { ok: true, messages: "x" } }, requests: "some" },
+];
+
+// The process's environment and the files read before any command
+// (rs/src/config.rs, rs/src/netenv.rs, rs/src/middleware.rs).
+const ENV_CASES: Case[] = [
+  // bun has `"TZ" in process.env` always, so the CLI's dotenv files never set it.
+  { name: "news: TZ from a dotenv file", args: ["news"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=America/New_York\n" } },
   { name: "search -w with no value", args: ["search", "q", "-w"] },
   { name: "search -w with an empty value", args: ["search", "q", "-w", ""] },
   { name: "search -w that names an Object.prototype key", args: ["search", "q", "-w", "constructor"] },
-  { name: "SLACK_HUB_NO_NATIVE=1", args: ["search", "q"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-
-  // Files the JavaScript would fail to read, with the runtime's own message.
+  // Files the TypeScript fails to read: its runtime's message, exit 1.
   { name: "profiles.json that is not JSON", args: ["search", "q"], files: { ".config/slack-cli/profiles.json": "{nope" } },
   { name: "profiles.json without `profiles`", args: ["search", "q"], files: { ".config/slack-cli/profiles.json": "{}" } },
   { name: "profiles.json with a profile without a token", args: ["search", "q"], files: { ".config/slack-cli/profiles.json": JSON.stringify({ profiles: { a: { team: "x" } } }) } },
   { name: "profiles.json that is a directory", args: ["search", "q"], files: { ".config/slack-cli/profiles.json/": "" } },
   { name: "a lockfile that is a directory", args: ["search", "q"], files: { ...PROFILES_FILE, "work/.slack-cli/workspace/": "" } },
   { name: "a dotenv file that is a directory", args: ["search", "q"], files: { ".config/slack-cli/.env/": "" } },
-  // settings.yml, identities and the .env files bun loads from the cwd are
-  // read natively now: tests/parity/global.test.ts.
+  // What only bun reads is not read: it configures bun, not the CLI.
   { name: "a bunfig.toml in the cwd", args: ["search", "q"], files: { "work/bunfig.toml": "" } },
   { name: "BUN_OPTIONS", args: ["search", "q"], env: { BUN_OPTIONS: "--smol" } },
   { name: "a cache.json that is not JSON", args: ["search", "q"], files: { ".config/slack-cli/cache.json": "{nope" } },
   // The home is USERPROFILE on Windows.
-  { name: "HOME unset", args: ["search", "q"], env: { HOME: null }, skip: { win32: "libuv gives a child the parent's USERPROFILE where its environment has none" } },
-  // How bun's fetch and Rust's HTTP client read these is not proven the same.
+  // Both runs then share the machine's real home: a search with no matches
+  // looks nobody up, so neither reads nor writes its cache.json.
+  { name: "HOME unset", args: ["search", "q"], env: { HOME: null }, fixtures: { "search.messages": page([]) }, skip: { win32: "libuv gives a child the parent's USERPROFILE where its environment has none" } },
+  // Proxies and certificates, read as bun's fetch reads them (rs/src/netenv.rs).
   { name: "HTTPS_PROXY", args: ["search", "q"], env: { HTTPS_PROXY: "http://127.0.0.1:9" } },
   { name: "no_proxy", args: ["search", "q"], env: { no_proxy: "*" } },
-  { name: "a proxy in a dotenv file", args: ["search", "q"], files: { ".config/slack-cli/.env": "HTTP_PROXY=http://127.0.0.1:9\n" } },
   { name: "NODE_EXTRA_CA_CERTS", args: ["search", "q"], env: { NODE_EXTRA_CA_CERTS: "/nonexistent.pem" } },
   { name: "NODE_TLS_REJECT_UNAUTHORIZED in a dotenv file", args: ["search", "q"], files: { ".config/slack-cli/.env": "NODE_TLS_REJECT_UNAUTHORIZED=0\n" } },
-  // Responses the JavaScript would fail on with the runtime's own message.
-  // Nothing is printed before it, so the JavaScript simply runs the search again.
-  // (An answer that is not JSON, or no answer at all, is reported in the
-  // TypeScript's own words now, natively: see SEARCH.)
-  { name: "`messages` that is a string", args: ["search", "q"], fixtures: { "search.messages": { ok: true, messages: "x" } }, requests: "some" },
 ];
 
 const THREAD_FIXTURES: InlineFixtures = { "conversations.replies": { ok: true, messages: DEPLOY_MATCHES }, ...USERS, ...AUTH };
@@ -405,7 +411,7 @@ const RUNTIME: Case[] = [
   { name: "a mention id that is a pattern", args: ["search", "q"], fixtures: { "search.messages": page([{ text: "<@U1234567[8|x> <@U1234567> <@U1234567\\|y> z>" }]) } },
 ];
 
-parity("parity: TypeScript against Rust", [...SEARCH, ...NEWS_CASES, ...THREAD_CASES]);
+parity("parity: TypeScript against Rust", [...SEARCH, ...NEWS_CASES, ...THREAD_CASES, ...ENV_CASES]);
 parity("parity: what JavaScript itself decides", RUNTIME);
 
 // A lone surrogate is U+FFFD as soon as it is read: printed as text that is
@@ -417,6 +423,17 @@ native("native: JSON serde_json alone does not read", [
     name: "search --json: a lone surrogate and a number past f64", args: ["search", "q", "--json"],
     fixtures: { "search.messages": { __raw: String.raw`{"ok":true,"messages":{"matches":[{"text":"a\ud800b","n":1e400}],"paging":{"pages":1}}}` } },
     expect: (o) => { expect(o.exit).toBe(0); expect(o.stdout).toContain('"text": "a\ufffdb"'); expect(o.stdout).toContain('"n": null'); },
+  },
+]);
+
+// A proxy that only a dotenv file of the CLI's own sets (~/.config/slack-cli/.env):
+// bun 1.4.0's fetch looked at proxies only as bun started, later bun at every
+// request; the binary uses it, as the newer bun does. The proxy here listens
+// nowhere, so the search fails at it, in the TypeScript's words.
+native("native: a proxy in a dotenv file is used", [
+  {
+    name: "a proxy in a dotenv file", args: ["search", "q"], files: { ".config/slack-cli/.env": "HTTP_PROXY=http://127.0.0.1:9\n" },
+    expect: (o) => { expect(o.exit).toBe(1); expect(o.stdout).toBe(""); expect(o.stderr).toMatch(/^Slack request failed on search\.messages\?.*: no answer from <mock>\n$/); expect(o.requests).toEqual([]); },
   },
 ]);
 

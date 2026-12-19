@@ -194,7 +194,7 @@ mod tests {
         assert!(o.jsonl && o.limit == 200 && !o.all);
         let o = ls(&["-n5", "--all", "false", "-f"]).unwrap();
         assert_eq!((o.limit, o.all, o.filter.as_deref()), (5, false, Some("")));
-        for bad in [&["--limit", "abc"][..], &["-n", "1.5"], &["-f", "a", "-f", "b"], &["-w", ""]] {
+        for bad in [&["--limit", "abc"][..], &["-n", "1.5"], &["-f", "a", "-f", "b"]] {
             assert!(ls(bad).is_none(), "{bad:?}");
         }
         let get = |a: &[&str]| handler_argv(&[&["channel", "get"], a].concat()).and_then(|argv| get_opts(&argv));

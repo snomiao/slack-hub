@@ -471,10 +471,6 @@ pub fn query_string(params: &[(&str, &str)]) -> String {
 pub struct Api<'a> {
     cfg: &'a Config,
     client: reqwest::blocking::Client,
-    /// Unused: raw_get and raw_post send with `client`, which follows
-    /// redirects as fetch does.
-    #[allow(dead_code)]
-    raw_client: std::cell::OnceCell<reqwest::blocking::Client>,
     /// SLACK_RATELIMIT_WAIT_SEC, read when ts/slack.ts is imported: before the
     /// dotenv files are loaded, so only the process's own environment counts.
     wait_budget: f64,
@@ -526,10 +522,16 @@ impl<'a> Api<'a> {
         // URL that is not http(s) (or no URL at all) makes every request fail
         // with fetchOrSay's text. It follows redirects as fetch does (see
         // `redirects`).
-        let client = reqwest::blocking::Client::builder().timeout(None).build().map_err(|_| Fail::HandBack)?;
+        // Proxies and certificates as bun's fetch reads them (netenv), and
+        // fetch's limit of 20 redirects.
+        let client = crate::netenv::client_builder(&cfg.env)
+            .timeout(None)
+            .redirect(reqwest::redirect::Policy::limited(20))
+            .build()
+            .map_err(|e| Fail::Error(format!("slack: cannot start the HTTP client: {e}")))?;
         let v = cfg.start_env.get("SLACK_RATELIMIT_WAIT_SEC").map_or(f64::NAN, js::string_to_number);
         let wait_budget = if v.is_finite() && v >= 0.0 { v } else { 120.0 };
-        Ok(Api { cfg, client, raw_client: std::cell::OnceCell::new(), wait_budget })
+        Ok(Api { cfg, client, wait_budget })
     }
 
     /// ts/slack.ts setRateLimitWait: how long a call may wait out 429s from
@@ -827,16 +829,6 @@ impl<'a> Api<'a> {
     /// rate-limit wait, no JSON, and the answer's body left unread.
     pub fn raw_post(&self, what: &str, url: &str, content_type: &str, body: Vec<u8>) -> Result<Raw, Fail> {
         raw(what, url, self.client.post(url).header("Content-Type", content_type).body(body), false)
-    }
-
-    /// Unused (see `raw_client`).
-    #[allow(dead_code)]
-    fn raw_client(&self) -> Result<&reqwest::blocking::Client, Fail> {
-        if let Some(c) = self.raw_client.get() {
-            return Ok(c);
-        }
-        let c = reqwest::blocking::Client::builder().timeout(None).redirect(reqwest::redirect::Policy::none()).build().map_err(|_| Fail::HandBack)?;
-        Ok(self.raw_client.get_or_init(|| c))
     }
 
     /// ts/todo.ts withRateLimitRetry: back off and retry a 429 three times.

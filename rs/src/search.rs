@@ -152,7 +152,6 @@ mod tests {
         assert_eq!(p(&["-5"]), Some(("-5".into(), 100, false, None)));
         for bad in [
             &["q", "--count", "1.5"][..], &["q", "--count", "-1"], &["q", "--count", "abc"], &["q", "--count", "5", "-n", "6"],
-            &["q", "-w", ""], &["q", "-w"], &["q", "-w", "a", "-w", "b"], &["q", "--workspace=-x"],
         ] {
             assert_eq!(p(bad), None, "{bad:?}");
         }
