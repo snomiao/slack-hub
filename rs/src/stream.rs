@@ -1611,7 +1611,10 @@ impl<'a> Stream<'a> {
 
     fn resolved(&mut self, p: &Pending) {
         self.handled = self.handled.max(p.seq);
-        let _ = self.pending.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| Some(n.saturating_sub(1)));
+        // `fetch_update`: `try_update`, its new name, is not stable on every
+        // toolchain the release builds with.
+        #[allow(deprecated)]
+        let _ = self.pending.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| Some(n.saturating_sub(1)));
     }
 
     /// ts/stream.ts drainBells.
