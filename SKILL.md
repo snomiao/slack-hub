@@ -6,10 +6,10 @@ description: "Terminal Slack CLI — read news/mentions/DMs/channel history, ful
 # Slack CLI Skill
 
 A lightweight Slack CLI for quick workspace interaction from the terminal.
-Two implementations share one command surface (parity-tested):
-
-- **TypeScript** (bun-first), published as `slack-hub` on npm.
-- **Rust** native binary, installable via `cargo install`.
+One native **Rust** binary answers every command; `slack-hub` on npm installs
+it for your platform (Linux, macOS, Windows; x64 and arm64), and `cargo
+install` builds it from source. The TypeScript in the repository is the
+reference it is parity-tested against.
 
 Binary name: `slack` (also aliased as `sl` / invoked via `sc sl ...` in some setups).
 
@@ -26,7 +26,7 @@ agent uses to talk to humans. Design notes:
 
 ## Installation
 
-TypeScript (recommended — any platform with Node 18+):
+npm (recommended — no JavaScript runtime needed to run it):
 
 ```sh
 npm install -g slack-hub
@@ -41,7 +41,7 @@ the new version runs from the next command on. `slack upgrade` updates it at
 once, `slack upgrade --check` only reports, and `SLACK_HUB_UPDATES=notify` (or
 `off`) stops the automatic installs. See README "Updates".
 
-Rust (native binary):
+From source:
 
 ```sh
 cargo install --path rs

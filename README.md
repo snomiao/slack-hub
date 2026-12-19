@@ -1,13 +1,12 @@
 # slack — Slack CLI
 
 A lightweight Slack CLI for quick workspace interaction from the terminal.
-Two implementations of one command surface: the npm package installs a native
-**Rust** binary for your platform, and ships the **TypeScript** (run by bun)
-beside it. On Linux and macOS, every command has a native path. Invocations whose
-inputs, configuration or platform are not proven equivalent are handed to
-the TypeScript; Windows still hands entire command families back.
-The parity suites ([`tests/parity.test.ts`](tests/parity.test.ts) and
-[`tests/parity/`](tests/parity)) compare the two, byte for byte, on every change.
+The npm package installs one native **Rust** binary for your platform, and
+that binary answers every command. The **TypeScript** implementation in
+[`ts/`](ts) stays in this repository as the reference: the parity suites
+([`tests/parity.test.ts`](tests/parity.test.ts) and
+[`tests/parity/`](tests/parity)) compare the binary with it, byte for byte, on
+every change.
 
 ## Features
 
@@ -55,19 +54,13 @@ may be a better fit.
 ### npm (recommended)
 
 One package. Installing it gives you the native `slack` binary for your platform
-(Linux, macOS and Windows, x64 and arm64) and the TypeScript fallback, which needs [bun](https://bun.sh).
-Ordinary configurations such as a cwd bunfig.toml or proxy variables can
-select the fallback; on Windows this also includes file-writing and
-long-running command families. `SLACK_HUB_NO_NATIVE=1`
-runs every command on the TypeScript.
+(Linux, macOS and Windows, x64 and arm64); no JavaScript runtime is needed to
+run it. node or bun is used only by `slack upgrade` and the background update
+check (see [Updates](#updates)), which run the package's `updates.mjs`.
 
-`slack --version` prints the package version, the runtime that answered the
-flag, and the build source, for example `2.1.0 (rust, release)`. If the
-package includes the Bun fallback, a second line lists it as
-`-> 2.1.0 (bun, release)`. That line describes an available route.
-A Git checkout includes its short commit ID when Git is available. A
-standalone development binary reports `dev`. For a specific subcommand, set
-`RUSTIFY_HANDBACK_TRACE=1` to see any hand-back to Bun on stderr.
+`slack --version` prints the package version and the build source, for
+example `2.1.0 (rust, release)`. A Git checkout includes its short commit ID
+when Git is available. A standalone development binary reports `dev`.
 
 ```sh
 npm install -g slack-hub
@@ -85,8 +78,9 @@ npm install -g slack-hub
 cargo install --path rs
 ```
 
-A binary built this way has no TypeScript beside it, so an input it would hand
-back fails with a message saying so: use the npm package for everyday use.
+A binary built this way answers every command as the npm package's does. It
+has no package beside it, so it reads the language packs built into it, and
+`slack upgrade` tells you how to update it.
 
 ## Updates
 
@@ -906,7 +900,7 @@ Within one command, `auth.test`, `conversations.info` and `users.info` answers a
 bun install
 bun run dev -- news --limit 3      # run straight from source
 bun run typecheck
-bun run build                      # produces the CLI and compiled SDK exports
+bun run build                      # compiles the SDK exports
 bun run typecheck:worker           # installs local workerd test dependencies
 bun run test:sdk:package           # packed Node/Bun imports, declarations, CF adapter
 
@@ -922,7 +916,7 @@ bun test tests/parity.test.ts tests/parity/ --timeout 90000
 
 ## Dependencies
 
-**TypeScript impl** — [yargs](https://www.npmjs.com/package/yargs) for
+**TypeScript reference** (ts/, not shipped) — [yargs](https://www.npmjs.com/package/yargs) for
 argument parsing; built-in `fetch` and `node:crypto` for HTTP and hashing.
 
 **Rust impl** — arguments are parsed as yargs parses them, from a table
@@ -931,7 +925,7 @@ own answers (case mapping, zone names) are recorded from bun (`rs/*.gen.mjs`).
 
 - [reqwest](https://crates.io/crates/reqwest), [rustls](https://crates.io/crates/rustls) — HTTP, TLS and WebSocket for the Slack Web API and the relay
 - [serde_json](https://crates.io/crates/serde_json) — JSON, in JavaScript's key order
-- [yaml-rust2](https://crates.io/crates/yaml-rust2) — `settings.yml`, read as `Bun.YAML` reads it
+- `settings.yml` is read with bun's own YAML parser, ported (rs/src/yaml_parser.rs), as `Bun.YAML` reads it
 - [rusqlite](https://crates.io/crates/rusqlite) — the sent log (bundled SQLite)
 - [regress](https://crates.io/crates/regress) — ECMAScript regular expressions (locale patterns, gitleaks rules, `--grep`)
 - [jiff](https://crates.io/crates/jiff) — time zones
