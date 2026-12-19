@@ -183,7 +183,10 @@ jobs:
           if npm view "slack-term@$VERSION" version >/dev/null 2>&1; then echo "slack-term@$VERSION already published"; exit 0; fi
           cp npm/slack-term-README.md README.md
           npm pkg set version="$VERSION" name=slack-term description="DEPRECATED: renamed to slack-hub — npm i -g slack-hub. $(node -p "require('./package.json').description")"
-          npm pkg delete bin.slack-hub publishConfig.bin.slack-hub
+          # slack-hub ships only the native binary now; the mirror is still the
+          # JavaScript CLI: its command, its files and the one dependency it runs on.
+          npm pkg set bin.slack=./ts/cli.ts "files[]=ts/" dependencies.yargs="$(node -p "require('./package.json').devDependencies.yargs")"
+          npm pkg delete rustify devDependencies.yargs
           npm publish --access public
 
   verify:
