@@ -7,7 +7,7 @@
 // through, every other usage error, for every command: the middleware's own
 // output and exits come first, as in the TypeScript. These cases compare it
 // with the TypeScript, in every language yargs ships and at any terminal
-// width; the hand-back cases list what still has to reach the JavaScript.
+// width.
 //
 // The command table, the layout of every help page and yargs' strings are
 // generated from ts/cli.ts and node_modules/yargs into rs/src/cli_table.rs by
@@ -19,8 +19,8 @@ import { join } from "node:path";
 import { terminalOutput } from "../terminal-output.ts";
 import { describe, expect, test } from "../harness.ts";
 import {
-  AUTH, DEPLOY_MATCHES, ENABLED, HAVE_PTY, PTY, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, ch, exits, handedBack, has, onATerminal, page,
-  native, parity, pkg, PROFILES_FILE, run, same, type Case, type Impl, type InlineFixtures, type Route,
+  AUTH, DEPLOY_MATCHES, ENABLED, HAVE_PTY, PTY, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, ch, exits, has, onATerminal, page,
+  native, parity, pkg, PROFILES_FILE, run, same, type Case, type Impl, type InlineFixtures,
 } from "./runner.ts";
 
 // ─────────────────────────────── the table ───────────────────────────────
@@ -90,16 +90,27 @@ parity("cli: --version", [
   { name: "--version=true", args: ["--version=true"], check: exits(0) },
 ].map((c) => ({ ...c, env: WITH_ROOT, mask: VERSION_RUNTIME })));
 
-// The cases above would pass by handing back too (the package root is the
-// real one); with a stand-in package whose JavaScript only reports that it ran,
-// the binary must answer --version itself, with its package's version.
+// From an installed package: the version in its package.json, else (a
+// package.json without one, where yargs would print "unknown") the binary's
+// own.
 describe.skipIf(!ENABLED || SELF)("cli: --version is answered by the binary", () => {
   test("the version in the package root's package.json", { timeout: 60_000 }, async () => {
     const root = pkg();
     try {
       writeFileSync(join(root, "package.json"), JSON.stringify({ name: "slack-hub", version: "9.8.7" }));
       const out = await run(RS_IMPL, { args: ["--version"] }, { HOME: null, SLACK_HUB_PACKAGE_ROOT: root });
-      expect({ stdout: out.stdout, stderr: out.stderr, exit: out.exit }).toEqual({ stdout: "9.8.7 (rust, release)\n-> 9.8.7 (bun, release)\n", stderr: "", exit: 0 });
+      expect({ stdout: out.stdout, stderr: out.stderr, exit: out.exit }).toEqual({ stdout: "9.8.7 (rust, release)\n", stderr: "", exit: 0 });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  test("a package.json without a version: the binary's own", { timeout: 60_000 }, async () => {
+    const root = pkg();
+    try {
+      const out = await run(RS_IMPL, { args: ["--version"] }, { HOME: null, SLACK_HUB_PACKAGE_ROOT: root });
+      expect(out.exit).toBe(0);
+      expect(out.stderr).toBe("");
+      expect(out.stdout).toMatch(/^\d+\.\d+\.\d+\S* \(rust, release\)\n$/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -198,6 +209,15 @@ parity("cli: option shapes the native commands take", [
 
 const OPS_BOT = { ".config/slack-hub/settings.yml": "identities:\n  ops-bot: {kind: bot, env: OPS_TOKEN}\n" };
 const LEGACY_TOKEN = { env: { SLACK_TOKEN: null, SLACK_MCP_XOXP_TOKEN: "xoxp-legacy" }, files: { ...PROFILES_FILE, ".slack-cli/workspace": "other" } };
+
+// A command that only groups others, given nothing but `--` arguments:
+// yargs finds no error and runs no handler; the command ends, exit 0.
+parity("cli: a command group with no subcommand runs nothing", [
+  { name: "agent -- x", args: ["agent", "--", "x"], check: all(exits(0), (o) => expect(o.stdout + o.stderr).toBe("")) },
+  { name: "channel -- x", args: ["channel", "--", "x"], check: exits(0) },
+  { name: "relay -- x, no token", args: ["relay", "--", "x"], env: { SLACK_TOKEN: null }, check: exits(0) },
+  { name: "channel -- x, no token: the middleware's error", args: ["channel", "--", "x"], env: { SLACK_TOKEN: null }, check: all(exits(1), has("stderr", "No Slack token found")) },
+]);
 
 parity("cli: usage errors after the global middleware", [
   { name: "an unknown command", args: ["bogus"], check: fails("Unknown argument: bogus\n\nslack <command>") },
@@ -368,12 +388,3 @@ parity("cli: yargs' own failures, hidden options, UTF-16 option words", [
   { name: "--a.constructor.prototype x", args: ["sent", "--a.constructor.prototype", "x"], check: fails("Unknown argument: a") },
   { name: "--a.valueOf 1 (increment)", args: ["sent", "--a.valueOf", "1"], check: exits(1) },
 ]);
-
-// ─────────────────────────────── handed back ───────────────────────────────
-
-const HANDED_BACK: Route[] = [
-  { name: "SLACK_HUB_NO_NATIVE=1", args: ["--help"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-  // A package without a version: yargs would print "unknown".
-  { name: "--version, no version in package.json", args: ["--version"] },
-];
-handedBack("cli: what the binary hands back to the JavaScript", HANDED_BACK);

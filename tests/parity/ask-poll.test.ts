@@ -4,8 +4,7 @@
 // ts/poll.ts and ts/tick.ts (the corpus at the end).
 //
 // Every case runs the binary with the real package as its root (the ask copy
-// is in its locale packs) and RUSTIFY_HANDBACK_TRACE set, so an outcome equal
-// to the TypeScript's is the binary's own. The clock line and attribution are
+// is in its locale packs). The clock line and attribution are
 // off unless a case is about them; reactions are seeded without the pause
 // (SLACK_REACTION_SEED_GAP_MS=0). The waiting modes get their answer on the
 // first look, or look once (--waitFor --timeout 0), or give up at once
@@ -21,7 +20,7 @@ import { pollBuildClosedText, pollBuildText } from "../../ts/poll.ts";
 const QUIET = { SLACK_QUIET_TZ: "Invalid/Zone", SLACK_HUB_ATTRIBUTION: "off", SLACK_REACTION_SEED_GAP_MS: "0" };
 const q = (c: Case): Case => ({ ...c, env: { ...QUIET, ...c.env } });
 
-/** TypeScript and binary on one case; the binary must not hand back. */
+/** TypeScript and binary on one case. */
 function askParity(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED)(title, () => {
     for (const raw of cases) {
@@ -30,7 +29,7 @@ function askParity(title: string, cases: Case[]): void {
         const tsOut = await run(TS_IMPL, c);
         c.check?.(tsOut);
         expect(tsOut.signal).toBeNull();
-        const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
+        const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT });
         dump(c.name, { ts: tsOut, rs: rsOut });
         same(rsOut, tsOut);
       });
@@ -55,7 +54,7 @@ function confirmed(title: string, cases: Case[]): void {
         const cc = q({ ...c, args: [...c.args, `--code=${code}`] });
         const tsOut = await run(TS_IMPL, cc);
         c.check?.(tsOut);
-        const rsOut = await run(RS_IMPL, cc, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
+        const rsOut = await run(RS_IMPL, cc, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT });
         dump(c.name, { ts: tsOut, rs: rsOut });
         same(rsOut, tsOut);
       });

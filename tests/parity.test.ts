@@ -12,10 +12,7 @@
 //     thing normalised: it is "now + 1 hour", so it is checked to be that),
 //     and the mode of every file and directory there.
 //
-// Then the routing cases check the binary's hand-back: an invocation the Rust
-// does not implement (other commands, option values and configuration it does
-// not read) must reach the JavaScript unchanged. --help, --version and usage
-// errors are tests/parity/cli.test.ts's.
+// --help, --version and usage errors are tests/parity/cli.test.ts's.
 //
 // The binary is $RUSTIFY_BIN_DIR/slack in CI (rustify's parity job) and
 // rs/target/release/slack locally (`cargo build --release --manifest-path
@@ -25,20 +22,17 @@
 // PARITY_SELF=1 runs the TypeScript against itself. Every case has to pass
 // that way first, or it compares something that is not deterministic.
 // PARITY_DUMP=<dir> writes both outcomes of every case there, for reading.
-// PARITY_TS=dist compares against the bundle dist/cli.js instead (`bun run
-// build` first). It ships in the package, but the published `slack` runs
-// ts/cli.ts: npm does not apply publishConfig.bin.
 //
 // The runner and the fixtures every suite shares are in tests/parity/runner.ts;
 // the command groups ported after these have a file each in tests/parity/.
 import { describe, test, expect } from "./harness.ts";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  AUTH, DEPLOY, DEPLOY_MATCHES, ENABLED, ONE, PAGED, PROFILES_FILE, RAW_JSON, RS_IMPL, SELF, TS_IMPL, USERS, WIN,
-  all, ch, exits, handedBack, has, native, nativeWithRoot, onATerminal, page, paged, parity, pkg, pm, run, user,
-  type Case, type Impl, type InlineFixtures, type Outcome, type Route,
+  AUTH, DEPLOY, DEPLOY_MATCHES, ENABLED, ONE, PAGED, PROFILES_FILE, RAW_JSON, RS_IMPL, SELF, TS_IMPL, USERS,
+  all, ch, exits, has, native, nativeWithRoot, onATerminal, page, paged, parity, pkg, pm, run, user,
+  type Case, type Impl, type InlineFixtures, type Outcome,
 } from "./parity/runner.ts";
 
 
@@ -329,15 +323,6 @@ const NEWS_CASES: Case[] = [
   { name: "news: the lookup cache", args: ["news", "-l", "4"], fixtures: NEWS, files: { ".config/slack-cli/cache.json": JSON.stringify({ channels: {}, users: { "T00000001\tU00000001": { value: "alice-cached", expires: 99999999999999 } } }) } },
 ];
 
-// Every invocation here must reach the JavaScript exactly as typed, and the
-// file the published `slack` runs: ts/cli.ts, under bun. The package root's
-// ts/cli.ts only prints its arguments and runtime; its dist/cli.js, a decoy,
-// fails.
-const HANDED_BACK: Route[] = [
-  { name: "news: SLACK_HUB_NO_NATIVE=1", args: ["news"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-  { name: "SLACK_HUB_NO_NATIVE=1", args: ["search", "q"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-
-];
 
 // The process's environment and the files read before any command
 // (rs/src/config.rs, rs/src/netenv.rs, rs/src/middleware.rs).
@@ -386,11 +371,6 @@ const THREAD_CASES: Case[] = [
   })),
   { name: "thread: rate limit, no wait budget", args: ["thread", "C00000001", "1700000000.000100"], env: { SLACK_RATELIMIT_WAIT_SEC: "0" }, fixtures: { "conversations.replies": { __status: 429, __headers: { "retry-after": "1" }, ok: false } } },
 ];
-HANDED_BACK.push(
-  // Targets other than an id, and ISO stamps, are native: tests/parity/channels-users.test.ts;
-  // --json, --format and --since too: tests/parity/read.test.ts.
-  { name: "thread: no-native override", args: ["thread", "C00000001", "1700000000.000100"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-);
 
 // With a package root — installed from npm — `search` is still served natively.
 const NATIVE_WITH_ROOT: Case[] = [
@@ -452,29 +432,18 @@ parity("parity: counts yargs reads as NaN or Infinity", [
   { name: "search --count Infinity", args: ["search", "q", "--count", "Infinity"] },
 ]);
 
-handedBack("parity: what the binary hands back to the JavaScript", HANDED_BACK);
 
 describe.skipIf(!ENABLED || SELF)("parity: without bun", () => {
-  // ts/cli.ts is bun's to run (its first line asks for bun), so without bun the
-  // hand-back says bun is needed, and a node on PATH is not given the file.
-  test("without bun, a hand-back says bun is needed", { timeout: 60_000 }, async () => {
+  // The binary needs no JavaScript runtime to answer: with neither bun nor
+  // node on PATH, the outcome is the one it gives with them.
+  test("without bun or node on PATH, the same answer", { timeout: 60_000 }, async () => {
     const root = pkg();
     const path = realpathSync(mkdtempSync(join(tmpdir(), "slack-parity-path-")));
     try {
-      writeFileSync(join(path, "node"), '#!/bin/sh\necho "node was given $1" >&2\nexit 9\n', { mode: 0o755 });
-      const out = await run(RS_IMPL, { args: ["news", "--limit", "abc"] }, { SLACK_HUB_PACKAGE_ROOT: root, PATH: path });
-      const script = join(root, "ts", "cli.ts");
-      // Windows: in the words and exit code of the command prompt's shim
-      // (rs/src/js_fallback.rs missing_runtime).
-      expect({ stdout: out.stdout, stderr: out.stderr, exit: out.exit }).toEqual(WIN ? {
-        stdout: "",
-        stderr: `cannot run ${script}: it needs bun; bun was not found in PATH. See https://bun.sh\n`,
-        exit: 1,
-      } : {
-        stdout: "",
-        stderr: `cannot run ${script}: it needs bun, which could not be started (No such file or directory (os error 2)). See https://bun.sh\n`,
-        exit: 127,
-      });
+      const c = { args: ["news", "--limit", "abc"], fixtures: NEWS };
+      const withBun = await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: root });
+      const without = await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: root, PATH: path });
+      expect({ stdout: without.stdout, stderr: without.stderr, exit: without.exit }).toEqual({ stdout: withBun.stdout, stderr: withBun.stderr, exit: withBun.exit });
     } finally {
       rmSync(root, { recursive: true, force: true });
       rmSync(path, { recursive: true, force: true });

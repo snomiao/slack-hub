@@ -10,8 +10,8 @@
 // (history, replies, every page of a thread).
 import { expect } from "../harness.ts";
 import {
-  AUTH, DEPLOY_MATCHES, PROFILES_FILE, USERS, all, answers, exits, handedBack, has, native, nativeWithRoot, onATerminal, parity, user,
-  type Case, type InlineFixtures, type Outcome, type Route,
+  AUTH, DEPLOY_MATCHES, PROFILES_FILE, USERS, all, answers, exits, has, native, nativeWithRoot, onATerminal, parity, user,
+  type Case, type InlineFixtures, type Outcome,
 } from "./runner.ts";
 
 /** The mock's key for a GET fixture with these params (tests/mock.ts). */
@@ -405,7 +405,7 @@ const WHO: Case[] = [
   { name: "@who: an unknown identity, before anything else", args: ["@nobody", "msgs"], files: ID_FILES, check: all(exits(2), noRequests) },
 ];
 
-// ─────────────────────────────── hand-back ───────────────────────────────
+// ─────────────────────────────── values given twice ───────────────────────────────
 
 // Values given twice: the TypeScript carries on with the array yargs makes.
 // A limit is written as `String()` writes it ("1,2"), a format array is no
@@ -451,11 +451,6 @@ const SHAPES: Case[] = [
   { name: "dump, a message from 1965 in New York", args: ["dump", "-d", "30000"], env: { TZ: "America/New_York" }, fixtures: { ...DUMP, [hist("C00000002", "200")]: { ok: true, messages: [{ ts: "-157766400.000000", text: "old" }] } } },
 ];
 
-const HANDED_BACK: Route[] = [
-  { name: "hand-back: read, SLACK_HUB_NO_NATIVE=1", args: ["read", "#general"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-  { name: "hand-back: dump, SLACK_HUB_NO_NATIVE=1", args: ["dump"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-  { name: "hand-back: thread --json, SLACK_HUB_NO_NATIVE=1", args: [...T, "--json"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-];
 
 // What JavaScript itself decides: a capital sigma's lower case, the RegExp a
 // mention id makes, JSON with a lone surrogate (printed as text: U+FFFD).
@@ -499,7 +494,6 @@ native("native: read/thread/dump, JSON serde_json alone does not read", RUNTIME.
 })));
 parity("parity: read/thread/dump, values given twice", TWICE);
 parity("parity: read/thread/dump, shapes the runtime settles", SHAPES);
-handedBack("parity: read/thread/dump shapes handed back", HANDED_BACK);
 onATerminal("parity: read/dump on a terminal", TERMINAL);
 nativeWithRoot("parity: read/thread/dump installed from npm", INSTALLED);
 

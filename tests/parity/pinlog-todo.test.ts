@@ -2,9 +2,7 @@
 // ls|set|flag|doctor` and `mytodo ls` (rs/src/{pinlog,readback,todo}.rs),
 // against ts/cli.ts.
 //
-// Every case runs the binary with the real package as its root and
-// RUSTIFY_HANDBACK_TRACE set, so an outcome equal to the TypeScript's is the
-// binary's own (a hand-back would print the trace line).
+// Every case runs the binary with the real package as its root.
 //
 // Most cases drop the quiet-hours clock (SLACK_QUIET_TZ=Invalid/Zone) and
 // attribution (SLACK_HUB_ATTRIBUTION=off); the ones about them keep them. The
@@ -19,10 +17,10 @@ import {
 } from "./runner.ts";
 
 const QUIET = { SLACK_QUIET_TZ: "Invalid/Zone", SLACK_HUB_ATTRIBUTION: "off" };
-const NATIVE_ENV = SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" };
+const NATIVE_ENV = SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT };
 const quiet = (c: Case): Case => ({ ...c, env: { ...QUIET, ...c.env } });
 
-/** TypeScript and binary on one case; the binary must not hand back. */
+/** TypeScript and binary on one case. */
 function nativeParity(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED)(title, () => {
     for (const c of cases) {

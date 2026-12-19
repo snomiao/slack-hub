@@ -15,13 +15,11 @@
 // children's requests land in the same mock, and their sent-log marks in the
 // same file.
 //
-// The binary runs with the real package as its root and with
-// RUSTIFY_HANDBACK_TRACE set, so an outcome equal to the TypeScript's is the
-// binary's own.
+// The binary runs with the real package as its root.
 import { describe, expect } from "../harness.ts";
 import { dirname, join } from "node:path";
 import { mkdirSync } from "node:fs";
-import { cpSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { ENABLED, WIN, withoutCheck, caseTest, modeIs, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, has, native, pkg, run, same, user, type Case, type InlineFixtures, type NativeCase, type Outcome } from "./runner.ts";
 import { VERSION } from "../../sdk/version.ts";
 import { askBuildResolvedText, askBuildText, askBuildVoidText } from "../../ts/ask.ts";
@@ -192,7 +190,7 @@ const ENV = {
  *  happen there, so only the two outcomes are compared. */
 const withFakes = (c: Case): Case => ({ ...(WIN ? withoutCheck(c) : c), files: { ...FAKES, ...c.files }, modes: { ...FAKE_MODES, ...c.modes }, env: { ...ENV, ...c.env } });
 
-/** TypeScript and binary on one case; the binary must not hand back. */
+/** TypeScript and binary on one case. */
 function bookParity(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED)(title, () => {
     for (const raw of cases) {
@@ -201,7 +199,7 @@ function bookParity(title: string, cases: Case[]): void {
         const tsOut = await run(TS_IMPL, c);
         c.check?.(tsOut);
         expect(tsOut.signal).toBe(c.killAfter === undefined ? null : "SIGTERM");
-        const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
+        const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT });
         dump(c.name, { ts: tsOut, rs: rsOut });
         same(rsOut, tsOut);
       });
@@ -401,16 +399,14 @@ const IDENTITIES: Case[] = [
 ];
 bookParity("ask --pending: identities", IDENTITIES);
 
-/** The collect a push runs is the binary itself, answering natively: with a
- *  package whose JavaScript only prints its arguments (its locale packs the
- *  real ones, which ask reads), a child that handed back would leave its
- *  requests and its sent-log mark out. */
+/** The collect a push runs is the binary itself, from an installed package
+ *  (its locale packs the real ones, which ask reads): the child's requests
+ *  and its sent-log mark are part of the outcome. */
 describe.skipIf(!ENABLED || SELF)("ask --pending --push: the collect is the binary's own", () => {
   for (const raw of [PUSH[0]!, IDENTITIES[0]!, PUSH[PUSH.length - 1]!]) {
     const c = withFakes(raw);
     caseTest(c, 90_000, async () => {
       const root = pkg();
-      cpSync(join(ROOT, "locales"), join(root, "locales"), { recursive: true });
       try {
         const tsOut = await run(TS_IMPL, c);
         const rsOut = await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: root });
@@ -474,7 +470,7 @@ native("ask --pending: answered natively", [
   } }),
 ]);
 
-// ─────────────────────────── what still hands back ───────────────────────────
+// ─────────────────────────── Date.parse forms ───────────────────────────
 
 // sentlog.ts parseSince's Date.parse forms, read as bun reads them
 // (rs/src/js_date.rs, V8's DateParser).

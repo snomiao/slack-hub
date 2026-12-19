@@ -2,10 +2,8 @@
 // on (rs/src/{gate,quiet,urlguard,escapes,mentions,guards,locales,sentlog,
 // attribution}.rs), against ts/cli.ts runSend/cmdSend.
 //
-// Every case runs the binary with the real package as its root and
-// RUSTIFY_HANDBACK_TRACE set: the root is where the locale packs are (the
-// choice hint reads them), and a hand-back would print the trace line, so
-// an outcome equal to the TypeScript's is the binary's own.
+// Every case runs the binary with the real package as its root: the root is
+// where the locale packs are (the choice hint reads them).
 //
 // Most cases drop the quiet-hours clock (SLACK_QUIET_TZ=Invalid/Zone) and
 // attribution (SLACK_HUB_ATTRIBUTION=off); the ones about them keep them,
@@ -16,15 +14,15 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  native, stdinOnWindows, caseTest, ENABLED, HERE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, onATerminal, run, same, user,
-  type Case, type InlineFixtures, type Outcome, type Route,
+  native, stdinOnWindows, caseTest, ENABLED, HERE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, has, onATerminal, run, same, user,
+  type Case, type InlineFixtures, type Outcome,
 } from "./runner.ts";
 import { bunGives } from "./write-text.ts";
 import { answers, native as nativeCases } from "./runner.ts";
 
 const QUIET = { SLACK_QUIET_TZ: "Invalid/Zone", SLACK_HUB_ATTRIBUTION: "off" };
 
-/** TypeScript and binary on one case; the binary must not hand back. */
+/** TypeScript and binary on one case. */
 function sendParity(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED)(title, () => {
     for (const c of cases) {
@@ -32,7 +30,7 @@ function sendParity(title: string, cases: Case[]): void {
         const tsOut = await run(TS_IMPL, c);
         c.check?.(tsOut);
         expect(tsOut.signal).toBeNull();
-        const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
+        const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT });
         dump(c.name, { ts: tsOut, rs: rsOut });
         same(rsOut, tsOut);
       });
@@ -123,7 +121,7 @@ function confirmed(title: string, cases: Case[]): void {
         const cc = q({ ...c, args: [...c.args, `--code=${code}`] });
         const tsOut = await run(TS_IMPL, cc);
         c.check?.(tsOut);
-        const rsOut = await run(RS_IMPL, cc, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
+        const rsOut = await run(RS_IMPL, cc, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT });
         dump(c.name, { ts: tsOut, rs: rsOut });
         same(rsOut, tsOut);
       });
@@ -327,7 +325,7 @@ confirmed("parity: send, confirmed", SENT);
 confirmed("parity: send --as-bot, confirmed", AS_BOT_SENT);
 confirmed("parity: send with attribution and the sent log", LOGGED);
 
-// ─────────────────────────────── hand-backs ───────────────────────────────
+// ─────────────────────────────── command-line shapes ───────────────────────────────
 
 // Every shape yargs takes, read by rs/src/yargs.rs: usage errors and help are
 // yargs' own (answered before the handler), the rest reaches the handler as
@@ -373,10 +371,6 @@ native("native: send's gate, a recipient in Casablanca", [
   },
 ]);
 
-// What the binary leaves to the JavaScript: argv values it does not carry,
-// and states it cannot vouch for, before anything is sent.
-const HANDED_BACK: Route[] = [
-];
 sendParity("parity: send's command lines, as yargs reads them", SHAPES.map(q));
 
 // On a terminal the gate names the thread's people (threadMsgLine): the
@@ -384,7 +378,6 @@ sendParity("parity: send's command lines, as yargs reads them", SHAPES.map(q));
 onATerminal("parity: send's gate on a terminal", [
   { name: "terminal: a thread of people, each named", args: ["send", "#general:1700000000.000100", "x"], fixtures: { ...BASE, "conversations.replies": HISTORY([{ user: "U00000001", ts: "1700000000.000100", text: "root" }, { user: "U00000002", ts: "1700000001.000100", text: "two" }, { user: "U00000003", ts: "1700000002.000100", text: "" }, { user: "U00000005", ts: "1700000003.000100", text: "four" }]) }, check: all(has("stdout", "@Ca$&rol $$ $` $'"), has("stdout", "@Alice: root — THREAD REPLY")) },
 ].map(q));
-handedBack("parity: send states handed back", HANDED_BACK);
 
 // A name with a capital sigma to compare the message's @alice with, lower-
 // cased as JavaScript does (Final_Sigma); the message from stdin.

@@ -8,18 +8,16 @@
 // until the job it queued is done or failed (and its callback has run), so
 // the requests the worker's command made and the files it left are part of
 // the outcome. The job id (time and random letters) is masked; its times are
-// ISO times of the run. The binary runs with the real package as its root and
-// RUSTIFY_HANDBACK_TRACE set, which its worker and the worker's command
-// inherit: a hand-back anywhere shows in what a failed job records.
+// ISO times of the run. The binary runs with the real package as its root.
 import { describe, expect } from "../harness.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  caseTest, modeIs, seps, stdinOnWindows, WIN, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, answers, dump, exits, handedBack, has, native, run, same,
-  type Case, type InlineFixtures, type Outcome, type Route,
+  caseTest, modeIs, seps, stdinOnWindows, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, answers, dump, exits, has, native, run, same,
+  type Case, type InlineFixtures, type Outcome,
 } from "./runner.ts";
 
-const NATIVE_ENV = SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" };
+const NATIVE_ENV = SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT };
 
 function jobsParity(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED)(title, () => {
@@ -158,7 +156,7 @@ const WORKER: Case[] = [
   { name: "_post-worker: a command whose output is no JSON", args: ["_post-worker", `{home}/${JOBS}/m0000001-aaaa.json`], fixtures: BASE, files: { [`${JOBS}/m0000001-aaaa.json`]: job({ jobId: "m0000001-aaaa", status: "queued", forwardArgs: ["auth", "ls"] }) }, check: (o) => expect(o.files[`${JOBS}/m0000001-aaaa.json`]).toContain('"status": "done"') },
 ];
 
-// What the worker and `jobs` used to hand back: a missing job file is the
+// What the worker and `jobs` once left to the TypeScript: a missing job file is the
 // error bun's fs throws; a job file of a shape slack-hub never writes, which
 // the TypeScript meets with a SyntaxError or TypeError in its runtime's
 // words, is one plain line of the binary's own.
@@ -173,12 +171,9 @@ native("native: job files slack-hub did not write", [
   { name: "jobs: a status that is not a string", args: ["jobs"], files: { [`${JOBS}/m0000001-aaaa.json`]: job({ jobId: "m0000001-aaaa", status: 5 }) }, expect: (o) => answers({ stderr: `<tmp>/home/${JOBS}/m0000001-aaaa.json: not a job file slack-hub wrote\n`, exit: 1 })({ ...o, stderr: seps(o.stderr) }) },
 ]);
 
-const HANDED_BACK: Route[] = [
-];
 
 jobsParity("parity: --async queues the command", QUEUE);
 jobsParity("parity: --async that queues nothing", NOT_QUEUED);
 jobsParity("parity: jobs", JOBS_CASES);
 jobsParity("parity: _post-worker", WORKER);
-jobsParity("parity: jobs and the worker, formerly handed back", FORMERLY_HANDED_BACK);
-handedBack("parity: jobs and the worker hand back", HANDED_BACK);
+jobsParity("parity: jobs and the worker, odd job files", FORMERLY_HANDED_BACK);

@@ -8,8 +8,7 @@
 // are aged with `ages` so `inbox nudge` measures the same waits.
 //
 // Usage errors and --help are answered natively by yargs.rs before a
-// handler runs; the cases below include some. Files the YAML reader does
-// not prove are handed back: the last section lists them. `inbox listen`
+// handler runs; the cases below include some. `inbox listen`
 // has its cases in tests/parity/realtime.test.ts.
 //
 // yaml-stringify.ts holds a corpus of values; the test at the bottom checks
@@ -350,7 +349,7 @@ parity("parity: inbox ls", INBOX_LS);
 parity("parity: inbox nudge", INBOX_NUDGE);
 parity("parity: done", DONE);
 
-// ─────────────────────── what used to be handed back ───────────────────────
+// ─────────────────────── what JavaScript itself reads ───────────────────────
 
 // Files bun reads with its own YAML parser (anchors, tags, broken files), a
 // registry that is a directory, subscriptions written as a list: the binary
@@ -374,7 +373,7 @@ const FORMERLY_HANDED_BACK: Case[] = [
   { name: "inbox listen: --thread twice lets nothing by", args: ["inbox", "listen", "--timeout", "0", "--thread", "1700000000.000100", "--thread", "x"], files: { [inboxFile("1700000000.000100")]: entry("1700000000.000100") }, check: (o) => expect(o.stdout).toBe("") },
 ];
 
-parity("parity: scope commands the binary used to hand back", FORMERLY_HANDED_BACK);
+parity("parity: scope commands, files only bun reads", FORMERLY_HANDED_BACK);
 
 // The binary's own answers, where the TypeScript would go on with an option
 // given twice as an array, or (inbox files whose ts are not numbers) sort by

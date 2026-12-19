@@ -3,9 +3,7 @@
 // (`list`), `download` and `upload` (rs/src/channel_write.rs, rs/src/files.rs),
 // against ts/cli.ts.
 //
-// Every case runs the binary with the real package as its root and
-// RUSTIFY_HANDBACK_TRACE set, so an outcome equal to the TypeScript's is the
-// binary's own (a hand-back would print the trace line). The files a download
+// Every case runs the binary with the real package as its root. The files a download
 // writes are compared with everything else under HOME; the bytes an upload
 // sends are in its recorded request.
 //
@@ -16,15 +14,15 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync, zstdCompressSync } from "node:zlib";
 import {
-  caseTest, ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, onATerminal, run, same,
-  type Case, type InlineFixtures, type Outcome, type Route,
+  caseTest, ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, has, onATerminal, run, same,
+  type Case, type InlineFixtures, type Outcome,
 } from "./runner.ts";
 
 const QUIET = { SLACK_QUIET_TZ: "Invalid/Zone" };
 const q = (c: Case): Case => ({ ...c, env: { ...QUIET, ...c.env } });
-const NATIVE_ENV = SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" };
+const NATIVE_ENV = SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT };
 
-/** TypeScript and binary on one case; the binary must not hand back. */
+/** TypeScript and binary on one case. */
 function native(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED)(title, () => {
     for (const c of cases.map(q)) {
@@ -394,11 +392,6 @@ const UPLOAD_SENT: Case[] = [
   { name: "upload: a directory, sent", args: ["upload", "#general", "docs"], files: TXT, fixtures: WORLD, check: all(exits(1), called("files.getUploadURLExternal")) },
 ];
 
-// ─────────────────────────────── handed back ───────────────────────────────
-
-const HANDED_BACK: Route[] = [
-];
-
 // What JavaScript itself decides: a capital sigma's lower case, a file: URL
 // fetch reads, a redirect fetch follows.
 const RUNTIME: Case[] = [
@@ -444,7 +437,6 @@ native("parity: upload", UPLOAD);
 confirmed("parity: upload, sent", UPLOAD_SENT);
 native("parity: channel writes and files with -w", WORKSPACES);
 native("parity: channel writes and files, what JavaScript itself decides", RUNTIME);
-handedBack("parity: channel writes and files handed back", HANDED_BACK.map((r) => ({ ...r, env: { ...QUIET, ...r.env } })));
 onATerminal("parity: channel writes and files on a terminal", TERMINAL.map(q));
 
 // A rename refused with an error named like one of Object.prototype's

@@ -10,9 +10,7 @@
 //     (rs/src/middleware.rs, rs/src/bot_intent.rs).
 //
 // The cases run search, news and thread, the commands served natively, so
-// every outcome below is the Rust's own. The refusals of writes are the
-// binary's own for `send`; the other writes (`react`, …) pass through the
-// hand-back until each is dispatched natively.
+// every outcome below is the Rust's own.
 //
 // settings-yaml.ts holds a corpus of settings.yml documents; the test at the
 // bottom checks that bun still reads each as settings-yaml.json records,
@@ -20,7 +18,7 @@
 import { describe, test, expect } from "../harness.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ENABLED, WIN, answers, caseTest, native, seps, HERE, ONE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, parity, run, same, type Case, type InlineFixtures, type Outcome, type Route } from "./runner.ts";
+import { ENABLED, WIN, answers, caseTest, native, seps, HERE, ONE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, has, parity, run, same, type Case, type InlineFixtures, type Outcome } from "./runner.ts";
 import { YAML_CASES, bunReads } from "./settings-yaml.ts";
 import { DOTENV_CASES, bunLoads } from "./dotenv-corpus.ts";
 
@@ -268,14 +266,6 @@ describe.skipIf(!ENABLED || SELF)("parity: writes the middleware refuses", () =>
     });
   }
 });
-
-// ─────────────────────────────── hand-backs ───────────────────────────────
-
-// What the Rust does not read, so the JavaScript answers.
-const HANDED_BACK: Route[] = [
-];
-
-handedBack("parity: what the middleware hands back to the JavaScript", HANDED_BACK);
 
 // ─────────────────────────────── the YAML corpus ───────────────────────────────
 

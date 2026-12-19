@@ -4,9 +4,7 @@
 // ECMAScript regex engine) and the sent log (rs/src/sentlog.rs). See
 // tests/parity.test.ts for what a case compares.
 //
-// Every case runs the binary with the real package as its root and
-// RUSTIFY_HANDBACK_TRACE set, so an outcome equal to the TypeScript's is the
-// binary's own: a hand-back would print the trace line.
+// Every case runs the binary with the real package as its root.
 //
 // `outbox add` names its file after the time and its pid: the runner makes
 // that `<now>-<pid>.yml` (outboxName). `sent` reads a sent.sqlite the case
@@ -28,7 +26,7 @@ import {
 } from "./runner.ts";
 import { redactJson } from "./redact-corpus.ts";
 
-/** TypeScript and binary on one case; the binary must not hand back. */
+/** TypeScript and binary on one case. */
 function nativeParity(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED)(title, () => {
     for (const c of cases) {
@@ -36,7 +34,7 @@ function nativeParity(title: string, cases: Case[]): void {
         const tsOut = await run(TS_IMPL, c);
         c.check?.(tsOut);
         expect(tsOut.signal).toBeNull();
-        const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
+        const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT });
         dump(c.name, { ts: tsOut, rs: rsOut });
         same(rsOut, tsOut);
       });
@@ -402,9 +400,9 @@ nativeParity("parity: outbox ls", LS);
 nativeParity("parity: outbox flush", FLUSH);
 nativeParity("parity: sent", SENT);
 
-// ─────────────────────────────── hand-backs ───────────────────────────────
+// ─────────────────────────────── formerly refused ───────────────────────────────
 
-// What the binary used to hand back, answered as the TypeScript answers it.
+// What the binary once left to the TypeScript, answered as the TypeScript answers it.
 const FORMERLY_HANDED_BACK: Case[] = [
   { name: "outbox ls: a file with an anchor and an alias", args: ["outbox", "ls"], files: { [`${OUTBOX}/a.yml`]: "to: &x board\ntext: *x\n" } },
   { name: "outbox ls: a file bun fails on is skipped", args: ["outbox", "ls"], files: { [`${OUTBOX}/a.yml`]: "to: [board\n", [`${OUTBOX}/b.yml`]: "to: board\ntext: x\n" } },
@@ -434,7 +432,7 @@ const FORMERLY_HANDED_BACK: Case[] = [
   { name: "sent: text that is not UTF-8", args: ["sent"], env: { TZ: "Asia/Tokyo" }, sqlite: { [DB]: `${SCHEMA}INSERT INTO sent (kind, channel, ts, text, sent_at, pid, cwd) VALUES ('send', 'C1', '1.2', CAST(x'61ff62' AS TEXT), 1, 2, '/');\n` } },
 ];
 
-nativeParity("parity: outbox and sent, formerly handed back", FORMERLY_HANDED_BACK);
+nativeParity("parity: outbox and sent, as the TypeScript answers them", FORMERLY_HANDED_BACK);
 
 // The binary's own answers: an option given twice (which the TypeScript goes
 // on with as an array), a row the text format would meet with a TypeError.

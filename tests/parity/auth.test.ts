@@ -16,8 +16,8 @@ import { describe, test, expect } from "../harness.ts";
 import { createServer, type Socket } from "node:net";
 import {
   modeIs, WIN, AUTH, ENABLED, PROFILES_FILE, ROOT, RS_IMPL, TS_IMPL,
-  all, answers, exits, handedBack, has, native, parity, run, same,
-  type Case, type InlineFixtures, type NativeCase, type Outcome, type Route,
+  all, answers, exits, has, native, parity, run, same,
+  type Case, type InlineFixtures, type NativeCase, type Outcome,
 } from "./runner.ts";
 import { VERSION } from "../../sdk/version.ts";
 
@@ -307,7 +307,7 @@ parity("parity: auth token and login (saving a token)", SAVES);
 parity("parity: auth save, use and logout", WRITES);
 parity("parity: relay init and health", RELAY);
 
-// ─────────────────────────────── handed back ───────────────────────────────
+// ─────────────────────────────── yargs ───────────────────────────────
 
 // Help, usage errors and what yargs answers itself, read by rs/src/yargs.rs
 // (tests/parity/cli.test.ts has the rest).
@@ -323,12 +323,7 @@ const YARGS: Case[] = [
 ];
 parity("parity: auth and relay help and usage errors", YARGS);
 
-// Only the override sends an invocation to the JavaScript now.
-const HANDED_BACK: Route[] = [
-  { name: "auth: no-native override", args: ["auth", "token"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-];
 
-handedBack("parity: auth and relay invocations handed back", HANDED_BACK);
 
 // ─────────────────── answered by the binary alone ───────────────────
 // Where the TypeScript's answer is its runtime's: yargs' help in another

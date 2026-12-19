@@ -25,8 +25,8 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import {
   AUTH, PROFILES_FILE, WIN, modeIs, withoutCheck,
-  all, answers, exits, handedBack, has, native, onATerminal, parity,
-  type Case, type NativeCase, type Outcome, type Route, type Setup,
+  all, answers, exits, has, native, onATerminal, parity,
+  type Case, type NativeCase, type Outcome, type Setup,
 } from "./runner.ts";
 
 const LINUX = process.platform === "linux";
@@ -733,10 +733,6 @@ const FIREFOX_NATIVE: NativeCase[] = [
   },
 ];
 
-// Only the override sends an invocation to the JavaScript now.
-const HANDED_BACK: Route[] = [
-  { name: "auth cookie: no-native override", args: ["auth", "cookie", "--yes"], files: profiles(), env: { SLACK_HUB_NO_NATIVE: "1" } },
-];
 
 // ─────────────────────────────── tests ───────────────────────────────
 
@@ -778,11 +774,10 @@ parity("parity: what the readers read as JavaScript does", onWindows(noRealKeych
 native("native: auth firefox, which on Windows the TypeScript ends at EBUSY", noRealKeychain(FIREFOX_NATIVE));
 parity("parity: macOS' Keychain", MAC_CASES);
 // JSON that JSON.parse reads and serde_json alone does not: read here too.
-parity("parity: auth login chrome, what JavaScript itself decides", browsersOnWindows(noRealKeychain([
+parity("parity: auth login chrome, what JavaScript itself decides", onWindows(noRealKeychain([
   {
     name: "auth login chrome: a Local State JSON.parse reads and serde_json does not", args: ["auth", "login", "chrome"],
     files: { [`${CHROME}/Local State`]: '{"x":1e400,"profile":{}}' }, build: (h) => chromeSessions(h, "Default", [ACME]),
   },
 ])));
 onATerminal("parity: auth's prompts on a terminal", noRealKeychain(TERMINAL));
-handedBack("parity: auth imports handed back", noRealKeychain(HANDED_BACK));

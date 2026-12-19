@@ -2,9 +2,7 @@
 // `schedule send|ls|rm` and `doctor` (rs/src/{reply,edit,delete,react,
 // schedule,doctor}.rs), against ts/cli.ts.
 //
-// Every case runs the binary with the real package as its root and
-// RUSTIFY_HANDBACK_TRACE set, so an outcome equal to the TypeScript's is the
-// binary's own (a hand-back would print the trace line).
+// Every case runs the binary with the real package as its root.
 //
 // Most cases drop the quiet-hours clock (SLACK_QUIET_TZ=Invalid/Zone) and
 // attribution (SLACK_HUB_ATTRIBUTION=off); the ones about them keep them,
@@ -14,8 +12,8 @@ import { spawnSync } from "node:child_process";
 import { readlinkSync } from "node:fs";
 import { join } from "node:path";
 import {
-  stdinOnWindows, caseTest, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, onATerminal, run, same, user,
-  type Case, type InlineFixtures, type Outcome, type Route,
+  stdinOnWindows, caseTest, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, has, onATerminal, run, same, user,
+  type Case, type InlineFixtures, type Outcome,
 } from "./runner.ts";
 import { answers, native as nativeCases } from "./runner.ts";
 import { askBuildResolvedText, askBuildText, askBuildVoidText } from "../../ts/ask.ts";
@@ -23,9 +21,9 @@ import { pollBuildText } from "../../ts/poll.ts";
 
 const QUIET = { SLACK_QUIET_TZ: "Invalid/Zone", SLACK_HUB_ATTRIBUTION: "off" };
 const q = (c: Case): Case => ({ ...c, env: { ...QUIET, ...c.env } });
-const NATIVE_ENV = SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" };
+const NATIVE_ENV = SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT };
 
-/** TypeScript and binary on one case; the binary must not hand back. */
+/** TypeScript and binary on one case. */
 function familyParity(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED)(title, () => {
     for (const c of cases) {
@@ -357,7 +355,6 @@ const REPLIED: Case[] = [
   { name: "replied: --broadcast", args: ["reply", `#general:${TS1}`, "on it", "--broadcast"], fixtures: REPLY_FX, check: bodyOf("chat.postMessage", '"reply_broadcast":true') },
 ];
 
-
 // ─────────────────────────────── edit, tick ───────────────────────────────
 
 const ASK_OPEN = askBuildText("Ship it?", "Background.", ["yes", "no"], [], true, "en");
@@ -449,14 +446,8 @@ confirmed("parity: tick, confirmed", TICKED.map(q));
 // On a terminal bun colours console.error red, but not process.stderr.write,
 // which edit's mention warnings go through.
 onATerminal("parity: edit on a terminal", [
-  { name: "terminal: edit's warnings, plain and red", args: ["edit", `#general:${TS1}`, "cc @nobody"], env: { ...QUIET, SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" }, fixtures: BASE, check: has("stdout", "warn: ") },
+  { name: "terminal: edit's warnings, plain and red", args: ["edit", `#general:${TS1}`, "cc @nobody"], env: { ...QUIET, SLACK_HUB_PACKAGE_ROOT: ROOT }, fixtures: BASE, check: has("stdout", "warn: ") },
 ]);
-
-// ─────────────────────────────── hand-backs ───────────────────────────────
-
-const HANDED_BACK: Route[] = [
-];
-handedBack("parity: the send family's states handed back", HANDED_BACK);
 
 // reply's text from stdin, with a capital sigma among the names to compare
 // its @alice with: lower-cased as JavaScript does (Final_Sigma).
@@ -504,7 +495,6 @@ nativeCases("native: the send family's options given twice", [
   { name: "twice: react --channel-id", args: ["react", `#general:${TS1}`, "eyes", "--channel-id", "C1", "--channel-id", "C2"], fixtures: BASE, expect: all(twice("channel-id"), (o: Outcome) => expect(o.requests).toEqual([])) },
   { name: "twice: schedule rm --channel-id", args: ["schedule", "rm", "#general", "Q00000001", "--channel-id", "C1", "--channel-id", "C2"], fixtures: BASE, expect: twice("channel-id") },
 ].map((c) => ({ ...c, env: QUIET })));
-
 
 // ─────────────────────────────── the corpus ───────────────────────────────
 

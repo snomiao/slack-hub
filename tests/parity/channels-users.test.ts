@@ -10,8 +10,8 @@ import { describe, test, expect } from "../harness.ts";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import {
-  PROFILES_FILE, ROOT, all, answers, exits, handedBack, has, native, nativeWithRoot, onATerminal, parity,
-  type Case, type InlineFixtures, type NativeCase, type Outcome, type Route,
+  PROFILES_FILE, ROOT, all, answers, exits, has, native, nativeWithRoot, onATerminal, parity,
+  type Case, type InlineFixtures, type NativeCase, type Outcome,
 } from "./runner.ts";
 
 /** The mock's key for a GET fixture with these params (tests/mock.ts). */
@@ -375,7 +375,7 @@ const SETTINGS: Case[] = [
   { name: "@who: a user identity without its token", args: ["@carol", "usr", "ls"], files: ID_FILES, check: exits(2) },
 ];
 
-// ─────────────────────────────── hand-back ───────────────────────────────
+// ─────────────────────────────── the command line ───────────────────────────────
 
 // What yargs answers (rs/src/yargs.rs): help, and the usage errors before or
 // after the middleware; and what it parses that the old per-command parser
@@ -431,12 +431,6 @@ const ZONES_NATIVE: NativeCase[] = [
   { name: "user ls, TZ from a dotenv file", args: ["user", "ls"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=Asia/Tokyo\n" }, fixtures: ROSTER_FX, expect: (o) => { expect(o.exit).toBe(0); expect(o.stdout).toContain("@alice  U00000001") } },
 ];
 
-const HANDED_BACK: Route[] = [
-  // NaN from yargs: rs/src/yargs.rs hands the whole command line back.
-  // A lower case this binary is not sure of, before any request.
-  // States and answers the TypeScript would meet in its runtime's words.
-  { name: "hand-back: channel ls, SLACK_HUB_NO_NATIVE=1", args: ["channel", "ls"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-];
 
 const RUNTIME: Case[] = [
   { name: "runtime: a filter with a capital sigma", args: ["channel", "ls", "-f", "Σ"] },
@@ -488,16 +482,13 @@ native("native: a file: base URL", [
 parity("parity: channel/user, option values and shapes", SHAPES);
 parity("parity: user ls/get, a local zone not named", ZONES);
 native("native: user ls, a local zone rs/src/tz.rs does not name yet", ZONES_NATIVE);
-handedBack("parity: channel/user/thread shapes handed back", HANDED_BACK);
 onATerminal("parity: channel/user on a terminal", TERMINAL);
 nativeWithRoot("parity: channel/user/thread installed from npm", INSTALLED);
 
-// conversations.open is a write: once it is sent, the binary cannot hand the
-// invocation back (the JavaScript would send it again). Its failures are the
-// TypeScript's own texts (FAILURES above), and so is a `null` answer's: the
-// TypeError bun throws at `body.ok`, which rs/src/api.rs gives once the
-// hand-back is gone.
-parity("parity: after a write, nothing is handed back", [
+// conversations.open is a write. Its failures are the TypeScript's own texts
+// (FAILURES above), and so is a `null` answer's: the TypeError bun throws at
+// `body.ok`, which rs/src/api.rs gives.
+parity("parity: after a write, the TypeScript's own failures", [
   {
     name: "conversations.open answers `null`", args: ["channel", "get", "@me"], fixtures: { ...NO_SELF_DM, "conversations.open": { __raw: "null" } },
     check: all(exits(1), has("stderr", "null is not an object (evaluating 'body.ok')"), requested("conversations.open", 1)),

@@ -5,21 +5,19 @@
 // cmdDrafts, cmdDraftGet, the drafts handlers, cmdLists and
 // cmdListsCreate/Add/Set/Share.
 //
-// Every case runs the binary with RUSTIFY_HANDBACK_TRACE set, so a hand-back
-// would print the trace line: an outcome equal to the TypeScript's is the
-// binary's own. Gates drop the quiet-hours clock (SLACK_QUIET_TZ=Invalid/Zone)
+// Gates drop the quiet-hours clock (SLACK_QUIET_TZ=Invalid/Zone)
 // except the cases about it, whose minute the runner normalises. A case that
 // passes the code reads it from the TypeScript's preview first.
 import { describe, expect } from "../harness.ts";
 import {
-  caseTest, ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, native, run, same, user,
-  type Case, type InlineFixtures, type Outcome, type Route,
+  caseTest, ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, has, native, run, same, user,
+  type Case, type InlineFixtures, type Outcome,
 } from "./runner.ts";
 
 const QUIET = { SLACK_QUIET_TZ: "Invalid/Zone" };
 const SESSION = { SLACK_TOKEN: "xoxc-session", SLACK_COOKIE: "xoxd-c" };
 
-/** TypeScript and binary on one case; the binary must not hand back. */
+/** TypeScript and binary on one case. */
 function sessionParity(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED)(title, () => {
     for (const c of cases) {
@@ -27,7 +25,7 @@ function sessionParity(title: string, cases: Case[]): void {
         const tsOut = await run(TS_IMPL, c);
         c.check?.(tsOut);
         expect(tsOut.signal).toBeNull();
-        const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
+        const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT });
         dump(c.name, { ts: tsOut, rs: rsOut });
         same(rsOut, tsOut);
       });
@@ -58,7 +56,7 @@ function confirmed(title: string, cases: Case[]): void {
         const cc = q({ ...c, args: [...c.args, `--code=${code}`] });
         const tsOut = await run(TS_IMPL, cc);
         c.check?.(tsOut);
-        const rsOut = await run(RS_IMPL, cc, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
+        const rsOut = await run(RS_IMPL, cc, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT });
         dump(c.name, { ts: tsOut, rs: rsOut });
         same(rsOut, tsOut);
       });
@@ -412,10 +410,6 @@ sessionParity("parity: drafts, what JavaScript itself decides", [
 ]);
 confirmed("parity: lists written", LISTS_WRITTEN);
 
-// What still goes to the JavaScript.
-const HANDED_BACK: Route[] = [
-];
-handedBack("parity: session APIs handed back", HANDED_BACK);
 
 // sortTodos with a ts that is no number: the comparator's NaN is 0 (equal)
 // to Array.prototype.sort, and both sorts are stable.
