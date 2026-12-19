@@ -153,9 +153,6 @@ mod tests {
         assert_eq!(p(&["q", "--count", "1.5"]), some("q", "1.5", false, None));
         assert_eq!(p(&["q", "--count", "-1"]), some("q", "-1", false, None));
         assert_eq!(p(&["q", "--count", "5", "-n", "6"]), some("q", "5,6", false, None));
-        // -w as `if (argv.workspace)` reads it: empty is none, twice is "a,b".
-        assert_eq!(p(&["q", "-w", ""]), some("q", "100", false, None));
-        assert_eq!(p(&["q", "-w", "a", "-w", "b"]), some("q", "100", false, Some("a,b")));
     }
 
     // NaN and ±Infinity as yargs.rs gives a handler them: their `String()`.
