@@ -5,7 +5,7 @@
 //! cmdListsCreate/Add/Set/Share and the schema and cell model of
 //! ts/lists.ts.
 
-use crate::api::{Api, Fail, Res};
+use crate::api::{Api, Res};
 use crate::config::Config;
 use crate::gate::{self, SelfId};
 use crate::middleware::Ready;
@@ -107,7 +107,6 @@ fn slice_end(len: usize, n: f64) -> usize {
 
 fn fail(e: Stop) -> ! {
     match e {
-        Stop::HandBack => out::hand_back(),
         Stop::Error(m) => cli::fail(&gate::friendly_slack_error(&m)),
     }
 }
@@ -156,7 +155,7 @@ pub fn read(ready: &Ready, argv: &Argv) -> ! {
     if !as_bot {
         ready.tok();
     }
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     let Some(list_id) = parse_list_id(r) else {
         fail(Stop::Error(format!("Not a list ID or list URL: {r}\nExpected F… or https://<ws>.slack.com/lists/<TEAM>/<F-id>")))
     };
@@ -404,7 +403,6 @@ impl<'a> Writer<'a> {
         let bot = lists_bot_token(ready);
         let scopes = match api.auth_scopes(&bot, None) {
             Ok(a) => a.scopes,
-            Err(Fail::HandBack) => return Err(Stop::HandBack),
             Err(_) => vec![],
         };
         if !scopes.is_empty() && !scopes.iter().any(|s| s == "lists:write") {
@@ -427,7 +425,7 @@ impl<'a> Writer<'a> {
         Ok(cols)
     }
 
-    fn me(&self) -> Result<Option<SelfId>, Stop> {
+    fn me(&self) -> Option<SelfId> {
         session::self_identity(&self.api, &self.bot, None)
     }
 
@@ -440,13 +438,12 @@ impl<'a> Writer<'a> {
         let mut all = vec![head.to_string(), gate::from_line(me, true, Some(9))];
         all.extend(lines);
         all.push("--------------------------------────────────".into());
-        let clock = gate::clock_line(self.cfg, crate::quiet::now_ms(), None)?;
+        let clock = gate::clock_line(self.cfg, crate::quiet::now_ms(), None);
         gate::require_code(code.map(|c| c.text.as_str()), expected, &all, clock.as_deref())
     }
 
     /// A slackLists.* write; its failure is listWriteFail's (friendlySlackError, exit 1).
     fn write(&self, method: &str, body: Value) -> Value {
-        out::commit_write(method);
         self.api.post(&self.bot, method, &body, None).unwrap_or_else(|e| fail(e.into()))
     }
 }
@@ -467,13 +464,13 @@ fn handle(run: impl FnOnce() -> Result<(), Stop>) -> ! {
 pub fn create(ready: &Ready, argv: &Argv) -> ! {
     let (name, cols) = (arg_str(argv, "name").unwrap_or_default(), strings(argv, "col"));
     let name = name.as_str();
-    let Some(code) = session::given_code(argv) else { out::hand_back() };
+    let code = session::given_code(argv);
     let todo = argv.get("todo") == Some(&Value::Bool(true));
     handle(|| {
         let specs = cols.iter().map(|c| parse_column_spec(c)).collect::<Result<Vec<_>, _>>().map_err(Stop::Error)?;
         let schema = build_list_schema(&specs).map_err(Stop::Error)?;
         let w = Writer::new(ready)?;
-        let me = w.me()?;
+        let me = w.me();
         let expected = gate::safety_code(&["lists-create", name, &js::stringify(&schema), if todo { "true" } else { "false" }, user_id(me.as_ref())]);
         let mut lines = vec![format!("  name:    {name}")];
         for (i, c) in specs.iter().enumerate() {
@@ -529,7 +526,7 @@ fn cell(head: Map<String, Value>, col: &Column, value: &str) -> Result<Value, St
 pub fn add(ready: &Ready, argv: &Argv) -> ! {
     let (list, text, sets) = (arg_str(argv, "list").unwrap_or_default(), arg_str(argv, "text").unwrap_or_default(), strings(argv, "set"));
     let (list, text) = (list.as_str(), text.as_str());
-    let Some(code) = session::given_code(argv) else { out::hand_back() };
+    let code = session::given_code(argv);
     handle(|| {
         let list_id = parse_list_id(list).ok_or_else(|| Stop::Error(format!("Not a list ID or list URL: {list}")))?;
         let w = Writer::new(ready)?;
@@ -548,7 +545,7 @@ pub fn add(ready: &Ready, argv: &Argv) -> ! {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let fields = Value::Array(fields);
-        let me = w.me()?;
+        let me = w.me();
         let expected = gate::safety_code(&["lists-add", &list_id, &js::stringify(&fields), user_id(me.as_ref())]);
         let mut lines = vec![format!("  list:    {list_id}")];
         lines.extend(pairs.iter().map(|(c, v)| pair_line(c, v)));
@@ -563,7 +560,7 @@ pub fn add(ready: &Ready, argv: &Argv) -> ! {
 pub fn set(ready: &Ready, argv: &Argv) -> ! {
     let (list, row, sets) = (arg_str(argv, "list").unwrap_or_default(), arg_str(argv, "row").unwrap_or_default(), strings(argv, "set"));
     let (list, row) = (list.as_str(), row.as_str());
-    let Some(code) = session::given_code(argv) else { out::hand_back() };
+    let code = session::given_code(argv);
     // `String(args.done)` in the cell: a boolean, as yargs gives it.
     let done = match argv.get("done") {
         None | Some(Value::Null) => None,
@@ -597,7 +594,7 @@ pub fn set(ready: &Ready, argv: &Argv) -> ! {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let cells = Value::Array(cells);
-        let me = w.me()?;
+        let me = w.me();
         let expected = gate::safety_code(&["lists-set", &list_id, row, &js::stringify(&cells), user_id(me.as_ref())]);
         let mut lines = vec![format!("  list:    {list_id}"), format!("  row:     {row}")];
         lines.extend(pairs.iter().map(|(c, v)| pair_line(c, v)));
@@ -612,7 +609,7 @@ pub fn set(ready: &Ready, argv: &Argv) -> ! {
 pub fn share(ready: &Ready, argv: &Argv) -> ! {
     let (list, users, channels, level) = (arg_str(argv, "list").unwrap_or_default(), strings(argv, "user"), strings(argv, "channel"), arg_str(argv, "level").unwrap_or_default());
     let (list, level) = (list.as_str(), level.as_str());
-    let Some(code) = session::given_code(argv) else { out::hand_back() };
+    let code = session::given_code(argv);
     handle(|| {
         let list_id = parse_list_id(list).ok_or_else(|| Stop::Error(format!("Not a list ID or list URL: {list}")))?;
         if users.is_empty() == channels.is_empty() {
@@ -623,7 +620,7 @@ pub fn share(ready: &Ready, argv: &Argv) -> ! {
         }
         let w = Writer::new(ready)?;
         let who = if users.is_empty() { &channels } else { &users };
-        let me = w.me()?;
+        let me = w.me();
         let expected = gate::safety_code(&["lists-share", &list_id, level, &who.join(","), user_id(me.as_ref())]);
         let lines = vec![
             format!("  {} {}", if users.is_empty() { "channels:" } else { "users:  " }, who.join(", ")),

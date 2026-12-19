@@ -35,10 +35,9 @@ fn day_label(epoch_sec: f64) -> String {
 
 /// The handler: `cmdNews(tok(argv), argv.limit)`.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    let Some(_) = cli::workspace(argv) else { out::hand_back() };
     let limit = js::to_number(Some(&cli::num(argv, "limit")));
     let (api, token) = cli::start(ready);
-    cli::hand_back_on(tz::check_local_clock(&ready.cfg));
+    tz::check_local_clock(&ready.cfg);
     let cfg = &ready.cfg;
     // cmdNews passes no session cookie: a desktop token gets resolveCookie()'s,
     // without --workspace.
@@ -48,7 +47,6 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     };
     let mut matches: Vec<Value> = js::array(js::get(js::get(Some(&resp), "messages"), "matches")).to_vec();
     cli::slice_to(&mut matches, limit);
-    cli::check_mentions(&matches);
     // Grouped by day before anything is printed, as cmdNews does.
     let mut groups: Vec<(String, Vec<&Value>)> = Vec::new();
     for m in &matches {

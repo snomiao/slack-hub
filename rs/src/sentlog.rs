@@ -6,7 +6,7 @@
 
 use crate::api::Fail;
 use crate::attribution::{attribution_enabled, hub_env, Attribution};
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::{js, out, settings};
 use rusqlite::{params, Connection};
 use std::path::PathBuf;
@@ -221,10 +221,10 @@ pub fn mark_ask_settled(cfg: &Config, channel: &str, ts: &str, exit: i32) {
 /// sentDbPath as the TypeScript prints it: SLACK_HUB_SENT_DB as given, else
 /// `path.join(HOME || os.homedir(), ".config", "slack-cli", "sent.sqlite")`.
 /// Never `Err` (the home directory is a string as JavaScript has it).
-pub fn sent_db_path_text(cfg: &Config) -> Result<String, HandBack> {
+pub fn sent_db_path_text(cfg: &Config) -> String {
     match hub_env(cfg, "SENT_DB").filter(|p| !p.is_empty()) {
-        Some(p) => Ok(p.to_string()),
-        None => Ok(settings::join(&cfg.home().to_string_lossy(), ".config/slack-cli/sent.sqlite")),
+        Some(p) => p.to_string(),
+        None => settings::join(&cfg.home().to_string_lossy(), ".config/slack-cli/sent.sqlite"),
     }
 }
 
@@ -391,42 +391,31 @@ pub fn query_sent(cfg: &Config, q: &SentQuery) -> Result<Option<Vec<SentRow>>, F
 /// file is no rows (it is not created); `Ok(None)` when it cannot be opened,
 /// or (Rust-only: the JavaScript throws SQLite's error) cannot be queried.
 /// Never `Err`.
-pub fn uncollected_asks(cfg: &Config, since_ms: f64) -> Result<Option<Vec<SentRow>>, HandBack> {
+pub fn uncollected_asks(cfg: &Config, since_ms: f64) -> Option<Vec<SentRow>> {
     if !sent_db_path(cfg).exists() {
-        return Ok(Some(Vec::new()));
+        return Some(Vec::new());
     }
-    let Some(db) = open_sent_log(cfg) else { return Ok(None) };
+    let Some(db) = open_sent_log(cfg) else { return None };
     let found = rows(
         &db,
         "SELECT * FROM sent WHERE kind = 'ask' AND collected_at IS NULL AND sent_at >= ? ORDER BY sent_at ASC, id ASC",
         params![js_number(since_ms)],
     );
-    Ok(found.ok())
-}
-
-/// Days from 1970-01-01 to `y`-`m`-`d` (proleptic Gregorian).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+    found.ok()
 }
 
 /// `Date.parse(s)` as bun gives it: JavaScriptCore with V8's DateParser
 /// (rs/src/js_date.rs), a local time in the local zone by JavaScriptCore's
 /// rule for a gap or a fold. `Ok(None)` is NaN.
-pub fn date_parse(cfg: &Config, s: &str) -> Result<Option<f64>, HandBack> {
-    let Some((date, local)) = crate::js_date::parse(s) else { return Ok(None) };
+pub fn date_parse(cfg: &Config, s: &str) -> Option<f64> {
+    let Some((date, local)) = crate::js_date::parse(s) else { return None };
     let ms = if local { date - crate::tz::offset_from_local(cfg, date as i64) as f64 } else { date };
-    Ok(crate::js_date::time_clip(ms))
+    crate::js_date::time_clip(ms)
 }
 
 /// parseSince: `30m`, `2h`, `7d`, `1w` (or seconds) before `now`, or an ISO
 /// date, in epoch ms; `None` when unreadable.
-pub fn parse_since(cfg: &Config, s: &str, now: f64) -> Result<Option<f64>, HandBack> {
+pub fn parse_since(cfg: &Config, s: &str, now: f64) -> Option<f64> {
     // `/^(\d+(?:\.\d+)?)\s*(s|m|h|d|w)$/i` on the trimmed text.
     let t = js::trim(s);
     let int = t.bytes().take_while(u8::is_ascii_digit).count();
@@ -449,7 +438,7 @@ pub fn parse_since(cfg: &Config, s: &str, now: f64) -> Result<Option<f64>, HandB
         };
         if let Some(unit) = unit {
             let n: f64 = t[..num_len].parse().unwrap_or(f64::NAN);
-            return Ok(Some(now - n * unit));
+            return Some(now - n * unit);
         }
     }
     date_parse(cfg, s)
@@ -483,9 +472,9 @@ pub fn pid_alive(pid: f64) -> bool {
 
 /// `Date.parse(line.slice(0, 24))` of `ps -o lstart=`'s start time (`Www
 /// Mmm dd hh:mm:ss yyyy` in local time); `None` (NaN) for nothing at all.
-fn lstart_ms(cfg: &Config, head: &str) -> Result<Option<f64>, HandBack> {
+fn lstart_ms(cfg: &Config, head: &str) -> Option<f64> {
     if head.is_empty() {
-        return Ok(None);
+        return None;
     }
     date_parse(cfg, head)
 }
@@ -494,28 +483,28 @@ fn lstart_ms(cfg: &Config, head: &str) -> Result<Option<f64>, HandBack> {
 /// pid? It must be alive, have started before the message was sent (`ps -o
 /// lstart=`), and carry the process name of the recorded CLI when that is
 /// one known by name.
-pub fn sender_alive(cfg: &Config, row: &SentRow) -> Result<bool, HandBack> {
+pub fn sender_alive(cfg: &Config, row: &SentRow) -> bool {
     let pid = row.asker();
     if !pid_alive(pid) {
-        return Ok(false);
+        return false;
     }
     let out = crate::attribution::run_ps(cfg, &["-o", "lstart=,comm=", "-p", &js::num_to_string(pid)]).unwrap_or_default();
     let line = js::trim(&out);
     let units: Vec<u16> = line.encode_utf16().collect();
     let head = String::from_utf16_lossy(&units[..units.len().min(24)]);
-    if let Some(started) = lstart_ms(cfg, &head)? {
+    if let Some(started) = lstart_ms(cfg, &head) {
         if started > row.sent_at + 1000.0 {
-            return Ok(false);
+            return false;
         }
     }
     let rest = String::from_utf16_lossy(&units[units.len().min(24)..]);
     let comm = crate::attribution::basename(js::trim(&rest));
     if let Some(cli) = row.cli.as_deref() {
         if !cli.is_empty() && crate::attribution::is_known_cli(cli) && !comm.is_empty() && crate::attribution::agent_cli(&comm) != Some(cli) {
-            return Ok(false);
+            return false;
         }
     }
-    Ok(true)
+    true
 }
 
 #[cfg(test)]
@@ -533,10 +522,10 @@ mod tests {
     #[test]
     fn ps_start_times() {
         let c = Config::for_tests(&[]);
-        assert_eq!(lstart_ms(&c, ""), Ok(None));
-        let a = lstart_ms(&c, "Thu Dec  3 10:00:00 2026").unwrap().unwrap();
-        assert_eq!(lstart_ms(&c, "Thu Dec 03 10:00:01 2026"), Ok(Some(a + 1000.0)));
-        assert!(lstart_ms(&c, "Sat Feb 29 23:59:59 2028").unwrap().is_some());
+        assert_eq!(lstart_ms(&c, ""), None);
+        let a = lstart_ms(&c, "Thu Dec  3 10:00:00 2026").unwrap();
+        assert_eq!(lstart_ms(&c, "Thu Dec 03 10:00:01 2026"), Some(a + 1000.0));
+        assert!(lstart_ms(&c, "Sat Feb 29 23:59:59 2028").is_some());
         // What JavaScriptCore reads its own way, as bun 1.4.0 gives it (TZ=UTC).
         let utc = Config::for_tests(&[("TZ", "UTC")]);
         for (s, want) in [
@@ -544,7 +533,7 @@ mod tests {
             ("Thu Dec  3 10:00:60 2026", -286_466_400_000.0), ("thu dec  3 10:00:00 2026", 1_796_292_000_000.0),
             ("Thu Dec  3 10:00:00 1969", -2_469_600_000.0), ("Thu Dec 3 10:00:00 2026", 1_796_292_000_000.0),
         ] {
-            assert_eq!(lstart_ms(&utc, s), Ok(Some(want)), "{s}");
+            assert_eq!(lstart_ms(&utc, s), Some(want), "{s}");
         }
     }
 
@@ -553,13 +542,13 @@ mod tests {
         let c = Config::for_tests(&[]);
         let now = 1_800_000_000_000.0;
         for (s, want) in [("30m", now - 1_800_000.0), (" 2h ", now - 7_200_000.0), ("1.5D", now - 129_600_000.0), ("7 d", now - 604_800_000.0), ("1w", now - 604_800_000.0)] {
-            assert_eq!(parse_since(&c, s, now), Ok(Some(want)), "{s}");
+            assert_eq!(parse_since(&c, s, now), Some(want), "{s}");
         }
-        assert_eq!(parse_since(&c, "2026-12-01", now), Ok(Some(1_796_083_200_000.0)));
-        assert_eq!(parse_since(&c, "2026-01-01T10:00Z", now), Ok(Some(1_767_261_600_000.0)));
-        assert_eq!(parse_since(&c, "2026-13-01", now), Ok(None));
+        assert_eq!(parse_since(&c, "2026-12-01", now), Some(1_796_083_200_000.0));
+        assert_eq!(parse_since(&c, "2026-01-01T10:00Z", now), Some(1_767_261_600_000.0));
+        assert_eq!(parse_since(&c, "2026-13-01", now), None);
         let utc = Config::for_tests(&[("TZ", "UTC")]);
-        assert_eq!(parse_since(&utc, "Dec 1 2026", now), Ok(Some(1_796_083_200_000.0)));
-        assert_eq!(parse_since(&utc, "1.h", now), Ok(None));
+        assert_eq!(parse_since(&utc, "Dec 1 2026", now), Some(1_796_083_200_000.0));
+        assert_eq!(parse_since(&utc, "1.h", now), None);
     }
 }

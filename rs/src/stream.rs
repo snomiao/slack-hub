@@ -58,14 +58,12 @@ enum E {
     Fatal(String),
     RateLimit(f64, String),
     Other(String),
-    HandBack,
 }
 
 impl E {
     fn text(&self) -> String {
         match self {
             E::Fatal(m) | E::Other(m) | E::RateLimit(_, m) => m.clone(),
-            E::HandBack => String::new(),
         }
     }
 }
@@ -73,7 +71,6 @@ impl E {
 impl From<api::Fail> for E {
     fn from(f: api::Fail) -> E {
         match f {
-            api::Fail::HandBack => E::HandBack,
             api::Fail::RateLimit { retry_after, .. } => E::RateLimit(retry_after, f.message()),
             api::Fail::Error(m) => E::Other(m),
         }
@@ -333,7 +330,7 @@ impl Client<'_> {
             }
             None => match self.user_conversations("public_channel,private_channel,im,mpim") {
                 Ok(r) => r,
-                Err(e) if matches!(e, E::HandBack) || !e.text().contains("missing_scope") => return Err(e),
+                Err(e) if !e.text().contains("missing_scope") => return Err(e),
                 Err(_) => {
                     // One missing *:read scope fails the whole call: type by type.
                     let mut raw = Vec::new();
@@ -341,7 +338,7 @@ impl Client<'_> {
                     for t in ["public_channel", "private_channel", "im", "mpim"] {
                         match self.user_conversations(t) {
                             Ok(r) => raw.extend(r),
-                            Err(e) if matches!(e, E::HandBack) || !e.text().contains("missing_scope") => return Err(e),
+                            Err(e) if !e.text().contains("missing_scope") => return Err(e),
                             Err(_) => skipped.push(t),
                         }
                     }
@@ -427,7 +424,6 @@ struct RelayOpts {
 /// The setup's end: a message and an exit code (or a hand-back a helper
 /// of another module asked for).
 enum Stop {
-    HandBack,
     Exit(String, i32),
 }
 
@@ -487,9 +483,8 @@ fn named_dir(base: &str) -> String {
 }
 
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    let Ok(mut api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let mut api = Api::open(&ready.cfg);
     match setup(ready, argv, &api) {
-        Err(Stop::HandBack) => out::hand_back(),
         Err(Stop::Exit(m, code)) => {
             out::err(&m);
             out::exit(code)
@@ -508,9 +503,8 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
 /// `slack watch <target>` (ts/cli.ts's handler): follow one Slack thread or
 /// existing DM via runStream.
 pub fn watch(ready: &Ready, argv: &Argv) -> ! {
-    let Ok(mut api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let mut api = Api::open(&ready.cfg);
     match watch_setup(ready, argv, &api) {
-        Err(Stop::HandBack) => out::hand_back(),
         Err(Stop::Exit(m, code)) => {
             out::err(&m);
             out::exit(code)
@@ -535,15 +529,10 @@ fn watch_setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, O
     ready.tok();
     let cookie = ready.cookie.clone();
     let target_arg = text(argv, "target").unwrap_or_default();
-    let parsed = match target::parse_target_thread(&ready.cfg, &target_arg, true) {
-        Ok(Ok(r)) => r,
-        Ok(Err(e)) => return Err(Stop::Exit(e, 1)),
-        Err(_) => return Err(Stop::HandBack),
-    };
+    let parsed = target::parse_target_thread(&ready.cfg, &target_arg, true).map_err(|e| Stop::Exit(e, 1))?;
     let thread_ts = parsed.ts.filter(|s| !s.is_empty());
     let channel = match resolve::resolve_channel_existing_dm(api, &token, &parsed.r#ref, cookie.as_deref()) {
         Ok(id) => id,
-        Err(api::Fail::HandBack) => return Err(Stop::HandBack),
         Err(e) => return Err(Stop::Exit(e.message(), 1)),
     };
     if thread_ts.is_none() && !channel.starts_with('D') && !channel.starts_with('G') {
@@ -553,7 +542,6 @@ fn watch_setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, O
         let probe = Client { api, token: token.clone(), cookie: cookie.clone(), gap: None, tat: f64::NEG_INFINITY };
         let listed = match probe.list_channels(Some(std::slice::from_ref(&channel))) {
             Ok(ch) => ch,
-            Err(E::HandBack) => return Err(Stop::HandBack),
             Err(e) => return Err(Stop::Exit(e.text(), 1)),
         };
         if !listed.iter().any(|c| c.is_im || c.is_mpim) {
@@ -562,7 +550,6 @@ fn watch_setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, O
     }
     let me = match api.auth_scopes(&token, cookie.as_deref()) {
         Ok(a) => me_of(&a),
-        Err(api::Fail::HandBack) => return Err(Stop::HandBack),
         Err(e) => return Err(Stop::Exit(e.message(), 1)),
     };
     let key = vec![json!(me.url), json!(me.user_id), json!(channel), json!(thread_ts), json!(regexp_source(&filter))];
@@ -647,7 +634,6 @@ fn setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<
     }
     let me = match api.auth_scopes(&token, cookie.as_deref()) {
         Ok(a) => me_of(&a),
-        Err(api::Fail::HandBack) => return Err(Stop::HandBack),
         Err(e) => return Err(Stop::Exit(format!("slack stream: fatal: {}", e.message()), 3)),
     };
     let mut self_users: HashSet<String> = [me.user_id.clone()].into_iter().filter(|s| !s.is_empty()).collect();
@@ -663,7 +649,6 @@ fn setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<
                     self_bots.insert(b.bot_id);
                 }
             }
-            Err(api::Fail::HandBack) => return Err(Stop::HandBack),
             Err(_) => {}
         }
     }
@@ -696,7 +681,6 @@ fn setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<
                         // no message's user is ever it, matches nothing.
                         _ => {}
                     },
-                    Err(api::Fail::HandBack) => return Err(Stop::HandBack),
                     Err(e) => out::err(&format!(
                         "slack stream: --replies-to {r}: cannot resolve its bot user id ({}); threads where it shows as a user id are missed",
                         e.message()
@@ -712,7 +696,6 @@ fn setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<
         for c in &list {
             match resolve::resolve_channel(api, &token, c, cookie.as_deref()) {
                 Ok(id) => ids.push(id),
-                Err(api::Fail::HandBack) => return Err(Stop::HandBack),
                 Err(e) => return Err(Stop::Exit(format!("slack stream: --channel: {}", e.message()), 1)),
             }
         }
@@ -1103,7 +1086,6 @@ impl<'a> Stream<'a> {
             // A registry, settings or inbox file the YAML reader cannot
             // vouch for: the TypeScript's yaml words its error, and the
             // stream goes on either way.
-            Err(crate::scope::Fail::HandBack) => out::err("slack stream: inbox delivery failed: a .slack-hub/ file could not be read as YAML"),
             Err(crate::scope::Fail::Error(e) | crate::scope::Fail::Restricted(e)) => out::err(&format!("slack stream: inbox delivery failed: {e}")),
         }
     }
@@ -1634,7 +1616,7 @@ impl<'a> Stream<'a> {
 
     fn resolved(&mut self, p: &Pending) {
         self.handled = self.handled.max(p.seq);
-        let _ = self.pending.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| Some(n.saturating_sub(1)));
+        let _ = self.pending.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| Some(n.saturating_sub(1)));
     }
 
     /// ts/stream.ts drainBells.
@@ -1661,7 +1643,6 @@ impl<'a> Stream<'a> {
                     self.retry.push(p);
                     break;
                 }
-                Err(E::HandBack) => return Err(E::HandBack),
                 Err(e) => (false, Some(e.text())),
             };
             if failed.as_deref().is_some_and(|f| f.contains("thread_not_found") || f.contains("message_not_found")) {
@@ -1750,10 +1731,6 @@ impl<'a> Stream<'a> {
         }
         let code = match self.body(max_failures) {
             Ok(code) => code,
-            Err(E::HandBack) => {
-                self.release();
-                out::hand_back()
-            }
             Err(e) => {
                 err(&format!("slack stream: fatal: {}", e.text()));
                 3
@@ -1767,7 +1744,6 @@ impl<'a> Stream<'a> {
         self.acquire_lock()?;
         self.state = self.load()?;
         // From here on the stream answers: what waited on stderr goes out.
-        out::commit();
         // `joined` was recorded for these --replies-to ids, or it goes.
         let joined_by = self.opts.replies_to.as_ref().map(|r| js_sorted(r.iter().cloned().collect()).join(","));
         if self.state.get("joinedBy") != joined_by.as_ref().map(|j| json!(j)).as_ref() {
@@ -1807,7 +1783,6 @@ impl<'a> Stream<'a> {
                         }
                         failures = 0.0;
                     }
-                    Err(E::HandBack) => return Err(E::HandBack),
                     Err(e) => {
                         let text = e.text();
                         if matches!(e, E::Fatal(_)) || classify(&text) == "fatal" {

@@ -27,7 +27,7 @@ mod wait;
 mod watch;
 
 use crate::api::{Api, Fail};
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::gate::{self, SelfId};
 use crate::locales::Packs;
 use crate::mentions::{Reason, Unresolved};
@@ -72,15 +72,8 @@ pub fn die(line: &str, code: i32) -> ! {
 /// `Stop::HandBack` only another module's helper gives is passed on.)
 pub fn fail(e: Stop, code: i32) -> ! {
     match e {
-        Stop::HandBack => out::hand_back(),
         Stop::Error(m) => die(&gate::friendly_slack_error(&m), code),
     }
-}
-
-/// The value of another module's helper that may still hand back (settings,
-/// sent log, time zones): its hand-back passed on.
-pub fn hand_back_on<T>(r: Result<T, HandBack>) -> T {
-    r.unwrap_or_else(|HandBack| out::hand_back())
 }
 
 /// What authScopes' field holds, as the code that reads it uses it: a
@@ -93,12 +86,9 @@ fn field_text(v: &Value) -> String {
 }
 
 /// selfIdentity: auth.test for the acting token; `None` when it fails.
-pub fn self_identity(api: &Api, token: &str, cookie: Option<&str>) -> Result<Option<SelfId>, Stop> {
-    match api.auth_scopes(token, cookie) {
-        Ok(a) => Ok(Some(SelfId { user_id: field_text(&a.user_id), user: field_text(&a.user), bot_id: field_text(&a.bot_id), team: field_text(&a.team) })),
-        Err(Fail::HandBack) => Err(Stop::HandBack),
-        Err(_) => Ok(None),
-    }
+pub fn self_identity(api: &Api, token: &str, cookie: Option<&str>) -> Option<SelfId> {
+    let a = api.auth_scopes(token, cookie).ok()?;
+    Some(SelfId { user_id: field_text(&a.user_id), user: field_text(&a.user), bot_id: field_text(&a.bot_id), team: field_text(&a.team) })
 }
 
 /// selfLookup: selfIdentity at most once.
@@ -106,13 +96,13 @@ pub fn self_identity(api: &Api, token: &str, cookie: Option<&str>) -> Result<Opt
 pub struct SelfLookup(Option<Option<SelfId>>);
 
 impl SelfLookup {
-    pub fn get(&mut self, api: &Api, token: &str, cookie: Option<&str>) -> Result<Option<SelfId>, Stop> {
+    pub fn get(&mut self, api: &Api, token: &str, cookie: Option<&str>) -> Option<SelfId> {
         if let Some(s) = &self.0 {
-            return Ok(s.clone());
+            return s.clone();
         }
-        let me = self_identity(api, token, cookie)?;
+        let me = self_identity(api, token, cookie);
         self.0 = Some(me.clone());
-        Ok(me)
+        me
     }
 }
 
@@ -357,8 +347,8 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     }
     let cfg = &ready.cfg;
     // Only another module's hand-back comes back from these two.
-    let Ok(api) = Api::new(cfg) else { out::hand_back() };
-    let packs = hand_back_on(Packs::new(cfg));
+    let api = Api::open(cfg);
+    let packs = Packs::new(cfg);
     let copies = Copies::new(&packs);
     let c = Ctx { api: &api, cfg, copies: &copies };
     // `ask` is never let through without a token (middleware.rs).
@@ -427,11 +417,10 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
         // Outside the handler's try: a failure here is yargs' (its message, exit 1).
         let yargs_fail = |e: Stop| -> ! {
             match e {
-                Stop::HandBack => out::hand_back(),
                 Stop::Error(m) => die(&m, 1),
             }
         };
-        let me = self_identity(&api, &token, cookie.as_deref()).unwrap_or_else(|e| yargs_fail(e));
+        let me = self_identity(&api, &token, cookie.as_deref());
         let t = match void::load_own_open(&c, &token, &void_flag[0], me.as_ref(), as_bot, cookie.as_deref()) {
             Ok(void::Loaded::Open(t)) => t,
             Ok(void::Loaded::Void) => die(&format!("✗ {}: already voided — to ask again, just use slack ask", gate::strip_terminal_controls(&void_flag[0])), EXIT_ERROR),
@@ -569,7 +558,6 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
         if args.channel_id.is_none() && args.user_id.is_none() && target.starts_with('@') {
             match resolve::resolve_user_id(&api, &bot, &target, None) {
                 Ok(u) => args.user_id = Some(u),
-                Err(Fail::HandBack) => out::hand_back(),
                 Err(e) => die(&format!("Error: could not resolve {target} to a user for the bot DM.\n  {}\n  Tip: pass --user-id <Uxxxx> to skip the lookup.", e.message()), EXIT_ERROR),
             }
         }
@@ -600,8 +588,8 @@ fn lists(ready: &Ready, argv: &Argv) -> ! {
     // `try { return tok(argv) } catch {}`.
     ready.tok();
     let tokens = Tokens { user: some(&ready.token), bot: some(&ready.bot_token), cookie: some(&ready.cookie) };
-    let Ok(mut api) = Api::new(cfg) else { out::hand_back() };
-    let packs = hand_back_on(Packs::new(cfg));
+    let mut api = Api::open(cfg);
+    let packs = Packs::new(cfg);
     let copies = Copies::new(&packs);
     if !flag("pending") {
         let c = Ctx { api: &api, cfg, copies: &copies };
@@ -622,7 +610,7 @@ fn lists(ready: &Ready, argv: &Argv) -> ! {
         die("Error: --pending reads the local log — do not also pass a target/question or another ask action.", EXIT_ERROR);
     }
     let since = js::to_string(argv.get("since"));
-    let Some(since_ms) = hand_back_on(crate::sentlog::parse_since(cfg, &since, crate::tz::now_ms())) else {
+    let Some(since_ms) = crate::sentlog::parse_since(cfg, &since, crate::tz::now_ms()) else {
         die(&format!("Error: --since needs 30m / 2h / 7d / 1w or an ISO date (got {})", gate::strip_terminal_controls(&since)), EXIT_ERROR)
     };
     if flag("watch") && !flag("push") {

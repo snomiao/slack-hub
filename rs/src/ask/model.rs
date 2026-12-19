@@ -10,7 +10,6 @@
 //! `toLowerCase` in `ask_match_choice`), they are read as bun's ICU reads
 //! them: a code point bun's Unicode leaves unassigned stays as it is.
 
-use crate::config::HandBack;
 use crate::jsre::{self, Re};
 use crate::js;
 use crate::locales::{fill, Packs};
@@ -233,11 +232,6 @@ impl Copies {
     /// TypeScript's load does (in plain words).
     pub fn new(packs: &Packs) -> Copies {
         Copies::read(packs).unwrap_or_else(|e| broken_pack(&e))
-    }
-
-    /// `new`, for the callers that still take a `Result`. Never `Err`.
-    pub fn load(packs: &Packs) -> Result<Copies, HandBack> {
-        Ok(Copies::new(packs))
     }
 
     /// `ASK_COPY[lang]`.

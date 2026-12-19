@@ -1357,11 +1357,6 @@ impl Pending {
         self.level.key
     }
 
-    /// The commands as typed (`["ch", "list"]`); a `$0` default adds none.
-    pub fn typed(&self) -> &[String] {
-        &self.typed
-    }
-
     /// yargs' validation (kRunValidation), then what it does just before
     /// the handler.
     pub fn validate(self) -> Validated {

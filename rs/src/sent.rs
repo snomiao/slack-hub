@@ -13,7 +13,7 @@
 //! 2026`) still goes to the JavaScript (sentlog::parse_since).
 
 use crate::attribution::hub_env;
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::middleware::Ready;
 use crate::sentlog::{self, parse_since};
 #[cfg(test)]
@@ -149,7 +149,7 @@ fn format_row(r: &Row) -> Result<String, OddRow> {
     };
     Ok(format!(
         "{}  {}  {}  {where_}\n    {first}\n    {}",
-        writers::format_ymd_hm(sent_at / 1000.0).map_err(|_| OddRow)?,
+        writers::format_ymd_hm(sent_at / 1000.0),
         pad_end(kind, 4),
         gate::strip_terminal_controls(to),
         gate::strip_terminal_controls(&who)
@@ -214,23 +214,20 @@ fn given(argv: &Argv, key: &str) -> Option<String> {
 
 /// The `sent` handler.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    match answer(ready, argv) {
-        Ok(code) => out::exit(code),
-        Err(HandBack) => out::hand_back(),
-    }
+    out::exit(answer(ready, argv))
 }
 
-fn answer(ready: &Ready, argv: &Argv) -> Result<i32, HandBack> {
+fn answer(ready: &Ready, argv: &Argv) -> i32 {
     let cfg = &ready.cfg;
     let mut since_ms = None;
     // `argv.since !== undefined`: `parseSince(String(argv.since))`.
     if let Some(v) = argv.get("since").filter(|v| !v.is_null()) {
         let s = js::to_string(Some(v));
-        match parse_since(cfg, &s, tz::now_ms())? {
+        match parse_since(cfg, &s, tz::now_ms()) {
             Some(ms) => since_ms = Some(ms),
             None => {
                 out::err(&format!("Error: --since needs 30m / 2h / 7d / 1w or an ISO date (got {})", gate::strip_terminal_controls(&s)));
-                return Ok(1);
+                return 1;
             }
         }
     }
@@ -250,7 +247,7 @@ fn answer(ready: &Ready, argv: &Argv) -> Result<i32, HandBack> {
     // Opening it creates it, as the TypeScript does.
     let Some(db) = sentlog::open_sent_log(cfg) else {
         out::err(&format!("Error: {}\n  ({path_text})", sentlog::SENT_LOG_UNAVAILABLE));
-        return Ok(1);
+        return 1;
     };
     let mut wh: Vec<&str> = Vec::new();
     let mut params: Vec<Param> = Vec::new();
@@ -316,28 +313,28 @@ fn answer(ready: &Ready, argv: &Argv) -> Result<i32, HandBack> {
         Ok(None) => Vec::new(),
         Err(e) => {
             out::err(&sqlite_message(&e));
-            return Ok(1);
+            return 1;
         }
     };
     if js::truthy(argv.get("json")) {
         for r in &rows {
             out::out(&r.json());
         }
-        return Ok(0);
+        return 0;
     }
     if rows.is_empty() {
         out::err(&format!("No sent messages match (log: {path_text})."));
-        return Ok(0);
+        return 0;
     }
-    tz::check_local_clock(cfg)?;
+    tz::check_local_clock(cfg);
     let Ok(lines) = rows.iter().map(format_row).collect::<Result<Vec<_>, _>>() else {
         out::err("Error: the sent log holds a row slack-hub did not write (a blob, or a number where text belongs)");
-        return Ok(1);
+        return 1;
     };
     for l in lines {
         out::out(&l);
     }
-    Ok(0)
+    0
 }
 
 #[cfg(test)]
@@ -388,7 +385,7 @@ mod tests {
             ("2026-01-01T10:00+24:00", None),
             ("2026-01-01T10:00:00+09:60", None),
         ] {
-            assert_eq!(date_parse(&c, s), Ok(want), "{s}");
+            assert_eq!(date_parse(&c, s), want, "{s}");
         }
         // The forms JavaScriptCore's fallback parser reads, as bun 1.4.0 gives them.
         for (s, want) in [
@@ -397,7 +394,7 @@ mod tests {
             ("2026-01-01T10", None), ("2026-01-01T10:00+09", None), ("2026-01-01T10:00:00.1234Z", Some(1767261600123.0)),
             ("+002026-01-01", Some(1767225600000.0)), ("2026-01-01T10:00 ", None),
         ] {
-            assert_eq!(date_parse(&c, s), Ok(want), "{s}");
+            assert_eq!(date_parse(&c, s), want, "{s}");
         }
     }
 
@@ -406,10 +403,10 @@ mod tests {
         let c = cfg();
         let now = 1_800_000_000_000.0;
         for (s, want) in [("30m", now - 1_800_000.0), (" 2h ", now - 7_200_000.0), ("1.5D", now - 129_600_000.0), ("7 d", now - 604_800_000.0), ("1w", now - 604_800_000.0), ("10s", now - 10_000.0), ("0m", now)] {
-            assert_eq!(parse_since(&c, s, now), Ok(Some(want)), "{s}");
+            assert_eq!(parse_since(&c, s, now), Some(want), "{s}");
         }
-        assert_eq!(parse_since(&c, "1.h", now), Ok(None));
-        assert_eq!(parse_since(&c, "2026-12-01", now), Ok(Some(1796083200000.0)));
+        assert_eq!(parse_since(&c, "1.h", now), None);
+        assert_eq!(parse_since(&c, "2026-12-01", now), Some(1796083200000.0));
         assert_eq!(like_escape("a_b%c\\d"), "a\\_b\\%c\\\\d");
         assert_eq!(pad_end("ask", 4), "ask ");
         assert_eq!(pad_end("send", 4), "send");

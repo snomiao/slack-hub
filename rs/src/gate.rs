@@ -7,7 +7,7 @@
 
 use crate::api::{Api, Fail};
 use crate::cache::Lookups;
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::{js, jsre, msgfmt, out, quiet};
 use serde_json::Value;
 
@@ -160,9 +160,7 @@ pub fn from_line(me: Option<&SelfId>, as_bot: bool, pad: Option<usize>) -> Strin
 
 /// The clock line requireCode prints under the preview (quietHoursNotice):
 /// `when_ms` is when the message reaches its reader (now, for a send).
-/// Worked out before the preview is printed, so that a zone this binary
-/// cannot vouch for still hands back.
-pub fn clock_line(cfg: &Config, when_ms: i64, recipient_tz: Option<&str>) -> Result<Option<String>, HandBack> {
+pub fn clock_line(cfg: &Config, when_ms: i64, recipient_tz: Option<&str>) -> Option<String> {
     quiet::quiet_hours_notice(&|k| cfg.env.get(k).map(str::to_string), when_ms, recipient_tz)
 }
 

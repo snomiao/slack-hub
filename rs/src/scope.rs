@@ -18,8 +18,6 @@ use std::path::Path;
 /// Why a scope operation stopped.
 #[derive(Debug, PartialEq)]
 pub enum Fail {
-    /// A helper of another module handed the invocation back.
-    HandBack,
     /// A thrown Error: its message.
     Error(String),
     /// ts/scope.ts RestrictedError: its message.
@@ -29,7 +27,6 @@ pub enum Fail {
 impl From<settings::Fail> for Fail {
     fn from(f: settings::Fail) -> Fail {
         match f {
-            settings::Fail::HandBack => Fail::HandBack,
             settings::Fail::Error(m) => Fail::Error(m),
         }
     }
@@ -378,13 +375,11 @@ fn read_settings_object(path: &str) -> Result<(Option<String>, Obj), Fail> {
     let text = match settings::read_file(path) {
         Ok(t) => t,
         Err(settings::Fail::Error(m)) => return Err(prefixed(m)),
-        Err(f) => return Err(f.into()),
     };
     let raw = match text.as_deref().map(settings::parse).transpose() {
         Ok(Some(Js::Obj(o))) => o,
         Ok(_) => Obj::default(),
         Err(settings::Fail::Error(m)) => return Err(prefixed(m)),
-        Err(f) => return Err(f.into()),
     };
     Ok((text, raw))
 }
@@ -580,7 +575,6 @@ pub fn serve(command: impl FnOnce() -> Result<i32, Fail>) -> ! {
 /// another module's helper is passed on.
 pub fn exit_with(f: Fail) -> ! {
     match f {
-        Fail::HandBack => out::hand_back(),
         Fail::Error(m) | Fail::Restricted(m) => {
             out::err(&m);
             out::exit(1)

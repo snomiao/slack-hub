@@ -15,8 +15,6 @@ use std::path::Path;
 /// Why reading settings stopped.
 #[derive(Debug, PartialEq)]
 pub enum Fail {
-    /// Only the JavaScript can answer.
-    HandBack,
     /// The Error ts/scope.ts throws: its message.
     Error(String),
 }
@@ -331,12 +329,8 @@ pub fn read_settings_file(path: &str) -> Result<Settings, Fail> {
         Ok(Some(t)) => t,
         Ok(None) => return Ok(Settings::default()),
         Err(Fail::Error(m)) => return Err(Fail::Error(format!("{path}: {m}"))),
-        Err(f) => return Err(f),
     };
-    settings_of(&parse(&text).map_err(|f| match f {
-        Fail::Error(m) => Fail::Error(format!("{path}: {m}")),
-        f => f,
-    })?)
+    settings_of(&parse(&text).map_err(|Fail::Error(m)| Fail::Error(format!("{path}: {m}")))?)
 }
 
 /// ts/scope.ts readSettings: settings.yml with settings.local.yml over it.

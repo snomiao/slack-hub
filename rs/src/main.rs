@@ -11,17 +11,15 @@
 //! 3. `middleware::run`: the global middleware (token, refusals), with the
 //!    argv yargs gives it;
 //! 4. `Pending::validate`: the rest of yargs' usage errors;
-//! 5. the command's handler, from [`NATIVE`] if it is ported, else the
-//!    JavaScript the package still ships (the hand-back), so nothing changes
-//!    for users.
+//! 5. the command's handler, from [`NATIVE`].
 //!
 //! Before all of them, as ts/cli.ts main() starts: the update check
 //! (`update_check::start`; its notice is printed by `out::exit`), and
 //! `slack upgrade`, answered at once (`upgrade_args`).
 //!
-//! A command runs here once the parity suites (tests/parity.test.ts,
-//! tests/parity/) show it behaves like the TypeScript. See
-//! https://github.com/snomiao/rustify/blob/main/docs/porting.md.
+//! The parity suites (tests/parity.test.ts, tests/parity/) hold every command
+//! to the TypeScript in ts/, which stays in the repository as the reference.
+//! See https://github.com/snomiao/rustify/blob/main/docs/porting.md.
 //!
 //! # Adding a command
 //!
@@ -32,17 +30,10 @@
 //! `ready` is what main() has by then: the config with any `@who` applied
 //! (`ready.cfg`), the token the middleware resolved (`ready.token`, `None`
 //! for the commands that need none), `ready.cookie`, `ready.bot_token`,
-//! `ready.who`/`ready.kind`. It exits with `out::exit`, fails like a thrown
-//! error with `cli::fail`, and hands back with `out::hand_back()` (only
-//! before anything reached stdout). Then add one line to [`NATIVE`] under
-//! the command's level key (`"channel ls"`, `"auth login $0"`; see
+//! `ready.who`/`ready.kind`. It exits with `out::exit` and fails like a thrown
+//! error with `cli::fail`. Then add one line to [`NATIVE`] under the
+//! command's level key (`"channel ls"`, `"auth login $0"`; see
 //! rs/src/cli_table.rs), and parity cases.
-//!
-//! A handler written the old way, `pub fn run(args: &[String]) -> !` that
-//! parses with `cli::parse` and calls `middleware::ready`, can be listed as
-//! it is with [`Native::Legacy`]; moving it to [`Native::Handler`] means
-//! taking its options from `argv` instead of `cli::parse`, and `ready`
-//! instead of `middleware::ready(…)`.
 
 mod agent;
 mod alias;
@@ -77,7 +68,6 @@ mod inbox;
 mod jobs;
 mod js;
 mod js_date;
-mod js_fallback;
 mod jsgrep;
 mod jsre;
 mod lists;
@@ -91,6 +81,7 @@ mod netenv;
 mod nodepath;
 mod out;
 mod outbox;
+mod package;
 mod pinlog;
 // bun's answers about time zones, recorded by rs/*.gen.mjs from bun on each
 // platform: on macOS bun uses Apple's ICU, which names and knows zones its
@@ -157,131 +148,107 @@ use middleware::{Prelude, Ready};
 use serde_json::Value;
 use yargs::{Argv, Fail, Help, Outcome, Pending, Text, Validated};
 
-/// The package's JavaScript entry, relative to the package root: what the
-/// published `slack` runs today. That is `bin` (ts/cli.ts, under bun), not
-/// `publishConfig.bin` (the bundle dist/cli.js), which npm does not apply.
-pub const JS_ENTRY: &str = "ts/cli.ts";
-
 /// A ported command handler: see "Adding a command" above.
 pub type Handler = fn(&Ready, &Argv) -> !;
 
-/// How a command is answered here.
-#[allow(dead_code)] // `Legacy` is for handlers on their way here.
-pub enum Native {
-    Handler(Handler),
-    /// A handler from before yargs.rs: `run(args)` with the arguments as
-    /// given (`@who` included), which parses them itself and runs main()'s
-    /// steps itself (`middleware::ready`). It is called when yargs finds
-    /// nothing wrong and the command line starts with the command as typed
-    /// (what the old main()'s match on the first word let through); else
-    /// the command line is handed back. A usage error is answered here,
-    /// after the middleware, as for any command.
-    Legacy(fn(&[String]) -> !),
-}
-
 /// The commands answered here, by yargs level key: the handler keys from the
 /// top (`"channel ls"`; a `$0` default command is `"auth login $0"`, or its
-/// first alias, `"todos ls"`). Every other command's handler is the
-/// JavaScript's.
-const NATIVE: &[(&str, Native)] = &[
-    ("search", Native::Handler(search::run)),
-    ("news", Native::Handler(news::run)),
-    ("read", Native::Handler(read::run)),
-    ("send", Native::Handler(send::run)),
-    ("reply", Native::Handler(reply::run)),
-    ("edit", Native::Handler(edit::edit)),
-    ("tick", Native::Handler(edit::tick)),
-    ("delete", Native::Handler(delete::run)),
-    ("react", Native::Handler(react::run)),
-    ("schedule send", Native::Handler(schedule::send)),
-    ("schedule ls", Native::Handler(schedule::ls)),
-    ("schedule rm", Native::Handler(schedule::rm)),
-    ("doctor", Native::Handler(doctor::run)),
-    ("thread", Native::Handler(thread::run)),
-    ("dump", Native::Handler(dump::run)),
-    ("channel ls", Native::Handler(channel::ls)),
-    ("channel get", Native::Handler(channel::get)),
-    ("channel invite", Native::Handler(channel_write::invite)),
-    ("channel create", Native::Handler(channel_write::create)),
-    ("channel rename", Native::Handler(channel_write::rename)),
-    ("files ls", Native::Handler(files::ls)),
-    ("download", Native::Handler(files::download)),
-    ("upload", Native::Handler(files::upload)),
-    ("user ls", Native::Handler(user::ls)),
-    ("user get", Native::Handler(user::get)),
-    ("ask", Native::Handler(ask::run)),
-    ("poll", Native::Handler(ask::poll::run)),
-    ("auth $0", Native::Handler(auth::help)),
-    ("auth token", Native::Handler(auth::token)),
-    ("auth env", Native::Handler(auth::env)),
-    ("auth tokens", Native::Handler(auth::tokens)),
-    ("auth save", Native::Handler(auth::save)),
-    ("auth ls", Native::Handler(auth::ls)),
-    ("auth use", Native::Handler(auth::use_)),
-    ("auth logout", Native::Handler(auth::logout)),
-    ("auth login $0", Native::Handler(auth::login)),
-    ("auth login chrome", Native::Handler(auth_import::login_chrome)),
-    ("auth login firefox", Native::Handler(auth_import::login_firefox)),
-    ("auth app", Native::Handler(auth_import::app)),
-    ("auth cookie", Native::Handler(auth_import::cookie)),
-    ("auth firefox", Native::Handler(auth_import::firefox)),
-    ("login", Native::Handler(auth::login)),
-    ("relay init", Native::Handler(relay_init::init)),
-    ("relay health", Native::Handler(relay_init::health)),
-    ("init", Native::Handler(alias::init)),
-    ("alias ls", Native::Handler(alias::ls)),
-    ("alias set", Native::Handler(alias::set)),
-    ("alias unset", Native::Handler(alias::unset)),
-    ("alias who", Native::Handler(alias::who)),
-    ("alias import", Native::Handler(alias::import)),
-    ("inbox ls", Native::Handler(inbox::ls)),
-    ("inbox nudge", Native::Handler(inbox::nudge)),
-    ("inbox listen", Native::Handler(inbox::listen)),
-    ("done", Native::Handler(inbox::done)),
-    ("todos ls", Native::Handler(todos::ls)),
-    ("todos add", Native::Handler(todos::add)),
-    ("todos done", Native::Handler(todos::done)),
-    ("todos edit", Native::Handler(todos::edit)),
-    ("todos rm", Native::Handler(todos::rm)),
-    ("drafts ls", Native::Handler(drafts::ls)),
-    ("drafts new", Native::Handler(drafts::new)),
-    ("drafts get", Native::Handler(drafts::get)),
-    ("drafts edit", Native::Handler(drafts::edit)),
-    ("drafts delete", Native::Handler(drafts::delete)),
-    ("lists $0", Native::Handler(lists::read)),
-    ("lists create", Native::Handler(lists::create)),
-    ("lists add", Native::Handler(lists::add)),
-    ("lists set", Native::Handler(lists::set)),
-    ("lists share", Native::Handler(lists::share)),
-    ("outbox add", Native::Handler(outbox::add)),
-    ("outbox ls", Native::Handler(outbox::ls)),
-    ("outbox flush", Native::Handler(outbox::flush)),
-    ("sent", Native::Handler(sent::run)),
-    ("jobs", Native::Handler(jobs::jobs)),
-    ("_post-worker", Native::Handler(jobs::worker)),
-    ("pinlog new", Native::Handler(pinlog::new)),
-    ("pinlog set", Native::Handler(pinlog::set)),
-    ("pinlog note", Native::Handler(pinlog::note)),
-    ("pinlog get", Native::Handler(pinlog::get)),
-    ("pinlog ls", Native::Handler(pinlog::ls)),
-    ("pinlog pin", Native::Handler(pinlog::pin)),
-    ("todo ls", Native::Handler(todo::ls)),
-    ("todo set", Native::Handler(todo::set)),
-    ("todo flag", Native::Handler(todo::flag)),
-    ("todo doctor", Native::Handler(todo::doctor)),
-    ("mytodo ls", Native::Handler(todo::mytodo_ls)),
-    ("agent status", Native::Handler(agent::status)),
-    ("agent run", Native::Handler(agent::run)),
-    ("tail", Native::Handler(tail::run)),
-    ("stream", Native::Handler(stream::run)),
-    ("watch", Native::Handler(stream::watch)),
+/// first alias, `"todos ls"`). Every command yargs.rs can parse to has one
+/// (`every_command_has_a_handler`).
+const NATIVE: &[(&str, Handler)] = &[
+    ("search", search::run),
+    ("news", news::run),
+    ("read", read::run),
+    ("send", send::run),
+    ("reply", reply::run),
+    ("edit", edit::edit),
+    ("tick", edit::tick),
+    ("delete", delete::run),
+    ("react", react::run),
+    ("schedule send", schedule::send),
+    ("schedule ls", schedule::ls),
+    ("schedule rm", schedule::rm),
+    ("doctor", doctor::run),
+    ("thread", thread::run),
+    ("dump", dump::run),
+    ("channel ls", channel::ls),
+    ("channel get", channel::get),
+    ("channel invite", channel_write::invite),
+    ("channel create", channel_write::create),
+    ("channel rename", channel_write::rename),
+    ("files ls", files::ls),
+    ("download", files::download),
+    ("upload", files::upload),
+    ("user ls", user::ls),
+    ("user get", user::get),
+    ("ask", ask::run),
+    ("poll", ask::poll::run),
+    ("auth $0", auth::help),
+    ("auth token", auth::token),
+    ("auth env", auth::env),
+    ("auth tokens", auth::tokens),
+    ("auth save", auth::save),
+    ("auth ls", auth::ls),
+    ("auth use", auth::use_),
+    ("auth logout", auth::logout),
+    ("auth login $0", auth::login),
+    ("auth login chrome", auth_import::login_chrome),
+    ("auth login firefox", auth_import::login_firefox),
+    ("auth app", auth_import::app),
+    ("auth cookie", auth_import::cookie),
+    ("auth firefox", auth_import::firefox),
+    ("login", auth::login),
+    ("relay init", relay_init::init),
+    ("relay health", relay_init::health),
+    ("init", alias::init),
+    ("alias ls", alias::ls),
+    ("alias set", alias::set),
+    ("alias unset", alias::unset),
+    ("alias who", alias::who),
+    ("alias import", alias::import),
+    ("inbox ls", inbox::ls),
+    ("inbox nudge", inbox::nudge),
+    ("inbox listen", inbox::listen),
+    ("done", inbox::done),
+    ("todos ls", todos::ls),
+    ("todos add", todos::add),
+    ("todos done", todos::done),
+    ("todos edit", todos::edit),
+    ("todos rm", todos::rm),
+    ("drafts ls", drafts::ls),
+    ("drafts new", drafts::new),
+    ("drafts get", drafts::get),
+    ("drafts edit", drafts::edit),
+    ("drafts delete", drafts::delete),
+    ("lists $0", lists::read),
+    ("lists create", lists::create),
+    ("lists add", lists::add),
+    ("lists set", lists::set),
+    ("lists share", lists::share),
+    ("outbox add", outbox::add),
+    ("outbox ls", outbox::ls),
+    ("outbox flush", outbox::flush),
+    ("sent", sent::run),
+    ("jobs", jobs::jobs),
+    ("_post-worker", jobs::worker),
+    ("pinlog new", pinlog::new),
+    ("pinlog set", pinlog::set),
+    ("pinlog note", pinlog::note),
+    ("pinlog get", pinlog::get),
+    ("pinlog ls", pinlog::ls),
+    ("pinlog pin", pinlog::pin),
+    ("todo ls", todo::ls),
+    ("todo set", todo::set),
+    ("todo flag", todo::flag),
+    ("todo doctor", todo::doctor),
+    ("mytodo ls", todo::mytodo_ls),
+    ("agent status", agent::status),
+    ("agent run", agent::run),
+    ("tail", tail::run),
+    ("stream", stream::run),
+    ("watch", stream::watch),
+    ("upgrade", upgrade),
 ];
-
-/// `SLACK_HUB_NO_NATIVE=1` hands every command back to the JavaScript: the
-/// way out for a user if a ported command misbehaves.
-fn native() -> bool {
-    std::env::var_os("SLACK_HUB_NO_NATIVE").is_none()
-}
 
 /// The update check (README "Updates", rs/src/update_check.rs) at level
 /// `auto`: a newer version is installed in the background, into a global
@@ -291,7 +258,7 @@ fn updates_config() -> update_check::Config<'static> {
         tool: "slack-hub",
         package: "slack-hub",
         current: env!("CARGO_PKG_VERSION"),
-        root: js_fallback::package_root(),
+        root: package::package_root(),
         level: update_check::Level::Auto,
         interval: update_check::DAY,
     }
@@ -302,7 +269,7 @@ static UPDATES: std::sync::Mutex<Option<update_check::Updates>> = std::sync::Mut
 
 /// The update notice `update_check::start` kept, if any, on stderr: once,
 /// when a natively answered command ends (`out::exit`). ts/cli.ts prints it
-/// at exit too. A hand-back never gets here: the JavaScript prints it.
+/// at exit too.
 pub fn finish_updates() {
     let updates = UPDATES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
     if let Some(updates) = updates {
@@ -320,7 +287,7 @@ fn as_typed(args: &[String]) -> &[String] {
 /// when the command line has this shape (each option at most once), which
 /// main() answers before anything reads the dotenv files or parses. Any other
 /// `upgrade` command line (`--help`, an unknown option, `-w x`) goes the usual
-/// way: yargs' help and usage errors from the table, else the JavaScript.
+/// way: yargs' help and usage errors from the table.
 fn upgrade_args(args: &[String]) -> Option<&[String]> {
     let (first, rest) = args.split_first()?;
     if first != "upgrade" {
@@ -347,27 +314,23 @@ fn upgrade_args(args: &[String]) -> Option<&[String]> {
 
 fn main() {
     out::start_clock();
-    let args = std::env::args_os().skip(1).map(|a| a.into_string()).collect::<Result<Vec<String>, _>>();
+    // An argument that is not Unicode reaches the script with U+FFFD in place
+    // of what cannot be read, as bun decodes it.
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     let updates = updates_config();
     // At most once a day a check in the background, before anything is
-    // answered or handed back. Not for `upgrade`, which checks the registry
-    // itself and must not race a background install (ts/cli.ts skips it too).
-    if !args.as_deref().is_ok_and(update_check::is_upgrade) {
+    // answered. Not for `upgrade`, which checks the registry itself and must
+    // not race a background install (ts/cli.ts skips it too).
+    if !update_check::is_upgrade(&args) {
         let kept = update_check::start(&updates);
         *UPDATES.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(kept);
-    }
-    let Ok(args) = args else {
-        js_fallback::run(JS_ENTRY)
-    };
-    if !native() {
-        js_fallback::run(JS_ENTRY)
     }
     let args = as_typed(&args);
     if let Some(rest) = upgrade_args(args) {
         std::process::exit(update_check::upgrade(&updates, rest))
     }
     // The bare version command diagnoses this executable independently of
-    // workspace configuration, which can otherwise require a hand-back.
+    // workspace configuration.
     if args == ["--version"] {
         out::out(&version());
         out::exit(0)
@@ -396,24 +359,46 @@ fn main() {
             out::exit(0)
         }
         Outcome::Fail(fail) => usage_error(fail, text),
-        Outcome::Pending(pending) => dispatch(args, pre, *pending, text),
+        Outcome::Pending(pending) => dispatch(pre, *pending, text),
     }
 }
 
+/// The handler NATIVE has for the yargs level key `path`.
+fn handler(path: &str) -> Option<Handler> {
+    NATIVE.iter().find(|(p, _)| *p == path).map(|(_, h)| *h)
+}
+
+/// Whether the level `path` is a command that only has subcommands: ts/cli.ts
+/// gives it a builder and no handler.
+fn is_group(path: &str) -> bool {
+    cli_table::LEVELS.iter().any(|l| l.key == path && !l.commands.is_empty())
+}
+
+/// `slack upgrade` where yargs reads the command line (`-w x`, an option
+/// given twice): ts/cli.ts's handler, the last of each option.
+fn upgrade(_: &Ready, argv: &Argv) -> ! {
+    let last = |key: &str| match argv.get(key) {
+        Some(Value::Array(items)) => items.last().cloned(),
+        v => v.cloned(),
+    };
+    let mut args = Vec::new();
+    if last("check") == Some(Value::Bool(true)) {
+        args.push("--check".to_string());
+    }
+    if let Some(to) = last("to") {
+        args.extend(["--to".to_string(), js::to_string(Some(&to))]);
+    }
+    out::exit(update_check::upgrade(&updates_config(), &args))
+}
+
 /// The global middleware, yargs' validation, then the handler.
-fn dispatch(args: &[String], pre: Prelude, pending: Pending, text: Text) -> ! {
+fn dispatch(pre: Prelude, pending: Pending, text: Text) -> ! {
     let before = pending.argv();
-    let native = NATIVE.iter().find(|(path, _)| *path == pending.path()).map(|(_, n)| n);
-    let typed = pending.typed().to_vec();
+    let path = pending.path();
+    let handler = handler(path);
     // yargs validates after the middleware; it reads nothing the middleware
     // changes, so it can be worked out first (and printed after).
     let validated = pending.validate();
-    if let (Some(Native::Legacy(run)), Validated::Run(_)) = (native, &validated) {
-        if pre.rest.starts_with(&typed) {
-            run(args)
-        }
-        out::hand_back()
-    }
     let mut argv = Value::Object(before.0.clone());
     let ready = middleware::run(pre, &mut argv).unwrap_or_else(|stop| stop.finish());
     match validated {
@@ -432,9 +417,16 @@ fn dispatch(args: &[String], pre: Prelude, pending: Pending, text: Text) -> ! {
                     }
                 }
             }
-            match native {
-                Some(Native::Handler(handler)) => handler(&ready, &run.argv),
-                _ => out::hand_back(),
+            match handler {
+                Some(handler) => handler(&ready, &run.argv),
+                // A command that only groups others (`slack agent -- x`):
+                // yargs runs no handler, and the command ends with exit 0.
+                None if is_group(path) => out::exit(0),
+                // Every other command is in NATIVE (see the test).
+                None => {
+                    out::err(&format!("slack: internal error: no handler for `{path}`"));
+                    out::exit(1)
+                }
             }
         }
     }
@@ -456,34 +448,15 @@ fn usage_error(fail: Fail, text: Text) -> ! {
 }
 
 /// `--version`: the version in the package.json of the npm package this
-/// binary was installed with (yargs prints its package's), else the binary's.
+/// binary was installed with (yargs prints its package's), else the
+/// binary's own (relay::version), and where it came from.
 fn version() -> String {
-    let Some(root) = js_fallback::package_root() else {
-        let manifest = serde_json::from_str::<serde_json::Value>(include_str!("../../package.json")).ok();
-        let version = manifest.as_ref()
-            .and_then(|p| p.get("version"))
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or(env!("CARGO_PKG_VERSION"));
-        return format!("{version} (rust, dev)");
+    let source = match package::package_root() {
+        None => "dev".to_string(),
+        Some(root) if root.join(".git").exists() => git_revision(&root).map_or_else(|| "dev".into(), |sha| format!("git {sha}")),
+        Some(_) => "release".to_string(),
     };
-    let text = std::fs::read_to_string(root.join("package.json")).unwrap_or_default();
-    match serde_json::from_str::<serde_json::Value>(&text).ok().as_ref().and_then(|p| p.get("version")) {
-        Some(serde_json::Value::String(v)) if !v.is_empty() => {
-            let source = if root.join(".git").exists() {
-                git_revision(&root).map_or_else(|| "dev".into(), |sha| format!("git {sha}"))
-            } else {
-                "release".into()
-            };
-            let mut banner = format!("{v} (rust, {source})");
-            // The packaged TypeScript entry uses Bun and the same manifest
-            // version. Describe the route without starting the fallback.
-            if root.join(JS_ENTRY).is_file() {
-                banner.push_str(&format!("\n-> {v} (bun, {source})"));
-            }
-            banner
-        },
-        _ => out::hand_back(),
-    }
+    format!("{} (rust, {source})", relay::version())
 }
 
 fn git_revision(root: &std::path::Path) -> Option<String> {
@@ -495,4 +468,25 @@ fn git_revision(root: &std::path::Path) -> Option<String> {
     let text = std::str::from_utf8(&output.stdout).ok()?.trim();
     (output.status.success() && !text.is_empty() && text.bytes().all(|b| b.is_ascii_hexdigit()))
         .then(|| text.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every command yargs.rs can hand to `dispatch` is answered here: a
+    /// command of its own has a NATIVE handler, a command that only groups
+    /// others has none (yargs runs nothing for it), and NATIVE names no level
+    /// the table lacks.
+    #[test]
+    fn every_command_has_a_handler() {
+        for level in cli_table::LEVELS {
+            let group = !level.commands.is_empty();
+            assert_eq!(handler(level.key).is_some(), !group, "level `{}`", level.key);
+            assert_eq!(is_group(level.key), group, "level `{}`", level.key);
+        }
+        for (path, _) in NATIVE {
+            assert!(cli_table::LEVELS.iter().any(|l| l.key == *path), "NATIVE `{path}` is not in the table");
+        }
+    }
 }

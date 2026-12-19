@@ -5,7 +5,7 @@
 
 use crate::api::Api;
 use crate::cache::Cache;
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::middleware::Ready;
 use crate::msgfmt::{self, Fmt};
 use crate::send::{arg_str, Stop};
@@ -75,16 +75,12 @@ fn find_draft(resp: &Value, id: &str) -> Option<Value> {
 
 /// `resolveDateMarkup(await resolveMentions(token, text, cache))`: mentions
 /// looked up without a cookie, through the command's one Map.
-fn resolved(fmt: &mut Fmt, token: &str, text: &str) -> Result<String, HandBack> {
-    if !msgfmt::mentions_safe(text) {
-        return Err(HandBack);
-    }
-    Ok(msgfmt::resolve_date_markup(&fmt.resolve_mentions(token, text, None)))
+fn resolved(fmt: &mut Fmt, token: &str, text: &str) -> String {
+    msgfmt::resolve_date_markup(&fmt.resolve_mentions(token, text, None))
 }
 
 fn fail(e: Stop) -> ! {
     match e {
-        Stop::HandBack => out::hand_back(),
         Stop::Error(m) => cli::fail(&m),
     }
 }
@@ -93,7 +89,7 @@ fn fail(e: Stop) -> ! {
 fn client(ready: &Ready) -> (Api<'_>, String, Option<&str>) {
     let token = crate::send::token_of(ready);
     ready.tok();
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     (api, token, ready.cookie.as_deref())
 }
 
@@ -129,7 +125,7 @@ fn cmd_drafts(api: &Api, cfg: &Config, token: &str, cookie: Option<&str>, show_a
         out::out(if show_all { "No drafts." } else { "No pending drafts. Run with --all to include sent." });
         return Ok(());
     }
-    let me = session::session_user_id(api, token, cookie)?;
+    let me = session::session_user_id(api, token, cookie);
     let mut labels = ChLabels::new(api, token, cookie, &me);
     let mut fmt = Fmt::new(api, cache(cfg));
     for d in drafts {
@@ -137,13 +133,13 @@ fn cmd_drafts(api: &Api, cfg: &Config, token: &str, cookie: Option<&str>, show_a
         let text = draft_text(d);
         let ts = js::to_number(js::coalesce(js::coalesce(js::get(Some(d), "date_created"), js::get(Some(d), "date_create")), Some(&Value::from(0))));
         let stamp = if ts != 0.0 && !ts.is_nan() { writers::format_ymd_hms_utc(ts) } else { "?".into() };
-        let label = labels.label(&channel_id)?;
+        let label = labels.label(&channel_id);
         let id = js::get(Some(d), "id").and_then(Value::as_str).unwrap_or("");
         let sent = if js::get(Some(d), "is_sent") == Some(&Value::Bool(true)) { "  [SENT]" } else { "" };
-        let body = resolved(&mut fmt, token, &text)?;
-        out::out_held(&format!("-- {id}  {label}  [{stamp}]{sent}"));
+        let body = resolved(&mut fmt, token, &text);
+        out::out(&format!("-- {id}  {label}  [{stamp}]{sent}"));
         for line in body.split('\n') {
-            out::out_held(&format!("   {line}"));
+            out::out(&format!("   {line}"));
         }
     }
     Ok(())
@@ -166,14 +162,14 @@ fn cmd_draft_get(api: &Api, cfg: &Config, token: &str, cookie: Option<&str>, dra
         out::err(&format!("Draft not found: {draft_id}"));
         out::exit(1)
     };
-    let me = session::session_user_id(api, token, cookie)?;
+    let me = session::session_user_id(api, token, cookie);
     let mut labels = ChLabels::new(api, token, cookie, &me);
     let channel_id = draft_channel_id(&d);
     let text = draft_text(&d);
     let ts = js::to_number(js::coalesce(js::get(Some(&d), "date_created"), Some(&Value::from(0))));
     let updated = js::to_string(js::coalesce(js::get(Some(&d), "last_updated_ts"), Some(&Value::from("?"))));
-    let label = labels.label(&channel_id)?;
-    let body = resolved(&mut Fmt::new(api, cache(cfg)), token, &text)?;
+    let label = labels.label(&channel_id);
+    let body = resolved(&mut Fmt::new(api, cache(cfg)), token, &text);
     out::out(&format!("id:      {}", js::to_string(js::get(Some(&d), "id"))));
     out::out(&format!("channel: {label}  ({channel_id})"));
     out::out(&format!("created: {}", if ts != 0.0 && !ts.is_nan() { writers::format_ymd_hms_utc(ts) } else { "?".into() }));
@@ -223,7 +219,6 @@ pub fn new(ready: &Ready, argv: &Argv) -> ! {
         Ok(c) => c,
         Err(e) => fail(e.into()),
     };
-    out::commit_write("drafts.create");
     match session::create_draft(&api, token, &channel_id, &text, cookie) {
         Ok(resp) => out::out(&format!("✓ Draft created (id: {})", draft_id_of(&resp))),
         Err(e) => fail(e.into()),
@@ -234,7 +229,7 @@ pub fn new(ready: &Ready, argv: &Argv) -> ! {
 /// `slack drafts edit <id> [text..]` (`update`).
 pub fn edit(ready: &Ready, argv: &Argv) -> ! {
     let (id, text, allow) = (arg_str(argv, "id").unwrap_or_default(), joined_text(argv), flag(argv, "allow-url-adjacent"));
-    let Some(code) = session::given_code(argv) else { out::hand_back() };
+    let code = session::given_code(argv);
     let id = id.as_str();
     let (api, token, cookie) = client(ready);
     let token = token.as_str();
@@ -250,7 +245,7 @@ pub fn edit(ready: &Ready, argv: &Argv) -> ! {
             out::exit(1)
         };
         let prev = draft_text(&d);
-        let me = session::self_identity(&api, token, cookie)?;
+        let me = session::self_identity(&api, token, cookie);
         let expected = gate::safety_code(&[&prev, &text, me.as_ref().map_or("", |m| m.user_id.as_str())]);
         if !session::code_matches(code.as_ref(), &expected) {
             let mut lines = vec!["--- Editing draft as -------------------------".to_string(), gate::from_line(me.as_ref(), false, None)];
@@ -259,10 +254,9 @@ pub fn edit(ready: &Ready, argv: &Argv) -> ! {
             lines.push("--- Replacing with ---------------------------".into());
             lines.extend(text.split('\n').map(|l| format!("  {l}")));
             lines.push("--------------------------------────────────".into());
-            let clock = gate::clock_line(&ready.cfg, crate::quiet::now_ms(), None)?;
+            let clock = gate::clock_line(&ready.cfg, crate::quiet::now_ms(), None);
             gate::require_code(code.as_ref().map(|c| c.text.as_str()), &expected, &lines, clock.as_deref());
         }
-        out::commit_write("drafts.update");
         let resp = session::update_draft(&api, token, id, &draft_channel_id(&d), &text, cookie)?;
         out::out(&format!("✓ Draft updated (id: {})", draft_id_of(&resp)));
         Ok(())
@@ -277,7 +271,7 @@ pub fn edit(ready: &Ready, argv: &Argv) -> ! {
 pub fn delete(ready: &Ready, argv: &Argv) -> ! {
     let id = arg_str(argv, "id").unwrap_or_default();
     let id = id.as_str();
-    let Some(code) = session::given_code(argv) else { out::hand_back() };
+    let code = session::given_code(argv);
     let (api, token, cookie) = client(ready);
     let token = token.as_str();
     let run = || -> Result<(), Stop> {
@@ -287,17 +281,16 @@ pub fn delete(ready: &Ready, argv: &Argv) -> ! {
             out::exit(1)
         };
         let prev = draft_text(&d);
-        let me = session::self_identity(&api, token, cookie)?;
+        let me = session::self_identity(&api, token, cookie);
         let expected = gate::safety_code(&[id, &prev, me.as_ref().map_or("", |m| m.user_id.as_str())]);
         if !session::code_matches(code.as_ref(), &expected) {
             let mut lines = vec!["─-- Deleting draft ───────────────────────────".to_string(), gate::from_line(me.as_ref(), false, None)];
             lines.push(format!("  id: {id}"));
             lines.extend(prev.split('\n').map(|l| format!("  {l}")));
             lines.push("--------------------------------────────────".into());
-            let clock = gate::clock_line(&ready.cfg, crate::quiet::now_ms(), None)?;
+            let clock = gate::clock_line(&ready.cfg, crate::quiet::now_ms(), None);
             gate::require_code(code.as_ref().map(|c| c.text.as_str()), &expected, &lines, clock.as_deref());
         }
-        out::commit_write("drafts.delete");
         session::delete_draft(&api, token, id, cookie)?;
         out::out(&format!("✓ Draft deleted (id: {id})"));
         Ok(())

@@ -142,19 +142,6 @@ pub fn mention_ids(text: &str) -> Vec<String> {
     ids
 }
 
-/// Whether this binary answers resolveMentions for `uid`. Always: the
-/// RegExp the TypeScript builds from it is built here as JavaScript builds
-/// it (rs/src/jsre.rs), and where that throws, `resolve_mentions` ends the
-/// command with the SyntaxError's message, as ts/cli.ts main()'s catch does.
-pub fn regex_safe(_uid: &str) -> bool {
-    true
-}
-
-/// Whether every id resolveMentions finds in `text` is `regex_safe`: always.
-pub fn mentions_safe(text: &str) -> bool {
-    mention_ids(text).iter().all(|id| regex_safe(id))
-}
-
 /// One mention resolved in `text`: `<@UID>` and `<@UID|label>` become `@name`;
 /// `Err` with the message of the SyntaxError `new RegExp` throws for an id
 /// it cannot hold.
@@ -361,8 +348,10 @@ impl<'a> Fmt<'a> {
         }
     }
 
-    /// ts/format.ts resolveMentions on one text, through the Map. The caller
-    /// has checked `mentions_safe(text)`.
+    /// ts/format.ts resolveMentions on one text, through the Map. The
+    /// RegExp the TypeScript builds from each id is built as JavaScript
+    /// builds it (rs/src/jsre.rs); where that throws, the command ends with
+    /// the SyntaxError's message, as ts/cli.ts main()'s catch does.
     pub fn resolve_mentions(&mut self, token: &str, text: &str, cookie: Option<&str>) -> String {
         self.resolve_mentions_all(token, vec![text.to_string()], cookie).remove(0)
     }

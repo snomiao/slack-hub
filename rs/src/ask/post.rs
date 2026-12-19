@@ -6,7 +6,6 @@ use super::model::{ask_build_text, ask_flatten, ask_resolve_lang, ASK_EXPLAIN_MA
 use super::void::{apply_void, VoidAfter};
 use super::wait::{ask_wait_for_answer, WaitCtx};
 use super::{code_matches, die, encode_broadcasts, keycap_names, refuse_unresolved, resume_command, seed_reactions_in_order, slack, tagged_ids, Ctx, SelfLookup, EXIT_ERROR};
-use crate::api::Fail;
 use crate::attribution::{attribution_enabled, attribution_metadata, capture_attribution, hub_env};
 use crate::cache::{Cache, Lookups};
 use crate::gate::{self, strip_terminal_controls};
@@ -65,7 +64,6 @@ pub fn last_message(c: &Ctx, token: &str, channel_id: &str, cookie: Option<&str>
             };
             Ok((text, user))
         }
-        Err(Fail::HandBack) => Err(Stop::HandBack),
         Err(_) => Ok((String::new(), "?".into())),
     }
 }
@@ -81,7 +79,7 @@ fn empty_encoded() -> Encoded {
 
 /// cmdAsk. Returns once the question is posted (and not waited on).
 pub fn cmd_ask(c: &Ctx, token: &str, a: &AskArgs) -> Result<(), Stop> {
-    let place = match target::parse_target_thread(c.cfg, &a.target, false)? {
+    let place = match target::parse_target_thread(c.cfg, &a.target, false) {
         Ok(p) => p,
         Err(m) => return Err(Stop::Error(m)),
     };
@@ -96,7 +94,7 @@ pub fn cmd_ask(c: &Ctx, token: &str, a: &AskArgs) -> Result<(), Stop> {
     } else {
         resolve::resolve_channel(c.api, token, &r#ref, cookie)?
     };
-    let self_id = me.get(c.api, token, cookie)?.map(|s| s.user_id).unwrap_or_default();
+    let self_id = me.get(c.api, token, cookie).map(|s| s.user_id).unwrap_or_default();
     let counterpart = gate::im_counterpart(c.api, token, &channel_id, cookie);
 
     let agent = identity::in_agent(c.cfg).is_some();
@@ -131,8 +129,8 @@ pub fn cmd_ask(c: &Ctx, token: &str, a: &AskArgs) -> Result<(), Stop> {
     }
     let mention_token = a.mention_token.as_str();
     let mention_cookie = a.mention_cookie.as_deref();
-    let q_rep = mentions::encode_mentions_detailed(c.api, mention_token, &q_text, Some(&channel_id), mention_cookie)?;
-    let b_rep = if b_text.is_empty() { empty_encoded() } else { mentions::encode_mentions_detailed(c.api, mention_token, &b_text, Some(&channel_id), mention_cookie)? };
+    let q_rep = mentions::encode_mentions_detailed(c.api, mention_token, &q_text, Some(&channel_id), mention_cookie);
+    let b_rep = if b_text.is_empty() { empty_encoded() } else { mentions::encode_mentions_detailed(c.api, mention_token, &b_text, Some(&channel_id), mention_cookie) };
     let question = q_rep.text.clone();
     let body = b_rep.text.clone();
     let resolved: Vec<_> = q_rep.resolved.iter().chain(&b_rep.resolved).cloned().collect();
@@ -228,7 +226,7 @@ pub fn cmd_ask(c: &Ctx, token: &str, a: &AskArgs) -> Result<(), Stop> {
     urlguard::guard_url_boundaries(&message, a.allow_url_adjacent, &mut warn, &urlguard::ALL_SIDES, true).map_err(Stop::Error)?;
 
     let (last_text, last_user) = last_message(c, token, &channel_id, cookie)?;
-    let s = me.get(c.api, token, cookie)?;
+    let s = me.get(c.api, token, cookie);
     let mut lookups = Lookups::new(Cache::new(c.cfg.home().join(".config").join("slack-cli").join("cache.json")));
     let recipient_tz = gate::recipient_tz(c.api, &mut lookups, token, &channel_id, cookie);
     let self_user = s.as_ref().map(|s| s.user_id.clone()).unwrap_or_default();
@@ -263,7 +261,7 @@ pub fn cmd_ask(c: &Ctx, token: &str, a: &AskArgs) -> Result<(), Stop> {
         }
         lines.push(format!("  Language: {} ({}; override with --lang)", lang.as_str(), source.label()));
         lines.push("--------------------------------────────────".into());
-        let clock = gate::clock_line(c.cfg, crate::quiet::now_ms(), recipient_tz.as_deref())?;
+        let clock = gate::clock_line(c.cfg, crate::quiet::now_ms(), recipient_tz.as_deref());
         gate::require_code(a.code.as_ref().map(|c| c.text.as_str()), &code, &lines, clock.as_deref());
     }
 
@@ -294,7 +292,6 @@ pub fn cmd_ask(c: &Ctx, token: &str, a: &AskArgs) -> Result<(), Stop> {
 
     let permalink = match get_permalink(c.api, token, &channel_id, &ts, cookie) {
         Ok(p) => p,
-        Err(Fail::HandBack) => out::hand_back(),
         Err(_) => Value::String(String::new()),
     };
     let permalink_s = js::to_string(Some(&permalink));

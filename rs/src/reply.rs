@@ -80,7 +80,6 @@ fn subscribed(scope: &Scope, channel: &str, thread_ts: &str) -> Result<bool, Sto
 /// A settings error as the TypeScript throws it.
 pub fn settings_stop(f: settings::Fail) -> Stop {
     match f {
-        settings::Fail::HandBack => Stop::HandBack,
         settings::Fail::Error(m) => Stop::Error(m),
     }
 }
@@ -147,7 +146,6 @@ pub fn resolve_reply_target(
 
 /// The `reply` handler.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    let hand_back = || -> ! { send::hand_back() };
     let args = send::process_args();
     let (mut dest, mut message, to) = (send::arg_str(argv, "dest"), send::arg_str(argv, "message"), send::arg_str(argv, "to"));
     let to = to.filter(|t| !t.is_empty());
@@ -172,13 +170,12 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     let cookie = ready.cookie.clone();
     let thrown = |e: Stop| -> ! {
         match e {
-            Stop::HandBack => hand_back(),
             Stop::Error(m) => crate::cli::fail(&m),
         }
     };
     let scope = settings::find_scope(cfg).map_err(settings_stop).unwrap_or_else(|e| thrown(e));
     let settings = settings::read_settings(&scope).map_err(settings_stop).unwrap_or_else(|e| thrown(e));
-    let Ok(api) = Api::new(cfg) else { hand_back() };
+    let api = Api::open(cfg);
     let any_thread = js::truthy(argv.get("any-thread"));
     let (channel, thread_ts) = match resolve_reply_target(&api, cfg, &token, cookie.as_deref(), &scope, &settings, dest.as_deref(), to.as_deref(), any_thread) {
         Ok(Ok(w)) => w,

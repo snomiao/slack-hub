@@ -8,7 +8,7 @@ use crate::cli;
 use crate::middleware::Ready;
 use crate::resolve::{self, elements, next_cursor};
 use crate::yargs::Argv;
-use crate::{js, out, tz};
+use crate::{js, tz};
 use serde_json::Value;
 
 #[derive(Debug, PartialEq)]
@@ -29,10 +29,8 @@ struct LsOpts {
 
 /// `user ls`'s argv (`argv.limit`, `argv.filter`, `argv.json ? "jsonl" :
 /// argv.format`, `argv.external`): the array of a --format given twice is
-/// neither "jsonl" nor "yaml", so text. `None` only for a workspace
-/// `cli::workspace` does not answer.
-fn ls_opts(argv: &Argv) -> Option<LsOpts> {
-    cli::workspace(argv)?;
+/// neither "jsonl" nor "yaml", so text.
+fn ls_opts(argv: &Argv) -> LsOpts {
     let format = if cli::flag(argv, "json") {
         Format::Jsonl
     } else {
@@ -42,24 +40,23 @@ fn ls_opts(argv: &Argv) -> Option<LsOpts> {
             _ => Format::Text,
         }
     };
-    Some(LsOpts { limit: cli::num(argv, "limit"), filter: argv.get("filter").filter(|v| !v.is_null()).cloned(), format, external: cli::flag(argv, "external") })
+    LsOpts { limit: cli::num(argv, "limit"), filter: argv.get("filter").filter(|v| !v.is_null()).cloned(), format, external: cli::flag(argv, "external") }
 }
 
 /// `user get <user>`'s argv.
-fn get_opts(argv: &Argv) -> Option<String> {
-    cli::workspace(argv)?;
-    Some(argv.str("user")?.to_string())
+fn get_opts(argv: &Argv) -> String {
+    js::to_string(argv.get("user"))
 }
 
 /// The `user ls` handler.
 pub fn ls(ready: &Ready, argv: &Argv) -> ! {
-    let Some(o) = ls_opts(argv) else { out::hand_back() };
+    let o = ls_opts(argv);
     cli::serve(ready, |api, token, cookie| answer_ls(api, token, cookie, &o))
 }
 
 /// The `user get` handler.
 pub fn get(ready: &Ready, argv: &Argv) -> ! {
-    let Some(user) = get_opts(argv) else { out::hand_back() };
+    let user = get_opts(argv);
     cli::serve(ready, |api, token, cookie| answer_get(api, token, cookie, &user))
 }
 
@@ -104,7 +101,6 @@ pub fn list_conversation_members(api: &Api, token: &str, channel: &str, cookie: 
 /// is passed on as it is.
 fn skip_or_hand_back(e: Fail) -> Result<(), Fail> {
     match e {
-        Fail::HandBack => Err(Fail::HandBack),
         _ => Ok(()),
     }
 }
@@ -199,10 +195,9 @@ impl LocalZone<'_> {
     }
 }
 
-/// The local zone's name as bun gives it, or UTC where rs/src/tz.rs cannot
-/// name it.
+/// The local zone's name as bun gives it.
 fn local_zone(cfg: &crate::config::Config) -> &'static str {
-    tz::local_zone(cfg).unwrap_or("UTC")
+    tz::local_zone(cfg)
 }
 
 /// ts/cli.ts's inline `yamlVal`, for `user ls --format yaml`.
@@ -245,8 +240,7 @@ fn answer_ls(api: &Api, token: &str, cookie: Option<&str>, o: &LsOpts) -> Result
             let fields = [js::get(us, "name"), js::get(profile, "real_name"), js::get(profile, "email")];
             let mut hit = false;
             for field in fields {
-                // `None` (passed on as it is) where rs/src/js.rs is not sure of the lower case.
-                if resolve::lower_name(&text(field, ""))?.includes(f).ok_or(Fail::HandBack)? {
+                if resolve::lower_name(&text(field, ""))?.includes(f).unwrap_or(false) {
                     hit = true;
                     break;
                 }
@@ -339,7 +333,7 @@ mod tests {
     use crate::yargs::handler_argv;
 
     fn ls(a: &[&str]) -> Option<LsOpts> {
-        handler_argv(&[&["user", "ls"], a].concat()).and_then(|argv| ls_opts(&argv))
+        handler_argv(&[&["user", "ls"], a].concat()).map(|argv| ls_opts(&argv))
     }
 
     #[test]
@@ -351,7 +345,7 @@ mod tests {
         assert!(!ls(&["--external", "false"]).unwrap().external);
         assert_eq!(js::to_string(Some(&ls(&["-n", "-1"]).unwrap().limit)), "-1");
         assert_eq!(ls(&["--filter", "a", "--filter", "b"]).unwrap().filter, Some(serde_json::json!(["a", "b"])));
-        let get = |a: &[&str]| handler_argv(&[&["user", "get"], a].concat()).and_then(|argv| get_opts(&argv));
+        let get = |a: &[&str]| handler_argv(&[&["user", "get"], a].concat()).map(|argv| get_opts(&argv));
         assert_eq!(get(&["@alice"]).as_deref(), Some("@alice"));
     }
 

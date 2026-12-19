@@ -10,7 +10,7 @@ use crate::cli;
 use crate::middleware::Ready;
 use crate::resolve::{self, elements, next_cursor};
 use crate::yargs::Argv;
-use crate::{js, out};
+use crate::js;
 use serde_json::{Map, Value};
 
 struct LsOpts {
@@ -23,33 +23,30 @@ struct LsOpts {
 }
 
 /// `channel ls`'s argv: `cmdChannels(tok, argv.limit, argv.filter, argv.all,
-/// argv.json ? "jsonl" : argv.format, ck)`. `None` only for a workspace
-/// `cli::workspace` does not answer.
-fn ls_opts(argv: &Argv) -> Option<LsOpts> {
-    cli::workspace(argv)?;
-    Some(LsOpts {
+/// argv.json ? "jsonl" : argv.format, ck)`.
+fn ls_opts(argv: &Argv) -> LsOpts {
+    LsOpts {
         limit: cli::num(argv, "limit"),
         filter: argv.get("filter").filter(|v| !v.is_null()).cloned(),
         all: cli::flag(argv, "all"),
         jsonl: cli::flag(argv, "json") || argv.str("format") == Some("jsonl"),
-    })
+    }
 }
 
 /// `channel get <channel>`'s argv.
-fn get_opts(argv: &Argv) -> Option<String> {
-    cli::workspace(argv)?;
-    Some(argv.str("channel")?.to_string())
+fn get_opts(argv: &Argv) -> String {
+    js::to_string(argv.get("channel"))
 }
 
 /// The `channel ls` handler.
 pub fn ls(ready: &Ready, argv: &Argv) -> ! {
-    let Some(o) = ls_opts(argv) else { out::hand_back() };
+    let o = ls_opts(argv);
     cli::serve(ready, |api, token, cookie| answer_ls(api, token, cookie, &o))
 }
 
 /// The `channel get` handler.
 pub fn get(ready: &Ready, argv: &Argv) -> ! {
-    let Some(channel) = get_opts(argv) else { out::hand_back() };
+    let channel = get_opts(argv);
     cli::serve(ready, |api, token, cookie| answer_get(api, token, cookie, &channel))
 }
 
@@ -133,8 +130,7 @@ fn answer_ls(api: &Api, token: &str, cookie: Option<&str>, o: &LsOpts) -> Result
                 Some(Value::String(n)) => n.as_str(),
                 _ => "",
             };
-            // `None` (passed on as it is) where rs/src/js.rs is not sure of the lower case.
-            if !resolve::lower_name(name)?.includes(f).ok_or(Fail::HandBack)? {
+            if !resolve::lower_name(name)?.includes(f).unwrap_or(false) {
                 continue;
             }
         }
@@ -204,7 +200,7 @@ mod tests {
     use crate::yargs::handler_argv;
 
     fn ls(a: &[&str]) -> Option<LsOpts> {
-        handler_argv(&[&["channel", "ls"], a].concat()).and_then(|argv| ls_opts(&argv))
+        handler_argv(&[&["channel", "ls"], a].concat()).map(|argv| ls_opts(&argv))
     }
 
     fn ids(v: &[Value]) -> Vec<&str> {
@@ -221,7 +217,7 @@ mod tests {
         assert_eq!((js::to_string(Some(&o.limit)), o.all, o.filter), ("5".into(), false, Some(Value::from(""))));
         assert_eq!(js::to_string(Some(&ls(&["-n", "1.5"]).unwrap().limit)), "1.5");
         assert_eq!(ls(&["-f", "a", "-f", "b"]).unwrap().filter, Some(serde_json::json!(["a", "b"])));
-        let get = |a: &[&str]| handler_argv(&[&["channel", "get"], a].concat()).and_then(|argv| get_opts(&argv));
+        let get = |a: &[&str]| handler_argv(&[&["channel", "get"], a].concat()).map(|argv| get_opts(&argv));
         assert_eq!(get(&["general", "--as-user"]).as_deref(), Some("general"));
     }
 

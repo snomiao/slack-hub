@@ -12,7 +12,6 @@
 //! the two editions read a zone's clock differently, rs/src/tz.rs's
 //! READ_DIFFERENTLY lists, the line shows jiff's, the newer reading).
 
-use crate::config::HandBack;
 use crate::js;
 #[cfg(target_os = "macos")]
 use crate::quiet_zones_macos::ZONES;
@@ -68,10 +67,9 @@ const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 /// `new Intl.DateTimeFormat("en-GB", { timeZone, hour12: false, weekday:
 /// "short", year: "numeric", month: "2-digit", day: "2-digit", hour:
 /// "2-digit", minute: "2-digit" })`: its `format(now)` and the hour of its
-/// `formatToParts`. `Ok(None)` where the TypeScript throws. Never `Err`.
-pub fn en_gb(name: &str, now_ms: i64) -> Result<Option<(String, u8)>, HandBack> {
-    let Some(tz) = zone(name) else { return Ok(None) };
-    Ok(en_gb_in(tz, now_ms))
+/// `formatToParts`. `None` where the TypeScript throws.
+pub fn en_gb(name: &str, now_ms: i64) -> Option<(String, u8)> {
+    en_gb_in(zone(name)?, now_ms)
 }
 
 fn en_gb_in(tz: TimeZone, now_ms: i64) -> Option<(String, u8)> {
@@ -95,29 +93,28 @@ pub fn now_ms() -> i64 {
 }
 
 /// ts/quietHours.ts quietHoursNotice(now, recipientTz): one line, or two
-/// inside quiet hours; `Ok(None)` when the zone is one `Intl` refuses.
-/// Never `Err`.
-pub fn quiet_hours_notice(env: EnvLookup, now_ms: i64, recipient_tz: Option<&str>) -> Result<Option<String>, HandBack> {
+/// inside quiet hours; `None` when the zone is one `Intl` refuses.
+pub fn quiet_hours_notice(env: EnvLookup, now_ms: i64, recipient_tz: Option<&str>) -> Option<String> {
     let fallback = env("SLACK_QUIET_TZ").unwrap_or_else(|| "Asia/Tokyo".into());
     let fallback = fallback.as_str();
     let known = recipient_tz.is_some_and(|r| !r.is_empty() && is_usable_tz(r));
     let tz = if known { recipient_tz.unwrap_or_default() } else { fallback };
     let start = env_number(env, "SLACK_QUIET_START", 23.0);
     let end = env_number(env, "SLACK_QUIET_END", 8.0);
-    let Some((stamp, hour)) = en_gb(tz, now_ms)? else { return Ok(None) };
+    let (stamp, hour) = en_gb(tz, now_ms)?;
     let hour = f64::from(hour);
     let quiet = if start > end { hour >= start || hour < end } else { hour >= start && hour < end };
     let basis = if known { format!("{tz}, recipient") } else { format!("{tz}, sender — recipient's timezone unknown") };
     let label = format!("🕐 {stamp} ({basis})");
     if !quiet {
-        return Ok(Some(label));
+        return Some(label);
     }
     let caveat = if known { "" } else { " Their local time may differ." };
-    Ok(Some(format!(
+    Some(format!(
         "{label}\n⚠ QUIET HOURS ({}:00-{}:00) — this will buzz a phone.{caveat} Send only for a production incident; otherwise hold it until morning.",
         js::num_to_string(start),
         js::num_to_string(end)
-    )))
+    ))
 }
 
 #[cfg(test)]
@@ -162,9 +159,9 @@ mod tests {
         assert_eq!(en_gb_in(zone_in(&macos::ZONES, "Africa/Casablanca").unwrap(), oct).map(|s| s.0).as_deref(), Some("Sun, 25/10/2026, 01:30"));
         // bun's own ICU reads Morocco an hour ahead from September 2026 on
         // (tz::READ_DIFFERENTLY_ICU); the binary gives jiff's reading there.
-        assert_eq!(en_gb("africa/casablanca", oct).unwrap().map(|s| s.0).as_deref(), Some("Sun, 25/10/2026, 01:30"));
+        assert_eq!(en_gb("africa/casablanca", oct).map(|s| s.0).as_deref(), Some("Sun, 25/10/2026, 01:30"));
         // Vancouver on summer time all winter from 2026 on, in jiff's data.
-        assert_eq!(en_gb("America/Vancouver", 1_798_000_000_000).unwrap().map(|s| s.0).as_deref(), Some("Tue, 22/12/2026, 21:26"));
+        assert_eq!(en_gb("America/Vancouver", 1_798_000_000_000).map(|s| s.0).as_deref(), Some("Tue, 22/12/2026, 21:26"));
     }
 
     #[test]
@@ -181,7 +178,7 @@ mod tests {
     #[test]
     fn names_and_offsets_as_intl_takes_them() {
         let t = 1_767_225_600_000; // 2026-01-01T00:00Z
-        let at = |n: &str| en_gb(n, t).unwrap().map(|s| s.0);
+        let at = |n: &str| en_gb(n, t).map(|s| s.0);
         assert_eq!(at("asia/tokyo").as_deref(), Some("Thu, 01/01/2026, 09:00"));
         assert_eq!(at("ASIA/TOKYO").as_deref(), Some("Thu, 01/01/2026, 09:00"));
         assert_eq!(at("Etc/GMT+9").as_deref(), Some("Wed, 31/12/2025, 15:00"));
@@ -198,6 +195,6 @@ mod tests {
         ] {
             assert_eq!(at(bad), None, "{bad:?}");
         }
-        assert_eq!(en_gb("Asia/Tokyo", 1_764_774_300_000).unwrap().map(|s| s.1), Some(0)); // 00:05 JST
+        assert_eq!(en_gb("Asia/Tokyo", 1_764_774_300_000).map(|s| s.1), Some(0)); // 00:05 JST
     }
 }

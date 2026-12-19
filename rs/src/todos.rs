@@ -12,8 +12,8 @@
 //! the local time as `Intl` sv-SE writes it), are the JavaScript's until
 //! their port lands (rs/src/schedule.rs on build/rs-p7).
 
-use crate::api::{Api, Fail};
-use crate::config::{Config, HandBack};
+use crate::api::Api;
+use crate::config::Config;
 use crate::middleware::Ready;
 use crate::send::{self, Code, Stop};
 use crate::session::{self, ChLabels};
@@ -113,7 +113,7 @@ fn sort_todos(items: &[TodoItem]) -> Vec<TodoItem> {
 
 /// ts/slackTodos.ts todoStatus with formatYmdHm: the checkbox and the due
 /// date (OVERDUE when past it).
-fn todo_status(t: &TodoItem, now_sec: f64) -> Result<String, HandBack> {
+fn todo_status(t: &TodoItem, now_sec: f64) -> String {
     let done = t.is_done();
     let check = if done {
         "☑"
@@ -123,10 +123,10 @@ fn todo_status(t: &TodoItem, now_sec: f64) -> Result<String, HandBack> {
         "·"
     };
     if t.due == 0.0 {
-        return Ok(format!("{check} no due date"));
+        return format!("{check} no due date");
     }
     let overdue = if !done && t.due < now_sec { "  OVERDUE" } else { "" };
-    Ok(format!("{check} due {}{overdue}", writers::format_ymd_hm(t.due)?))
+    format!("{check} due {}{overdue}", writers::format_ymd_hm(t.due))
 }
 
 /// ts/slackTodos.ts messagePermalink.
@@ -146,30 +146,28 @@ fn team_url_and_me(api: &Api, token: &str, cookie: Option<&str>) -> Result<(Stri
             u if !js::truthy(Some(u)) => Ok((String::new(), text(&a.user_id))),
             _ => Err(Stop::Error("Error: auth.test answered with a url that is not a string".into())),
         },
-        Err(Fail::HandBack) => Err(Stop::HandBack),
         Err(_) => Ok((String::new(), String::new())),
     }
 }
 
 /// `replies(token, channel, ts, 1, cookie)` and the message whose ts is
 /// `ts` in it; `None` when it cannot be read (the TypeScript's try/catch).
-fn message_at(api: &Api, token: &str, channel: &str, ts: &str, cookie: Option<&str>) -> Result<Option<Value>, HandBack> {
+fn message_at(api: &Api, token: &str, channel: &str, ts: &str, cookie: Option<&str>) -> Option<Value> {
     let mut resp = match api.get(token, "conversations.replies", &[("channel", channel), ("ts", ts), ("limit", "1")], cookie) {
         Ok(r) => r,
-        Err(Fail::HandBack) => return Err(HandBack),
-        Err(_) => return Ok(None),
+        Err(_) => return None,
     };
     if newlines::repair_messages(&mut resp).is_err() {
-        return Ok(None);
+        return None;
     }
-    Ok(js::array(js::get(Some(&resp), "messages")).iter().find(|m| js::get(Some(m), "ts").and_then(Value::as_str) == Some(ts)).cloned())
+    js::array(js::get(Some(&resp), "messages")).iter().find(|m| js::get(Some(m), "ts").and_then(Value::as_str) == Some(ts)).cloned()
 }
 
 /// `@<userName>: ` for the message's author, `""` without one.
-fn author_of(api: &Api, token: &str, msg: Option<&Value>, cookie: Option<&str>) -> Result<String, HandBack> {
+fn author_of(api: &Api, token: &str, msg: Option<&Value>, cookie: Option<&str>) -> String {
     match js::get(msg, "user") {
-        Some(Value::String(u)) => Ok(format!("@{}: ", session::user_name(api, token, u, cookie)?)),
-        _ => Ok(String::new()),
+        Some(Value::String(u)) => format!("@{}: ", session::user_name(api, token, u, cookie)),
+        _ => String::new(),
     }
 }
 
@@ -186,15 +184,10 @@ fn head_of(msg: Option<&Value>) -> String {
     }
 }
 
-fn hand_back_on<T>(r: Result<T, HandBack>) -> T {
-    r.unwrap_or_else(|HandBack| out::hand_back())
-}
-
 /// A failure of the TypeScript's: a thrown Error (its message, exit 1), or
 /// the JavaScript's to answer.
 fn fail(e: Stop) -> ! {
     match e {
-        Stop::HandBack => out::hand_back(),
         Stop::Error(m) => cli::fail(&m),
     }
 }
@@ -211,7 +204,7 @@ pub fn ls(ready: &Ready, argv: &Argv) -> ! {
     let (filter, json) = (send::arg_str(argv, "filter").unwrap_or_default(), opt_bool(argv, "json").unwrap_or(false));
     let token = send::token_of(ready);
     ready.tok();
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     match cmd_todos(&api, &ready.cfg, &token, ready.cookie.as_deref(), &filter, limit, json) {
         Ok(()) => out::exit(0),
         Err(e) => fail(e),
@@ -245,19 +238,19 @@ fn cmd_todos(api: &Api, cfg: &Config, token: &str, cookie: Option<&str>, filter:
         if json {
             out::err(&line);
         } else {
-            out::out_held(&line);
+            out::out(&line);
         }
         return Ok(());
     }
     if !json && shown.iter().any(|t| t.due != 0.0) {
-        tz::check_local_clock(cfg)?;
+        tz::check_local_clock(cfg);
     }
 
     let (team_url, me) = team_url_and_me(api, token, cookie)?;
     let mut labels = ChLabels::new(api, token, cookie, &me);
     let now = tz::now_ms() / 1000.0;
     for t in &shown {
-        let msg = if !t.channel.is_empty() && !t.ts.is_empty() { message_at(api, token, &t.channel, &t.ts, cookie)? } else { None };
+        let msg = if !t.channel.is_empty() && !t.ts.is_empty() { message_at(api, token, &t.channel, &t.ts, cookie) } else { None };
         let link = match (t.channel.is_empty() || t.ts.is_empty(), team_url.is_empty()) {
             (true, _) => String::new(),
             (false, false) => message_permalink(&team_url, &t.channel, &t.ts),
@@ -270,19 +263,19 @@ fn cmd_todos(api: &Api, cfg: &Config, token: &str, cookie: Option<&str>, filter:
             let field = |k: &str| js::coalesce(js::get(msg.as_ref(), k), None).cloned().unwrap_or(Value::Null);
             o.insert("user".into(), field("user"));
             o.insert("text".into(), field("text"));
-            out::out_held(&js::stringify(&Value::Object(o)));
+            out::out(&js::stringify(&Value::Object(o)));
             continue;
         }
         let place = if t.channel.is_empty() {
             format!("({})", if t.item_type.is_empty() { "item" } else { &t.item_type })
         } else {
-            labels.label(&t.channel)?
+            labels.label(&t.channel)
         };
-        let author = author_of(api, token, msg.as_ref(), cookie)?;
-        out::out_held(&format!("{}  {}", todo_status(t, now)?, gate::strip_terminal_controls(&place)));
-        out::out_held(&format!("   {}", gate::strip_terminal_controls(&format!("{author}{}", head_of(msg.as_ref())))));
+        let author = author_of(api, token, msg.as_ref(), cookie);
+        out::out(&format!("{}  {}", todo_status(t, now), gate::strip_terminal_controls(&place)));
+        out::out(&format!("   {}", gate::strip_terminal_controls(&format!("{author}{}", head_of(msg.as_ref())))));
         if !link.is_empty() {
-            out::out_held(&format!("   {link}"));
+            out::out(&format!("   {link}"));
         }
     }
     Ok(())
@@ -337,18 +330,18 @@ impl Op {
     }
 
     /// ts/cli.ts todoOpLines with fmtPostAt.
-    fn lines(&self, cfg: &Config) -> Result<Vec<String>, HandBack> {
-        let due = |d: Option<f64>| -> Result<Vec<String>, HandBack> {
-            Ok(match d {
+    fn lines(&self, cfg: &Config) -> Vec<String> {
+        let due = |d: Option<f64>| -> Vec<String> {
+            match d {
                 None => vec![],
-                Some(d) if d != 0.0 => vec![format!("  Due:    {}", fmt_post_at(cfg, d)?)],
+                Some(d) if d != 0.0 => vec![format!("  Due:    {}", fmt_post_at(cfg, d))],
                 Some(_) => vec!["  Due:    (clear the due date)".to_string()],
-            })
+            }
         };
-        Ok(match self {
+        match self {
             Op::Add { due: d, saved } => {
                 let mut v = vec![format!("  Action: add as {}", if *saved { "a saved item (no checkbox)" } else { "a to-do" })];
-                v.extend(due(*d)?);
+                v.extend(due(*d));
                 v
             }
             Op::Done { undo } => vec![format!("  Action: mark {}", if *undo { "NOT done (reopen)" } else { "done" })],
@@ -357,32 +350,32 @@ impl Op {
                 if let Some(t) = todo {
                     v.push(format!("  Kind:   {}", if *t { "to-do" } else { "saved item (no checkbox)" }));
                 }
-                v.extend(due(*d)?);
+                v.extend(due(*d));
                 v
             }
             Op::Rm => vec!["  Action: REMOVE from your To-dos (the message itself is untouched)".to_string()],
-        })
+        }
     }
 }
 
 /// ts/cli.ts parsePostAt (schedule.rs's port). `Ok(None)`: `Cannot parse
 /// time`.
-fn parse_post_at(cfg: &Config, at: &str) -> Result<Option<f64>, HandBack> {
-    Ok(match crate::schedule::parse_post_at(cfg, at)? {
+fn parse_post_at(cfg: &Config, at: &str) -> Option<f64> {
+    match crate::schedule::parse_post_at(cfg, at) {
         crate::schedule::PostAt::At(s) => Some(s),
         crate::schedule::PostAt::Unparsable => None,
-    })
+    }
 }
 
 /// ts/cli.ts fmtPostAt (schedule.rs's port).
-fn fmt_post_at(cfg: &Config, post_at: f64) -> Result<String, HandBack> {
+fn fmt_post_at(cfg: &Config, post_at: f64) -> String {
     crate::schedule::fmt_post_at(cfg, post_at)
 }
 
 /// ts/cli.ts todoDue on `argv.due`: epoch seconds, or the error and exit 2.
 fn todo_due(cfg: &Config, v: &Value) -> f64 {
     let parsed = match v {
-        Value::String(s) => hand_back_on(parse_post_at(cfg, s)),
+        Value::String(s) => parse_post_at(cfg, s),
         // An array (the option given twice) has no `replace`: the
         // TypeError lands in the same catch.
         _ => None,
@@ -441,10 +434,10 @@ pub fn rm(ready: &Ready, argv: &Argv) -> ! {
 
 fn write(ready: &Ready, argv: &Argv, op: Op) -> ! {
     let target = send::arg_str(argv, "target").unwrap_or_default();
-    let Some(code) = session::given_code(argv) else { out::hand_back() };
+    let code = session::given_code(argv);
     let token = send::token_of(ready);
     ready.tok();
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     match cmd_todos_write(&api, &ready.cfg, &token, ready.cookie.as_deref(), &target, &op, code.as_ref()) {
         Ok(()) => out::exit(0),
         Err(e) => fail(e),
@@ -528,9 +521,9 @@ fn cmd_todos_write(api: &Api, cfg: &Config, token: &str, cookie: Option<&str>, t
     }
 
     let (team_url, me) = team_url_and_me(api, token, cookie)?;
-    let label = ChLabels::new(api, token, cookie, &me).label(&channel)?;
-    let msg = message_at(api, token, &channel, &ts, cookie)?;
-    let author = author_of(api, token, msg.as_ref(), cookie)?;
+    let label = ChLabels::new(api, token, cookie, &me).label(&channel);
+    let msg = message_at(api, token, &channel, &ts, cookie);
+    let author = author_of(api, token, msg.as_ref(), cookie);
     let head = gate::mask_secrets(&head_of(msg.as_ref()));
     let now = tz::now_ms() / 1000.0;
 
@@ -540,7 +533,7 @@ fn cmd_todos_write(api: &Api, cfg: &Config, token: &str, cookie: Option<&str>, t
         lines.push(if me.is_empty() {
             "  For:    (your own To-dos)".to_string()
         } else {
-            format!("  For:    @{} (your own To-dos)", session::user_name(api, token, &me, cookie)?)
+            format!("  For:    @{} (your own To-dos)", session::user_name(api, token, &me, cookie))
         });
         lines.push(format!("  Where:  {}", gate::strip_terminal_controls(&label)));
         lines.push(format!("  Msg:    {}", gate::strip_terminal_controls(&format!("{author}{head}"))));
@@ -549,16 +542,16 @@ fn cmd_todos_write(api: &Api, cfg: &Config, token: &str, cookie: Option<&str>, t
         }
         if let Some(e) = &existing {
             if e.due != 0.0 {
-                tz::check_local_clock(cfg)?;
+                tz::check_local_clock(cfg);
             }
-            lines.push(format!("  Now:    {}", todo_status(e, now)?));
+            lines.push(format!("  Now:    {}", todo_status(e, now)));
         }
         if matches!(found, Found::Unknown) {
             lines.push(format!("  Note:   not checked beyond the first {} saved items — it may already be saved", MAX_PAGES * PAGE));
         }
-        lines.extend(op.lines(cfg)?);
+        lines.extend(op.lines(cfg));
         lines.push("----------------------------------------------".to_string());
-        let clock = gate::clock_line(cfg, crate::quiet::now_ms(), None)?;
+        let clock = gate::clock_line(cfg, crate::quiet::now_ms(), None);
         gate::require_code(code.map(|c| c.text.as_str()), &expected, &lines, clock.as_deref());
     }
 
@@ -568,27 +561,23 @@ fn cmd_todos_write(api: &Api, cfg: &Config, token: &str, cookie: Option<&str>, t
             let due = due.filter(|d| *d != 0.0);
             let shown = match due {
                 Some(d) => {
-                    tz::check_local_clock(cfg)?;
-                    format!(" (due {})", writers::format_ymd_hm(d)?)
+                    tz::check_local_clock(cfg);
+                    format!(" (due {})", writers::format_ymd_hm(d))
                 }
                 None => String::new(),
             };
-            out::commit_write("saved.add");
             session::saved_add(api, token, &at, !saved, due, cookie)?;
             out::out(&format!("✓ Added to your To-dos{shown}"));
         }
         Op::Done { undo } => {
-            out::commit_write("saved.update");
             session::saved_update(api, token, &at, Some(if *undo { "uncompleted" } else { "completed" }), None, None, cookie)?;
             out::out(if *undo { "✓ Reopened" } else { "✓ Marked done" });
         }
         Op::Edit { due, todo } => {
-            out::commit_write("saved.update");
             session::saved_update(api, token, &at, None, *todo, *due, cookie)?;
             out::out("✓ Updated");
         }
         Op::Rm => {
-            out::commit_write("saved.delete");
             session::saved_delete(api, token, &at, cookie)?;
             out::out("✓ Removed from your To-dos");
         }

@@ -26,7 +26,6 @@ fn cmd_react(api: &Api, token: &str, target_s: &str, emoji: &str, remove: bool, 
         None => resolve::resolve_channel(api, token, &r, cookie)?,
     };
     let method = if remove { "reactions.remove" } else { "reactions.add" };
-    out::commit_write(method);
     if remove {
         api.post(token, method, &json!({ "channel": channel_id, "timestamp": ts, "name": emoji }), cookie)?;
     } else {
@@ -47,7 +46,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     let token = send::token_of(ready);
     ready.tok();
     let cookie = ready.cookie.clone().filter(|c| !c.is_empty());
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     match cmd_react(&api, &token, &target_s, &emoji, js::truthy(argv.get("remove")), channel_id.as_deref(), cookie.as_deref()) {
         Ok(()) => out::exit(0),
         Err(e) => send::fail(e),

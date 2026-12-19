@@ -149,14 +149,13 @@ fn cmd_ls(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
 /// A failed request, as the handler throws it.
 fn api_fail(e: api::Fail) -> Fail {
     match e {
-        api::Fail::HandBack => Fail::HandBack,
         e => Fail::Error(e.message()),
     }
 }
 
 /// ts/cli.ts parseTargetThread, its throw an Error.
 fn target_thread(cfg: &Config, s: &str) -> Result<target::Ref, Fail> {
-    target::parse_target_thread(cfg, s, true).map_err(|_| Fail::HandBack)?.map_err(Fail::Error)
+    target::parse_target_thread(cfg, s, true).map_err(Fail::Error)
 }
 
 /// ts/cli.ts MessagePlace.
@@ -217,7 +216,7 @@ fn cmd_set(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
     ready.tok();
     let cookie = ready.cookie.as_deref();
     let scope = scope_of(cfg, argv)?;
-    let api = Api::new(cfg).map_err(|_| Fail::HandBack)?;
+    let api = Api::open(cfg);
     let threaded = target::parse_slack_permalink(&target).is_some_and(|u| u.ts.is_some()) || target_thread(cfg, &target)?.ts.is_some();
     let (channel, thread, reply_note) = if threaded {
         let place = message_place(&api, cfg, &token, &target, cookie)?;

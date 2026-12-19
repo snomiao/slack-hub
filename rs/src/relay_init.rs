@@ -8,7 +8,7 @@
 //! words otherwise.
 
 use crate::cli;
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::middleware::Ready;
 use crate::profiles_write as pw;
 use crate::yargs::Argv;
@@ -31,7 +31,6 @@ struct InitOpts {
     force: bool,
     /// As given: an array (given more than once) goes into package.json as one.
     slack_hub: Option<Value>,
-    workspace: Option<String>,
 }
 
 /// A string option: absent, or its text (an array, an option given more
@@ -56,7 +55,6 @@ fn init_opts(argv: &Argv) -> InitOpts {
         name: string(argv, "name"),
         force: js::truthy(argv.get("force")),
         slack_hub: argv.get("slack-hub").filter(|v| !v.is_null()).cloned(),
-        workspace: string(argv, "workspace"),
     }
 }
 
@@ -65,20 +63,15 @@ struct HealthOpts {
     /// `--url` given more than once: `url.replace` of an array throws.
     url_twice: bool,
     token: Option<String>,
-    workspace: Option<String>,
 }
 
 fn health_opts(argv: &Argv) -> HealthOpts {
-    HealthOpts { url: string(argv, "url"), url_twice: twice(argv, "url"), token: string(argv, "token"), workspace: string(argv, "workspace") }
+    HealthOpts { url: string(argv, "url"), url_twice: twice(argv, "url"), token: string(argv, "token") }
 }
 
-/// Prints the answer and exits with its code. `Err` only carries what
-/// config.rs still leaves to the JavaScript (`-w`).
-fn serve(command: impl FnOnce() -> Result<i32, HandBack>) -> ! {
-    match command() {
-        Ok(code) => out::exit(code),
-        Err(HandBack) => out::hand_back(),
-    }
+/// Prints the answer and exits with its code.
+fn serve(command: impl FnOnce() -> i32) -> ! {
+    out::exit(command())
 }
 
 /// `slack relay init` (main.rs' NATIVE table).
@@ -249,8 +242,7 @@ const PATHS_NOT_A_STRING: &str = "The \"paths[0]\" property must be of type stri
 /// ts/relayInit.ts initRelay, and initReport printed. The files are written
 /// in order, as the TypeScript writes them: one that cannot be (a folder
 /// where it goes, `src` a file) is bun's error, after those before it.
-fn cmd_init(cfg: &Config, o: InitOpts) -> Result<i32, HandBack> {
-    cfg.check_workspace(o.workspace.as_deref())?;
+fn cmd_init(cfg: &Config, o: InitOpts) -> i32 {
     if o.dir_twice {
         cli::fail(PATHS_NOT_A_STRING);
     }
@@ -264,7 +256,7 @@ fn cmd_init(cfg: &Config, o: InitOpts) -> Result<i32, HandBack> {
         out::err(&format!(
             "slack relay init: invalid worker name \"{name}\": use lowercase letters, digits and dashes (1-63 chars, no leading/trailing dash)"
         ));
-        return Ok(2);
+        return 2;
     }
     // `^${pkg.version}`: the version of the package this binary belongs
     // to, read where the TypeScript reads it, else the one it was built from.
@@ -277,7 +269,7 @@ fn cmd_init(cfg: &Config, o: InitOpts) -> Result<i32, HandBack> {
         for f in existing {
             out::err(&format!("  exists: {f}"));
         }
-        return Ok(2);
+        return 2;
     }
     for (rel, content) in &files {
         let p = Path::new(&crate::browser::join(&[&root, rel])).to_path_buf();
@@ -303,7 +295,7 @@ fn cmd_init(cfg: &Config, o: InitOpts) -> Result<i32, HandBack> {
         next_steps(&name, Some(&token)),
     ]);
     out::out(&lines.join("\n"));
-    Ok(0)
+    0
 }
 
 // ─────────────────────────────── health ───────────────────────────────
@@ -447,21 +439,20 @@ fn stringify(json: &Value) -> String {
 
 /// ts/relayInit.ts relayHealth: 0 ok, 1 unhealthy or unreachable, 2 not
 /// configured.
-fn cmd_health(cfg: &Config, o: HealthOpts) -> Result<i32, HandBack> {
-    cfg.check_workspace(o.workspace.as_deref())?;
+fn cmd_health(cfg: &Config, o: HealthOpts) -> i32 {
     let url = o.url.or_else(|| cfg.env.get("SLACK_RELAY_URL").map(str::to_string)).unwrap_or_default();
     let token = o.token.or_else(|| cfg.env.get("SLACK_RELAY_TOKEN").map(str::to_string)).unwrap_or_default();
     if url.is_empty() || token.is_empty() {
         out::err("slack relay health: set SLACK_RELAY_URL and SLACK_RELAY_TOKEN (or pass --url / --token)");
-        return Ok(2);
+        return 2;
     }
     if o.url_twice {
         cli::fail("url.replace is not a function. (In 'url.replace(/\\/+$/, \"\")', 'url.replace' is undefined)");
     }
     let target = format!("{}/health", url.trim_end_matches('/'));
-    let unreachable = |why: &str| -> Result<i32, HandBack> {
+    let unreachable = |why: &str| -> i32 {
         out::err(&format!("slack relay health: cannot reach {target}: {why}"));
-        Ok(1)
+        1
     };
     let (status, body) = match get_health(&target, &token) {
         Reply::Got(s, b) => (s, b),
@@ -469,16 +460,16 @@ fn cmd_health(cfg: &Config, o: HealthOpts) -> Result<i32, HandBack> {
     };
     if status == 401 {
         out::err("slack relay health: 401 unauthorized — SLACK_RELAY_TOKEN does not match the relay's RELAY_TOKEN secret");
-        return Ok(1);
+        return 1;
     }
     if !(200..300).contains(&status) {
         let tail = if body.is_empty() { String::new() } else { format!(": {}", utf16_prefix(&body, 200)) };
         out::err(&format!("slack relay health: HTTP {status} from {target}{tail}"));
-        return Ok(1);
+        return 1;
     }
     let Some(json) = crate::browser::js_json_parse(&body, &lone_marker) else {
         out::err(&format!("slack relay health: not a slack-hub relay (non-JSON reply from {target})"));
-        return Ok(1);
+        return 1;
     };
     // `json.ok` of null throws, inside the try: its TypeError is the reason.
     if json.is_null() {
@@ -495,7 +486,7 @@ fn cmd_health(cfg: &Config, o: HealthOpts) -> Result<i32, HandBack> {
     if let Some(note) = json.is_object().then(|| crate::relay::notice(&json, true)).flatten() {
         out::err(&format!("slack relay health: {note}"));
     }
-    Ok(if ok { 0 } else { 1 })
+    if ok { 0 } else { 1 }
 }
 
 #[cfg(test)]

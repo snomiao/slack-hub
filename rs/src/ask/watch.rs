@@ -8,7 +8,7 @@
 //! 5 min), and everything is printed from the main thread.
 
 use super::pending::{cmd_ask_pending, PendingOpts};
-use super::{hand_back_on, Ctx, Tokens};
+use super::{Ctx, Tokens};
 use crate::identity::Identity;
 use crate::realtime::{self, now_ms, phi_delay};
 use crate::relay::{self, Event, Failed, Subscriber};
@@ -91,7 +91,7 @@ struct Watch<'a> {
 impl Watch<'_> {
     /// `parseSince(since) ?? sinceMs`.
     fn since_ms(&self) -> f64 {
-        hand_back_on(sentlog::parse_since(self.c.cfg, self.since, crate::tz::now_ms())).unwrap_or(self.base.since_ms)
+        sentlog::parse_since(self.c.cfg, self.since, crate::tz::now_ms()).unwrap_or(self.base.since_ms)
     }
 
     /// What the relay said since the last look: notices and failures
@@ -107,7 +107,7 @@ impl Watch<'_> {
                 }
                 Heard::Failed(m) => out::err(&format!("slack ask --watch: relay: {m} — reconnecting")),
                 Heard::Bell(key, at) => {
-                    let open = hand_back_on(sentlog::uncollected_asks(self.c.cfg, self.since_ms())).unwrap_or_default();
+                    let open = sentlog::uncollected_asks(self.c.cfg, self.since_ms()).unwrap_or_default();
                     if !open.iter().any(|r| format!("{}:{}", r.channel, r.ts) == key) {
                         continue;
                     }
@@ -142,7 +142,6 @@ impl Watch<'_> {
             Ok(_) => {}
             Err(Stop::Error(m)) => out::err(&format!("slack ask --watch: pass failed: {}", gate::friendly_slack_error(&m))),
             // Only another module's helper hands back: passed on.
-            Err(Stop::HandBack) => out::hand_back(),
         }
     }
 

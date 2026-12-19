@@ -5,7 +5,6 @@
 use super::model::{ask_build_void_text, ask_detect_lang, ask_explain_reject, ask_parse_message, ask_salvage_unreadable, ask_seed_marker, AskParsed, Lang, Open, ASK_EXPLAIN_MARKER, ASK_KEYCAPS, ASK_MARKER, ASK_OTHER_MARKER, ASK_VOID_MARKER};
 use super::wait::{fetch_at, locate};
 use super::{die, keycap_names, slack, Ctx, EXIT_ERROR};
-use crate::api::Fail;
 use crate::gate::{self, strip_terminal_controls, SelfId};
 use crate::send::Stop;
 use crate::{js, out};
@@ -136,7 +135,7 @@ fn has_user(r: &Value, id: &str) -> bool {
 /// cmdAskVoid: the exit code it ends with.
 pub fn cmd_ask_void(c: &Ctx, token: &str, a: &VoidArgs) -> Result<i32, Stop> {
     let cookie = a.cookie.as_deref();
-    let me = super::self_identity(c.api, token, cookie)?;
+    let me = super::self_identity(c.api, token, cookie);
     if let Some(sup) = &a.superseded_by {
         let shown = strip_terminal_controls(sup);
         let Some((ch, ts, tt)) = locate(sup) else {
@@ -145,7 +144,6 @@ pub fn cmd_ask_void(c: &Ctx, token: &str, a: &VoidArgs) -> Result<i32, Stop> {
         match fetch_at(c, token, &ch, &ts, tt.as_deref(), cookie) {
             Ok(Some(_)) => {}
             Ok(None) => die(&format!("Error: --superseded-by message not found: {shown}"), EXIT_ERROR),
-            Err(Fail::HandBack) => return Err(Stop::HandBack),
             Err(e) => die(&format!("Error: cannot check --superseded-by: {shown} ({})", e.message()), EXIT_ERROR),
         }
     }
@@ -254,7 +252,7 @@ pub fn cmd_ask_void(c: &Ctx, token: &str, a: &VoidArgs) -> Result<i32, Stop> {
             lines.push(format!("  ({refused} link(s) above were refused and will be skipped)"));
         }
         lines.push("----------------------------------------------".into());
-        let clock = gate::clock_line(c.cfg, crate::quiet::now_ms(), None)?;
+        let clock = gate::clock_line(c.cfg, crate::quiet::now_ms(), None);
         gate::require_code(a.code.as_deref(), &code, &lines, clock.as_deref());
     }
 

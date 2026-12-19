@@ -24,14 +24,12 @@ const LIMIT_MS: u64 = 10_000;
 /// What ends the handler: a thrown error (its message, exit 1), or the
 /// JavaScript's turn.
 enum Stop {
-    HandBack,
     Error(String),
 }
 
 impl From<api::Fail> for Stop {
     fn from(f: api::Fail) -> Stop {
         match f {
-            api::Fail::HandBack => Stop::HandBack,
             e => Stop::Error(e.message()),
         }
     }
@@ -40,7 +38,6 @@ impl From<api::Fail> for Stop {
 fn finish(r: Result<i32, Stop>) -> ! {
     match r {
         Ok(code) => out::exit(code),
-        Err(Stop::HandBack) => out::hand_back(),
         Err(Stop::Error(m)) => cli::fail(&m),
     }
 }
@@ -80,11 +77,7 @@ fn bot_token(ready: &Ready, env_name: Option<&str>) -> Result<String, Stop> {
 
 /// ts/agent.ts threadTarget: `{ channel_id, thread_ts }`.
 fn thread_target(ready: &Ready, api: &Api, token: &str, t: &str) -> Result<Value, Stop> {
-    let r = match target::parse_target_thread(&ready.cfg, t, true) {
-        Err(_) => return Err(Stop::HandBack),
-        Ok(Err(e)) => return Err(Stop::Error(e)),
-        Ok(Ok(r)) => r,
-    };
+    let r = target::parse_target_thread(&ready.cfg, t, true).map_err(Stop::Error)?;
     let Some(ts) = r.ts.filter(|ts| target::is_slack_ts(ts)) else {
         return Err(Stop::Error("Target must include a thread root: C00000001:1700000000.000100, #channel:ts, or a message permalink.".into()));
     };
@@ -102,12 +95,10 @@ fn with(thread: &Value, key: &str, value: &str) -> Value {
 }
 
 fn set_status(api: &Api, token: &str, thread: &Value, status: &str) -> Result<Value, api::Fail> {
-    out::commit_write(STATUS);
     api.post_within(token, STATUS, &with(thread, "status", status), LIMIT_MS)
 }
 
 fn rename(api: &Api, token: &str, thread: &Value, title: &str) -> Result<Value, api::Fail> {
-    out::commit_write(RENAME);
     api.post_within(token, RENAME, &with(thread, "title", title), LIMIT_MS)
 }
 
@@ -127,7 +118,7 @@ fn positional(argv: &Argv, key: &str) -> String {
 pub fn status(ready: &Ready, argv: &Argv) -> ! {
     let (title, env_name) = common(argv);
     let (t, status) = (positional(argv, "target"), positional(argv, "status"));
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     finish((|| {
         let title = validate_title(title.as_ref())?;
         let token = bot_token(ready, env_name.as_deref())?;
@@ -158,7 +149,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     let every = js::to_number(argv.get("every"));
     let close = cli::flag(argv, "close");
     let command = command_line();
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     finish((|| {
         let title = validate_title(title.as_ref())?;
         if !every.is_finite() || every <= 0.0 || every >= 3600.0 {
@@ -177,7 +168,6 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
 /// "request failed".
 fn report(context: &str, e: &api::Fail) {
     match e {
-        api::Fail::HandBack => out::err(&format!("agent: {context}: {}", out::write_failed(STATUS))),
         e => out::err(&format!("agent: {context}: {}", e.message())),
     }
 }

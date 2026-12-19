@@ -6,10 +6,9 @@
 //! the `--code` a gated command was given, and `randomUUID()`.
 
 use crate::api::{Api, Res};
-use crate::config::HandBack;
 use crate::gate::SelfId;
 use crate::js;
-use crate::send::{Code, Stop};
+use crate::send::Code;
 use crate::urlguard::{self, RichText};
 use crate::yargs::Argv;
 use serde_json::{json, Value};
@@ -134,24 +133,24 @@ pub fn list_records(api: &Api, token: &str, list_id: &str, limit: usize, cursor:
 
 /// ts/slack.ts authTestSession, as cmdDrafts and cmdDraftGet use it (in a
 /// try/catch): `String(user_id ?? "")`, `""` when it fails.
-pub fn session_user_id(api: &Api, token: &str, cookie: Option<&str>) -> Result<String, HandBack> {
+pub fn session_user_id(api: &Api, token: &str, cookie: Option<&str>) -> String {
     match api.post_session(token, "auth.test", &[], cookie) {
-        Ok(resp) => Ok(js::coalesce(js::get(Some(&resp), "user_id"), None).map_or_else(String::new, |v| js::to_string(Some(v)))),
-        Err(_) => Ok(String::new()),
+        Ok(resp) => js::coalesce(js::get(Some(&resp), "user_id"), None).map_or_else(String::new, |v| js::to_string(Some(v))),
+        Err(_) => String::new(),
     }
 }
 
 /// ts/cli.ts selfIdentity: who authScopes says the acting token is; `None`
 /// when the lookup fails (the gate still renders). A field that is neither
-/// a string nor null is taken as `String(x)` writes it. Never `Err`.
-pub fn self_identity(api: &Api, token: &str, cookie: Option<&str>) -> Result<Option<SelfId>, Stop> {
+/// a string nor null is taken as `String(x)` writes it.
+pub fn self_identity(api: &Api, token: &str, cookie: Option<&str>) -> Option<SelfId> {
     let text = |v: &Value| match v {
         Value::String(_) | Value::Null => v.clone(),
         other => Value::String(js::to_string(Some(other))),
     };
     match api.auth_scopes(token, cookie) {
-        Ok(a) => Ok(SelfId::from_values(&text(&a.user_id), &text(&a.user), &text(&a.bot_id), &text(&a.team))),
-        Err(_) => Ok(None),
+        Ok(a) => SelfId::from_values(&text(&a.user_id), &text(&a.user), &text(&a.bot_id), &text(&a.team)),
+        Err(_) => None,
     }
 }
 
@@ -168,19 +167,19 @@ fn length_positive(v: &Value) -> bool {
 /// ts/slack.ts userName (and userInfoPair's display half, the same rule):
 /// the display name, else the real name, else the handle, else the id; the
 /// id when the lookup fails. As a template literal writes it.
-pub fn user_name(api: &Api, token: &str, user_id: &str, cookie: Option<&str>) -> Result<String, HandBack> {
+pub fn user_name(api: &Api, token: &str, user_id: &str, cookie: Option<&str>) -> String {
     let resp = match api.get(token, "users.info", &[("user", user_id)], cookie) {
         Ok(r) => r,
-        Err(_) => return Ok(user_id.to_string()),
+        Err(_) => return user_id.to_string(),
     };
     let user = js::get(Some(&resp), "user");
     if let Some(d) = js::get(js::get(user, "profile"), "display_name").filter(|d| js::truthy(Some(d)) && length_positive(d)) {
-        return Ok(js::to_string(Some(d)));
+        return js::to_string(Some(d));
     }
-    Ok(match js::coalesce(js::coalesce(js::get(user, "real_name"), js::get(user, "name")), None) {
+    match js::coalesce(js::coalesce(js::get(user, "real_name"), js::get(user, "name")), None) {
         Some(v) => js::to_string(Some(v)),
         None => user_id.to_string(),
-    })
+    }
 }
 
 /// ts/cli.ts buildChLabelResolver: where a channel id points, as `#name`,
@@ -199,16 +198,16 @@ impl<'a> ChLabels<'a> {
         ChLabels { api, token, cookie, me: me.to_string(), seen: HashMap::new() }
     }
 
-    pub fn label(&mut self, channel_id: &str) -> Result<String, HandBack> {
+    pub fn label(&mut self, channel_id: &str) -> String {
         if channel_id.is_empty() {
-            return Ok("(unknown)".into());
+            return "(unknown)".into();
         }
         if let Some(l) = self.seen.get(channel_id) {
-            return Ok(l.clone());
+            return l.clone();
         }
         let info = match self.api.post_session(self.token, "conversations.info", &[("channel", channel_id)], self.cookie) {
             Ok(i) => i,
-            Err(_) => return Ok(channel_id.to_string()),
+            Err(_) => return channel_id.to_string(),
         };
         let ch = js::get(Some(&info), "channel");
         let label = if js::get(ch, "is_im") == Some(&Value::Bool(true)) {
@@ -217,25 +216,25 @@ impl<'a> ChLabels<'a> {
                 "@self".to_string()
             } else {
                 // userInfoPair: with no cookie.
-                format!("@{}", user_name(self.api, self.token, uid, None)?)
+                format!("@{}", user_name(self.api, self.token, uid, None))
             }
         } else {
             format!("#{}", js::get(ch, "name").and_then(Value::as_str).unwrap_or(channel_id))
         };
         self.seen.insert(channel_id.to_string(), label.clone());
-        Ok(label)
+        label
     }
 }
 
 /// `argv.code` as a gated command compares it (`argv.code !== code`):
-/// `Some(None)` when not given; any value that is not a string (the array
+/// `None` when not given; any value that is not a string (the array
 /// of a repeated option, a number) as `String(x)` writes it, a text that
-/// never matches. Always `Some`.
-pub fn given_code(argv: &Argv) -> Option<Option<Code>> {
+/// never matches.
+pub fn given_code(argv: &Argv) -> Option<Code> {
     match argv.get("code") {
-        None | Some(Value::Null) => Some(None),
-        Some(Value::String(c)) => Some(Some(Code { text: c.clone(), matchable: true })),
-        Some(v) => Some(Some(Code { text: js::to_string(Some(v)), matchable: false })),
+        None | Some(Value::Null) => None,
+        Some(Value::String(c)) => Some(Code { text: c.clone(), matchable: true }),
+        Some(v) => Some(Code { text: js::to_string(Some(v)), matchable: false }),
     }
 }
 

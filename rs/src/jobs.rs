@@ -321,7 +321,6 @@ pub fn worker(ready: &Ready, argv: &Argv) -> ! {
         }
     };
     save(&job, &job_file);
-    out::commit_write("the queued command");
 
     // spawnSync(process.execPath, [script, @who?, ...forwardArgs]): this binary.
     let mut args: Vec<String> = who.iter().map(|w| format!("@{w}")).collect();

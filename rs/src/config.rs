@@ -15,10 +15,6 @@ use serde_json::{Map, Value};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
-/// The invocation has to be answered by the JavaScript.
-#[derive(Debug, PartialEq)]
-pub struct HandBack;
-
 /// `process.env`: the environment, then the dotenv files' values for keys it
 /// did not have. A clone is `{ ...process.env }`.
 #[derive(Clone)]
@@ -120,8 +116,8 @@ pub struct Config {
     unread_lockfile: RefCell<Option<String>>,
 }
 
-fn read_text(path: &Path) -> Result<String, HandBack> {
-    std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|_| HandBack)
+fn read_text(path: &Path) -> Option<String> {
+    std::fs::read(path).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
 /// `readFileSync(path, "utf8")`, or the message node's error has.
@@ -208,7 +204,7 @@ fn read_env_file(path: &Path) -> Vec<(String, String)> {
     if !exists(path) {
         return Vec::new();
     }
-    let Ok(text) = read_text(path) else { return Vec::new() };
+    let Some(text) = read_text(path) else { return Vec::new() };
     let mut out: Vec<(String, String)> = Vec::new();
     for raw in text.split('\n') {
         if let Some((k, v)) = env_line(raw) {
@@ -236,27 +232,9 @@ fn path_text(p: &Path) -> String {
 }
 
 impl Config {
-    /// `load`, then `check_workspace`.
-    #[allow(dead_code)] // For handlers on their way to main.rs' NATIVE table.
-    pub fn load_for(workspace: Option<&str>) -> Result<Config, HandBack> {
-        let cfg = Config::load()?;
-        cfg.check_workspace(workspace)?;
-        Ok(cfg)
-    }
-
-    /// For commands that name a workspace without the middleware resolving it
-    /// (auth, relay): a `-w` the profile lookup cannot answer as the
-    /// JavaScript does is handed back.
-    pub fn check_workspace(&self, workspace: Option<&str>) -> Result<(), HandBack> {
-        if let Some(w) = workspace {
-            self.lookup(w)?;
-        }
-        Ok(())
-    }
-
     /// ts/cli.ts main() before yargs: the environment bun gives the script,
-    /// then loadDotenvFiles. `HandBack` for what only the JavaScript can answer.
-    pub fn load() -> Result<Config, HandBack> {
+    /// then loadDotenvFiles.
+    pub fn load() -> Config {
         let mut start_env = Env::from_process();
         // os.homedir(): HOME (USERPROFILE on Windows), else the system's
         // record of the user.
@@ -311,7 +289,7 @@ impl Config {
             unread_lockfile: RefCell::new(None),
         };
         cfg.load_profiles();
-        Ok(cfg)
+        cfg
     }
 
     /// A configuration with exactly these environment variables and nothing
@@ -430,8 +408,8 @@ impl Config {
 
     /// `profiles[name]`. A name only an inherited member answers to (`constructor`)
     /// is no profile here.
-    fn lookup(&self, name: &str) -> Result<Option<&Profile>, HandBack> {
-        Ok(self.profiles.iter().find(|(n, _)| n == name).map(|(_, p)| p))
+    fn lookup(&self, name: &str) -> Option<&Profile> {
+        self.profiles.iter().find(|(n, _)| n == name).map(|(_, p)| p)
     }
 
     fn names(&self) -> String {
@@ -489,7 +467,7 @@ impl Config {
     }
 
     /// ts/profiles.ts resolveToken. `Err` is the error's message.
-    pub fn resolve_token(&self, workspace: Option<&str>) -> Result<Result<String, String>, HandBack> {
+    pub fn resolve_token(&self, workspace: Option<&str>) -> Result<String, String> {
         let not_found = |w: &str| format!("Workspace \"{w}\" not found. Available: {}", if self.profiles.is_empty() { "(none)".into() } else { self.names() });
         // srcd(): the answer, with where it came from.
         let src = |t: String, name: String, env: bool, shadowed: bool| -> String {
@@ -501,12 +479,12 @@ impl Config {
             // profiles["constructor"] is a function: its `token` is undefined,
             // which the middleware then calls startsWith on.
             if PROTO_KEYS.contains(&w) && self.profiles.iter().all(|(n, _)| n != w) {
-                return Ok(Err("undefined is not an object (evaluating 'active.startsWith')".into()));
+                return Err("undefined is not an object (evaluating 'active.startsWith')".into());
             }
-            return Ok(self.lookup(w)?.map(|p| src(p.token.clone(), format!("profile \"{w}\" (--workspace)"), false, false)).ok_or_else(|| not_found(w)));
+            return self.lookup(w).map(|p| src(p.token.clone(), format!("profile \"{w}\" (--workspace)"), false, false)).ok_or_else(|| not_found(w));
         }
         if let Some(t) = self.env.truthy("SLACK_TOKEN") {
-            return Ok(Ok(src(t.to_string(), "SLACK_TOKEN".into(), true, has_profiles)));
+            return Ok(src(t.to_string(), "SLACK_TOKEN".into(), true, has_profiles));
         }
         let bot = self.env.get("SLACK_BOT_TOKEN");
         let legacy_xoxp = self.env.get("SLACK_MCP_XOXP_TOKEN");
@@ -514,7 +492,7 @@ impl Config {
         if let Some(t) = legacy.filter(|t| !t.is_empty()) {
             if !has_profiles {
                 let name = if bot.is_some_and(|b| !b.is_empty()) { "SLACK_BOT_TOKEN" } else { "SLACK_MCP_XOXP_TOKEN" };
-                return Ok(Ok(src(t.to_string(), name.into(), true, false)));
+                return Ok(src(t.to_string(), name.into(), true, false));
             }
         }
         let legacy_user = [bot, legacy_xoxp].into_iter().flatten().find(|t| !t.is_empty() && !t.starts_with("xoxb-"));
@@ -529,30 +507,30 @@ impl Config {
             }
         }
         if let Some(t) = self.walk_dir_env(&["SLACK_TOKEN"]) {
-            return Ok(Ok(src(t, "SLACK_TOKEN (from an env file above the current directory)".into(), true, has_profiles)));
+            return Ok(src(t, "SLACK_TOKEN (from an env file above the current directory)".into(), true, has_profiles));
         }
         if let Some(sel) = self.env.truthy("SLACK_WORKSPACE") {
-            return Ok(self.lookup(sel)?.map(|p| src(p.token.clone(), format!("profile \"{sel}\" (SLACK_WORKSPACE)"), false, false)).ok_or_else(|| not_found(sel)));
+            return self.lookup(sel).map(|p| src(p.token.clone(), format!("profile \"{sel}\" (SLACK_WORKSPACE)"), false, false)).ok_or_else(|| not_found(sel));
         }
         if let Some(local) = self.read_lockfile(&self.local_lockfile()) {
-            return Ok(self
-                .lookup(&local)?
+            return self
+                .lookup(&local)
                 .map(|p| src(p.token.clone(), format!("profile \"{local}\" (.slack-cli/workspace)"), false, false))
-                .ok_or_else(|| format!("Workspace \"{local}\" (from .slack-cli/workspace) not found in profiles.")));
+                .ok_or_else(|| format!("Workspace \"{local}\" (from .slack-cli/workspace) not found in profiles."));
         }
         if let Some(global) = self.read_lockfile(&self.global_lockfile()) {
-            return Ok(self
-                .lookup(&global)?
+            return self
+                .lookup(&global)
                 .map(|p| src(p.token.clone(), format!("profile \"{global}\" (~/.slack-cli/workspace)"), false, false))
-                .ok_or_else(|| format!("Workspace \"{global}\" (from ~/.slack-cli/workspace) not found in profiles.")));
+                .ok_or_else(|| format!("Workspace \"{global}\" (from ~/.slack-cli/workspace) not found in profiles."));
         }
         if has_profiles {
-            return Ok(Err(format!(
+            return Err(format!(
                 "Workspace not selected ({} available).\n  Select locally:  slack auth use <name>          (writes .slack-cli/workspace)\n  Select globally: slack auth use -g <name>       (writes ~/.slack-cli/workspace)",
                 self.names()
-            )));
+            ));
         }
-        Ok(Err("No Slack token found.\n  Run one of:\n    slack auth login          — interactive wizard (desktop / browser / token / new app)\n    slack auth login chrome   — import workspaces from Chrome (all platforms)\n    slack auth cookie         — attach the xoxd cookie from Chrome (macOS/Windows)\n    slack auth firefox        — attach the xoxd cookie from Firefox (all platforms)\n    slack auth token --token xoxp-...   — paste an existing token\n  Or set SLACK_TOKEN=xoxp-... in .slack-hub/.env.local".into()))
+        Err("No Slack token found.\n  Run one of:\n    slack auth login          — interactive wizard (desktop / browser / token / new app)\n    slack auth login chrome   — import workspaces from Chrome (all platforms)\n    slack auth cookie         — attach the xoxd cookie from Chrome (macOS/Windows)\n    slack auth firefox        — attach the xoxd cookie from Firefox (all platforms)\n    slack auth token --token xoxp-...   — paste an existing token\n  Or set SLACK_TOKEN=xoxp-... in .slack-hub/.env.local".into())
     }
 
     /// ts/cli.ts main()'s `tok(argv)`, which a handler calls for the user
@@ -561,7 +539,7 @@ impl Config {
     /// note when an environment token wins over profiles.json. An identity
     /// (`slack @who`) put the token there on purpose: it is named as such.
     pub fn prepare_cli_token(&self, workspace: Option<&str>) {
-        if !matches!(self.resolve_token(workspace), Ok(Ok(_))) {
+        if self.resolve_token(workspace).is_err() {
             return;
         }
         let Some((name, is_env, shadowed)) = self.token_source.borrow().clone() else { return };

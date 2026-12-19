@@ -5,7 +5,7 @@
 use super::poll_model::{reactions_of, Reaction};
 use crate::api::{Api, Fail};
 use crate::send::post_with_metadata;
-use crate::{js, newlines, out};
+use crate::{js, newlines};
 use serde_json::{json, Map, Value};
 
 /// `asArray(resp.messages).map(asRecord)`.
@@ -14,7 +14,7 @@ pub fn messages(resp: &Value) -> Vec<Value> {
 }
 
 fn repaired(mut resp: Value) -> Result<Value, Fail> {
-    newlines::repair_messages(&mut resp).map_err(|_| Fail::HandBack)?;
+    newlines::repair_messages(&mut resp)?;
     Ok(resp)
 }
 
@@ -47,7 +47,6 @@ pub fn replies_page(api: &Api, token: &str, channel: &str, ts: &str, oldest: &st
 /// send(token, channel, text, threadTs, false, cookie, plain, metadata):
 /// `resp.ts ?? ""`.
 pub fn send_plain(api: &Api, token: &str, channel: &str, text: &str, thread_ts: Option<&str>, cookie: Option<&str>, metadata: Option<Value>) -> Result<Value, Fail> {
-    out::commit_write("chat.postMessage");
     let mut body = Map::new();
     body.insert("channel".into(), json!(channel));
     body.insert("text".into(), json!(text));
@@ -60,19 +59,16 @@ pub fn send_plain(api: &Api, token: &str, channel: &str, text: &str, thread_ts: 
 
 /// editMessage(token, channel, ts, text, cookie, plain).
 pub fn edit_plain(api: &Api, token: &str, channel: &str, ts: &Value, text: &str, cookie: Option<&str>) -> Result<(), Fail> {
-    out::commit_write("chat.update");
     api.post(token, "chat.update", &json!({ "channel": channel, "ts": ts, "text": text }), cookie).map(|_| ())
 }
 
 /// reactionAdd.
 pub fn reaction_add(api: &Api, token: &str, channel: &str, ts: &Value, name: &str, cookie: Option<&str>) -> Result<(), Fail> {
-    out::commit_write("reactions.add");
     api.reaction_add(token, channel, ts, name, cookie).map(|_| ())
 }
 
 /// reactionRemove.
 pub fn reaction_remove(api: &Api, token: &str, channel: &str, ts: &Value, name: &str, cookie: Option<&str>) -> Result<(), Fail> {
-    out::commit_write("reactions.remove");
     api.post(token, "reactions.remove", &json!({ "channel": channel, "timestamp": ts, "name": name }), cookie).map(|_| ())
 }
 
@@ -86,7 +82,6 @@ pub fn reactions_get(api: &Api, token: &str, channel: &str, ts: &str, cookie: Op
 pub fn user_locale(api: &Api, token: &str, user_id: &str, cookie: Option<&str>) -> Result<Option<String>, Fail> {
     match api.get(token, "users.info", &[("user", user_id), ("include_locale", "true")], cookie) {
         Ok(r) => Ok(js::get(js::get(Some(&r), "user"), "locale").and_then(Value::as_str).map(str::to_string)),
-        Err(Fail::HandBack) => Err(Fail::HandBack),
         Err(_) => Ok(None),
     }
 }
@@ -96,7 +91,6 @@ pub fn user_locale(api: &Api, token: &str, user_id: &str, cookie: Option<&str>) 
 /// that says so).
 pub fn message(e: Fail) -> String {
     match e {
-        Fail::HandBack => out::hand_back(),
         e => e.message(),
     }
 }

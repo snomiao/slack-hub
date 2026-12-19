@@ -37,7 +37,7 @@
 //! jiff holds (±9999), the clock is read 400 years nearer, where the
 //! Gregorian calendar and the zone's rules repeat.
 
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 #[cfg(target_os = "macos")]
 use crate::tznames_macos::LOCAL_ZONE;
 #[cfg(not(target_os = "macos"))]
@@ -120,11 +120,11 @@ fn effective_zone(cfg: &Config) -> &'static str {
 }
 
 /// The local zone's name, as the TypeScript's `Intl` gives it; from here
-/// on the local clock reads this zone. Never `Err`.
-pub fn local_zone(cfg: &Config) -> Result<&'static str, HandBack> {
+/// on the local clock reads this zone.
+pub fn local_zone(cfg: &Config) -> &'static str {
     let name = effective_zone(cfg);
     CLOCK.get_or_init(|| with_zone(name));
-    Ok(name)
+    name
 }
 
 /// The zone, as jiff knows it, by bun's name; UTC for a name jiff lacks.
@@ -501,13 +501,12 @@ pub struct LocalTime {
     pub second: u32,
 }
 
-/// `new Date(ms)` in the local time zone; `Ok(None)` for an Invalid Date.
-/// Never `Err`.
-pub fn local_time(ms: f64) -> Result<Option<LocalTime>, HandBack> {
+/// `new Date(ms)` in the local time zone; `None` for an Invalid Date.
+pub fn local_time(ms: f64) -> Option<LocalTime> {
     if !ms.is_finite() || ms.abs() > 8.64e15 {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(local_time_in(&clock().1, ms.trunc() as i64)))
+    Some(local_time_in(&clock().1, ms.trunc() as i64))
 }
 
 /// `new Date(t)`'s local getters in a zone of jiff's.
@@ -544,18 +543,10 @@ fn former_offset(tz: &jiff::tz::TimeZone, wall: i64) -> i64 {
     i64::from(offset.seconds()) * 1000
 }
 
-/// The instant a wall-clock time in the local zone is, the wall clock given
-/// as the epoch ms it would be in UTC (`new Date(y, m, d, h, mi, s, ms)`).
-/// The caller has asked for the local clock ([`check_local_clock`]). Never
-/// `Err`.
-pub fn local_wall_ms(wall: i64) -> Result<f64, HandBack> {
-    Ok((wall - former_offset(&clock().1, wall)) as f64)
-}
-
 /// Sets the local clock to the zone bun would use for this configuration
-/// (TZ as bun started with it). Never `Err`.
-pub fn check_local_clock(cfg: &Config) -> Result<(), HandBack> {
-    local_zone(cfg).map(drop)
+/// (TZ as bun started with it).
+pub fn check_local_clock(cfg: &Config) {
+    local_zone(cfg);
 }
 
 #[cfg(test)]

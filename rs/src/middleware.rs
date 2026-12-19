@@ -23,7 +23,7 @@
 //! cannot be reached: nothing it calls throws a message starting so.
 
 use crate::bot_intent::{self, Flags, Intent};
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::identity::{self, Identity, Kind, SessionCheck};
 use crate::settings::{self, Fail, Settings};
 use crate::{js, out};
@@ -32,8 +32,6 @@ use serde_json::Value;
 /// Why a command does not reach its handler.
 #[derive(Debug, PartialEq)]
 pub enum Stop {
-    /// Only the JavaScript can answer: hand the invocation back unchanged.
-    HandBack,
     /// `console.error(message); process.exit(code)`.
     Exit { code: i32, message: String },
 }
@@ -42,7 +40,6 @@ impl Stop {
     /// Make the exit (or hand back).
     pub fn finish(self) -> ! {
         match self {
-            Stop::HandBack => out::hand_back(),
             Stop::Exit { code, message } => {
                 out::err(&message);
                 out::exit(code)
@@ -51,17 +48,11 @@ impl Stop {
     }
 }
 
-impl From<HandBack> for Stop {
-    fn from(_: HandBack) -> Stop {
-        Stop::HandBack
-    }
-}
 
 /// A thrown Error, as main()'s catch and the yargs fail handler print it: exit 1.
 impl From<Fail> for Stop {
     fn from(f: Fail) -> Stop {
         match f {
-            Fail::HandBack => Stop::HandBack,
             Fail::Error(message) => Stop::Exit { code: 1, message },
         }
     }
@@ -135,7 +126,7 @@ pub fn ask_positional_flags(args: &[String]) -> Result<(Vec<String>, Vec<String>
 
 /// ts/cli.ts main() up to yargs: the dotenv files, then `@who`.
 pub fn prelude(args: &[String]) -> Result<Prelude, Stop> {
-    let mut cfg = Config::load()?;
+    let mut cfg = Config::load();
     // enableReadCache() is always on here (rs/src/api.rs); the exit line of
     // SLACK_HUB_TIMING=1 counts from now on, @who's errors included.
     crate::out::set_timing(crate::attribution::hub_env(&cfg, "TIMING") == Some("1"));
@@ -158,7 +149,7 @@ pub fn prelude(args: &[String]) -> Result<Prelude, Stop> {
     let mut kind = None;
     if let Some(w) = &who {
         let ids = identity::list_identities(&cfg)?;
-        match identity::apply_identity(&mut cfg, w, &ids)? {
+        match identity::apply_identity(&mut cfg, w, &ids) {
             Ok(k) => kind = Some(k),
             Err(e) => return Err(Stop::Exit { code: 2, message: format!("Error: {e}") }),
         }
@@ -244,7 +235,7 @@ pub fn run(pre: Prelude, argv: &mut Value) -> Result<Ready, Stop> {
         return Ok(Ready { cfg, who, kind, workspace, token: None, bot_token: bot, cookie, identities: None, ask_choices });
     }
     // A throw here reaches yargs' fail handler: the message, exit 1.
-    let active = match cfg.resolve_token(workspace.as_deref())? {
+    let active = match cfg.resolve_token(workspace.as_deref()) {
         Ok(t) => t,
         Err(message) => return Err(Stop::Exit { code: 1, message }),
     };

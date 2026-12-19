@@ -17,7 +17,7 @@
 //! listDir skips it.
 
 use crate::alias;
-use crate::api::{self, Api};
+use crate::api::Api;
 use crate::config::Config;
 use crate::inbox::{self, Listed};
 use crate::middleware::Ready;
@@ -201,7 +201,6 @@ fn reply_target(api: &Api, cfg: &Config, token: &str, cookie: Option<&str>, scop
 
 fn settings_stop(f: settings::Fail) -> Stop {
     match f {
-        settings::Fail::HandBack => Stop::HandBack,
         settings::Fail::Error(m) => Stop::Error(m),
     }
 }
@@ -275,13 +274,12 @@ fn plan_flush(ready: &Ready, argv: &Argv) -> Result<Next, Fail> {
     } else {
         (look_tok.clone(), look_ck.clone())
     };
-    let api = Api::new(cfg).map_err(|_| Fail::HandBack)?;
+    let api = Api::open(cfg);
     let mut plan: Vec<Planned> = Vec::new();
     let mut refused: Vec<String> = Vec::new();
     for item in items {
         let dest = item.str("to").to_string();
         let r = match reply_target(&api, cfg, &look_tok, look_ck.as_deref(), &scope, &settings, &dest) {
-            Err(Stop::HandBack) => return Err(Fail::HandBack),
             Err(Stop::Error(m)) => {
                 refused.push(format!("{}: {}", item.file, gate::friendly_slack_error(&m)));
                 continue;
@@ -324,7 +322,7 @@ fn plan_flush(ready: &Ready, argv: &Argv) -> Result<Next, Fail> {
     all.extend(parts.iter().map(String::as_str));
     let expected = gate::safety_code(&all);
     if code.as_deref() != Some(expected.as_str()) {
-        let clock = gate::clock_line(cfg, scope::now_ms() as i64, None).map_err(|_| Fail::HandBack)?;
+        let clock = gate::clock_line(cfg, scope::now_ms() as i64, None);
         return Ok(Next::Gate { provided: code, expected, lines, clock });
     }
     Ok(Next::Send(Box::new(Batch { scope, plan, token: send_tok, cookie: send_ck })))
@@ -332,11 +330,10 @@ fn plan_flush(ready: &Ready, argv: &Argv) -> Result<Next, Fail> {
 
 /// Past the gate: each reply posted, then recorded (or its failure).
 fn send_batch(ready: &Ready, batch: Batch) -> ! {
-    let api = Api::new(&ready.cfg).unwrap_or_else(|_| scope::exit_with(Fail::HandBack));
+    let api = Api::open(&ready.cfg);
     let Batch { scope, plan, token, cookie } = batch;
     let mut failed = 0;
     for p in plan {
-        out::commit_write("chat.postMessage");
         let post = Post { channel: &p.channel, text: &p.text, thread_ts: Some(&p.thread_ts), broadcast: false, metadata: None };
         let sent = match send::post_message(&api, &token, post, cookie.as_deref()) {
             Ok(ts) => {
@@ -344,7 +341,6 @@ fn send_batch(ready: &Ready, batch: Batch) -> ! {
                 let link = send::get_permalink(&api, &token, &p.channel, &js::to_string(Some(&ts)), cookie.as_deref()).unwrap_or_else(|_| Value::String(String::new()));
                 record_sent(&scope, &p, &ts, &link).map(|to| (ts, link, to))
             }
-            Err(api::Fail::HandBack) => Err(Fail::HandBack),
             Err(e) => Err(Fail::Error(e.message())),
         };
         match sent {
@@ -352,7 +348,6 @@ fn send_batch(ready: &Ready, batch: Batch) -> ! {
                 let shown = if js::truthy(Some(&link)) { js::to_string(Some(&link)) } else { js::to_string(Some(&ts)) };
                 out::out(&format!("✓ {shown}  ({to})"));
             }
-            Err(Fail::HandBack) => scope::exit_with(Fail::HandBack),
             Err(Fail::Error(m) | Fail::Restricted(m)) => {
                 let why = gate::friendly_slack_error(&m);
                 if let Err(Fail::Error(m) | Fail::Restricted(m)) = record_failure(&p.item, &why) {

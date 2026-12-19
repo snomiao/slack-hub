@@ -17,7 +17,7 @@ use crate::api::{Api, Fail};
 use crate::attribution::{attribution_enabled, attribution_metadata, capture_attribution};
 use crate::cache::{Cache, Lookups};
 use crate::cli;
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::gate::{self, SelfId};
 use crate::locales::Packs;
 use crate::mentions::{self, Reason};
@@ -152,16 +152,6 @@ fn raw_args() -> Vec<String> {
     }
 }
 
-/// A hand-back from here: stdin first put back if it was read.
-pub fn hand_back() -> ! {
-    escapes::give_back_stdin();
-    out::hand_back()
-}
-
-pub fn hand_back_on<T>(r: Result<T, HandBack>) -> T {
-    r.unwrap_or_else(|HandBack| hand_back())
-}
-
 /// Where a message sits (ts/scope.ts MessagePlace).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MessagePlace {
@@ -172,8 +162,6 @@ pub struct MessagePlace {
 
 /// Why a command stopped before it finished.
 pub enum Stop {
-    /// Only the JavaScript can answer.
-    HandBack,
     /// A thrown Error: its message.
     Error(String),
 }
@@ -181,21 +169,15 @@ pub enum Stop {
 impl From<Fail> for Stop {
     fn from(f: Fail) -> Stop {
         match f {
-            Fail::HandBack => Stop::HandBack,
             e => Stop::Error(e.message()),
         }
     }
 }
 
-impl From<HandBack> for Stop {
-    fn from(_: HandBack) -> Stop {
-        Stop::HandBack
-    }
-}
 
 /// parseTargetThread(s), its throw an Error.
 pub fn target_thread(cfg: &Config, s: &str) -> Result<Ref, Stop> {
-    match target::parse_target_thread(cfg, s, true)? {
+    match target::parse_target_thread(cfg, s, true) {
         Ok(r) => Ok(r),
         Err(message) => Err(Stop::Error(message)),
     }
@@ -227,7 +209,6 @@ pub fn message_place(api: &Api, cfg: &Config, token: &str, target_s: &str, cooki
                     _ => ts.clone(),
                 });
             }
-            Err(Fail::HandBack) => return Err(Stop::HandBack),
             Err(e) => {
                 let m = e.message();
                 if !m.contains("thread_not_found") {
@@ -390,7 +371,7 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
     let thread_ts = place.ts.clone().filter(|t| !t.is_empty());
     let cookie = a.cookie.as_deref();
 
-    if a.code.is_none() && guards::choice_question_lang(packs, &a.message)?.is_some() {
+    if a.code.is_none() && guards::choice_question_lang(packs, &a.message).is_some() {
         out::err(&guards::choice_hint(a.target));
     }
 
@@ -436,7 +417,7 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
     let mut message = raw_message.clone();
     let mut report = None;
     if a.mentions {
-        let r = mentions::encode_mentions_detailed(api, &a.mention_token, &raw_message, Some(&channel_id), a.mention_cookie.as_deref())?;
+        let r = mentions::encode_mentions_detailed(api, &a.mention_token, &raw_message, Some(&channel_id), a.mention_cookie.as_deref());
         message = r.text.clone();
         for line in mentions::mention_warnings(&r.unresolved) {
             out::err(&format!("⚠ {}", gate::strip_terminal_controls(&line)));
@@ -498,7 +479,7 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
     };
     // `args.mentionToken ?? token`: without mentions, the sending token.
     let (lint_token, lint_cookie) = if a.mentions { (a.mention_token.as_str(), a.mention_cookie.as_deref()) } else { (token, None) };
-    if let Some(found) = mentions::find_untagged_mentions(api, lint_token, &message, lint_cookie)? {
+    if let Some(found) = mentions::find_untagged_mentions(api, lint_token, &message, lint_cookie) {
         for u in found {
             if notified.contains(&u.user_id) {
                 continue;
@@ -536,7 +517,7 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
 
     // The duplicate guard.
     if thread_ts.is_some() && !thread_msgs.is_empty() {
-        if let Some((pct, m)) = guards::duplicate(&message, &thread_msgs)? {
+        if let Some((pct, m)) = guards::duplicate(&message, &thread_msgs) {
             let line = gate::thread_msg_line(api, token, m, 60, cookie);
             out::err(&format!("⚠ possible duplicate: {pct}% similar to an existing thread message — {line}"));
         }
@@ -575,14 +556,13 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
         }
         lines.push(format!("  Message: {message}"));
         lines.push("--------------------------------────────────".into());
-        let clock = gate::clock_line(cfg, crate::quiet::now_ms(), recipient_tz.as_deref())?;
+        let clock = gate::clock_line(cfg, crate::quiet::now_ms(), recipient_tz.as_deref());
         gate::require_code(a.code.as_ref().map(|c| c.text.as_str()), &code, &lines, clock.as_deref());
     }
 
     // The post: from here on nothing is handed back.
     let attribution = attribution_enabled(cfg).then(|| capture_attribution(cfg));
     let metadata = attribution.as_ref().map(|at| attribution_metadata("send", at));
-    out::commit_write("chat.postMessage");
     let ts = post_message(api, token, Post { channel: &channel_id, text: &message, thread_ts: thread_ts.as_deref(), broadcast: a.broadcast, metadata }, cookie)?;
     let ts_s = js::to_string(Some(&ts));
     let permalink = get_permalink(api, token, &channel_id, &ts_s, cookie).unwrap_or_else(|_| Value::String(String::new()));
@@ -640,7 +620,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     let cfg = &ready.cfg;
     let user_token = token_of(ready);
     let ck = ready.cookie.clone();
-    let Ok(api) = Api::new(cfg) else { out::hand_back() };
+    let api = Api::open(cfg);
 
     // The command's own check of --to, before runSend.
     if let Some(to) = o.to.as_deref().filter(|t| !t.is_empty()) {
@@ -662,7 +642,6 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
 /// runSend's catch: a thrown error as friendlySlackError words it, exit 1.
 pub fn fail(e: Stop) -> ! {
     match e {
-        Stop::HandBack => hand_back(),
         Stop::Error(m) => cli::fail(&gate::friendly_slack_error(&m)),
     }
 }
@@ -683,9 +662,9 @@ pub fn run_send(ready: &Ready, o: &Opts, args: &[String]) -> ! {
     // ck(argv) as given to a call, and as runSend keeps it (only when truthy).
     let ck = ready.cookie.clone();
     let user_cookie = ck.clone().filter(|c| !c.is_empty());
-    let Ok(api) = Api::new(cfg) else { hand_back() };
+    let api = Api::open(cfg);
 
-    let packs = hand_back_on(Packs::new(cfg));
+    let packs = Packs::new(cfg);
     let mut message = o.message.clone();
     if escapes::is_stdin_arg(Some(&message), args) {
         message = escapes::stdin_text();
@@ -725,7 +704,6 @@ pub fn run_send(ready: &Ready, o: &Opts, args: &[String]) -> ! {
             ready.tok();
             match resolve::resolve_user_id(&api, &user_token, &o.target, ck.as_deref()) {
                 Ok(u) => a.user_id = Some(u),
-                Err(Fail::HandBack) => hand_back(),
                 Err(e) => {
                     out::err(&format!(
                         "Error: could not resolve {} to a user for the bot DM.\n  {}\n  Tip: pass --user-id <Uxxxx> to skip the lookup.",

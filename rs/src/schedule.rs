@@ -11,9 +11,9 @@
 //! Errors reach yargs' `.fail` in the TypeScript: their message as it is,
 //! exit 1.
 
-use crate::api::{Api, Fail};
+use crate::api::Api;
 use crate::cache::{Cache, Lookups};
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::delete::{confirms, require_bot_token, self_identity, thrown};
 use crate::middleware::Ready;
 #[cfg(not(target_os = "macos"))]
@@ -45,16 +45,16 @@ pub enum PostAt {
 /// ts/cli.ts parsePostAt: a Unix ts of 10+ digits, else `new Date(at)` with
 /// its first space a `T` (crate::js_date, with the local zone's offset as
 /// JavaScriptCore takes it). Never `Err`.
-pub fn parse_post_at(cfg: &Config, at: &str) -> Result<PostAt, HandBack> {
+pub fn parse_post_at(cfg: &Config, at: &str) -> PostAt {
     if at.len() >= 10 && at.bytes().all(|b| b.is_ascii_digit()) {
-        return Ok(PostAt::At(js::parse_int(at)));
+        return PostAt::At(js::parse_int(at));
     }
-    let Some((date, local)) = js_date::parse(&at.replacen(' ', "T", 1)) else { return Ok(PostAt::Unparsable) };
+    let Some((date, local)) = js_date::parse(&at.replacen(' ', "T", 1)) else { return PostAt::Unparsable };
     let ms = if local { date - tz::offset_from_local(cfg, date as i64) as f64 } else { date };
-    Ok(match js_date::time_clip(ms) {
+    match js_date::time_clip(ms) {
         Some(ms) => PostAt::At((ms / 1000.0).floor()),
         None => PostAt::Unparsable,
-    })
+    }
 }
 
 /// The short name ICU gives an offset with no name of its own: `GMT`,
@@ -137,15 +137,15 @@ fn sv_se_in(names: Names, zone: &str, ms: i64) -> String {
 /// ts/cli.ts fmtPostAt: the post time local (sv-SE) and in UTC. For a time
 /// past what a Date holds the TypeScript dies on Intl's RangeError; so does
 /// this, in one line. Never `Err`.
-pub fn fmt_post_at(cfg: &Config, post_at: f64) -> Result<String, HandBack> {
+pub fn fmt_post_at(cfg: &Config, post_at: f64) -> String {
     let ms = post_at * 1000.0;
     let Some(iso) = iso_string(ms) else {
         out::err("RangeError: date value is not finite in DateTimeFormat format()");
         out::exit(1)
     };
-    let zone = tz::local_zone(cfg)?;
+    let zone = tz::local_zone(cfg);
     let local = sv_se(zone, ms.trunc() as i64);
-    Ok(format!("{local} (local) / {iso} (Unix: {})", js::num_to_string(post_at)))
+    format!("{local} (local) / {iso} (Unix: {})", js::num_to_string(post_at))
 }
 
 
@@ -170,13 +170,13 @@ fn cmd_schedule_send(api: &Api, cfg: &Config, token: &str, a: &SendArgs) -> Resu
     let place = crate::send::target_thread(cfg, &a.target)?;
     let thread_ts = place.ts.clone().filter(|t| !t.is_empty());
     // What only the JavaScript can say is known before anything is sent.
-    let post_at = parse_post_at(cfg, &a.at)?;
+    let post_at = parse_post_at(cfg, &a.at);
     let post_at_ms = match post_at {
         PostAt::At(s) => Some(s * 1000.0),
         PostAt::Unparsable => None,
     };
     let at_text = match (post_at_ms, &post_at) {
-        (Some(ms), PostAt::At(s)) if iso_string(ms).is_some() => Some(fmt_post_at(cfg, *s)?),
+        (Some(ms), PostAt::At(s)) if iso_string(ms).is_some() => Some(fmt_post_at(cfg, *s)),
         _ => None,
     };
 
@@ -189,7 +189,7 @@ fn cmd_schedule_send(api: &Api, cfg: &Config, token: &str, a: &SendArgs) -> Resu
     };
     let PostAt::At(post_at) = post_at else { return Err(Stop::Error(format!("Cannot parse time: {}", a.at))) };
     let Some(post_at_date) = iso_string(post_at * 1000.0) else { return Err(Stop::Error("Invalid Date".into())) };
-    let me = self_identity(api, token, cookie)?;
+    let me = self_identity(api, token, cookie);
     let self_user = me.as_ref().map_or("", |s| s.user_id.as_str());
     if !a.as_bot && gate::is_self_dm_channel(api, token, &channel_id, Some(self_user), cookie) {
         out::err(&format!(
@@ -212,7 +212,7 @@ fn cmd_schedule_send(api: &Api, cfg: &Config, token: &str, a: &SendArgs) -> Resu
             format!("  Message: {}", a.message),
             "---------------------------------------------".to_string(),
         ];
-        let clock = gate::clock_line(cfg, (post_at * 1000.0) as i64, recipient_tz.as_deref())?;
+        let clock = gate::clock_line(cfg, (post_at * 1000.0) as i64, recipient_tz.as_deref());
         gate::require_code(a.code.as_ref().map(|c| c.text.as_str()), &code, &lines, clock.as_deref());
     }
 
@@ -224,7 +224,6 @@ fn cmd_schedule_send(api: &Api, cfg: &Config, token: &str, a: &SendArgs) -> Resu
     if let Some(t) = &thread_ts {
         body.insert("thread_ts".into(), Value::from(t.clone()));
     }
-    out::commit_write("chat.scheduleMessage");
     let resp = api.post(token, "chat.scheduleMessage", &Value::Object(body), cookie)?;
     let id = js::to_string(Some(js::coalesce(js::get(Some(&resp), "scheduled_message_id"), None).unwrap_or(&Value::String(String::new()))));
     out::out(&format!("✓ Scheduled (id: {id}, at: {post_at_date})"));
@@ -258,7 +257,7 @@ pub fn send(ready: &Ready, argv: &Argv) -> ! {
         target_override = Some(format!("--user-id {u}"));
     }
     let cfg = &ready.cfg;
-    let Ok(api) = Api::new(cfg) else { out::hand_back() };
+    let api = Api::open(cfg);
     let mut a = SendArgs {
         target: target_s,
         message,
@@ -278,7 +277,6 @@ pub fn send(ready: &Ready, argv: &Argv) -> ! {
             ready.tok();
             match resolve::resolve_user_id(&api, &user_token, &a.target, ready.cookie.as_deref()) {
                 Ok(u) => a.user_id = Some(u),
-                Err(Fail::HandBack) => out::hand_back(),
                 Err(e) => {
                     out::err(&format!(
                         "Error: could not resolve {} to a user for the bot DM.\n  {}\n  Tip: pass --user-id <Uxxxx> to skip the lookup.",
@@ -368,7 +366,7 @@ const INVALID_DATE: &str = "Invalid Date";
 /// The `schedule ls` handler.
 pub fn ls(ready: &Ready, argv: &Argv) -> ! {
     let (target_s, channel_arg) = (arg_str(argv, "target"), arg_str(argv, "channel-id"));
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     let listed = if js::truthy(argv.get("as-bot")) {
         let bot = require_bot_token(ready);
         let mut channel_id = channel_arg;
@@ -404,7 +402,7 @@ fn cmd_schedule_rm(api: &Api, cfg: &Config, token: &str, a: &RmArgs) -> Result<(
         Some(c) => c.clone(),
         None => resolve::resolve_channel(api, token, &a.target, cookie)?,
     };
-    let me = self_identity(api, token, cookie)?;
+    let me = self_identity(api, token, cookie);
     let code = gate::safety_code(&[&channel_id, &a.id, me.as_ref().map_or("", |s| s.user_id.as_str())]);
     if !confirms(a.code.as_ref(), &code) {
         let over = a.target_override.as_ref().map(|o| format!("  [{o} → {channel_id}]")).unwrap_or_default();
@@ -415,10 +413,9 @@ fn cmd_schedule_rm(api: &Api, cfg: &Config, token: &str, a: &RmArgs) -> Result<(
             format!("  ID:      {}", a.id),
             "---------------------------------------------".to_string(),
         ];
-        let clock = gate::clock_line(cfg, crate::quiet::now_ms(), None)?;
+        let clock = gate::clock_line(cfg, crate::quiet::now_ms(), None);
         gate::require_code(a.code.as_ref().map(|c| c.text.as_str()), &code, &lines, clock.as_deref());
     }
-    out::commit_write("chat.deleteScheduledMessage");
     api.post(token, "chat.deleteScheduledMessage", &json!({ "channel": channel_id, "scheduled_message_id": a.id }), cookie)?;
     out::out(&format!("✓ Deleted scheduled message {}", a.id));
     Ok(())
@@ -430,7 +427,7 @@ pub fn rm(ready: &Ready, argv: &Argv) -> ! {
     let (code, channel_id) = (truthy_code(argv), arg_truthy(argv, "channel-id"));
     let target_override = channel_id.as_ref().map(|c| format!("--channel-id {c}"));
     let cfg = &ready.cfg;
-    let Ok(api) = Api::new(cfg) else { out::hand_back() };
+    let api = Api::open(cfg);
     let mut a = RmArgs { target: target_s, id, code, channel_id, cookie: None, as_bot: false, target_override };
     let token = if js::truthy(argv.get("as-bot")) {
         let bot = require_bot_token(ready);
@@ -467,9 +464,8 @@ mod tests {
             let (zone, at) = (r["tz"].as_str().unwrap(), r["at"].as_str().unwrap());
             let cfg = Config::for_tests(&[("TZ", zone)]);
             let got = match parse_post_at(&cfg, at) {
-                Ok(PostAt::At(s)) => Some(s),
-                Ok(PostAt::Unparsable) => None,
-                Err(_) => unreachable!(),
+                PostAt::At(s) => Some(s),
+                PostAt::Unparsable => None,
             };
             if got != r["out"].as_f64() {
                 wrong.push(format!("TZ={zone} {at:?}: {got:?}, bun {}", r["out"]));

@@ -11,7 +11,7 @@
 //! it returns its errors, never a hand-back of its own.
 
 use crate::alias::truthy as arg;
-use crate::api::{self, Api};
+use crate::api::Api;
 use crate::middleware::Ready;
 use crate::scope::{self, Fail};
 use crate::settings::{self, Scope};
@@ -334,13 +334,11 @@ fn cmd_nudge(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
             return Ok(1);
         };
         let cookie = if as_bot { None } else { ready.cookie.clone() };
-        let api = Api::new(&ready.cfg).map_err(|_| Fail::HandBack)?;
+        let api = Api::open(&ready.cfg);
         for i in items.iter_mut().filter(|i| !truthy(i.entry.get("nudged_at"))) {
-            out::commit_write("reactions.add");
             match api.reaction_add(&token, i.str("channel"), &json!(i.str("ts")), "eyes", cookie.as_deref()) {
                 Ok(_) => {}
                 // What only the JavaScript's runtime would put in words.
-                Err(api::Fail::HandBack) => return Err(Fail::HandBack),
                 Err(e) if e.message().contains("already_reacted") => {}
                 Err(e) => {
                     out::err(&format!("⚠ {}:{}: could not add 👀: {}", i.str("channel"), i.str("ts"), gate::friendly_slack_error(&e.message())));

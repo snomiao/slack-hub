@@ -12,7 +12,7 @@
 //! where the binary runs: POSIX paths on Linux and macOS, `path.win32` on
 //! Windows (rs/src/nodepath.rs).
 
-use crate::api::{self, Api, Fail};
+use crate::api::{Api, Fail};
 use crate::delete::{code_of, confirms, self_identity, thrown};
 use crate::middleware::Ready;
 use crate::send::{self, Code, Stop};
@@ -354,7 +354,7 @@ fn upload_args(argv: &Argv) -> UploadArgs {
         // `--comment` given twice is joined as `String()` does: the URL guard
         // reads it as text.
         comment: truthy(argv, "comment").map(|v| js::to_string(Some(&v))),
-        code: code_of(argv).ok().flatten(),
+        code: code_of(argv),
         channel_id: truthy(argv, "channel-id"),
         user_id: truthy(argv, "user-id"),
         allow_url_adjacent: js::truthy(argv.get("allow-url-adjacent")),
@@ -400,7 +400,6 @@ struct Upload {
 /// ts/slack.ts openDm, for a --user-id given twice: the array goes into
 /// the JSON body as it is.
 fn open_dm_value(api: &Api, token: &str, user_id: &Value, cookie: Option<&str>) -> Result<String, Fail> {
-    out::commit_write("conversations.open");
     let resp = api.post(token, "conversations.open", &json!({ "users": user_id }), cookie)?;
     let id = js::get(js::get(Some(&resp), "channel"), "id");
     if !js::truthy(id) {
@@ -439,7 +438,7 @@ fn cmd_upload(api: &Api, ready: &Ready, token: &str, cookie: Option<&str>, a: &U
         (None, None) => Value::String(resolve::resolve_channel(api, token, &target.r#ref, cookie)?),
     };
     let channel_id = js::to_string(Some(&channel));
-    let me = self_identity(api, token, cookie)?;
+    let me = self_identity(api, token, cookie);
     let my_id = me.as_ref().map_or("", |m| m.user_id.as_str());
     if !channel.is_string() && !my_id.is_empty() {
         return Err(Stop::Error(cli::not_a_function("channelId.startsWith", "channelId.startsWith(\"D\")").message()));
@@ -489,7 +488,7 @@ fn cmd_upload(api: &Api, ready: &Ready, token: &str, cookie: Option<&str>, a: &U
                 footer,
             ]
         };
-        let clock = gate::clock_line(&ready.cfg, quiet::now_ms(), None)?;
+        let clock = gate::clock_line(&ready.cfg, quiet::now_ms(), None);
         gate::require_code(a.code.as_ref().map(|c| c.text.as_str()), &code, &lines, clock.as_deref());
     }
 
@@ -519,17 +518,12 @@ fn upload_file(api: &Api, token: &str, channel: &Value, f: &Upload, thread_ts: O
     // A URL that is not a string goes to fetch as String(url).
     let upload_url = js::to_string(upload_url);
     let file_id = file_id.unwrap_or(Value::Null);
-    // Passed on: rs/src/api.rs answers every URL.
-    if api::fetch_answers_itself(&upload_url) {
-        return Err(Stop::HandBack);
-    }
     // readFileSync of a directory fails at the read (Windows refuses the open
     // itself, in other words).
     if Path::new(&f.fp).is_dir() {
         return Err(Stop::Error("EISDIR: illegal operation on a directory, read".into()));
     }
     let data = std::fs::read(&f.fp).map_err(|e| Stop::Error(fs_error(&e, "open", &f.fp)))?;
-    out::commit_write("the upload");
     let put = api.raw_post("the upload", &upload_url, "application/octet-stream", data)?;
     if !put.ok() {
         return Err(Stop::Error(format!("Upload PUT failed: {} {}", put.status, put.reason.unwrap_or_default())));
@@ -543,7 +537,6 @@ fn upload_file(api: &Api, token: &str, channel: &Value, f: &Upload, thread_ts: O
     if let Some(c) = comment.filter(|c| !c.is_empty()) {
         body.insert("initial_comment".into(), json!(c));
     }
-    out::commit_write("files.completeUploadExternal");
     let resp = api.post(token, "files.completeUploadExternal", &Value::Object(body), cookie)?;
     // `completeResp.files?.[0]?.permalink`.
     let first = match js::get(Some(&resp), "files") {

@@ -9,7 +9,7 @@
 //! handed back; from it on (`out::commit_write`), every failure is reported
 //! here.
 
-use crate::api::{Api, Fail};
+use crate::api::Api;
 use crate::gate::{self, SelfId};
 use crate::middleware::Ready;
 use crate::send::{arg_str, Code};
@@ -42,18 +42,10 @@ fn strings(v: Option<&Value>) -> Vec<String> {
     }
 }
 
-/// `s.replace(/^#/, "").toLowerCase()`; `None` for a lower case this binary
-/// is not sure of.
-fn channel_name(s: &str) -> Option<String> {
-    js::to_lower(s.strip_prefix('#').unwrap_or(s))
-}
-
-/// Would resolveUserId(ref) be answered here? A name it would lower-case is
-/// checked before anything is sent, so a name this binary cannot lower-case
-/// is handed back rather than found unanswerable after a write.
-fn resolvable(r: &str) -> bool {
-    let bare = r.strip_prefix('@').unwrap_or(r);
-    resolve::is_user_id(bare) || !r.starts_with('@') || !matches!(resolve::norm_name(bare), Err(Fail::HandBack))
+/// `s.replace(/^#/, "").toLowerCase()`.
+fn channel_name(s: &str) -> String {
+    let s = s.strip_prefix('#').unwrap_or(s);
+    js::to_lower(s).unwrap_or_else(|| s.to_lowercase())
 }
 
 /// The token and cookie the channel commands act with (`tok`, `ck`).
@@ -79,7 +71,6 @@ fn write_identity<'r>(ready: &'r Ready, argv: &Argv, api: &Api) -> (String, Opti
         // Promise.all: the first to fail is what is thrown.
         let (selected, theirs) = match (selected, theirs) {
             (Ok(a), Ok(b)) => (a, b),
-            (Err(Fail::HandBack), _) | (_, Err(Fail::HandBack)) => out::hand_back(),
             (Err(e), _) | (_, Err(e)) => crate::cli::fail(&e.message()),
         };
         if !js::strict_eq(Some(&selected.url), Some(&theirs.url)) {
@@ -90,14 +81,14 @@ fn write_identity<'r>(ready: &'r Ready, argv: &Argv, api: &Api) -> (String, Opti
     (bot, None, true)
 }
 
-/// selfIdentity, its hand-back taken.
+/// selfIdentity.
 fn me(api: &Api, token: &str, cookie: Option<&str>) -> Option<SelfId> {
-    crate::delete::self_identity(api, token, cookie).unwrap_or_else(|_| out::hand_back())
+    crate::delete::self_identity(api, token, cookie)
 }
 
 /// requireCode with the clock line of now.
 fn gate(ready: &Ready, code: Option<&Code>, expected: &str, lines: &[String]) -> ! {
-    let Ok(clock) = gate::clock_line(&ready.cfg, quiet::now_ms(), None) else { out::hand_back() };
+    let clock = gate::clock_line(&ready.cfg, quiet::now_ms(), None);
     gate::require_code(code.map(|c| c.text.as_str()), expected, lines, clock.as_deref())
 }
 
@@ -115,10 +106,7 @@ fn looks_like_user_id(s: &str) -> bool {
 pub fn invite(ready: &Ready, argv: &Argv) -> ! {
     let (channel_ref, users) = (arg_str(argv, "channel").unwrap_or_default(), strings(argv.get("users")));
     let code = code_of(argv);
-    if !users.iter().filter(|r| !looks_like_user_id(r)).all(|r| resolvable(r)) {
-        out::hand_back()
-    }
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     let (token, cookie, as_bot) = write_identity(ready, argv, &api);
     let resolved = resolve::resolve_channel(&api, &token, &channel_ref, cookie).and_then(|channel| {
         let mut ids = Vec::new();
@@ -129,7 +117,6 @@ pub fn invite(ready: &Ready, argv: &Argv) -> ! {
     });
     let (channel, ids) = match resolved {
         Ok(v) => v,
-        Err(Fail::HandBack) => out::hand_back(),
         Err(e) => {
             out::err(&gate::friendly_slack_error(&e.message()));
             out::exit(1)
@@ -149,7 +136,6 @@ pub fn invite(ready: &Ready, argv: &Argv) -> ! {
         ];
         gate(ready, code.as_ref(), &expected, &lines);
     }
-    out::commit_write("conversations.invite");
     match api.post(&token, "conversations.invite", &json!({ "channel": channel, "users": users_s }), cookie) {
         Ok(_) => {}
         Err(e) => {
@@ -171,16 +157,11 @@ pub fn invite(ready: &Ready, argv: &Argv) -> ! {
 /// The `channel create` handler.
 pub fn create(ready: &Ready, argv: &Argv) -> ! {
     let invites = strings(argv.get("invite"));
-    // A name whose lower case is not sure here: see `resolvable`.
-    let Some(name) = channel_name(&arg_str(argv, "name").unwrap_or_default()) else { out::hand_back() };
+    let name = channel_name(&arg_str(argv, "name").unwrap_or_default());
     let is_private = argv.get("private") == Some(&Value::Bool(true));
     let invites: Vec<String> = invites.into_iter().filter(|r| !r.is_empty()).collect();
     let code = code_of(argv);
-    let to_resolve = |r: &&String| !(r.starts_with('U') || r.starts_with('W'));
-    if !invites.iter().filter(to_resolve).all(|r| resolvable(r)) {
-        out::hand_back()
-    }
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     let (token, cookie, as_bot) = write_identity(ready, argv, &api);
     let me = me(&api, &token, cookie);
     let mark = if is_private { "🔒 " } else { "#" };
@@ -198,7 +179,6 @@ pub fn create(ready: &Ready, argv: &Argv) -> ! {
         lines.push(FOOTER.to_string());
         gate(ready, code.as_ref(), &expected, &lines);
     }
-    out::commit_write("conversations.create");
     let resp = match api.post(&token, "conversations.create", &json!({ "name": name, "is_private": is_private }), cookie) {
         Ok(r) => r,
         Err(e) => {
@@ -216,7 +196,7 @@ pub fn create(ready: &Ready, argv: &Argv) -> ! {
     }
     let mut ids: Vec<String> = Vec::new();
     for r in &invites {
-        if !to_resolve(&r) {
+        if r.starts_with('U') || r.starts_with('W') {
             ids.push(r.clone());
             continue;
         }
@@ -241,7 +221,6 @@ pub fn create(ready: &Ready, argv: &Argv) -> ! {
         }
     }
     if !ids.is_empty() {
-        out::commit_write("conversations.invite");
         match api.post(&token, "conversations.invite", &json!({ "channel": id, "users": ids.join(",") }), cookie) {
             Ok(_) => out::out(&format!("✓ Invited {} member{}", ids.len(), if ids.len() == 1 { "" } else { "s" })),
             Err(e) => out::err(&format!("  ! invite failed: {}", e.message())),
@@ -306,13 +285,11 @@ pub fn rename(ready: &Ready, argv: &Argv) -> ! {
     }
     // A bare word is a channel name unless it is shaped like an ID.
     let channel_ref = if r.starts_with('#') || looks_like_channel_id(&r) { r.clone() } else { format!("#{r}") };
-    // A name whose lower case is not sure here: see `resolvable`.
-    let Some(new_name) = channel_name(&new_name) else { out::hand_back() };
+    let new_name = channel_name(&new_name);
     let (token, cookie) = tokens(ready);
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     let channel_id = match resolve::resolve_channel(&api, &token, &channel_ref, cookie) {
         Ok(c) => c,
-        Err(Fail::HandBack) => out::hand_back(),
         Err(e) => {
             out::err(&format!("Error: could not resolve channel {r}: {}", e.message()));
             out::exit(1)
@@ -330,7 +307,6 @@ pub fn rename(ready: &Ready, argv: &Argv) -> ! {
             }
             gate::string(ch, "name").map_or(bare_ref, str::to_string)
         }
-        Err(Fail::HandBack) => out::hand_back(),
         Err(e) => {
             if e.message().contains("channel_not_found") {
                 out::err(&format!("Error: could not resolve channel {r}: channel not found (or not visible to this token)."));
@@ -357,7 +333,6 @@ pub fn rename(ready: &Ready, argv: &Argv) -> ! {
         ];
         gate(ready, code.as_ref(), &expected, &lines);
     }
-    out::commit_write("conversations.rename");
     match api.post(&token, "conversations.rename", &json!({ "channel": channel_id, "name": new_name }), cookie) {
         Ok(resp) => {
             // `{ id: resp.channel?.id ?? channel, name: resp.channel?.name ?? name }`.
@@ -384,10 +359,9 @@ mod tests {
     fn shapes() {
         assert!(looks_like_user_id("U12") && looks_like_user_id("W0ABC") && !looks_like_user_id("U1") && !looks_like_user_id("Uab") && !looks_like_user_id("@U123"));
         assert!(looks_like_channel_id("C00000001") && looks_like_channel_id("G12345678") && !looks_like_channel_id("D12345678") && !looks_like_channel_id("C1234567"));
-        assert_eq!(channel_name("#Dev-Ops").as_deref(), Some("dev-ops"));
-        assert_eq!(channel_name("##x").as_deref(), Some("#x"));
-        assert_eq!(channel_name("ΣΑΣ").as_deref(), Some("σας"));
-        assert!(resolvable("@alice") && resolvable("U1") && resolvable("@U0000001") && resolvable("bob") && resolvable("@Σ"));
+        assert_eq!(channel_name("#Dev-Ops"), "dev-ops");
+        assert_eq!(channel_name("##x"), "#x");
+        assert_eq!(channel_name("ΣΑΣ"), "σας");
     }
 
     #[test]

@@ -140,7 +140,6 @@ pub fn collect_notes(c: &Ctx, token: &str, sc: &NoteScope, after: Option<&str>, 
                     put(&mut pool, &m);
                 }
             }
-            Err(Fail::HandBack) => return Err(Stop::HandBack),
             Err(e) => out::err(&format!("  (could not read the thread's follow-up notes: {})", e.message())),
         }
     }
@@ -155,7 +154,6 @@ pub fn collect_notes(c: &Ctx, token: &str, sc: &NoteScope, after: Option<&str>, 
                     }
                 }
             }
-            Err(Fail::HandBack) => return Err(Stop::HandBack),
             Err(e) => out::err(&format!("  (could not read the DM's follow-up notes: {})", e.message())),
         }
     }
@@ -178,7 +176,6 @@ pub fn collect_notes(c: &Ctx, token: &str, sc: &NoteScope, after: Option<&str>, 
         let ts = ts_str(m);
         let permalink = match get_permalink(c.api, token, sc.channel_id, &ts, sc.cookie) {
             Ok(p) => p,
-            Err(Fail::HandBack) => return Err(Stop::HandBack),
             Err(_) => json!(""),
         };
         out.push(Note { ts, user: js::to_string(js::get(Some(m), "user")), text: js::trim(gate::string(Some(m), "text").unwrap_or("")).to_string(), permalink });
@@ -404,7 +401,6 @@ impl<'a> Poller<'a> {
                 }
                 _ => Ok(None),
             },
-            Err(Fail::HandBack) => Err(Fail::HandBack),
             Err(_) => Ok(None),
         }
     }
@@ -434,7 +430,6 @@ impl<'a> Poller<'a> {
                         return Ok("exists");
                     }
                 }
-                Err(Fail::HandBack) => return Err(Fail::HandBack),
                 Err(e) => {
                     out::err(&format!("  (could not read the thread, so the explain-request note has not been posted yet: {})", e.message()));
                     return Ok("unread");
@@ -681,7 +676,6 @@ pub fn ask_wait_for_answer(c: &Ctx, token: &str, ctx: &WaitCtx) -> ! {
                 cool = retry_after * 1000.0;
                 None
             }
-            Err(Fail::HandBack) => out::hand_back(),
             Err(e) => {
                 errors += 1;
                 if errors >= MAX_CONSECUTIVE_ERRORS {
@@ -777,7 +771,6 @@ pub fn ask_wait_for_answer(c: &Ctx, token: &str, ctx: &WaitCtx) -> ! {
             break;
         }
         let wait = delay.max(cool).min((deadline - now()).max(0.0));
-        out::commit();
         std::thread::sleep(std::time::Duration::from_secs_f64(wait.max(0.0) / 1000.0));
         cool = 0.0;
         delay = ask_next_poll_delay(delay, now() - started);

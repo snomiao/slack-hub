@@ -14,7 +14,7 @@
 use crate::api::{Api, Fail};
 use crate::cache::{Kind, Lookups};
 use crate::target::parse_slack_permalink;
-use crate::{js, out};
+use crate::js;
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -311,7 +311,6 @@ pub fn dm_with_user(api: &Api, token: &str, user_id: &str, cookie: Option<&str>,
 /// ts/slack.ts openDm: conversations.open, a write. From here on the
 /// command cannot be handed back (`out::commit_write`).
 pub fn open_dm(api: &Api, token: &str, user_id: &str, cookie: Option<&str>) -> Result<String, Fail> {
-    out::commit_write("conversations.open");
     let resp = api.post(token, "conversations.open", &json!({ "users": user_id }), cookie)?;
     let id = js::get(js::get(Some(&resp), "channel"), "id");
     if !js::truthy(id) {

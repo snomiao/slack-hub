@@ -15,7 +15,6 @@ use crate::cache::Cache;
 use crate::middleware::Ready;
 use crate::msgfmt::{self, Fmt};
 use crate::yargs::Argv;
-use crate::jsgrep::Grep;
 use crate::{cli, conversations, js, out, realtime, target};
 use serde_json::{json, Value};
 use std::collections::{HashSet, VecDeque};
@@ -190,16 +189,6 @@ fn line(fmt: &mut Fmt, token: &str, m: &Value, cookie: Option<&str>) -> Result<S
         _ => "?".to_string(),
     };
     let raw = str_of(m, "text");
-    if !msgfmt::mentions_safe(raw) {
-        // resolveMentions builds `new RegExp(`<@${uid}\\|[^>]*>`, "g")` for
-        // each id: one that does not compile throws its SyntaxError. (One
-        // that compiles is applied here as the text it is.)
-        for uid in msgfmt::mention_ids(raw) {
-            if !msgfmt::regex_safe(&uid) {
-                Grep::new(&format!("<@{uid}\\|[^>]*>"), false)?;
-            }
-        }
-    }
     let resolved = msgfmt::resolve_date_markup(&fmt.resolve_mentions(token, raw, cookie));
     let mut lines = resolved.split('\n');
     let mut body = lines.next().unwrap_or("").to_string();
@@ -283,14 +272,12 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     // The middleware resolved one: tail is not among the commands it lets
     // run without a token.
     let token = ready.token.as_deref().unwrap_or_default();
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     ready.tok();
     realtime::catch(&[realtime::SIGINT], Some(exit_now));
-    out::commit();
     let o = Opts { since, thread, watch, timeout, interval, me: cli::flag(argv, "me"), exit_on_message: cli::flag(argv, "exit-on-message"), rtm: cli::flag(argv, "rtm") };
     match cmd_tail(&api, token, ready.cookie.as_deref(), t.as_deref(), &o) {
         Ok(()) => out::exit(0),
-        Err(Fail::HandBack) => out::hand_back(),
         Err(e) => cli::fail(&e.message()),
     }
 }
@@ -333,7 +320,6 @@ fn cmd_tail(api: &Api, token: &str, cookie: Option<&str>, t: Option<&str>, o: &O
                 out::err("Warning: this channel is archived — no new messages will arrive.");
             }
         }
-        Err(Fail::HandBack) => return Err(Fail::HandBack),
         Err(e) => {
             let msg = e.message();
             if msg.contains("not_in_channel") {
@@ -455,7 +441,7 @@ fn cmd_tail(api: &Api, token: &str, cookie: Option<&str>, t: Option<&str>, o: &O
 mod rtm {
     //! ts/rtm.ts tailRTMImpl: client.boot's WebSocket, three tries 2 s apart.
     use super::{line, str_of, Filter, Seen};
-    use crate::api::{Api, Fail};
+    use crate::api::Api;
     use crate::msgfmt::Fmt;
     use crate::ws::{Frame, Ws};
     use crate::{js, out, realtime};
@@ -471,7 +457,6 @@ mod rtm {
                         }
                     }
                 }
-                Err(Fail::HandBack) if !out::past_hand_back() => out::hand_back(),
                 Err(_) => {}
             }
             if attempt < 2 {

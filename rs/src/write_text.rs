@@ -66,18 +66,12 @@ fn as_bun_gives_them() {
             "maskSecrets" => gate::mask_secrets(str_of(input)).into(),
             "stripTerminalControls" => gate::strip_terminal_controls(str_of(input)).into(),
             "friendlySlackError" => gate::friendly_slack_error(str_of(input)).into(),
-            "textSimilarity" => match guards::text_similarity(str_of(&input[0]), str_of(&input[1])) {
-                Ok(x) => json!(x),
-                Err(_) => continue,
-            },
+            "textSimilarity" => json!(guards::text_similarity(str_of(&input[0]), str_of(&input[1]))),
             "quietHoursNotice" => {
                 let env = input["env"].as_object().expect("env").clone();
                 let lookup = move |k: &str| env.get(k).and_then(Value::as_str).map(str::to_string);
                 let now = input["now"].as_i64().expect("now");
-                match quiet::quiet_hours_notice(&lookup, now, input["tz"].as_str()) {
-                    Ok(v) => v.map_or(Value::Null, Value::from),
-                    Err(_) => continue,
-                }
+                quiet::quiet_hours_notice(&lookup, now, input["tz"].as_str()).map_or(Value::Null, Value::from)
             }
             f => panic!("no function {f}"),
         };

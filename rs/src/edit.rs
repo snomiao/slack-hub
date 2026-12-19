@@ -94,7 +94,7 @@ fn cmd_edit(api: &Api, cfg: &Config, copies: &Copies, token: &str, a: &EditArgs)
 
     let new_text = if a.mentions && a.tick.is_none() {
         let mention_cookie = a.mention_cookie.as_deref().or(cookie).filter(|c| !c.is_empty());
-        let r = mentions::encode_mentions_detailed(api, a.mention_token.as_deref().unwrap_or(token), &wanted, Some(&channel_id), mention_cookie)?;
+        let r = mentions::encode_mentions_detailed(api, a.mention_token.as_deref().unwrap_or(token), &wanted, Some(&channel_id), mention_cookie);
         for line in mentions::mention_warnings(&r.unresolved) {
             out::err_plain(&format!("warn: {line}"));
         }
@@ -132,7 +132,7 @@ fn cmd_edit(api: &Api, cfg: &Config, copies: &Copies, token: &str, a: &EditArgs)
     }
     let guarded = breaks;
 
-    let me = self_identity(api, token, cookie)?;
+    let me = self_identity(api, token, cookie);
     let self_user = me.as_ref().map_or("", |s| s.user_id.as_str());
     let code = if guarded {
         gate::safety_code(&["force-edit-ask-poll", &original_text, &new_text, self_user])
@@ -151,7 +151,7 @@ fn cmd_edit(api: &Api, cfg: &Config, copies: &Copies, token: &str, a: &EditArgs)
         lines.push("--- Replacing with ---------------------------".into());
         lines.extend(new_text.split('\n').map(|l| format!("  {l}")));
         lines.push("--------------------------------────────────".into());
-        let clock = gate::clock_line(cfg, crate::quiet::now_ms(), None)?;
+        let clock = gate::clock_line(cfg, crate::quiet::now_ms(), None);
         gate::require_code(a.code.as_ref().map(|c| c.text.as_str()), &code, &lines, clock.as_deref());
     }
 
@@ -166,7 +166,6 @@ fn cmd_edit(api: &Api, cfg: &Config, copies: &Copies, token: &str, a: &EditArgs)
     if !askish {
         body.insert("blocks".into(), json!([{ "type": "markdown", "text": new_text }]));
     }
-    out::commit_write("chat.update");
     let resp = send::post_with_metadata(api, token, "chat.update", body, metadata, cookie)?;
     let new_ts = js::to_string(Some(js::coalesce(js::get(Some(&resp), "ts"), None).unwrap_or(&Value::String(ts.clone()))));
     out::out(&format!("✓ Edited (ts: {new_ts})"));
@@ -197,9 +196,9 @@ fn run_edit(ready: &Ready, argv: &Argv, tick: Option<Option<f64>>) -> ! {
     let new_text = send::arg_str(argv, "newText");
     let (code, channel_id) = (send::truthy_code(argv), send::arg_truthy(argv, "channel-id"));
     let user_token = send::token_of(ready);
-    let Ok(api) = Api::new(cfg) else { out::hand_back() };
+    let api = Api::open(cfg);
     // ASK_COPY, which the ask and poll parsers read: from the language packs.
-    let Ok(copies) = Packs::new(cfg).and_then(|p| Copies::load(&p)) else { out::hand_back() };
+    let copies = Copies::new(&Packs::new(cfg));
     let scope = settings::find_scope(cfg).map_err(settings_stop).unwrap_or_else(|e| thrown(e));
     let settings = settings::read_settings(&scope).map_err(settings_stop).unwrap_or_else(|e| thrown(e));
     if settings.restrict_to_subscriptions {

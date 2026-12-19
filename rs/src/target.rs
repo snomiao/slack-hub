@@ -5,7 +5,7 @@
 //!
 //! An `Err(String)` is the message of the Error the TypeScript throws.
 
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::settings;
 
 /// What parseSlackPermalink returns.
@@ -218,21 +218,20 @@ pub fn split_ref_ts(s: &str) -> Result<Ref, String> {
 /// `permalink_threads`; a bare name may be an alias of the nearest scope or
 /// the global one (settings::lookup_alias), whose error is the TypeScript's.
 #[allow(dead_code)] // shared infrastructure: no native command uses it yet (P5 onwards will)
-pub fn parse_target_thread(cfg: &Config, s: &str, permalink_threads: bool) -> Result<Result<Ref, String>, HandBack> {
+pub fn parse_target_thread(cfg: &Config, s: &str, permalink_threads: bool) -> Result<Ref, String> {
     if let Some(url) = parse_slack_permalink(s) {
         let ts = if permalink_threads { url.thread_ts.or(url.ts) } else { None };
-        return Ok(Ok(with_ts(&url.channel, ts)));
+        return Ok(with_ts(&url.channel, ts));
     }
     match colon_ts(s) {
-        Err(e) => return Ok(Err(e)),
-        Ok(Some(r)) => return Ok(Ok(r)),
+        Err(e) => return Err(e),
+        Ok(Some(r)) => return Ok(r),
         Ok(None) => {}
     }
     match settings::lookup_alias(cfg, s) {
-        Ok(Some(a)) => Ok(Ok(with_ts(&a.sub.channel, a.sub.thread_ts))),
-        Ok(None) => Ok(Ok(with_ts(s, None))),
-        Err(settings::Fail::Error(e)) => Ok(Err(e)),
-        Err(settings::Fail::HandBack) => Err(HandBack),
+        Ok(Some(a)) => Ok(with_ts(&a.sub.channel, a.sub.thread_ts)),
+        Ok(None) => Ok(with_ts(s, None)),
+        Err(settings::Fail::Error(e)) => Err(e),
     }
 }
 

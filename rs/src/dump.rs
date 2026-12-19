@@ -26,11 +26,9 @@ struct Opts {
     filter: Option<Value>,
 }
 
-/// `cmdDump(tok(argv), argv.days, argv.limit, argv.filter)`; `None` only for
-/// a workspace `cli::workspace` does not answer.
-fn opts(argv: &Argv) -> Option<Opts> {
-    cli::workspace(argv)?;
-    Some(Opts { days: cli::num(argv, "days"), limit: cli::num(argv, "limit"), filter: argv.get("filter").filter(|v| !v.is_null()).cloned() })
+/// `cmdDump(tok(argv), argv.days, argv.limit, argv.filter)`.
+fn opts(argv: &Argv) -> Opts {
+    Opts { days: cli::num(argv, "days"), limit: cli::num(argv, "limit"), filter: argv.get("filter").filter(|v| !v.is_null()).cloned() }
 }
 
 /// ts/format.ts formatYmdHm: `YYYY-MM-DD HH:MM` in local time.
@@ -48,8 +46,8 @@ fn ts_num(m: &Value) -> f64 {
 
 /// The handler.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    let Some(o) = opts(argv) else { out::hand_back() };
-    cli::hand_back_on(tz::check_local_clock(&ready.cfg));
+    let o = opts(argv);
+    tz::check_local_clock(&ready.cfg);
     cli::serve_as_it_goes(ready, |api, token, _cookie| cmd_dump(api, token, &o))
 }
 
@@ -75,7 +73,7 @@ fn cmd_dump(api: &Api, token: &str, o: &Opts) -> Result<(), Fail> {
                 Some(Value::String(n)) => n.as_str(),
                 _ => "",
             };
-            if !resolve::lower_name(name)?.includes(f).ok_or(Fail::HandBack)? {
+            if !resolve::lower_name(name)?.includes(f).unwrap_or(false) {
                 continue;
             }
         }
@@ -94,7 +92,6 @@ fn cmd_dump(api: &Api, token: &str, o: &Opts) -> Result<(), Fail> {
         };
         let hist = match history(api, token, &id, &limit, None) {
             Ok(h) => h,
-            Err(Fail::HandBack) => return Err(Fail::HandBack),
             Err(e) => {
                 out::err(&format!("  SKIP #{name}: {}", e.message()));
                 continue;
@@ -106,20 +103,16 @@ fn cmd_dump(api: &Api, token: &str, o: &Opts) -> Result<(), Fail> {
         }
         active += 1;
         total += msgs.len();
-        out::out_held(&format!("## #{name} ({} msgs)\n", msgs.len()));
+        out::out(&format!("## #{name} ({} msgs)\n", msgs.len()));
         for m in msgs.iter().rev() {
             let who = fmt.display_user(token, m);
             let raw = js::get(Some(m), "text").and_then(Value::as_str).unwrap_or("");
-            // Passed on from rs/src/msgfmt.rs, which answers every id.
-            if !msgfmt::mentions_safe(raw) {
-                return Err(Fail::HandBack);
-            }
             let resolved = msgfmt::resolve_date_markup(&fmt.resolve_mentions(token, raw, None));
             let oneline = resolved.split('\n').collect::<Vec<_>>().join(" ↵ ");
             let stamp = format_ymd_hm(ts_num(m));
-            out::out_held(&format!("[{stamp}] {who}: {oneline}"));
+            out::out(&format!("[{stamp}] {who}: {oneline}"));
         }
-        out::out_held("");
+        out::out("");
     }
     out::err(&format!("Dumped {total} messages across {active} channels (cutoff: {}d)", js::to_string(Some(&o.days))));
     Ok(())
@@ -134,7 +127,7 @@ mod tests {
 
     #[test]
     fn values() {
-        let p = |a: &[&str]| handler_argv(&[&["dump"], a].concat()).and_then(|argv| opts(&argv));
+        let p = |a: &[&str]| handler_argv(&[&["dump"], a].concat()).map(|argv| opts(&argv));
         let s = |v: &serde_json::Value| js::to_string(Some(v));
         let o = p(&[]).unwrap();
         assert_eq!((s(&o.days), s(&o.limit), o.filter), ("7".into(), "200".into(), None));

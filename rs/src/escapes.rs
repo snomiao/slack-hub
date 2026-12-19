@@ -10,7 +10,6 @@
 //! (`js_fallback::feed_stdin`).
 
 use crate::js;
-use std::cell::RefCell;
 
 const LEADS: [char; 2] = ['\\', '\u{A5}'];
 
@@ -78,11 +77,6 @@ pub fn is_stdin_arg(v: Option<&str>, raw: &[String]) -> bool {
     v == Some("-") || (v == Some("") && raw.iter().any(|a| a == "-"))
 }
 
-thread_local! {
-    /// What `stdin_text` read, for `give_back_stdin`.
-    static READ: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
-}
-
 /// ts/cli.ts stdinText: `Bun.stdin.text()` (UTF-8, a BOM dropped, bad bytes
 /// as U+FFFD) without its trailing whitespace (`/\s+$/`).
 ///
@@ -96,48 +90,13 @@ pub fn stdin_text() -> String {
     text.trim_end_matches(js::is_space).to_string()
 }
 
-/// All of stdin as bytes (`readFileSync(0)`), kept for `give_back_stdin`.
+/// All of stdin as bytes (`readFileSync(0)`).
 pub fn stdin_bytes() -> Vec<u8> {
     use std::io::Read;
     let mut bytes = Vec::new();
     // An unreadable stdin reads as empty, as bun's does.
     let _ = std::io::stdin().lock().read_to_end(&mut bytes);
-    // Read twice (`reply` with `-` as its text from stdin), the JavaScript
-    // would read all of it the first time too.
-    READ.with(|r| r.borrow_mut().get_or_insert_with(Vec::new).extend_from_slice(&bytes));
     bytes
-}
-
-/// Before a hand-back: stdin as it was, if `stdin_text` (or `stdin_bytes`) read it. `false` when
-/// it cannot be put back (then the invocation must not be handed back).
-/// Nothing read, nothing changes: the JavaScript reads this process's stdin.
-pub fn give_back_stdin() -> bool {
-    let Some(bytes) = READ.with(|r| r.borrow_mut().take()) else { return true };
-    put_back(bytes)
-}
-
-#[cfg(unix)]
-fn put_back(bytes: Vec<u8>) -> bool {
-    use std::io::{Seek, Write};
-    use std::os::fd::AsRawFd;
-    // An unnamed file holding the bytes, at its start, as fd 0.
-    let dir = std::env::temp_dir();
-    let path = dir.join(format!("slack-stdin-{}-{}", std::process::id(), crate::quiet::now_ms()));
-    let Ok(mut f) = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path) else { return false };
-    let _ = std::fs::remove_file(&path);
-    if f.write_all(&bytes).is_err() || f.rewind().is_err() {
-        return false;
-    }
-    // SAFETY: dup2 onto stdin; both descriptors are valid here.
-    unsafe { libc::dup2(f.as_raw_fd(), 0) == 0 }
-}
-
-/// The JavaScript is a child process here: `js_fallback::run` writes the
-/// bytes to its stdin.
-#[cfg(not(unix))]
-fn put_back(bytes: Vec<u8>) -> bool {
-    crate::js_fallback::feed_stdin(bytes);
-    true
 }
 
 #[cfg(test)]

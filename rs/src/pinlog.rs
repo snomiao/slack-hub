@@ -18,7 +18,7 @@
 
 use crate::api::{Api, Fail};
 use crate::attribution::{attribution_enabled, attribution_metadata, capture_attribution, Attribution};
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::delete::{confirms, require_bot_token, self_identity};
 use crate::escapes::{escape_arg, sh_quote, unescape_arg};
 use crate::gate::{self, SelfId};
@@ -320,7 +320,6 @@ fn strip_nonce(s: &str) -> String {
 /// `fail`: what a subcommand throws, through friendlySlackError; exit 1.
 fn thrown(e: Stop) -> ! {
     match e {
-        Stop::HandBack => send::hand_back(),
         Stop::Error(m) => {
             out::err(&gate::friendly_slack_error(&m));
             out::exit(1)
@@ -346,7 +345,6 @@ fn pick(api: &Api, ready: &Ready, argv: &Argv) -> Picked {
             // Promise.all: both are asked, then the first failure counts.
             let (u, b) = match (api.auth_scopes(&user_token, ready.cookie.as_deref()), api.auth_scopes(&bot, None)) {
                 (Ok(u), Ok(b)) => (u.url, b.url),
-                (Err(Fail::HandBack), _) | (_, Err(Fail::HandBack)) => send::hand_back(),
                 (Err(e), _) | (_, Err(e)) => crate::cli::fail(&e.message()),
             };
             if !js::strict_eq(Some(&u), Some(&b)) {
@@ -409,22 +407,15 @@ impl ErrText for Fail {
     }
 }
 
-impl ErrText for HandBack {
-    fn text(&self) -> String {
-        String::new()
-    }
-}
-
 fn friendly(e: &Fail) -> String {
     gate::friendly_slack_error(&e.message())
 }
 
 /// pinlogQuietWarning: the quiet-hours line as a warning, or `None` outside
-/// them. Worked out before any write, so a zone this binary cannot vouch for
-/// still hands back.
-fn quiet_warning(cfg: &Config, now_ms: i64, what: &str) -> Result<Option<String>, HandBack> {
-    let n = quiet::quiet_hours_notice(&|k| cfg.env.get(k).map(str::to_string), now_ms, None)?;
-    Ok(n.filter(|n| n.contains("QUIET HOURS")).map(|_| format!("⚠ Quiet hours (JST): {what}.")))
+/// them.
+fn quiet_warning(cfg: &Config, now_ms: i64, what: &str) -> Option<String> {
+    let n = quiet::quiet_hours_notice(&|k| cfg.env.get(k).map(str::to_string), now_ms, None);
+    n.filter(|n| n.contains("QUIET HOURS")).map(|_| format!("⚠ Quiet hours (JST): {what}."))
 }
 
 /// The HEAD for `state` at `now_ms`.
@@ -610,7 +601,7 @@ fn cmd_create(api: &Api, cfg: &Config, token: &str, a: &CreateArgs) -> Result<()
     }
     let bot = bot_tail(a.workspace.as_deref(), a.as_bot);
     let channel_id = resolve::resolve_channel(api, token, &r.r#ref, cookie)?;
-    let me = self_identity(api, token, cookie)?;
+    let me = self_identity(api, token, cookie);
     let code = gate::safety_code(&["pinlog-create", &channel_id, &a.state, a.log.as_deref().unwrap_or(""), self_user(me.as_ref())]);
     let now = quiet::now_ms();
     let head = head_at(&a.state, now)?;
@@ -638,13 +629,12 @@ fn cmd_create(api: &Api, cfg: &Config, token: &str, a: &CreateArgs) -> Result<()
             lines.extend(indented(log));
         }
         lines.push("---------------------------------------------".into());
-        let clock = gate::clock_line(cfg, quiet::now_ms(), None)?;
+        let clock = gate::clock_line(cfg, quiet::now_ms(), None);
         gate::require_code(a.code.as_ref().map(|c| c.text.as_str()), &code, &lines, clock.as_deref());
     }
 
     let attr = Attr::new(cfg, "send", me.as_ref(), a.as_bot);
-    let quiet = quiet_warning(cfg, now, "this new top-level post notified everyone who follows the channel")?;
-    out::commit_write("chat.postMessage");
+    let quiet = quiet_warning(cfg, now, "this new top-level post notified everyone who follows the channel");
     let head_ts = match post_plain(api, token, &channel_id, &head, None, attr.metadata(), cookie) {
         Ok(t) => t,
         Err(e) => {
@@ -722,7 +712,7 @@ pub fn new(ready: &Ready, argv: &Argv) -> ! {
         out::err("Error: the state is required (positional or --file).");
         out::exit(2)
     };
-    let Ok(api) = Api::new(&ready.cfg) else { send::hand_back() };
+    let api = Api::open(&ready.cfg);
     let t = pick(&api, ready, argv);
     let a = CreateArgs {
         target: target_s,
@@ -736,7 +726,6 @@ pub fn new(ready: &Ready, argv: &Argv) -> ! {
     };
     match cmd_create(&api, &ready.cfg, &t.token, &a) {
         Ok(()) => out::exit(0),
-        Err(Stop::HandBack) => send::hand_back(),
         Err(e) => thrown(e),
     }
 }
@@ -801,7 +790,7 @@ fn cmd_update(api: &Api, cfg: &Config, token: &str, a: &UpdateArgs) -> Result<()
         ));
         out::exit(1);
     }
-    let me = self_identity(api, token, cookie)?;
+    let me = self_identity(api, token, cookie);
     let id = pinlog_id(&channel, &ts);
     let now = quiet::now_ms();
     let bot = bot_tail(a.workspace.as_deref(), a.as_bot);
@@ -811,7 +800,7 @@ fn cmd_update(api: &Api, cfg: &Config, token: &str, a: &UpdateArgs) -> Result<()
         sh_quote(&escape_arg(&a.log)),
         if a.allow_url_adjacent { " --allow-url-adjacent" } else { "" }
     );
-    let quiet = quiet_warning(cfg, now, "the log reply notified everyone following this thread — hold non-urgent updates until 08:00")?;
+    let quiet = quiet_warning(cfg, now, "the log reply notified everyone following this thread — hold non-urgent updates until 08:00");
 
     if a.log_only {
         if !confirms(a.code.as_ref(), &log_only_code) {
@@ -823,7 +812,7 @@ fn cmd_update(api: &Api, cfg: &Config, token: &str, a: &UpdateArgs) -> Result<()
             ];
             lines.extend(indented(&a.log));
             lines.push("---------------------------------------------".into());
-            let clock = gate::clock_line(cfg, quiet::now_ms(), None)?;
+            let clock = gate::clock_line(cfg, quiet::now_ms(), None);
             gate::require_code(a.code.as_ref().map(|c| c.text.as_str()), &log_only_code, &lines, clock.as_deref());
         }
     } else {
@@ -854,7 +843,7 @@ fn cmd_update(api: &Api, cfg: &Config, token: &str, a: &UpdateArgs) -> Result<()
             if adopting {
                 lines.push("⚠ Adopting: this message has no pinlog footer yet — it becomes a board now.".into());
             }
-            let clock = gate::clock_line(cfg, quiet::now_ms(), None)?;
+            let clock = gate::clock_line(cfg, quiet::now_ms(), None);
             gate::require_code(a.code.as_ref().map(|c| c.text.as_str()), &code, &lines, clock.as_deref());
         }
 
@@ -863,7 +852,6 @@ fn cmd_update(api: &Api, cfg: &Config, token: &str, a: &UpdateArgs) -> Result<()
         body.insert("channel".into(), Value::from(channel.clone()));
         body.insert("ts".into(), Value::from(ts.clone()));
         body.insert("text".into(), Value::from(new_head.clone()));
-        out::commit_write("chat.update");
         match send::post_with_metadata(api, token, "chat.update", body, attr.metadata(), cookie) {
             Ok(_) => {}
                 Err(e) => {
@@ -916,7 +904,6 @@ fn cmd_update(api: &Api, cfg: &Config, token: &str, a: &UpdateArgs) -> Result<()
     }
 
     let attr = Attr::new(cfg, "send", me.as_ref(), a.as_bot);
-    out::commit_write("chat.postMessage");
     let log_ts = match post_plain(api, token, &channel, &a.log, Some(&Value::String(ts.clone())), attr.metadata(), cookie) {
         Ok(t) => t,
         Err(e) => {
@@ -947,12 +934,11 @@ fn cmd_update(api: &Api, cfg: &Config, token: &str, a: &UpdateArgs) -> Result<()
 }
 
 fn run_update(ready: &Ready, argv: &Argv, a: UpdateArgs) -> ! {
-    let Ok(api) = Api::new(&ready.cfg) else { send::hand_back() };
+    let api = Api::open(&ready.cfg);
     let t = pick(&api, ready, argv);
     let a = UpdateArgs { cookie: t.cookie, as_bot: t.as_bot, ..a };
     match cmd_update(&api, &ready.cfg, &t.token, &a) {
         Ok(()) => out::exit(0),
-        Err(Stop::HandBack) => send::hand_back(),
         Err(e) => thrown(e),
     }
 }
@@ -1020,7 +1006,6 @@ const STRIP_NOT_A_STRING: &str = "s.replace is not a function. (In 's.replace(/\
 fn author_name(api: &Api, token: &str, user_id: &str, cookie: Option<&str>) -> Result<String, Stop> {
     let resp = match api.get(token, "users.info", &[("user", user_id)], cookie) {
         Ok(r) => r,
-        Err(Fail::HandBack) => return Err(Stop::HandBack),
         Err(_) => return Ok(user_id.to_string()),
     };
     let user = js::get(Some(&resp), "user");
@@ -1132,7 +1117,7 @@ fn cmd_show(api: &Api, token: &str, target_s: &str, cookie: Option<&str>, json: 
 /// The `pinlog get` (`show`) handler.
 pub fn get(ready: &Ready, argv: &Argv) -> ! {
     let board = opt(argv, "board").unwrap_or_default();
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     let t = pick(&api, ready, argv);
     match cmd_show(&api, &t.token, &board, t.cookie.as_deref(), js::truthy(argv.get("json"))) {
         Ok(()) => out::exit(0),
@@ -1172,7 +1157,7 @@ fn cmd_list(api: &Api, token: &str, target_s: &str, limit: f64, cookie: Option<&
 /// The `pinlog ls` (`list`) handler.
 pub fn ls(ready: &Ready, argv: &Argv) -> ! {
     let (channel, limit) = (opt(argv, "channel").unwrap_or_default(), send::arg_number(argv, "limit").unwrap_or(f64::NAN));
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     let t = pick(&api, ready, argv);
     match cmd_list(&api, &t.token, &channel, limit, t.cookie.as_deref()) {
         Ok(lines) => {
@@ -1188,12 +1173,11 @@ pub fn ls(ready: &Ready, argv: &Argv) -> ! {
 /// The `pinlog pin` handler (cmdPinlogPin): `already_pinned` counts as done.
 pub fn pin(ready: &Ready, argv: &Argv) -> ! {
     let board = opt(argv, "board").unwrap_or_default();
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     let t = pick(&api, ready, argv);
     let cookie = t.cookie.as_deref();
     let (channel, ts, _) = resolve_pinlog_target(&api, &t.token, &board, cookie).unwrap_or_else(|e| thrown(e));
     let id = pinlog_id(&channel, &ts);
-    out::commit_write("pins.add");
     match api.post(&t.token, "pins.add", &json!({ "channel": channel, "timestamp": ts }), cookie) {
         Ok(_) => out::out(&format!("✓ Pinned {id}")),
         Err(e) if e.message().contains("already_pinned") => out::out(&format!("✓ Already pinned: {id}")),

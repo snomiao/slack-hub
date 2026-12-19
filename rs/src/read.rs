@@ -17,7 +17,7 @@ use crate::channel::{list_conversations, record, sort_desc_by_number};
 use crate::cli;
 use crate::conversations::{history, records, replies};
 use crate::middleware::Ready;
-use crate::msgfmt::{self, Fmt};
+use crate::msgfmt::Fmt;
 use crate::thread::{self, Format};
 use crate::yargs::Argv;
 use crate::{js, out, resolve, settings, target, writers};
@@ -33,27 +33,24 @@ struct Opts {
 }
 
 /// The handler's argv. `argv.json ? "jsonl" : argv.format`: the array of a
-/// `--format` given twice is no "jsonl", so text. `None` only for a
-/// workspace `cli::workspace` does not answer.
-fn opts(argv: &Argv) -> Option<Opts> {
-    cli::workspace(argv)?;
-    Some(Opts {
+/// `--format` given twice is no "jsonl", so text.
+fn opts(argv: &Argv) -> Opts {
+    Opts {
         target: argv.str("target").filter(|t| !t.is_empty()).map(str::to_string),
         limit: cli::num(argv, "limit"),
         jsonl: cli::flag(argv, "json") || argv.str("format") == Some("jsonl"),
         unreplied: cli::flag(argv, "unreplied"),
-    })
+    }
 }
 
 /// The handler.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    let Some(o) = opts(argv) else { out::hand_back() };
+    let o = opts(argv);
     let Some(target) = o.target.as_deref() else { cli::serve_as_it_goes(ready, |api, token, _cookie| cmd_msgs(api, token)) };
     // `slack read <alias>`: the thread (or channel) it names.
     let alias = match settings::lookup_alias(&ready.cfg, target) {
         Ok(a) => a,
         // Passed on from rs/src/settings.rs.
-        Err(settings::Fail::HandBack) => out::hand_back(),
         Err(settings::Fail::Error(m)) => cli::fail(&m),
     };
     let format = if o.jsonl { Format::Jsonl } else { Format::Text };
@@ -111,7 +108,6 @@ fn cmd_msgs_target(api: &Api, token: &str, target: &str, o: &Opts, cookie: Optio
     if o.jsonl {
         return Ok(msgs.iter().map(|m| js::stringify(&writers::slim_msg(m))).collect());
     }
-    cli::check_mentions(&msgs);
     let mut fmt = Fmt::new(api, Cache::new(api.cfg().home().join(".config/slack-cli/cache.json")));
     Ok(msgs.iter().map(|m| fmt.line(token, m, None, cookie)).collect())
 }
@@ -147,16 +143,12 @@ fn cmd_msgs(api: &Api, token: &str) -> Result<(), Fail> {
         if msgs.is_empty() {
             continue;
         }
-        out::out_held(&format!("-- #{name} --------------------------------"));
+        out::out(&format!("-- #{name} --------------------------------"));
         for m in &msgs {
             let who = fmt.display_user(token, m);
             let raw = js::get(Some(m), "text").and_then(Value::as_str).unwrap_or("").split('\n').next().unwrap_or("").to_string();
-            // Passed on from rs/src/msgfmt.rs, which answers every id.
-            if !msgfmt::mentions_safe(&raw) {
-                return Err(Fail::HandBack);
-            }
             let text = fmt.resolve_mentions(token, &raw, None);
-            out::out_held(&format!("  {who}: {text}"));
+            out::out(&format!("  {who}: {text}"));
         }
     }
     Ok(())
@@ -170,7 +162,7 @@ mod tests {
 
     #[test]
     fn values() {
-        let p = |a: &[&str]| handler_argv(&[&["read"], a].concat()).and_then(|argv| opts(&argv));
+        let p = |a: &[&str]| handler_argv(&[&["read"], a].concat()).map(|argv| opts(&argv));
         let o = p(&[]).unwrap();
         assert_eq!((o.target, js::to_string(Some(&o.limit)), o.jsonl, o.unreplied), (None, "20".into(), false, false));
         assert_eq!(p(&[""]).unwrap().target, None);

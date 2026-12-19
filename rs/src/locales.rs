@@ -1,5 +1,5 @@
 //! ts/locales.ts: the language packs. `locales/<lang>.json` in the package
-//! (found through `js_fallback::package_root`), overridden key by key by the
+//! (found through `package::package_root`), overridden key by key by the
 //! nearest `.slack-hub/locales/<lang>.json`. They are read when asked for, on
 //! purpose: a pack is edited in place and takes effect on the next command
 //! (and, through `Packs::stamp`, on the next look of a long `--wait` or
@@ -13,7 +13,7 @@
 //! `choice_patterns` or `locale_prefixes` that cannot be iterated) is read as
 //! though that entry were not there, as a pack that is not JSON is.
 
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::jsre::Re;
 use crate::{js, settings};
 use serde_json::{Map, Value};
@@ -74,12 +74,13 @@ impl Packs {
     /// PACKAGE_DIR and overrideDir(): the package's `locales/` (the built-in
     /// packs for a binary without one) and the nearest scope's, not the
     /// global's.
-    pub fn new(cfg: &Config) -> Result<Packs, HandBack> {
-        let package = crate::js_fallback::package_root().map(|r| r.join("locales")).filter(|d| d.is_dir());
-        // Only a path this port cannot read as text comes back here (settings.rs).
-        let scope = settings::find_scope(cfg).map_err(|_| HandBack)?;
+    pub fn new(cfg: &Config) -> Packs {
+        let package = crate::package::package_root().map(|r| r.join("locales")).filter(|d| d.is_dir());
+        // findScope's Error (a working directory that is not Unicode) is
+        // thrown, as there: its message, exit 1.
+        let scope = settings::find_scope(cfg).unwrap_or_else(|settings::Fail::Error(m)| crate::cli::fail(&m));
         let over = (!scope.global).then(|| PathBuf::from(settings::join(&scope.dir, "locales")));
-        Ok(Packs { package, over })
+        Packs { package, over }
     }
 
     /// The packs of a package directory and an override directory, as given.
@@ -171,8 +172,8 @@ impl Packs {
     }
 
     /// choicePatterns: every pack's patterns compiled with flags `iu`, a
-    /// pattern that does not compile skipped. Never `Err`.
-    pub fn choice_patterns(&self) -> Result<Vec<(String, Re)>, HandBack> {
+    /// pattern that does not compile skipped.
+    pub fn choice_patterns(&self) -> Vec<(String, Re)> {
         let mut out = Vec::new();
         for l in self.langs() {
             let Some(p) = self.pack(&l) else { continue };
@@ -187,7 +188,7 @@ impl Packs {
                 }
             }
         }
-        Ok(out)
+        out
     }
 
     /// The pack's `ask.<key>` (or `<key> (WIRE)`), else English's, before
@@ -307,7 +308,7 @@ mod tests {
         std::fs::write(over.join("xx.json"), "not json").unwrap();
         let p = packs(&pkg, Some(&over));
         assert_eq!(p.langs(), vec!["en", "ja", "xx"]);
-        let pats = p.choice_patterns().unwrap();
+        let pats = p.choice_patterns();
         assert_eq!(pats.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>(), vec!["en", "ja"]);
         assert!(pats[0].1.test("Ship it (YES/no) ?"));
         assert!(pats[1].1.test("どっち"));
@@ -318,10 +319,10 @@ mod tests {
         assert_eq!(p.lang_of_locale(Some("ja_JP.UTF-8")), Some("ja".into()));
         assert_eq!(p.lang_of_locale(Some("jaa")), None);
         std::fs::write(over.join("ja.json"), r#"{"lang":"ja","choice_patterns":"xy"}"#).unwrap();
-        assert_eq!(p.choice_patterns().unwrap().len(), 3);
+        assert_eq!(p.choice_patterns().len(), 3);
         std::fs::write(over.join("ja.json"), r#"{"lang":"ja","choice_patterns":{"a":1}}"#).unwrap();
         // Not iterable: passed over, the package's English ones kept.
-        assert_eq!(p.choice_patterns().unwrap().len(), 1);
+        assert_eq!(p.choice_patterns().len(), 1);
         std::fs::write(over.join("ja.json"), r#"{"lang":"ja","locale_prefixes":{"a":1},"ask":{"a":5}}"#).unwrap();
         assert_eq!(p.lang_of_locale(Some("ja")), None);
         assert_eq!(p.ask_raw("ja", "a"), Err("language pack ja: ask.a is not a string".into()));

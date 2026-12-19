@@ -23,15 +23,13 @@ struct Opts {
     json: bool,
 }
 
-/// The handler's arguments (`argv.query`, `argv.count`, `argv.json`); `None`
-/// only for a workspace `cli::workspace` does not answer.
-fn opts(argv: &Argv) -> Option<Opts> {
-    cli::workspace(argv)?;
-    Some(Opts {
+/// The handler's arguments (`argv.query`, `argv.count`, `argv.json`).
+fn opts(argv: &Argv) -> Opts {
+    Opts {
         query: argv.str("query").unwrap_or_default().to_string(),
         count: cli::num(argv, "count"),
         json: cli::flag(argv, "json"),
-    })
+    }
 }
 
 /// ts/slack.ts searchAll: pages of 100 until `max` matches (`all.length >=
@@ -75,7 +73,7 @@ fn search_all(api: &Api, token: &str, query: &str, max: f64, cookie: Option<&str
 
 /// The handler: `cmdSearch(tok(argv), argv.query, argv.count, argv.json, ck(argv))`.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    let Some(opts) = opts(argv) else { out::hand_back() };
+    let opts = opts(argv);
     let count = js::to_number(Some(&opts.count));
     let (api, token) = cli::start(ready);
     let cache = Cache::new(api.cfg().home().join(".config").join("slack-cli").join("cache.json"));
@@ -95,7 +93,6 @@ pub fn cmd_search(api: &Api, token: &str, query: &str, count: f64, json: bool, c
     let mut search_cookie = cookie.map(str::to_string);
     let resp = match search_all(api, &search_token, query, count, search_cookie.as_deref()) {
         Ok(r) => r,
-        Err(Fail::HandBack) => return Err(Fail::HandBack),
         Err(e) => {
             let msg = e.message();
             if !(token.starts_with("xoxb-") && msg.contains("not_allowed_token_type")) {
@@ -117,7 +114,6 @@ pub fn cmd_search(api: &Api, token: &str, query: &str, count: f64, json: bool, c
         return Ok(());
     }
     let matches: Vec<Value> = js::array(js::get(js::get(Some(&resp), "messages"), "matches")).to_vec();
-    cli::check_mentions(&matches);
     let mut fmt = Fmt::new(api, cache);
     let cookie = search_cookie.as_deref();
     for m in &matches {
@@ -136,7 +132,8 @@ mod tests {
 
     fn p(args: &[&str]) -> Option<(String, String, bool, Option<String>)> {
         let argv = handler_argv(&[&["search"], args].concat())?;
-        opts(&argv).map(|o| (o.query, js::to_string(Some(&o.count)), o.json, argv.str("workspace").map(str::to_string)))
+        let o = opts(&argv);
+        Some((o.query, js::to_string(Some(&o.count)), o.json, argv.str("workspace").map(str::to_string)))
     }
 
     #[test]
@@ -161,7 +158,7 @@ mod tests {
         for (given, want) in [("NaN", f64::NAN), ("Infinity", f64::INFINITY), ("-Infinity", f64::NEG_INFINITY)] {
             let mut argv = handler_argv(&["search", "q"]).unwrap();
             argv.0.insert("count".into(), serde_json::Value::String(given.into()));
-            let n = js::to_number(Some(&opts(&argv).unwrap().count));
+            let n = js::to_number(Some(&opts(&argv).count));
             assert!(n == want || (n.is_nan() && want.is_nan()), "{given}");
         }
     }

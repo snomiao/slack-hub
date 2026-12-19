@@ -26,7 +26,6 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 pub enum Fail {
-    HandBack,
     /// An Error with this message.
     Error(String),
     /// ts/slack.ts RateLimitError.
@@ -37,7 +36,6 @@ impl Fail {
     /// `e.message`.
     pub fn message(&self) -> String {
         match self {
-            Fail::HandBack => String::new(),
             Fail::Error(m) => m.clone(),
             Fail::RateLimit { retry_after, method } => format!("Slack rate limited on {method} — retry after {}s", js::num_to_string(*retry_after)),
         }
@@ -418,13 +416,6 @@ fn status_text(res: &Response) -> String {
     }
 }
 
-/// Whether fetch would answer this URL without sending it anywhere. Never
-/// now: every URL is answered here (one whose scheme is not http or https
-/// as fetchOrSay's "no answer"; see the module's notes).
-pub fn fetch_answers_itself(_url: &str) -> bool {
-    false
-}
-
 // fetch's redirect rule, as reqwest's default policy follows it: the
 // Authorization and Cookie headers dropped on the way to another origin, a
 // 301/302/303 POST sent on as a GET. fetch gives up after 20, reqwest's
@@ -532,6 +523,13 @@ impl<'a> Api<'a> {
         let v = cfg.start_env.get("SLACK_RATELIMIT_WAIT_SEC").map_or(f64::NAN, js::string_to_number);
         let wait_budget = if v.is_finite() && v >= 0.0 { v } else { 120.0 };
         Ok(Api { cfg, client, wait_budget })
+    }
+
+    /// `new`, or the command ends with its error: its message, exit 1 (an
+    /// HTTP client that cannot start: a proxy or certificate setting it
+    /// cannot read).
+    pub fn open(cfg: &'a Config) -> Api<'a> {
+        Api::new(cfg).unwrap_or_else(|e| crate::cli::fail(&e.message()))
     }
 
     /// ts/slack.ts setRateLimitWait: how long a call may wait out 429s from
@@ -675,7 +673,6 @@ impl<'a> Api<'a> {
                     waited += retry_after;
                     let e = Fail::RateLimit { retry_after, method: m };
                     out::err(&format!("slack: {} — waiting", e.message()));
-                    out::commit();
                     sleep_ms(retry_after * 1000.0);
                 }
                 r => return r,

@@ -13,7 +13,7 @@
 
 use crate::api::{Api, Fail};
 use crate::cache::{Cache, Lookups};
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::middleware::Ready;
 use crate::send::{self, Stop};
 use crate::yargs::Argv;
@@ -68,16 +68,12 @@ fn name(v: Option<&Value>) -> Option<String> {
 }
 
 /// loadTodoConfig: `~/.config/slack-cli/todo.json` over the defaults,
-/// fail-soft; `Err` for JSON only the JavaScript reads.
-pub fn load_todo_config(cfg: &Config) -> Result<TodoConfig, HandBack> {
+/// fail-soft.
+pub fn load_todo_config(cfg: &Config) -> TodoConfig {
     let mut c = TodoConfig::default();
     let path = cfg.home().join(".config").join("slack-cli").join("todo.json");
-    let Ok(bytes) = std::fs::read(path) else { return Ok(c) };
-    let raw = match js::json_parse(&String::from_utf8_lossy(&bytes)) {
-        Ok(Some(v)) => v,
-        Ok(None) => return Ok(c),
-        Err(()) => return Err(HandBack),
-    };
+    let Ok(bytes) = std::fs::read(path) else { return c };
+    let Some(raw) = js::parse_json(&String::from_utf8_lossy(&bytes)) else { return c };
     if let Some(m) = name(js::get(Some(&raw), "marker")) {
         c.marker = m;
     }
@@ -91,7 +87,7 @@ pub fn load_todo_config(cfg: &Config) -> Result<TodoConfig, HandBack> {
             c.flags[i] = v;
         }
     }
-    Ok(c)
+    c
 }
 
 /// hasTerm: `hasmy::eyes:` / `has::eyes:`, negated with `-`.
@@ -152,31 +148,19 @@ fn run_ls(ready: &Ready, argv: &Argv, mine: bool) -> ! {
     let cfg = &ready.cfg;
     let state = send::arg_str(argv, "state").unwrap_or_else(|| "open".to_string());
     let mine = mine || argv.get("mine") == Some(&Value::Bool(true));
-    let count = match cli::count(argv, "n") {
-        Some(n) => n,
-        None => match argv.get("n") {
-            Some(Value::Array(_)) => send::given_twice("n"),
-            v => {
-                // searchAll compares and slices with any number; a count
-                // that is not a whole number is refused here instead.
-                out::err(&format!("Error: -n {} is not a whole number of messages", js::to_string(v)));
-                out::exit(1)
-            }
-        },
-    };
+    let count = cli::count(argv, "n");
     let json = argv.get("json") == Some(&Value::Bool(true));
     let in_ = truthy_opt(argv, "in");
     let from = truthy_opt(argv, "from");
     let cookie = ready.cookie.clone().filter(|c| !c.is_empty());
     let token = send::token_of(ready);
     ready.tok();
-    let Ok(api) = Api::new(cfg) else { out::hand_back() };
-    let Ok(c) = load_todo_config(cfg) else { out::hand_back() };
+    let api = Api::open(cfg);
+    let c = load_todo_config(cfg);
     let query = build_todo_query(&state, &c, !mine, in_.as_deref(), from.as_deref());
     if !json {
         let me = match api.auth_scopes(&token, cookie.as_deref()) {
             Ok(a) => gate::SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team),
-            Err(Fail::HandBack) => out::hand_back(),
             Err(_) => None,
         };
         let scope = if mine { "your reactions only [hasmy:]" } else { "anyone's reactions [has:]" };
@@ -185,7 +169,6 @@ fn run_ls(ready: &Ready, argv: &Argv, mine: bool) -> ! {
     }
     match api.retry("search.messages", || search::cmd_search(&api, &token, &query, count, json, cookie.as_deref(), cache(cfg, argv))) {
         Ok(()) => out::exit(0),
-        Err(Fail::HandBack) => out::hand_back(),
         Err(e) => cli::fail(&e.message()),
     }
 }
@@ -247,7 +230,6 @@ fn reactions_get(api: &Api, token: &str, channel: &str, ts: &str, cookie: Option
 }
 
 fn react(api: &Api, token: &str, method: &str, channel: &str, ts: &str, emoji: &str, cookie: Option<&str>) -> Result<Value, Fail> {
-    out::commit_write(method);
     if method == "reactions.add" {
         return api.retry(method, || api.reaction_add(token, channel, &json!(ts), emoji, cookie));
     }
@@ -303,11 +285,10 @@ fn write_cmd(ready: &Ready, argv: &Argv, run: impl FnOnce(&Api, &mut Lookups, &s
     let cookie = ready.cookie.clone().filter(|c| !c.is_empty());
     let token = send::token_of(ready);
     ready.tok();
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     let mut lookups = Lookups::new(cache(&ready.cfg, argv));
     match run(&api, &mut lookups, &token, channel_id.as_deref(), cookie.as_deref()) {
         Ok(()) => out::exit(0),
-        Err(Stop::HandBack) => out::hand_back(),
         Err(Stop::Error(m)) => {
             out::err(&gate::friendly_slack_error(&m));
             out::exit(1)
@@ -318,7 +299,7 @@ fn write_cmd(ready: &Ready, argv: &Argv, run: impl FnOnce(&Api, &mut Lookups, &s
 /// The `todo set` handler (cmdTodoSet).
 pub fn set(ready: &Ready, argv: &Argv) -> ! {
     let (target_s, state) = (send::arg_str(argv, "target").unwrap_or_default(), send::arg_str(argv, "state").unwrap_or_default());
-    let Ok(c) = load_todo_config(&ready.cfg) else { out::hand_back() };
+    let c = load_todo_config(&ready.cfg);
     write_cmd(ready, argv, |api, lookups, token, channel_id, cookie| {
         let (channel, ts) = todo_target(api, lookups, token, &target_s, channel_id, cookie)?;
         let target_emoji = c.progress(&state);
@@ -343,7 +324,7 @@ pub fn set(ready: &Ready, argv: &Argv) -> ! {
 pub fn flag(ready: &Ready, argv: &Argv) -> ! {
     let (target_s, flag) = (send::arg_str(argv, "target").unwrap_or_default(), send::arg_str(argv, "flag").unwrap_or_default());
     let remove = js::truthy(argv.get("remove"));
-    let Ok(c) = load_todo_config(&ready.cfg) else { out::hand_back() };
+    let c = load_todo_config(&ready.cfg);
     write_cmd(ready, argv, |api, lookups, token, channel_id, cookie| {
         let (channel, ts) = todo_target(api, lookups, token, &target_s, channel_id, cookie)?;
         let emoji = c.flag(&flag);
@@ -528,13 +509,12 @@ pub fn doctor(ready: &Ready, argv: &Argv) -> ! {
     let cookie = ready.cookie.clone().filter(|c| !c.is_empty());
     let token = send::token_of(ready);
     ready.tok();
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
-    let Ok(c) = load_todo_config(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
+    let c = load_todo_config(&ready.cfg);
     let mut lookups = Lookups::new(cache(&ready.cfg, argv));
     let a = DoctorArgs { channel, channel_id, limit, fix };
     match cmd_doctor(&api, &mut lookups, &token, &a, &c, cookie.as_deref()) {
         Ok(()) => out::exit(0),
-        Err(Stop::HandBack) => out::hand_back(),
         Err(Stop::Error(m)) => cli::fail(&m),
     }
 }

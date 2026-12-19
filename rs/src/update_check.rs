@@ -14,7 +14,7 @@
 //!     tool: "slack-hub",
 //!     package: "slack-hub",
 //!     current: env!("CARGO_PKG_VERSION"),
-//!     root: js_fallback::package_root(),
+//!     root: package::package_root(),
 //!     level: update_check::Level::Notify,
 //!     interval: update_check::DAY,
 //! };
@@ -58,7 +58,7 @@ pub struct Config<'a> {
     pub package: &'a str,
     /// This binary's version: `env!("CARGO_PKG_VERSION")`, which the pipeline stamps with the npm version.
     pub current: &'a str,
-    /// The package's directory, `js_fallback::package_root()`.
+    /// The package's directory, `package::package_root()`.
     pub root: Option<PathBuf>,
     /// The project's default level; `<TOOL>_UPDATES` may choose another.
     pub level: Level,

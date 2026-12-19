@@ -15,7 +15,7 @@
 //! slack-hub's version and relay protocol; the relay's hello and /health
 //! carry its own, and `notice` compares them as sdk/client.ts relayNotice.
 
-use crate::js_fallback;
+use crate::package;
 use crate::realtime;
 use crate::ws::{base64url, Frame, Ws};
 use crate::js;
@@ -48,7 +48,7 @@ pub fn version() -> &'static str {
             let v = serde_json::from_str::<Value>(text).ok()?.get("version")?.as_str()?.to_string();
             (!v.is_empty()).then_some(v)
         };
-        js_fallback::package_root()
+        package::package_root()
             .and_then(|root| std::fs::read_to_string(root.join("package.json")).ok())
             .and_then(|text| of(&text))
             .or_else(|| of(include_str!("../../package.json")))

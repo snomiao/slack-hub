@@ -8,7 +8,6 @@
 //! `stringify_pretty`, `to_string`); UTF-16 `slice`/`padEnd` are js.rs's too;
 //! stripTerminalControls and maskSecrets are rs/src/gate.rs's.
 
-use crate::config::HandBack;
 use crate::{js, msgfmt, tz};
 use serde_json::{Map, Value};
 
@@ -116,20 +115,20 @@ pub fn format_ymd_hms_utc(epoch_sec: f64) -> String {
 
 /// ts/format.ts formatYmdHm: `YYYY-MM-DD HH:MM` in local time. The caller
 /// has checked the local clock (`tz::check_local_clock`).
-pub fn format_ymd_hm(epoch_sec: f64) -> Result<String, HandBack> {
-    Ok(match tz::local_time(epoch_sec * 1000.0)? {
+pub fn format_ymd_hm(epoch_sec: f64) -> String {
+    match tz::local_time(epoch_sec * 1000.0) {
         None => "NaN-NaN-NaN NaN:NaN".into(),
         Some(t) => format!("{}-{:02}-{:02} {:02}:{:02}", t.year, t.month0 + 1, t.day, t.hour, t.minute),
-    })
+    }
 }
 
 /// ts/format.ts formatHm: `HH:MM` in local time, as `format_ymd_hm`.
 #[allow(dead_code)] // for stream and tail (P15)
-pub fn format_hm(epoch_sec: f64) -> Result<String, HandBack> {
-    Ok(match tz::local_time(epoch_sec * 1000.0)? {
+pub fn format_hm(epoch_sec: f64) -> String {
+    match tz::local_time(epoch_sec * 1000.0) {
         None => "NaN:NaN".into(),
         Some(t) => format!("{:02}:{:02}", t.hour, t.minute),
-    })
+    }
 }
 
 /// ts/cli.ts fmtSize: bytes, KB or MB with one decimal (`toFixed`).
