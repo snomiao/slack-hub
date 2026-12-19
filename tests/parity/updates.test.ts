@@ -13,7 +13,7 @@ import {
   HAVE_PTY, LATEST, ROOT, VERSION, bunGlobalInstall, checkedState, cleanEnv, fakeManagers, onATerminal,
   runCommand, startRegistry, stateFileOf, stateFilesIn, tempBase, until, type Registry,
 } from "../updates-harness.ts";
-import { ENABLED, RUST_BIN, SELF, all, exits, has, parity } from "./runner.ts";
+import { ENABLED, RUST_BIN, SELF, all, exits, has, native, parity } from "./runner.ts";
 
 const OFF: Record<string, string>[] = [{ CI: "true" }, { SLACK_HUB_UPDATES: "off" }, { NO_UPDATE_NOTIFIER: "1" }, { SLACK_HUB_NO_UPDATE_NOTIFIER: "1" }, { SUDO_USER: "alice" }];
 /** The notice, for whichever version the binary was built as. */
@@ -186,10 +186,18 @@ parity("cli: slack upgrade, the yargs way", [
   { name: "upgrade --check --help", args: ["upgrade", "--check", "--help"], env: NO_REGISTRY, check: all(exits(0), has("stdout", "--to")) },
   { name: "upgrade with an unknown option", args: ["upgrade", "--bogus"], env: NO_REGISTRY, check: all(exits(1), has("stderr", "Unknown argument: bogus\n\nslack upgrade")) },
   { name: "upgrade with a positional", args: ["upgrade", "x"], env: NO_REGISTRY, check: all(exits(1), has("stderr", "Unknown argument: x")) },
+]);
+
+// `upgrade --to` with no value reaches the handler, and updates.mjs refuses
+// it, in the TypeScript's words and exit code. The binary runs updates.mjs as
+// a child, in slack-hub's cache directory, as its `slack upgrade` always
+// does: that directory (and the runtime's own cache) is left in HOME, where
+// the TypeScript runs it in-process and leaves nothing.
+native("cli: slack upgrade --to with no value", [
   {
     name: "upgrade --to with no value: the handler yargs runs, refused by updates.mjs",
     args: ["upgrade", "--to"],
-    env: { ...NO_REGISTRY, SLACK_HUB_PACKAGE_ROOT: ROOT },
-    check: all(exits(2), has("stderr", "--to takes a version or a dist-tag")),
+    env: NO_REGISTRY,
+    expect: (o) => { expect(o.exit).toBe(2); expect(o.stdout).toBe(""); expect(o.stderr).toContain("--to takes a version or a dist-tag"); },
   },
 ]);
