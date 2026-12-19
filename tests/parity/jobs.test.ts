@@ -136,6 +136,8 @@ const JOBS_CASES: Case[] = [
   { name: "jobs --limit 2", args: ["jobs", "--limit", "2"], files: LISTED },
   { name: "jobs --limit 0 is one", args: ["jobs", "--limit", "0"], files: LISTED },
   { name: "jobs --limit 1.5", args: ["jobs", "--limit", "1.5"], files: LISTED },
+  // yargs makes it NaN: `.slice(0, Math.max(1, NaN))` lists none.
+  { name: "jobs --limit that is not a number", args: ["jobs", "--limit", "x"], files: LISTED },
   { name: "jobs --json", args: ["jobs", "--json"], files: LISTED, check: has("stdout", '{"jobId":"m0000003-cccc","status":"running","createdAt":"2026-12-03T09:00:00.000Z"}\n') },
   { name: "jobs <id>: who, the command, the times, the output", args: ["jobs", "m0000002-bbbb"], files: LISTED, check: all(has("stdout", "job m0000002-bbbb: failed as @ops\n  command: slack send #nope x\n"), has("stdout", "  output:\n    Rerun with --code=abcdchannel not found: #nope red\n")) },
   { name: "jobs <id>: a done one", args: ["jobs", "m0000001-aaaa"], files: LISTED, check: has("stdout", "  permalink: https://acme.slack.com/archives/C00000001/p1700000000000100\n") },
@@ -159,8 +161,6 @@ const WORKER: Case[] = [
 const HANDED_BACK: Route[] = [
   { name: "_post-worker: no such job file (bun's own words)", args: ["_post-worker", "nope.json"] },
   { name: "_post-worker: a job file that is not JSON", args: ["_post-worker", "bad.json"], files: { "work/bad.json": "{" } },
-  // An argv number yargs gives as NaN is the JavaScript's (rs/src/yargs.rs).
-  { name: "jobs --limit that is not a number", args: ["jobs", "--limit", "x"], files: LISTED },
   { name: "jobs <id>: a job file that is not JSON", args: ["jobs", "m0000001-aaaa"], files: { [`${JOBS}/m0000001-aaaa.json`]: "{" } },
   { name: "jobs: a status that is not a string", args: ["jobs"], files: { [`${JOBS}/m0000001-aaaa.json`]: job({ jobId: "m0000001-aaaa", status: 5 }) } },
 ];

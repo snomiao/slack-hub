@@ -154,7 +154,7 @@ mod yargs;
 
 use middleware::{Prelude, Ready};
 use serde_json::Value;
-use yargs::{Argv, Fail, Outcome, Pending, Validated};
+use yargs::{Argv, Fail, Help, Outcome, Pending, Text, Validated};
 
 /// The package's JavaScript entry, relative to the package root: what the
 /// published `slack` runs today. That is `bin` (ts/cli.ts, under bun), not
@@ -379,29 +379,29 @@ fn main() {
         Ok(q) if q.enabled => jobs::queue(&pre.cfg, pre.who.as_deref(), q),
         Ok(_) => {}
     }
-    // yargs' own text is answered only as it was generated (English, 80 columns).
-    let as_generated = yargs::text_as_generated(|k| pre.cfg.env.get(k).map(str::to_string));
+    // yargs' own text, in the language and at the width yargs writes it.
+    let text = Text::from_env(|k| pre.cfg.env.get(k).map(str::to_string));
     match yargs::parse(&pre.rest) {
-        Outcome::Help(text) => {
-            if !as_generated {
-                out::hand_back()
-            }
-            out::out(text);
+        Outcome::Help(Help::Page(page)) => {
+            out::out(&text.help(page));
             out::exit(0)
+        }
+        Outcome::Help(Help::Crash) => {
+            out::err(yargs::HELP_CRASH);
+            out::exit(1)
         }
         Outcome::Version => {
             out::out(&version());
             out::exit(0)
         }
-        Outcome::Fail(fail) => usage_error(fail, as_generated),
-        Outcome::HandBack => out::hand_back(),
-        Outcome::Pending(pending) => dispatch(args, pre, *pending, as_generated),
+        Outcome::Fail(fail) => usage_error(fail, text),
+        Outcome::Pending(pending) => dispatch(args, pre, *pending, text),
     }
 }
 
 /// The global middleware, yargs' validation, then the handler.
-fn dispatch(args: &[String], pre: Prelude, pending: Pending, as_generated: bool) -> ! {
-    let Ok(before) = pending.argv() else { out::hand_back() };
+fn dispatch(args: &[String], pre: Prelude, pending: Pending, text: Text) -> ! {
+    let before = pending.argv();
     let native = NATIVE.iter().find(|(path, _)| *path == pending.path()).map(|(_, n)| n);
     let typed = pending.typed().to_vec();
     // yargs validates after the middleware; it reads nothing the middleware
@@ -416,8 +416,11 @@ fn dispatch(args: &[String], pre: Prelude, pending: Pending, as_generated: bool)
     let mut argv = Value::Object(before.0.clone());
     let ready = middleware::run(pre, &mut argv).unwrap_or_else(|stop| stop.finish());
     match validated {
-        Validated::HandBack => out::hand_back(),
-        Validated::Fail(fail) => usage_error(fail, as_generated),
+        Validated::Crash(message) => {
+            out::err(message);
+            out::exit(1)
+        }
+        Validated::Fail(fail) => usage_error(fail, text),
         Validated::Nothing => out::exit(0),
         Validated::Run(mut run) => {
             // What the middleware set (`@bot`: --as-bot) the handler sees too.
@@ -437,16 +440,17 @@ fn dispatch(args: &[String], pre: Prelude, pending: Pending, as_generated: bool)
 }
 
 /// ts/cli.ts's `.fail()`: the message, an empty line, the help; exit 1.
-fn usage_error(fail: Fail, as_generated: bool) -> ! {
-    if !as_generated {
-        out::hand_back()
-    }
+/// Where yargs throws building the help, main()'s catch prints its message.
+fn usage_error(fail: Fail, text: Text) -> ! {
     match &fail.message {
-        Some(m) => out::err(m),
+        Some(m) => out::err(&text.message(m)),
         None => out::err_null(),
     }
     out::err("");
-    out::err(fail.help);
+    match fail.help {
+        Help::Page(page) => out::err(&text.help(page)),
+        Help::Crash => out::err(yargs::HELP_CRASH),
+    }
     out::exit(1)
 }
 

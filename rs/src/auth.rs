@@ -207,14 +207,11 @@ pub(crate) fn field(profile: &Map<String, Value>, key: &str) -> String {
 // ─────────────────────────────── commands ───────────────────────────────
 
 /// Bare `slack auth`: its `$0` command's `y.showHelp(); process.exit(0)`,
-/// the group's help on stderr, as yargs.rs answers `slack auth --help`: when
-/// yargs would print it in English at 80 columns.
+/// the group's help on stderr, as yargs.rs answers `slack auth --help`.
 fn cmd_help(cfg: &Config, o: WorkspaceOpts) -> Result<i32, HandBack> {
     cfg.check_workspace(o.workspace.as_deref())?;
-    if !yargs::text_as_generated(|k| cfg.env.get(k).map(str::to_string)) {
-        return Err(HandBack);
-    }
-    out::err(yargs::help_text(&["auth".to_string()]).ok_or(HandBack)?);
+    let text = yargs::Text::from_env(|k| cfg.env.get(k).map(str::to_string));
+    out::err(&text.help(yargs::help_page(&["auth".to_string()], false).expect("in the table")));
     Ok(0)
 }
 
@@ -580,7 +577,7 @@ mod tests {
 
     #[test]
     fn bare_auth_prints_the_generated_help() {
-        let help = yargs::help_text(&["auth".to_string()]).expect("in the table");
+        let help = yargs::Text::new("en_US", Some(80)).help(yargs::help_page(&["auth".to_string()], false).expect("in the table"));
         assert!(help.starts_with("slack auth\n\nAuthentication and workspace management\n\nCommands:\n"));
         assert!(help.ends_with("  -h, --help       Show help                                           [boolean]"));
     }
