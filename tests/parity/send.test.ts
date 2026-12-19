@@ -376,7 +376,6 @@ native("native: send's gate, a recipient in Casablanca", [
 // What the binary leaves to the JavaScript: argv values it does not carry,
 // and states it cannot vouch for, before anything is sent.
 const HANDED_BACK: Route[] = [
-  { name: "hand-back: a pack whose choice_patterns is an object", args: ["send", "#general", "x"], env: QUIET, files: { "work/.slack-hub/locales/en.json": '{"lang":"en","choice_patterns":{"a":"x"}}' } },
 ];
 sendParity("parity: send's command lines, as yargs reads them", SHAPES.map(q));
 
@@ -410,6 +409,13 @@ sendParity("parity: send, auth.test's ids of another type", [
   { name: "gate: auth.test's user id is a number", args: ["send", "#general", "x"], fixtures: { ...BASE, "auth.test": { ok: true, user_id: 5, user: "me" } }, check: all(exits(1), has("stdout", "  From: @me (5)\n")) },
   { name: "gate: auth.test's user id is a number, a code given", args: ["send", "#general", "x", "--code", "abcd"], fixtures: { ...BASE, "auth.test": { ok: true, user_id: 5, user: "me" } }, check: has("stderr", "Code mismatch (got abcd, expected ") },
 ].map(q));
+
+// A pack whose choice_patterns cannot be iterated: bun's TypeError (`{} is
+// not iterable`, exit 1) in the TypeScript; the binary passes that pack's
+// patterns over, as it does a broken pattern, and carries on (rs/src/locales.rs).
+native("send: a pack the binary reads past", [
+  { name: "a pack whose choice_patterns is an object", args: ["send", "#general", "x"], env: QUIET, files: { "work/.slack-hub/locales/en.json": '{"lang":"en","choice_patterns":{"a":"x"}}' }, fixtures: BASE, expect: (o) => { expect(o.exit).toBe(1); expect(o.stderr).toContain("Rerun with --code="); expect(o.stderr).not.toContain("hint:"); } },
+]);
 
 
 // ─────────────────────────────── the corpus ───────────────────────────────

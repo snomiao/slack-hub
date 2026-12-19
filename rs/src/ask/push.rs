@@ -15,6 +15,7 @@ use crate::profiles_write::resolve;
 use crate::send::Stop;
 use crate::sentlog::{mark_ask_delivered, mark_ask_pushed, pid_alive};
 use crate::{js, msgfmt, settings, tz};
+use crate::profiles_write::fs_message;
 use serde_json::Value;
 use std::ffi::OsStr;
 
@@ -119,9 +120,42 @@ fn inbox_dir(cfg: &Config) -> String {
     settings::join(&base, "slack-hub/ask-inbox")
 }
 
+/// `mkdirSync(path, { recursive: true, mode })` as bun makes it: the path
+/// itself first, its parent only when that is missing, so the error and the
+/// path it names are bun's (a file in the way is ENOTDIR for the whole path,
+/// on Windows too, where the system says the path is not found).
+fn mkdir_p(path: &str, mode: u32) -> Result<(), String> {
+    let one = |p: &str| {
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, mode);
+        #[cfg(not(unix))]
+        let _ = mode;
+        match b.create(p) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && std::path::Path::new(p).is_dir() => Ok(()),
+            r => r,
+        }
+    };
+    let fail = |e: std::io::Error, p: &str| fs_message(&e, "mkdir", Some(std::path::Path::new(p)));
+    match one(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let parent = crate::scope::dirname(path);
+            match std::fs::metadata(&parent) {
+                Ok(m) if !m.is_dir() => return Err(format!("ENOTDIR: not a directory, mkdir '{path}'")),
+                Ok(_) => return Err(fail(e, path)),
+                Err(_) if parent == path => return Err(fail(e, path)),
+                Err(_) => {}
+            }
+            mkdir_p(&parent, mode)?;
+            one(path).map_err(|e| fail(e, path))
+        }
+        r => r.map_err(|e| fail(e, path)),
+    }
+}
+
 /// `mkdtempSync(prefix)`: a new directory `prefix` + six random letters and
 /// digits, private (0700).
-fn mkdtemp(prefix: &str) -> Option<String> {
+fn mkdtemp(prefix: &str) -> std::io::Result<String> {
     const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()) ^ u128::from(std::process::id());
     for _ in 0..100 {
@@ -137,12 +171,12 @@ fn mkdtemp(prefix: &str) -> Option<String> {
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
         match b.create(&dir) {
-            Ok(()) => return Some(dir),
+            Ok(()) => return Ok(dir),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return None,
+            Err(e) => return Err(e),
         }
     }
-    None
+    Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
 }
 
 /// A file made private: `writeFileSync(path, text, { mode: 0o600 })`.
@@ -156,23 +190,21 @@ fn write_private(path: &str, text: &str) -> std::io::Result<()> {
 }
 
 /// What notifyAgent sends: the message, or for one longer than PUSH_MAX the
-/// path of a private file holding it (`None` where the TypeScript would
-/// throw: a directory or file it cannot make).
-fn delivery(cfg: &Config, msg: &str) -> Result<Option<String>, ()> {
+/// path of a private file holding it. `Err` is the error bun's fs throws
+/// for a directory or file it cannot make.
+fn delivery(cfg: &Config, msg: &str) -> Result<Option<String>, String> {
     if msg.encode_utf16().count() <= PUSH_MAX {
         return Ok(Some(msg.to_string()));
     }
     let dir = inbox_dir(cfg);
-    let mut b = std::fs::DirBuilder::new();
-    b.recursive(true);
+    let err = |e: std::io::Error, syscall: &str, path: &str| fs_message(&e, syscall, Some(std::path::Path::new(path)));
+    mkdir_p(&dir, 0o700)?;
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-    b.create(&dir).map_err(|_| ())?;
-    #[cfg(unix)]
-    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).map_err(|_| ())?;
-    let answer = mkdtemp(&settings::join(&dir, "answer-")).ok_or(())?;
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).map_err(|e| err(e, "chmod", &dir))?;
+    let prefix = settings::join(&dir, "answer-");
+    let answer = mkdtemp(&prefix).map_err(|e| err(e, "mkdtemp", &format!("{prefix}XXXXXX")))?;
     let file = settings::join(&answer, "message.txt");
-    write_private(&file, msg).map_err(|_| ())?;
+    write_private(&file, msg).map_err(|e| err(e, "open", &file))?;
     let d = format!("[ask-answer] Full answer and question: {}", js::stringify(&Value::String(file)));
     Ok((d.encode_utf16().count() <= PUSH_MAX).then_some(d))
 }
@@ -180,7 +212,7 @@ fn delivery(cfg: &Config, msg: &str) -> Result<Option<String>, ()> {
 /// notifyAgent: `ay send <pid> --force <msg>` to the agent at `pid`, then up
 /// to three of its parents. The pid that took it, or `None`; `Err` where
 /// the TypeScript throws (the private file could not be written).
-pub fn notify_agent(cfg: &Config, mut pid: f64, msg: &str) -> Result<Option<f64>, ()> {
+pub fn notify_agent(cfg: &Config, mut pid: f64, msg: &str) -> Result<Option<f64>, String> {
     let Some(msg) = delivery(cfg, msg)? else { return Ok(None) };
     let program = ay(cfg);
     let mut i = 0;
@@ -259,9 +291,9 @@ pub fn lane_agent(cfg: &Config, cwd: &str, agents: &[Agent]) -> Option<f64> {
 }
 
 /// The push lock's path, its directory made (`mkdirSync(…, { recursive:
-/// true })`; a failure there is handed back, before anything was written).
+/// true })`); a directory that cannot be made is the error bun's fs throws.
 pub fn prepare_lock(cfg: &Config) -> Result<String, Stop> {
-    let home = cfg.homedir().to_str().ok_or(Stop::HandBack)?.to_string();
+    let home = cfg.homedir().to_string_lossy().into_owned();
     let base = match cfg.env.truthy("XDG_STATE_HOME") {
         Some(b) => b.to_string(),
         None => settings::join(&home, ".local/state"),
@@ -270,7 +302,8 @@ pub fn prepare_lock(cfg: &Config) -> Result<String, Stop> {
     let legacy = settings::join(&base, "slack-term");
     let dir = if !std::path::Path::new(&named).exists() && std::path::Path::new(&legacy).exists() { legacy } else { named };
     let path = settings::join(&dir, "ask-push.lock");
-    std::fs::create_dir_all(crate::scope::dirname(&path)).map_err(|_| Stop::HandBack)?;
+    let dir = crate::scope::dirname(&path);
+    mkdir_p(&dir, 0o777).map_err(Stop::Error)?;
     Ok(path)
 }
 
@@ -339,8 +372,8 @@ fn push_each(cfg: &Config, items: &mut [Item], self_args: &[String], problems: &
                 gone_asker: (!it.alive).then_some(asker),
                 tag: &tag,
             });
-            // A file that could not be written is the runtime's own error.
-            let Some(took) = notify_agent(cfg, target, &msg).unwrap_or_else(|()| crate::out::hand_back()) else {
+            // A file that could not be written ends the pass with fs's error.
+            let Some(took) = notify_agent(cfg, target, &msg)? else {
                 let why = format!("pid {} did not take the push over ay — tried again next pass", js::num_to_string(target));
                 problems.push(format!("{}: {why}", it.link));
                 it.undelivered = Some(why);

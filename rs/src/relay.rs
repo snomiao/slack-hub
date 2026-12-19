@@ -202,9 +202,10 @@ pub fn encode_uri_component(s: &str) -> String {
     o
 }
 
-/// ts/relay.ts resumeQuery: where to resume, then this slack-hub's version
-/// and relay protocol.
-fn resume_query(after: &Cursor) -> String {
+/// ts/relay.ts resumeQuery: where to resume (nowhere: the relay's live
+/// bells only), then this slack-hub's version and relay protocol.
+fn resume_query(after: Option<&Cursor>) -> String {
+    let Some(after) = after else { return format!("?version={}&protocol={RELAY_PROTOCOL}", encode_uri_component(version())) };
     let epoch = match &after.epoch {
         Some(e) if js::truthy(Some(e)) => format!("&epoch={}", encode_uri_component(&js::to_string(Some(e)))),
         _ => String::new(),
@@ -281,6 +282,12 @@ impl Subscriber {
     /// One subscription from `after`. `on` returns false to hang up (the
     /// stream's backlog is full).
     pub fn subscribe(&self, after: &Cursor, on: &mut dyn FnMut(Event) -> bool) -> Result<(), Failed> {
+        self.subscribe_from(Some(after), on)
+    }
+
+    /// `subscribe(after, …)` with `after` possibly `undefined` (`slack ask
+    /// --watch`: no cursor, the bells from now on).
+    pub fn subscribe_from(&self, after: Option<&Cursor>, on: &mut dyn FnMut(Event) -> bool) -> Result<(), Failed> {
         if self.transport != Transport::Sse {
             if self.ws(after, on)? || realtime::stopped().is_some() {
                 return Ok(());
@@ -298,7 +305,7 @@ impl Subscriber {
 
     /// wsSubscribe: `Ok(true)` once it has been open, `Ok(false)` when it
     /// never opened (the caller falls back to SSE).
-    fn ws(&self, after: &Cursor, on: &mut dyn FnMut(Event) -> bool) -> Result<bool, Failed> {
+    fn ws(&self, after: Option<&Cursor>, on: &mut dyn FnMut(Event) -> bool) -> Result<bool, Failed> {
         if realtime::stopped().is_some() {
             return Ok(true);
         }
@@ -388,7 +395,7 @@ impl Subscriber {
     }
 
     /// sseSubscriber: GET /stream, read until the server ends it.
-    fn sse(&self, after: &Cursor, on: &mut dyn FnMut(Event) -> bool) -> Result<(), Failed> {
+    fn sse(&self, after: Option<&Cursor>, on: &mut dyn FnMut(Event) -> bool) -> Result<(), Failed> {
         let url = format!("{}/stream{}", self.base, resume_query(after));
         let parsed = reqwest::Url::parse(&url);
         match parsed.as_ref().map(|u| u.scheme()) {
@@ -503,9 +510,10 @@ mod tests {
     #[test]
     fn resume_queries() {
         let v = format!("&version={}&protocol=1", encode_uri_component(version()));
-        assert_eq!(resume_query(&Cursor { seq: json!(4), epoch: Some(json!("e 1/ü")) }), format!("?after=4&epoch=e%201%2F%C3%BC{v}"));
-        assert_eq!(resume_query(&Cursor { seq: json!(0), epoch: None }), format!("?after=0{v}"));
-        assert_eq!(resume_query(&Cursor { seq: json!(2), epoch: Some(json!("")) }), format!("?after=2{v}"));
+        assert_eq!(resume_query(Some(&Cursor { seq: json!(4), epoch: Some(json!("e 1/ü")) })), format!("?after=4&epoch=e%201%2F%C3%BC{v}"));
+        assert_eq!(resume_query(Some(&Cursor { seq: json!(0), epoch: None })), format!("?after=0{v}"));
+        assert_eq!(resume_query(Some(&Cursor { seq: json!(2), epoch: Some(json!("")) })), format!("?after=2{v}"));
+        assert_eq!(resume_query(None), format!("?{}", &v[1..]));
     }
 
     #[test]

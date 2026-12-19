@@ -6,7 +6,7 @@ use super::model::{apply_invalid_notice, Copies, Lang, ASK_KEYCAPS};
 use super::poll_model::{poll_build_closed_text, poll_build_text, poll_flatten, poll_format_tallies, poll_parse_message, poll_tally, PollParsed, POLL_CLOSED_MARKER, POLL_MARKER, POLL_MAX_CHOICES};
 use super::post::{last_line, last_message};
 use super::wait::locate;
-use super::{code_matches, code_of, die, encode_broadcasts, hand_back_on, keycap_names, seed_reactions_in_order, slack, text_of, truthy_text, Ctx, SelfLookup};
+use super::{code_matches, code_of, die, encode_broadcasts, hand_back_on, keycap_names, list_of, once, seed_reactions_in_order, slack, text_of, truthy_text, Ctx, SelfLookup};
 use crate::api::{Api, Fail};
 use crate::attribution::{attribution_enabled, attribution_metadata, capture_attribution};
 use crate::cache::{Cache, Lookups};
@@ -18,7 +18,7 @@ use crate::send::{get_permalink, Code, Stop};
 use crate::sentlog::{record_sent, RecordSent};
 use crate::yargs::Argv;
 use crate::{escapes, js, out, resolve, target, urlguard};
-use serde_json::{json, Value};
+use serde_json::json;
 
 /// POLL_EXIT_ERROR.
 const EXIT_ERROR: i32 = 3;
@@ -254,19 +254,16 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     let cfg = &ready.cfg;
     let Ok(api) = Api::new(cfg) else { out::hand_back() };
     let packs = hand_back_on(Packs::new(cfg));
-    let copies = hand_back_on(Copies::load(&packs));
+    let copies = Copies::new(&packs);
     let c = Ctx { api: &api, cfg, copies: &copies };
-    let Some(user_token) = ready.token.clone() else { out::hand_back() };
+    // `poll` is never let through without a token (middleware.rs).
+    let user_token = ready.token.clone().unwrap_or_default();
     let user_cookie = ready.cookie.clone().filter(|c| !c.is_empty());
     let fail = |e: Stop| -> ! { super::fail(e, EXIT_ERROR) };
     let bot_or_exit = || -> String { ready.bot_token.clone().unwrap_or_else(|| super::no_bot_token(EXIT_ERROR)) };
-    let target = hand_back_on(text_of(argv.get("target")));
-    let question = hand_back_on(text_of(argv.get("question")));
-    let choices: Vec<String> = match argv.get("choices") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(a)) => a.iter().map(|v| js::to_string(Some(v))).collect(),
-        Some(_) => out::hand_back(),
-    };
+    let target = text_of(argv.get("target"));
+    let question = text_of(argv.get("question"));
+    let choices: Vec<String> = list_of(argv.get("choices"));
     let read_link = if flag("close") {
         js::to_string(argv.get("close"))
     } else if flag("results") {
@@ -305,16 +302,22 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     if choices.len() < 2 || choices.len() > POLL_MAX_CHOICES {
         die(&format!("Error: poll needs 2..{POLL_MAX_CHOICES} choices (got {}). For a free-text question use `slack ask`.", choices.len()), EXIT_ERROR);
     }
+    // Used as strings from here on, where an array is a TypeError.
+    once(argv, "body", EXIT_ERROR);
+    once(argv, "channel-id", EXIT_ERROR);
+    // A repeated --user-id reaches conversations.open as a JSON array there
+    // (a group DM); the DM opened here takes one user.
+    once(argv, "user-id", EXIT_ERROR);
     let mut a = PollArgs {
         target: target.clone(),
         question,
         choices,
-        body: hand_back_on(truthy_text(argv.get("body"))),
+        body: truthy_text(argv.get("body")),
         multi: flag("multi"),
         until: flag("until").then(|| js::to_string(argv.get("until"))),
         code: code_of(argv.get("code")),
-        channel_id: hand_back_on(truthy_text(argv.get("channel-id"))),
-        user_id: hand_back_on(truthy_text(argv.get("user-id"))),
+        channel_id: truthy_text(argv.get("channel-id")),
+        user_id: truthy_text(argv.get("user-id")),
         as_bot: false,
         cookie: None,
         mention_token: String::new(),

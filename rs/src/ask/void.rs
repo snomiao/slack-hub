@@ -85,7 +85,7 @@ pub fn load_own_open(c: &Ctx, token: &str, link: &str, me: Option<&SelfId>, as_b
 pub fn apply_void(c: &Ctx, token: &str, t: &VoidTarget, reason: &str, superseded_by: Option<&str>, cookie: Option<&str>) -> bool {
     let shown = strip_terminal_controls(&t.link);
     let p = &t.parsed;
-    let next = ask_build_void_text(c.copies, &p.question, reason, p.lang, Some(&p.body).filter(|b| !b.is_empty()).map(String::as_str), superseded_by).unwrap_or_else(|_| out::hand_back());
+    let next = ask_build_void_text(c.copies, &p.question, reason, p.lang, Some(&p.body).filter(|b| !b.is_empty()).map(String::as_str), superseded_by);
     let ts = json!(t.ts);
     if let Err(e) = slack::edit_plain(c.api, token, &t.channel_id, &ts, &next, cookie) {
         out::err(&format!("✗ {shown}: failed to rewrite: {}", slack::message(e)));
@@ -187,7 +187,7 @@ pub fn cmd_ask_void(c: &Ctx, token: &str, a: &VoidArgs) -> Result<i32, Stop> {
             }
             AskParsed::Open(p) => (p, false),
             AskParsed::Other => {
-                let Some((question, body)) = ask_salvage_unreadable(c.copies, &text)? else {
+                let Some((question, body)) = ask_salvage_unreadable(c.copies, &text) else {
                     out::err(&format!("✗ {shown}: cannot be read as a `slack ask` question — {}", ask_explain_reject(&text)));
                     refused += 1;
                     continue;
