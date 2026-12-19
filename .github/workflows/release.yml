@@ -4,7 +4,7 @@ name: Release
 # every platform, install-tested, and only then tagged and published:
 #
 #   plan     which version would this commit release? (nothing is written)
-#   build    Rust `slack` for six platforms + the JavaScript, packed as npm
+#   build    Rust `slack` for six platforms + the SDK, packed as npm
 #            packages and installed with bun and npm on Linux, macOS, Windows
 #   release  git tag + GitHub release
 #   publish  npm: the platform builds, then slack-hub, then slack-term
@@ -99,13 +99,13 @@ jobs:
       parity-timeout-minutes: 75
       smoke: slack --version
       smoke-extra: |
-        [native] slack --version => (rust, release)
-        [native] slack --help => slack <command>
+        slack --version => (rust, release)
+        slack --help => slack <command>
         slack-hub watch --help => slack watch <target>
-        [native] slack search --help => slack search <query>
-        [native] slack news --help => slack news
-        [native] slack auth ls => No workspaces configured
-        [native] slack sent => No sent messages match
+        slack search --help => slack search <query>
+        slack news --help => slack news
+        slack auth ls => No workspaces configured
+        slack sent => No sent messages match
 
   release:
     needs: [plan, build]
@@ -192,6 +192,6 @@ jobs:
     with:
       smoke: slack --version
       smoke-extra: |
-        [native] slack --version => (rust, release)
+        slack --version => (rust, release)
         slack --help => slack <command>
         slack-hub watch --help => slack watch <target>
