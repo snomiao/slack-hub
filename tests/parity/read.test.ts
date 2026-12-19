@@ -379,7 +379,11 @@ const DUMP_CASES: Case[] = [
   { name: "dump: TZ=America/New_York", args: ["dump"], env: { TZ: "America/New_York" }, fixtures: DUMP },
   { name: "dump: TZ=Asia/Kolkata", args: ["dump"], env: { TZ: "Asia/Kolkata" }, fixtures: DUMP },
   { name: "dump: TZ unset (the system's zone)", args: ["dump"], env: { TZ: null }, fixtures: DUMP },
-  { name: "dump: TZ in POSIX form, America/New_York to bun's own ICU", args: ["dump"], env: { TZ: "EST5EDT" }, fixtures: DUMP, handback: { darwin: "Apple's ICU knows no EST5EDT" } },
+  { name: "dump: TZ in POSIX form, America/New_York to bun's own ICU (UTC to Apple's, which knows no EST5EDT)", args: ["dump"], env: { TZ: "EST5EDT" }, fixtures: DUMP },
+  { name: "dump: TZ naming no zone is UTC", args: ["dump"], env: { TZ: "Foo/Bar" }, fixtures: DUMP },
+  { name: "dump: a message from before 1970", args: ["dump", "-d", "30000"], fixtures: { ...DUMP, [hist("C00000002", "200")]: { ok: true, messages: [{ ts: "-86400.000000", text: "old" }] } } },
+  { name: "dump: TZ with a leading colon", args: ["dump"], env: { TZ: ":America/New_York" }, fixtures: DUMP },
+  { name: "dump: TZ from a dotenv file is never set", args: ["dump"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=UTC\n" }, fixtures: DUMP },
   { name: "dump -w: no cookie is passed", args: ["dump", "-w", "acme-alice", "-d", "1"], env: { SLACK_TOKEN: null }, files: PROFILES_FILE, fixtures: DUMP, check: (o) => expect(o.requests[0]?.cookie).toBeNull() },
   { name: "dump: xoxc- with SLACK_COOKIE", args: ["dump", "-d", "1"], env: { SLACK_TOKEN: "xoxc-session", SLACK_COOKIE: "xoxd-env" }, fixtures: DUMP },
   { name: "dump: no token", args: ["dump"], env: { SLACK_TOKEN: null }, check: all(exits(1), has("stderr", "No Slack token found"), noRequests) },
@@ -413,9 +417,6 @@ const HANDED_BACK: Route[] = [
   // What only the TypeScript's runtime can say.
   { name: "hand-back: read, an `updated` that is not a number", args: ["read"], fixtures: { [ALL_TYPES]: page("channels", [{ id: "C1", is_member: true, updated: "soon" }, { id: "C2", is_member: true }]) }, requests: "some" },
   { name: "hand-back: dump, an `updated` that is not a number", args: ["dump"], fixtures: { [ALL_TYPES]: page("channels", [{ id: "C1", is_member: true, updated: "soon" }, { id: "C2", is_member: true }]) }, requests: "some" },
-  { name: "hand-back: dump, a message from before 1970", args: ["dump", "-d", "30000"], fixtures: { ...DUMP, [hist("C00000002", "200")]: { ok: true, messages: [{ ts: "-86400.000000", text: "old" }] } }, requests: "some" },
-  // The local clock bun would read otherwise.
-  { name: "hand-back: dump, TZ in POSIX form", args: ["dump"], env: { TZ: "EST5EDT" }, skip: { linux: "native: bun's ICU takes EST5EDT for America/New_York (a case of its own)", win32: "native: bun's ICU takes EST5EDT for America/New_York (a case of its own)" } },
   { name: "hand-back: read, SLACK_HUB_NO_NATIVE=1", args: ["read", "#general"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   { name: "hand-back: dump, SLACK_HUB_NO_NATIVE=1", args: ["dump"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   { name: "hand-back: thread --json, SLACK_HUB_NO_NATIVE=1", args: [...T, "--json"], env: { SLACK_HUB_NO_NATIVE: "1" } },

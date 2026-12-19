@@ -207,6 +207,24 @@ const SCHEDULE: Case[] = [
   { name: "schedule send: in Kolkata", args: ["schedule", "send", "#general", "x", "--at", AT], env: { TZ: "Asia/Calcutta" }, fixtures: SCHED, check: has("stdout", "GMT+5:30") },
   { name: "schedule send: in UTC", args: ["schedule", "send", "#general", "x", "--at", AT], env: { TZ: "UTC" }, fixtures: SCHED, check: has("stdout", "10:00:00 UTC (local)") },
   { name: "schedule send: in the Azores", args: ["schedule", "send", "#general", "x", "--at", "2026-12-25T10:00Z"], env: { TZ: "Atlantic/Azores" }, fixtures: SCHED },
+  // --at as `new Date(…)` reads it beyond ISO 8601 (rs/src/js_date.rs; the
+  // corpus of tests/parity/post-at.ts has many more).
+  ...["Dec 25 2026", "Dec 25 2026 10:00 PM", "December 25, 2026 10:00", "2026/12/25 10:00", "12/25/2026", "12/25/2026 9:30 am", "Dec 25 10:00",
+    "Thu, 25 Dec 2026 10:00:00 GMT", "Fri Dec 25 2026 10:00:00 GMT+0900 (Japan Standard Time)", "Dec 25 2026 10:00 +0530", "2026-12-25T10:00+0900",
+    "Dec 25 2026 10:00 EST", "25 Dec 2026", "Dez 25 2026", "+275760-09-13", "-000001-01-01", "2041-06-01T00:00", "1999-12-31T23:59"].map((at): Case => ({
+    name: `schedule send: --at ${JSON.stringify(at)}`, args: ["schedule", "send", "#general", "x", "--at", at], fixtures: SCHED,
+  })),
+  // Zones the recorded names leave out: one offset with two names over the
+  // years (Istanbul's +3 was EEST, now GMT+3), Morocco's GMT+1.
+  { name: "schedule send: in Istanbul", args: ["schedule", "send", "#general", "x", "--at", AT], env: { TZ: "Europe/Istanbul" }, fixtures: SCHED, check: has("stdout", "GMT+3 (local)") },
+  { name: "schedule send: in Istanbul, 2015's summer", args: ["schedule", "send", "#general", "x", "--at", "2015-07-01T10:00"], env: { TZ: "Europe/Istanbul" }, fixtures: SCHED, check: has("stdout", "EEST (local)") },
+  { name: "schedule send: in Kaliningrad", args: ["schedule", "send", "#general", "x", "--at", AT], env: { TZ: "Europe/Kaliningrad" }, fixtures: SCHED, check: has("stdout", "EET (local)") },
+  { name: "schedule send: in Casablanca, 2025", args: ["schedule", "send", "#general", "x", "--at", "2025-12-25T10:00"], env: { TZ: "Africa/Casablanca" }, fixtures: SCHED, check: has("stdout", "GMT+1 (local)") },
+  // A local time a DST change skips: the offset before it (2:30 is 3:30);
+  // one it repeats: the earlier.
+  { name: "schedule send: --at a local time DST skips", args: ["schedule", "send", "#general", "x", "--at", "2026-03-08T02:30"], env: { TZ: "America/New_York" }, fixtures: SCHED, check: has("stdout", "2026-03-08 03:30:00 GMT-4 (local)") },
+  { name: "schedule send: --at a local time DST repeats", args: ["schedule", "send", "#general", "x", "--at", "2026-11-01T01:30"], env: { TZ: "America/New_York" }, fixtures: SCHED, check: has("stdout", "2026-11-01 01:30:00 GMT-4 (local)") },
+  { name: "schedule send: --at a local time Lord Howe skips half an hour of", args: ["schedule", "send", "#general", "x", "--at", "2026-10-04T02:15"], env: { TZ: "Australia/Lord_Howe" }, fixtures: SCHED },
   // Without TZ the zone is the one /etc/localtime links to (where it is a
   // link); on Windows the one Windows is set to. tests/parity/system-zone.test.ts
   // runs these again with the machine in other zones, on CI.
@@ -436,10 +454,6 @@ onATerminal("parity: edit on a terminal", [
 // ─────────────────────────────── hand-backs ───────────────────────────────
 
 const HANDED_BACK: Route[] = [
-  { name: "hand-back: schedule send --at a date JavaScript reads its own way", args: ["schedule", "send", "#general", "x", "--at", "Dec 25 2026"], env: QUIET },
-  { name: "hand-back: schedule send --at past 2040", args: ["schedule", "send", "#general", "x", "--at", "2041-06-01T00:00"], env: QUIET },
-  { name: "hand-back: schedule send in a zone with two names for one offset", args: ["schedule", "send", "#general", "x", "--at", AT], env: { ...QUIET, TZ: "Europe/Istanbul" } },
-  { name: "hand-back: schedule send --at a local time DST skips", args: ["schedule", "send", "#general", "x", "--at", "2026-03-08T02:30"], env: { ...QUIET, TZ: "America/New_York" } },
   { name: "hand-back: schedule send --at given twice", args: ["schedule", "send", "#general", "x", "--at", AT, "--at", AT], env: QUIET },
   { name: "hand-back: reply --prefix given twice", args: ["reply", `#general:${TS1}`, "x", "--prefix", "a", "--prefix", "b"], env: QUIET, fixtures: REPLY_FX, requests: "some" },
   { name: "hand-back: schedule ls, a list that is not one", args: ["schedule", "ls"], env: QUIET, fixtures: { ...BASE, "chat.scheduledMessages.list": { ok: true, scheduled_messages: "x" } }, requests: "some" },

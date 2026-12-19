@@ -250,6 +250,24 @@ const USER_LS: Case[] = [
   { name: "user ls: TZ=Etc/UTC is UTC", args: ["user", "ls"], env: { TZ: "Etc/UTC" }, fixtures: { [USERS_LIST]: page("members", [{ ...MEMBERS[0], tz: "UTC" }, { ...MEMBERS[1], tz: "Etc/UTC" }]) } },
   { name: "user ls: TZ=US/Pacific", args: ["user", "ls"], env: { TZ: "US/Pacific" }, fixtures: { [USERS_LIST]: page("members", [{ ...MEMBERS[0], tz: "America/Los_Angeles" }, { ...MEMBERS[1], tz: "US/Pacific" }]) } },
   { name: "user ls: no one has a zone, any TZ", args: ["user", "ls"], env: { TZ: "Not/AZone" }, fixtures: { [USERS_LIST]: page("members", [MEMBERS[2]]) } },
+  // TZ bun's table has no row for (rs/src/tz.rs startup_zone): a `:` before
+  // a name is dropped; a name in another case is the zone as ICU spells it
+  // (not canonical: `asia/calcutta` is Asia/Calcutta on Linux too), but on
+  // Windows both are UTC; a name no zone has is UTC; a POSIX rule is no
+  // name, and the machine's zone.
+  ...([
+    [":Asia/Tokyo", "Asia/Tokyo"], ["asia/calcutta", "Asia/Kolkata"], ["Not/AZone", "UTC"], ["", "UTC"], ["JST-9", "Asia/Tokyo"], ["<+09>-9", "Asia/Tokyo"],
+    ["EST5EDT", "America/New_York"], ["est5edt", "America/New_York"], ["Africa/Monrovia", "Africa/Monrovia"], ["Factory", "UTC"],
+  ] as const).map(([tz, near]): Case => ({
+    name: `user ls: TZ=${JSON.stringify(tz)}`, args: ["user", "ls"], env: { TZ: tz },
+    fixtures: { [USERS_LIST]: page("members", [{ ...MEMBERS[0], tz: near }, { ...MEMBERS[1], tz: "UTC" }, { ...MEMBERS[2], tz: "Asia/Calcutta" }, { ...MEMBERS[4], tz: "Asia/Tokyo" }]) },
+  })),
+  // TZ in a dotenv file ts/cli.ts reads: never set, as bun's process.env
+  // has `TZ` in it even when it is unset; the zone is the machine's.
+  { name: "user ls: TZ from a dotenv file", args: ["user", "ls"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=Asia/Tokyo\n" }, fixtures: ROSTER_FX },
+  { name: "user ls: TZ from a dotenv file, another zone", args: ["user", "ls"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=America/New_York\n" }, fixtures: ROSTER_FX },
+  { name: "user ls: TZ from a dotenv file, in another case", args: ["user", "ls"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=america/new_york\n" }, fixtures: ROSTER_FX },
+  { name: "user ls: TZ from a dotenv file, a zone bun does not know", args: ["user", "ls"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=Not/AZone\n" }, fixtures: ROSTER_FX },
   // --external: the members of the shared channels users.list does not have.
   { name: "user ls --external", args: ["user", "ls", "--external"], fixtures: EXT, check: all(has("stdout", "@ext.partner"), has("stdout", "@ivy"), requested("conversations.members", 4)) },
   { name: "user ls --external --json", args: ["user", "ls", "--external", "--json"], fixtures: EXT },
@@ -277,6 +295,7 @@ const USER_GET: Case[] = [
   },
   { name: "user get: the handle and the names alike", args: ["user", "get", "U0000000X"], fixtures: { ...WORLD, [info("U0000000X")]: { ok: true, user: { id: 5, name: "x", profile: { display_name: "x", real_name: "y" }, tz: "Asia/Tokyo" } } } },
   { name: "user get: no user in the answer", args: ["user", "get", "U0000000X"], fixtures: { ...WORLD, [info("U0000000X")]: { ok: true } } },
+  { name: "user get: a zone bun does not know is UTC", args: ["user", "get", "U00000002"], env: { TZ: "Not/AZone" }, fixtures: WORLD },
   { name: "user get: TZ=UTC and a UTC person", args: ["user", "get", "U0000000X"], env: { TZ: "UTC" }, fixtures: { ...WORLD, [info("U0000000X")]: { ok: true, user: { name: "x", tz: "UTC" } } } },
 ];
 
@@ -391,8 +410,6 @@ const HANDED_BACK: Route[] = [
   // States and answers the TypeScript would meet in its runtime's words.
   { name: "hand-back: channel ls with an `updated` that is not a number", args: ["channel", "ls"], fixtures: { [LIST]: page("channels", [{ id: "C1", is_member: true, updated: "soon" }, { id: "C2", is_member: true }]) }, requests: "some" },
   { name: "hand-back: user ls --external, a member id that is not a string", args: ["user", "ls", "--external"], fixtures: { ...EXT, [k("conversations.members", { channel: "C00000011", limit: "200" })]: page("members", [5]) }, requests: "some" },
-  { name: "hand-back: user ls, TZ with a leading colon", args: ["user", "ls"], env: { TZ: ":Asia/Tokyo" }, fixtures: ROSTER_FX, requests: "some" },
-  { name: "hand-back: user get, a zone bun does not know", args: ["user", "get", "U00000002"], env: { TZ: "Not/AZone" }, fixtures: WORLD, requests: "some" },
   { name: "hand-back: channel ls, SLACK_HUB_NO_NATIVE=1", args: ["channel", "ls"], env: { SLACK_HUB_NO_NATIVE: "1" } },
 ];
 
