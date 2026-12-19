@@ -433,7 +433,6 @@ const ZONES_NATIVE: NativeCase[] = [
 
 const HANDED_BACK: Route[] = [
   // NaN from yargs: rs/src/yargs.rs hands the whole command line back.
-  { name: "hand-back: channel ls --limit abc", args: ["channel", "ls", "--limit", "abc"] },
   // A lower case this binary is not sure of, before any request.
   // States and answers the TypeScript would meet in its runtime's words.
   { name: "hand-back: channel ls, SLACK_HUB_NO_NATIVE=1", args: ["channel", "ls"], env: { SLACK_HUB_NO_NATIVE: "1" } },
@@ -519,4 +518,9 @@ describe("parity: tables recorded from bun", () => {
 // bun has `"TZ" in process.env` always, so the CLI's own dotenv files never set it.
 parity("parity: a TZ in the CLI's dotenv files is never set", [
   { name: "user ls, TZ from a dotenv file", args: ["user", "ls"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=Asia/Tokyo\n" }, fixtures: ROSTER_FX },
+]);
+
+// A limit yargs reads as NaN, which channel ls reads as the TypeScript does.
+parity("parity: channel ls, a limit yargs reads as NaN", [
+  { name: "channel ls --limit abc", args: ["channel", "ls", "--limit", "abc"] },
 ]);

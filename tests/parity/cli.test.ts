@@ -372,10 +372,6 @@ const HANDED_BACK: Route[] = [
   // JavaScriptCore words the error of): it passes the middleware and yargs, then goes.
   { name: "a command handed back", args: ["stream", "-e", "("] },
   { name: "an identity before a command handed back", args: ["@ops-bot", "stream", "-e", "("], env: { OPS_TOKEN: "xoxb-ops" }, files: OPS_BOT },
-  // Values yargs reads (NaN, ±Infinity, an array) that search's handler
-  // (rs/src/search.rs) does not take yet.
-  { name: "search --count NaN", args: ["search", "q", "--count", "abc"] },
-  { name: "search --count Infinity", args: ["search", "q", "--count", "Infinity"] },
   { name: "SLACK_HUB_NO_NATIVE=1", args: ["--help"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   // A package without a version: yargs would print "unknown".
   { name: "--version, no version in package.json", args: ["--version"] },

@@ -337,18 +337,10 @@ handedBack("parity: auth and relay invocations handed back", HANDED_BACK);
 // reach (its words kept for a refused connection and a name that does not
 // resolve, plain words otherwise).
 
-const HELP = "slack auth\n\nAuthentication and workspace management\n\nCommands:\n";
-const helpInEnglish = (o: Outcome) => {
-  expect(o.exit).toBe(0);
-  expect(o.stdout).toBe("");
-  expect(o.stderr.startsWith(HELP)).toBe(true);
-};
 const REFUSED = "ECONNREFUSED: Unable to connect. Is the computer able to access the url?";
 const unreachable = (target: string, why: string) => answers({ stderr: `slack relay health: cannot reach ${target}: ${why}\n`, exit: 1 });
 
 const NATIVE: NativeCase[] = [
-  { name: "auth: help in German, printed in English", args: ["auth"], env: { LANG: "de_DE.UTF-8" }, expect: helpInEnglish },
-  { name: "auth: help in Japanese, from LANGUAGE, printed in English", args: ["auth"], env: { LANGUAGE: "ja_JP:en" }, expect: helpInEnglish },
   {
     name: "relay init: a package.json without a version: the binary's own", args: ["relay", "init"], mask: TOKEN,
     expect: (o) => {

@@ -81,11 +81,11 @@ pub fn arg_str(argv: &Argv, key: &str) -> Option<String> {
 }
 
 /// `argv[key]` where the TypeScript reads a number: `None` when undefined,
-/// any other value as `Number(x)` reads it; an array is `given_twice`.
+/// any other value as `Number(x)` reads it (an array: NaN).
 pub fn arg_number(argv: &Argv, key: &str) -> Option<f64> {
     match argv.get(key) {
         None | Some(Value::Null) => None,
-        Some(Value::Array(_)) => given_twice(key),
+        // Given twice: `Number([1, 2])` is NaN, which the TypeScript carries on with.
         v => Some(js::to_number(v)),
     }
 }

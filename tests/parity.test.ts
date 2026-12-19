@@ -335,11 +335,7 @@ const NEWS_CASES: Case[] = [
 // fails.
 const HANDED_BACK: Route[] = [
   { name: "a command in a state not served natively", args: ["stream", "-e", "("] },
-  // NaN from yargs: rs/src/yargs.rs hands the whole command line back.
-  { name: "news --limit abc", args: ["news", "--limit", "abc"] },
   { name: "news: SLACK_HUB_NO_NATIVE=1", args: ["news"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-  // NaN from yargs: rs/src/yargs.rs hands the whole command line back.
-  { name: "search --count abc", args: ["search", "q", "--count", "abc"] },
   { name: "SLACK_HUB_NO_NATIVE=1", args: ["search", "q"], env: { SLACK_HUB_NO_NATIVE: "1" } },
 
 ];
@@ -448,6 +444,13 @@ native("native: a proxy in a dotenv file is used", [
     name: "a proxy in a dotenv file", args: ["search", "q"], files: { ".config/slack-cli/.env": "HTTP_PROXY=http://127.0.0.1:9\n" },
     expect: (o) => { expect(o.exit).toBe(1); expect(o.stdout).toBe(""); expect(o.stderr).toMatch(/^Slack request failed on search\.messages\?.*: no answer from <mock>\n$/); expect(o.requests).toEqual([]); },
   },
+]);
+
+// NaN and Infinity from yargs, which the handlers read as the TypeScript does.
+parity("parity: counts yargs reads as NaN or Infinity", [
+  { name: "news --limit abc", args: ["news", "--limit", "abc"] },
+  { name: "search --count abc", args: ["search", "q", "--count", "abc"] },
+  { name: "search --count Infinity", args: ["search", "q", "--count", "Infinity"] },
 ]);
 
 handedBack("parity: what the binary hands back to the JavaScript", HANDED_BACK);
