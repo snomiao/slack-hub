@@ -390,8 +390,14 @@ mod tests {
         ] {
             assert_eq!(date_parse(&c, s), Ok(want), "{s}");
         }
-        for s in ["", "yesterday", "1", "2026-1-1", "2026-01-01 10:00", " 2026-01-01", "2026-01-01Z", "2026-01-01T10", "2026-01-01T10:00+09", "2026-01-01T10:00:00.1234Z", "+002026-01-01", "2026-01-01T10:00 "] {
-            assert_eq!(date_parse(&c, s), Err(HandBack), "{s}");
+        // The forms JavaScriptCore's fallback parser reads, as bun 1.4.0 gives them.
+        for (s, want) in [
+            ("", None), ("yesterday", None), ("1", Some(978274800000.0)), ("2026-1-1", Some(1767193200000.0)),
+            ("2026-01-01 10:00", Some(1767229200000.0)), (" 2026-01-01", Some(1767193200000.0)), ("2026-01-01Z", Some(1767225600000.0)),
+            ("2026-01-01T10", None), ("2026-01-01T10:00+09", None), ("2026-01-01T10:00:00.1234Z", Some(1767261600123.0)),
+            ("+002026-01-01", Some(1767225600000.0)), ("2026-01-01T10:00 ", None),
+        ] {
+            assert_eq!(date_parse(&c, s), Ok(want), "{s}");
         }
     }
 
@@ -402,7 +408,7 @@ mod tests {
         for (s, want) in [("30m", now - 1_800_000.0), (" 2h ", now - 7_200_000.0), ("1.5D", now - 129_600_000.0), ("7 d", now - 604_800_000.0), ("1w", now - 604_800_000.0), ("10s", now - 10_000.0), ("0m", now)] {
             assert_eq!(parse_since(&c, s, now), Ok(Some(want)), "{s}");
         }
-        assert_eq!(parse_since(&c, "1.h", now), Err(HandBack));
+        assert_eq!(parse_since(&c, "1.h", now), Ok(None));
         assert_eq!(parse_since(&c, "2026-12-01", now), Ok(Some(1796083200000.0)));
         assert_eq!(like_escape("a_b%c\\d"), "a\\_b\\%c\\\\d");
         assert_eq!(pad_end("ask", 4), "ask ");
