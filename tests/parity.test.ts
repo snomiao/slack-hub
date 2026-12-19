@@ -334,7 +334,6 @@ const NEWS_CASES: Case[] = [
 // ts/cli.ts only prints its arguments and runtime; its dist/cli.js, a decoy,
 // fails.
 const HANDED_BACK: Route[] = [
-  { name: "a command in a state not served natively", args: ["stream", "-e", "("] },
   { name: "news: SLACK_HUB_NO_NATIVE=1", args: ["news"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   { name: "SLACK_HUB_NO_NATIVE=1", args: ["search", "q"], env: { SLACK_HUB_NO_NATIVE: "1" } },
 
@@ -463,7 +462,7 @@ describe.skipIf(!ENABLED || SELF)("parity: without bun", () => {
     const path = realpathSync(mkdtempSync(join(tmpdir(), "slack-parity-path-")));
     try {
       writeFileSync(join(path, "node"), '#!/bin/sh\necho "node was given $1" >&2\nexit 9\n', { mode: 0o755 });
-      const out = await run(RS_IMPL, { args: ["stream", "-e", "("] }, { SLACK_HUB_PACKAGE_ROOT: root, PATH: path });
+      const out = await run(RS_IMPL, { args: ["news", "--limit", "abc"] }, { SLACK_HUB_PACKAGE_ROOT: root, PATH: path });
       const script = join(root, "ts", "cli.ts");
       // Windows: in the words and exit code of the command prompt's shim
       // (rs/src/js_fallback.rs missing_runtime).

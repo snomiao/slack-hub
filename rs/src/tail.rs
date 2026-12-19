@@ -15,12 +15,34 @@ use crate::cache::Cache;
 use crate::middleware::Ready;
 use crate::msgfmt::{self, Fmt};
 use crate::yargs::Argv;
+use crate::jsgrep::Grep;
 use crate::{cli, conversations, js, out, realtime, target};
 use serde_json::{json, Value};
 use std::collections::{HashSet, VecDeque};
 
 /// ts/tail.ts parseSince (and stream's parseDuration): `<n>s|m|h|d` in
 /// seconds.
+/// JavaScriptCore's TypeError for parseSince's `s.match` on an array (an
+/// option given twice).
+pub const NO_MATCH: &str = "s.match is not a function. (In 's.match(/^(\\d+(?:\\.\\d+)?)(s|m|h|d)$/)', 's.match' is undefined)";
+
+/// parseSince on what a handler passes it: a string, or an array.
+fn since_of(v: &Value) -> Result<f64, String> {
+    match v {
+        Value::String(s) => parse_since(s),
+        _ => Err(NO_MATCH.into()),
+    }
+}
+
+/// `Math.min(a, b)`: NaN when either is.
+fn js_min(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.min(b)
+    }
+}
+
 pub fn parse_since(s: &str) -> Result<f64, String> {
     let bad = || format!("Invalid --since format: \"{s}\" (expected e.g. 10m, 2h, 1d)");
     let unit = s.chars().last().ok_or_else(bad)?;
@@ -149,7 +171,7 @@ impl Filter {
 
 /// ts/tail.ts formatTailLine (and rtm.ts formatRtmLine, which looks up
 /// without a cookie).
-fn line(fmt: &mut Fmt, token: &str, m: &Value, cookie: Option<&str>) -> String {
+fn line(fmt: &mut Fmt, token: &str, m: &Value, cookie: Option<&str>) -> Result<String, String> {
     let raw_ts = match js::get(Some(m), "ts") {
         Some(Value::String(t)) => t.as_str(),
         _ => "0.000000",
@@ -169,8 +191,14 @@ fn line(fmt: &mut Fmt, token: &str, m: &Value, cookie: Option<&str>) -> String {
     };
     let raw = str_of(m, "text");
     if !msgfmt::mentions_safe(raw) {
-        // A RegExp the TypeScript cannot build, or one that matches otherwise.
-        out::hand_back()
+        // resolveMentions builds `new RegExp(`<@${uid}\\|[^>]*>`, "g")` for
+        // each id: one that does not compile throws its SyntaxError. (One
+        // that compiles is applied here as the text it is.)
+        for uid in msgfmt::mention_ids(raw) {
+            if !msgfmt::regex_safe(&uid) {
+                Grep::new(&format!("<@{uid}\\|[^>]*>"), false)?;
+            }
+        }
     }
     let resolved = msgfmt::resolve_date_markup(&fmt.resolve_mentions(token, raw, cookie));
     let mut lines = resolved.split('\n');
@@ -180,7 +208,7 @@ fn line(fmt: &mut Fmt, token: &str, m: &Value, cookie: Option<&str>) -> String {
         body.push_str(l);
     }
     let mark = if is_thread_reply(m) { "↳ " } else { "" };
-    format!("{stamp}  {mark}@{handle}:  {body}")
+    Ok(format!("{stamp}  {mark}@{handle}:  {body}"))
 }
 
 /// What one poll found (ts/tail.ts pollCycle's result).
@@ -225,7 +253,7 @@ fn poll_cycle(api: &Api, fmt: &mut Fmt, token: &str, channel: &str, cursor: &str
             continue;
         }
         seen.add(&ts);
-        lines.push(line(fmt, token, &m, cookie));
+        lines.push(line(fmt, token, &m, cookie).map_err(Fail::Error)?);
         if from_history {
             new_cursor = ts;
         }
@@ -245,23 +273,17 @@ fn exit_now(_: i32) {
 }
 
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    let opts = (|| {
-        Some((
-            cli::opt_str(argv, "target")?,
-            cli::opt_str(argv, "since")?,
-            cli::opt_str(argv, "thread")?,
-            cli::opt_str(argv, "watch-thread")?,
-            cli::opt_str(argv, "timeout")?,
-            argv.get("interval")?.as_f64()?,
-        ))
-    })();
-    let Some((t, since, thread, watch, timeout, interval)) = opts else { out::hand_back() };
-    // A delay setTimeout warns about (negative, past 2^31-1 ms) is printed
-    // in bun's words, with its pid.
-    if !(0.0..=2_147_483_647.0).contains(&interval) {
-        out::hand_back()
-    }
-    let (Some(token), Ok(api)) = (ready.token.as_deref(), Api::new(&ready.cfg)) else { out::hand_back() };
+    // What the handler passes on: an option given twice is an array.
+    let given = |k: &str| argv.get(k).filter(|v| !v.is_null()).cloned();
+    let t = given("target").map(|v| js::to_string(Some(&v)));
+    let (since, watch, timeout) = (given("since"), given("watch-thread"), given("timeout"));
+    let thread = given("thread").map(|v| js::to_string(Some(&v)));
+    // `opts.interval ?? 60000`, a number (NaN for an array).
+    let interval = given("interval").map_or(60_000.0, |v| js::to_number(Some(&v)));
+    // The middleware resolved one: tail is not among the commands it lets
+    // run without a token.
+    let token = ready.token.as_deref().unwrap_or_default();
+    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
     ready.tok();
     realtime::catch(&[realtime::SIGINT], Some(exit_now));
     out::commit();
@@ -274,10 +296,10 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
 }
 
 struct Opts {
-    since: Option<String>,
+    since: Option<Value>,
     thread: Option<String>,
-    watch: Option<String>,
-    timeout: Option<String>,
+    watch: Option<Value>,
+    timeout: Option<Value>,
     interval: f64,
     me: bool,
     exit_on_message: bool,
@@ -297,8 +319,8 @@ fn cmd_tail(api: &Api, token: &str, cookie: Option<&str>, t: Option<&str>, o: &O
     };
     let channel = crate::resolve::resolve_channel(api, token, t, cookie)?;
     let interval = o.interval;
-    let deadline = match o.timeout.as_deref().filter(|t| !t.is_empty()) {
-        Some(t) => now_ms() + parse_since(t).map_err(Fail::Error)? * 1000.0,
+    let deadline = match o.timeout.as_ref().filter(|t| js::truthy(Some(t))) {
+        Some(t) => now_ms() + since_of(t).map_err(Fail::Error)? * 1000.0,
         None => f64::INFINITY,
     };
     let mut fmt = Fmt::new(api, Cache::new(api.cfg().home().join(".config/slack-cli/cache.json")));
@@ -330,9 +352,9 @@ fn cmd_tail(api: &Api, token: &str, cookie: Option<&str>, t: Option<&str>, o: &O
         }
     }
 
-    let since = o.since.as_deref().filter(|s| !s.is_empty());
-    let mut cursor = match since {
-        Some(s) => js::to_fixed(now_ms() / 1000.0 - parse_since(s).map_err(Fail::Error)?, 6),
+    let since = o.since.as_ref().filter(|s| js::truthy(Some(s))).map(|s| (s, js::to_string(Some(s))));
+    let mut cursor = match &since {
+        Some((s, _)) => js::to_fixed(now_ms() / 1000.0 - since_of(s).map_err(Fail::Error)?, 6),
         None => {
             let h = conversations::history_page(api, token, &channel, "1", None, None, cookie)?;
             match records(js::get(Some(&h), "messages")).first().and_then(|m| js::get(Some(m), "ts")) {
@@ -351,14 +373,15 @@ fn cmd_tail(api: &Api, token: &str, cookie: Option<&str>, t: Option<&str>, o: &O
         match js::coalesce(js::get(Some(&info), "user_id"), None) {
             None => {}
             Some(Value::String(u)) => my_user_id = Some(u.clone()).filter(|u| !u.is_empty()),
-            // A user id that is not a string: only the JavaScript compares it as it does.
-            Some(_) => return Err(Fail::HandBack),
+            // `info.userId || undefined`: a user id of another type is
+            // compared as a template literal writes it.
+            Some(v) => my_user_id = js::truthy(Some(v)).then(|| js::to_string(Some(v))),
         }
     }
 
     let watch_thread = match &o.watch {
         None => None,
-        Some(w) => match resolve_thread_ts(w) {
+        Some(w) => match w.as_str().map_or_else(|| Err(format!("--watch-thread: \"{}\" is not a valid ts or permalink", js::to_string(Some(w)))), resolve_thread_ts) {
             Ok(ts) => Some(ts),
             Err(e) => {
                 out::err(&e);
@@ -392,7 +415,7 @@ fn cmd_tail(api: &Api, token: &str, cookie: Option<&str>, t: Option<&str>, o: &O
                 Err(e) => break Err(e),
             };
             cursor = c.new_cursor;
-            if let (true, true, Some(s), true) = (first_poll, first_page, since, c.lines.is_empty()) {
+            if let (true, true, Some((_, s)), true) = (first_poll, first_page, &since, c.lines.is_empty()) {
                 out::out(&format!("(no messages in the last {s} — watching for new)"));
             }
             first_page = false;
@@ -422,7 +445,10 @@ fn cmd_tail(api: &Api, token: &str, cookie: Option<&str>, t: Option<&str>, o: &O
         if remaining <= 0.0 {
             return Ok(());
         }
-        realtime::sleep(interval.min(remaining));
+        let wait = js_min(interval, remaining);
+        // A negative, NaN or too large --interval: bun warns, and waits 1 ms.
+        realtime::warn_timer(wait);
+        realtime::sleep(wait);
     }
 }
 
@@ -484,8 +510,10 @@ mod rtm {
                 continue;
             }
             seen.add(&ts);
-            let l = line(fmt, token, &data, None);
-            out::out(&l);
+            match line(fmt, token, &data, None) {
+                Ok(l) => out::out(&l),
+                Err(e) => out::err_plain(&format!("RTM message error: {e}")),
+            }
         }
     }
 }

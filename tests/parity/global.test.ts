@@ -273,7 +273,6 @@ describe.skipIf(!ENABLED || SELF)("parity: writes the middleware refuses", () =>
 
 // What the Rust does not read, so the JavaScript answers.
 const HANDED_BACK: Route[] = [
-  { name: "@who: a command not served natively", args: ["@b", "stream", "-e", "("], files: { [GLOBAL_SETTINGS]: "identities: {b: {kind: bot}}\n" }, env: { SLACK_BOT_TOKEN: "xoxb-b" } },
 ];
 
 handedBack("parity: what the middleware hands back to the JavaScript", HANDED_BACK);
