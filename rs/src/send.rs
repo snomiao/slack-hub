@@ -166,9 +166,7 @@ pub enum Stop {
 
 impl From<Fail> for Stop {
     fn from(f: Fail) -> Stop {
-        match f {
-            e => Stop::Error(e.message()),
-        }
+        Stop::Error(f.message())
     }
 }
 

@@ -637,17 +637,14 @@ fn setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<
     let mut self_users: HashSet<String> = [me.user_id.clone()].into_iter().filter(|s| !s.is_empty()).collect();
     let mut self_bots: HashSet<String> = [me.bot_id.clone()].into_iter().filter(|s| !s.is_empty()).collect();
     if let (true, Some(b)) = (as_user, &bot) {
-        match api.auth_scopes(b, None) {
-            Ok(a) => {
-                let b = me_of(&a);
-                if !b.user_id.is_empty() {
-                    self_users.insert(b.user_id);
-                }
-                if !b.bot_id.is_empty() {
-                    self_bots.insert(b.bot_id);
-                }
+        if let Ok(a) = api.auth_scopes(b, None) {
+            let b = me_of(&a);
+            if !b.user_id.is_empty() {
+                self_users.insert(b.user_id);
             }
-            Err(_) => {}
+            if !b.bot_id.is_empty() {
+                self_bots.insert(b.bot_id);
+            }
         }
     }
     let replies_arg = strings(argv, "replies-to");

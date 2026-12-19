@@ -148,9 +148,7 @@ fn cmd_ls(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
 
 /// A failed request, as the handler throws it.
 fn api_fail(e: api::Fail) -> Fail {
-    match e {
-        e => Fail::Error(e.message()),
-    }
+    Fail::Error(e.message())
 }
 
 /// ts/cli.ts parseTargetThread, its throw an Error.

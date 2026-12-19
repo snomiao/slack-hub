@@ -36,10 +36,8 @@ pub fn diagnose(api: &Api, token: &str) -> Result<Diagnosis, Fail> {
     let mut app_id = Value::String(String::new());
     if js::truthy(Some(&a.bot_id)) {
         let bot = js::to_string(Some(&a.bot_id));
-        match api.get(token, "bots.info", &[("bot", &bot)], None) {
-            Ok(resp) => app_id = js::coalesce(js::get(js::get(Some(&resp), "bot"), "app_id"), None).cloned().unwrap_or_else(|| Value::String(String::new())),
-            // What the JavaScript reads differently is the JavaScript's.
-            Err(_) => {}
+        if let Ok(resp) = api.get(token, "bots.info", &[("bot", &bot)], None) {
+            app_id = js::coalesce(js::get(js::get(Some(&resp), "bot"), "app_id"), None).cloned().unwrap_or_else(|| Value::String(String::new()));
         }
     }
     let has = |s: &str| a.scopes.iter().any(|x| x == s);

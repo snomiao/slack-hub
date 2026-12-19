@@ -4,12 +4,10 @@
 //! Unicode scripts, so they run on an ECMAScript engine (rs/src/jsre.rs).
 //!
 //! Directory lookups are fail-soft as there: a failed users.list or channel
-//! member read leaves the tokens "unavailable", never fails the send. The
-//! `HandBack` in the signatures is never returned (names are lower-cased
-//! from the table, js::to_lower).
+//! member read leaves the tokens "unavailable", never fails the send. Names
+//! are lower-cased from the table (js::to_lower).
 
 use crate::api::{Api, Fail};
-
 use crate::guards::to_lower;
 use crate::js;
 use crate::jsre::{utf16, Re};
@@ -444,7 +442,7 @@ fn match_member_form(r: &str, forms: &[String]) -> Option<String> {
 
 /// findUntaggedMentions: person-references in the text that are a member
 /// with no `<@U…>` in it. No users.list read when there is no reference.
-/// `Ok(None)`: users.list could not be read (the caller drops the lint then).
+/// `None`: users.list could not be read (the caller drops the lint then).
 pub fn find_untagged_mentions(api: &Api, token: &str, text: &str, cookie: Option<&str>) -> Option<Vec<Untagged>> {
     let refs = extract_person_refs(text);
     if refs.is_empty() {

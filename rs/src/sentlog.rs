@@ -220,7 +220,6 @@ pub fn mark_ask_settled(cfg: &Config, channel: &str, ts: &str, exit: i32) {
 
 /// sentDbPath as the TypeScript prints it: SLACK_HUB_SENT_DB as given, else
 /// `path.join(HOME || os.homedir(), ".config", "slack-cli", "sent.sqlite")`.
-/// Never `Err` (the home directory is a string as JavaScript has it).
 pub fn sent_db_path_text(cfg: &Config) -> String {
     match hub_env(cfg, "SENT_DB").filter(|p| !p.is_empty()) {
         Some(p) => p.to_string(),
@@ -388,14 +387,13 @@ pub fn query_sent(cfg: &Config, q: &SentQuery) -> Result<Option<Vec<SentRow>>, F
 }
 
 /// uncollectedAsks: logged asks nobody has collected, oldest first. No log
-/// file is no rows (it is not created); `Ok(None)` when it cannot be opened,
+/// file is no rows (it is not created); `None` when it cannot be opened,
 /// or (Rust-only: the JavaScript throws SQLite's error) cannot be queried.
-/// Never `Err`.
 pub fn uncollected_asks(cfg: &Config, since_ms: f64) -> Option<Vec<SentRow>> {
     if !sent_db_path(cfg).exists() {
         return Some(Vec::new());
     }
-    let Some(db) = open_sent_log(cfg) else { return None };
+    let db = open_sent_log(cfg)?;
     let found = rows(
         &db,
         "SELECT * FROM sent WHERE kind = 'ask' AND collected_at IS NULL AND sent_at >= ? ORDER BY sent_at ASC, id ASC",
@@ -406,9 +404,9 @@ pub fn uncollected_asks(cfg: &Config, since_ms: f64) -> Option<Vec<SentRow>> {
 
 /// `Date.parse(s)` as bun gives it: JavaScriptCore with V8's DateParser
 /// (rs/src/js_date.rs), a local time in the local zone by JavaScriptCore's
-/// rule for a gap or a fold. `Ok(None)` is NaN.
+/// rule for a gap or a fold. `None` is NaN.
 pub fn date_parse(cfg: &Config, s: &str) -> Option<f64> {
-    let Some((date, local)) = crate::js_date::parse(s) else { return None };
+    let (date, local) = crate::js_date::parse(s)?;
     let ms = if local { date - crate::tz::offset_from_local(cfg, date as i64) as f64 } else { date };
     crate::js_date::time_clip(ms)
 }

@@ -44,7 +44,7 @@ pub enum PostAt {
 
 /// ts/cli.ts parsePostAt: a Unix ts of 10+ digits, else `new Date(at)` with
 /// its first space a `T` (crate::js_date, with the local zone's offset as
-/// JavaScriptCore takes it). Never `Err`.
+/// JavaScriptCore takes it).
 pub fn parse_post_at(cfg: &Config, at: &str) -> PostAt {
     if at.len() >= 10 && at.bytes().all(|b| b.is_ascii_digit()) {
         return PostAt::At(js::parse_int(at));
@@ -136,7 +136,7 @@ fn sv_se_in(names: Names, zone: &str, ms: i64) -> String {
 
 /// ts/cli.ts fmtPostAt: the post time local (sv-SE) and in UTC. For a time
 /// past what a Date holds the TypeScript dies on Intl's RangeError; so does
-/// this, in one line. Never `Err`.
+/// this, in one line.
 pub fn fmt_post_at(cfg: &Config, post_at: f64) -> String {
     let ms = post_at * 1000.0;
     let Some(iso) = iso_string(ms) else {

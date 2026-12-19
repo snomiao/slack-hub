@@ -4,7 +4,6 @@
 //! duplicate guard (a near-identical thread message, ts/cli.ts
 //! normalizeForDup/textSimilarity).
 
-
 use crate::jsre::{utf16, Re};
 use crate::locales::Packs;
 use serde_json::Value;
@@ -80,7 +79,6 @@ pub fn thread_participants(msgs: &[Value]) -> HashSet<String> {
 }
 
 /// `s.toLowerCase()` from the table recorded under bun (js::to_lower).
-/// Never `Err`.
 pub fn to_lower(s: &str) -> String {
     crate::js::to_lower(s).unwrap_or_else(|| s.to_lowercase())
 }

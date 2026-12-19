@@ -449,15 +449,12 @@ mod rtm {
 
     pub fn tail(api: &Api, fmt: &mut Fmt, token: &str, cookie: &str, channel: &str, f: &Filter, seen: &mut Seen) {
         for attempt in 0..3 {
-            match api.post_session(token, "client.boot", &[], Some(cookie)) {
-                Ok(resp) => {
-                    if let Some(Value::String(url)) = js::get(Some(&resp), "url") {
-                        if !url.is_empty() {
-                            stream(fmt, token, url, channel, f, seen);
-                        }
+            if let Ok(resp) = api.post_session(token, "client.boot", &[], Some(cookie)) {
+                if let Some(Value::String(url)) = js::get(Some(&resp), "url") {
+                    if !url.is_empty() {
+                        stream(fmt, token, url, channel, f, seen);
                     }
                 }
-                Err(_) => {}
             }
             if attempt < 2 {
                 realtime::sleep(2000.0);

@@ -105,9 +105,9 @@ pub fn list_identities(cfg: &Config) -> Result<Vec<(String, Identity)>, Fail> {
     Ok(out)
 }
 
-/// ts/identity.ts readEnvFile, after `~` is the home directory. `Ok(None)`:
+/// ts/identity.ts readEnvFile, after `~` is the home directory. `None`:
 /// it cannot be read. Read as `readFileSync(path, "utf8")` decodes (bytes
-/// that are not UTF-8 as U+FFFD). Never `Err`.
+/// that are not UTF-8 as U+FFFD).
 fn read_env_file(cfg: &Config, path: &str) -> Option<Vec<(String, String)>> {
     let expanded = match path.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", cfg.homedir().to_string_lossy()),

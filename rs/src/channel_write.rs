@@ -206,16 +206,13 @@ pub fn create(ready: &Ready, argv: &Argv) -> ! {
     // A guest's invite can succeed without adding them: warn first
     // (fail-soft, a failed lookup says nothing).
     for uid in &ids {
-        match api.get(&token, "users.info", &[("user", uid)], cookie) {
-            Ok(info) => {
-                let u = js::get(Some(&info), "user");
-                if js::get(u, "is_ultra_restricted") == Some(&Value::Bool(true)) {
-                    out::err(&format!("⚠ {uid} is a single-channel guest — Slack restricts them to their one existing channel; this invite will likely report success but not actually add them."));
-                } else if js::get(u, "is_restricted") == Some(&Value::Bool(true)) {
-                    out::err(&format!("⚠ {uid} is a multi-channel guest — double-check they were actually added (guest invites can silently no-op depending on workspace restrictions)."));
-                }
+        if let Ok(info) = api.get(&token, "users.info", &[("user", uid)], cookie) {
+            let u = js::get(Some(&info), "user");
+            if js::get(u, "is_ultra_restricted") == Some(&Value::Bool(true)) {
+                out::err(&format!("⚠ {uid} is a single-channel guest — Slack restricts them to their one existing channel; this invite will likely report success but not actually add them."));
+            } else if js::get(u, "is_restricted") == Some(&Value::Bool(true)) {
+                out::err(&format!("⚠ {uid} is a multi-channel guest — double-check they were actually added (guest invites can silently no-op depending on workspace restrictions)."));
             }
-            Err(_) => {}
         }
     }
     if !ids.is_empty() {

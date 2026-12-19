@@ -13,7 +13,6 @@
 //! session is ever found there), and `auth cookie` takes Windows' own path
 //! (pickChromeCookieWindows, which ends where that finds no session).
 
-
 use crate::auth::{self, field, flag, listed, slugify, string, LoginOpts};
 use crate::browser::scan::Session;
 use crate::browser::{chrome, desktop, firefox, Fault, Platform, PLATFORM};

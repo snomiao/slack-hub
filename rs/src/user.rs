@@ -111,28 +111,22 @@ fn external(api: &Api, token: &str, cookie: Option<&str>, all: &mut Vec<Value>) 
     let mut extra: Vec<Value> = Vec::new();
     for c in &shared {
         let id = js::to_string(js::get(Some(c), "id"));
-        match list_conversation_members(api, token, &id, cookie) {
-            Ok(ids) => {
-                for id in ids {
-                    let is_known = matches!(&id, Value::String(s) if known.contains(s));
-                    if !is_known && !extra.iter().any(|e| same_value_zero(e, &id)) {
-                        extra.push(id);
-                    }
+        if let Ok(ids) = list_conversation_members(api, token, &id, cookie) {
+            for id in ids {
+                let is_known = matches!(&id, Value::String(s) if known.contains(s));
+                if !is_known && !extra.iter().any(|e| same_value_zero(e, &id)) {
+                    extra.push(id);
                 }
             }
-            Err(_) => {}
         }
     }
     for id in &extra {
         let id = js::to_string(Some(id));
-        match api.get(token, "users.info", &[("user", id.as_str())], cookie) {
-            Ok(info) => {
-                let u = record(js::get(Some(&info), "user").unwrap_or(&Value::Null));
-                if js::truthy(js::get(Some(&u), "id")) {
-                    all.push(u);
-                }
+        if let Ok(info) = api.get(token, "users.info", &[("user", id.as_str())], cookie) {
+            let u = record(js::get(Some(&info), "user").unwrap_or(&Value::Null));
+            if js::truthy(js::get(Some(&u), "id")) {
+                all.push(u);
             }
-            Err(_) => {}
         }
     }
     Ok(())
@@ -182,7 +176,7 @@ struct LocalZone<'c> {
 
 impl LocalZone<'_> {
     fn get(&mut self) -> &'static str {
-        *self.zone.get_or_insert_with(|| local_zone(self.cfg))
+        self.zone.get_or_insert_with(|| local_zone(self.cfg))
     }
 }
 

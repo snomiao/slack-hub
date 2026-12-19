@@ -28,9 +28,7 @@ enum Stop {
 
 impl From<api::Fail> for Stop {
     fn from(f: api::Fail) -> Stop {
-        match f {
-            e => Stop::Error(e.message()),
-        }
+        Stop::Error(f.message())
     }
 }
 
@@ -166,9 +164,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
 /// `console.error(`agent: ${context}: …`)`: an Error's message, else
 /// "request failed".
 fn report(context: &str, e: &api::Fail) {
-    match e {
-        e => out::err(&format!("agent: {context}: {}", e.message())),
-    }
+    out::err(&format!("agent: {context}: {}", e.message()))
 }
 
 #[cfg(unix)]

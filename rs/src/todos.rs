@@ -357,7 +357,7 @@ impl Op {
     }
 }
 
-/// ts/cli.ts parsePostAt (schedule.rs's port). `Ok(None)`: `Cannot parse
+/// ts/cli.ts parsePostAt (schedule.rs's port). `None`: `Cannot parse
 /// time`.
 fn parse_post_at(cfg: &Config, at: &str) -> Option<f64> {
     match crate::schedule::parse_post_at(cfg, at) {
