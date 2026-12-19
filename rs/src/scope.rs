@@ -4,26 +4,21 @@
 //! comments), setAlias, unsetAlias, sharedWriteRefusal and whoSubscribes.
 //! settings.rs reads the same files; yaml.rs writes their YAML.
 //!
-//! The first change on disk is the point of no return: `mkdir_p` and
-//! `atomic_write` call `js_fallback::commit` before it, and from then on every
-//! failure is reported here, in the words bun's `fs` uses
-//! (`ENOENT: no such file or directory, rename 'a' -> 'b'`). A lock file is
-//! not such a change: it is gone again before the lock is let go, so a
-//! command may still hand back while it holds one (`Fail::HandBack` from the
-//! function it runs). Callers check what could make them hand back before
-//! their first write (`init_check`, `settings_check`), since after it they
-//! cannot.
+//! Every failure is reported here, in the words bun's `fs` uses
+//! (`ENOENT: no such file or directory, rename 'a' -> 'b'`). Nothing here
+//! hands back: `Fail::HandBack` only carries one up from a helper of another
+//! module (the HTTP client's, say) to `serve`.
 
 use crate::config::Config;
 use crate::settings::{self, Alias, Scope, Subscription};
 use crate::yaml::{self, Js, Obj};
-use crate::{js, js_fallback, nodepath, out, profiles_write};
+use crate::{js, nodepath, out, profiles_write};
 use std::path::Path;
 
 /// Why a scope operation stopped.
 #[derive(Debug, PartialEq)]
 pub enum Fail {
-    /// Only the JavaScript can answer (never after a commit).
+    /// A helper of another module handed the invocation back.
     HandBack,
     /// A thrown Error: its message.
     Error(String),
@@ -172,17 +167,16 @@ fn dirname_as(p: &str, win: bool) -> String {
     }
 }
 
-/// `mkdirSync(dir, { recursive: true })`; a commit when it has to make one.
+/// `mkdirSync(dir, { recursive: true })`. On Windows, where bun 1.4.0 throws
+/// for some paths it should make (rs/src/profiles_write.rs), its error;
+/// where what it does is not known, the directory is made.
 pub fn mkdir_p(dir: &str) -> Result<(), Fail> {
-    match profiles_write::bun_mkdir_on_windows(dir) {
-        Ok(()) => {}
-        Err(Some(message)) => return Err(Fail::Error(message)),
-        Err(None) => return Err(Fail::HandBack),
+    if let Err(Some(message)) = profiles_write::bun_mkdir_on_windows(dir) {
+        return Err(Fail::Error(message));
     }
     if Path::new(dir).is_dir() {
         return Ok(());
     }
-    js_fallback::commit();
     std::fs::create_dir_all(dir).map_err(|e| fs_error(&e, "mkdir", dir))
 }
 
@@ -191,7 +185,6 @@ pub fn mkdir_p(dir: &str) -> Result<(), Fail> {
 pub fn atomic_write(path: &str, body: &str) -> Result<(), Fail> {
     use std::io::Write;
     mkdir_p(&dirname(path))?;
-    js_fallback::commit();
     let tmp = format!("{path}.tmp-{}-{}", std::process::id(), now_ms());
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
@@ -213,7 +206,9 @@ const WAIT_MS: u64 = 5_000;
 
 /// ts/scope.ts withFileLock: hold `<path>.lock` (created O_EXCL) around `f`.
 /// A lock older than 10 s is a crashed writer's and is taken over; one held
-/// longer than 5 s is an error. Napping 25 ms between tries.
+/// longer than 5 s is an error. Napping 25 ms between tries. A stale lock
+/// that cannot be taken away (a directory) is waited for like a held one,
+/// where the JavaScript would try to take it away forever.
 pub fn with_file_lock<T>(path: &str, f: impl FnOnce() -> Result<T, Fail>) -> Result<T, Fail> {
     let lock = format!("{path}.lock");
     mkdir_p(&dirname(&lock))?;
@@ -225,10 +220,7 @@ pub fn with_file_lock<T>(path: &str, f: impl FnOnce() -> Result<T, Fail>) -> Res
             Err(_) => {}
         }
         match std::fs::metadata(&lock).ok().and_then(|m| mtime_ms(&m)) {
-            Some(m) if now_ms() as f64 - m > STALE_MS => {
-                let _ = std::fs::remove_file(&lock);
-                continue;
-            }
+            Some(m) if now_ms() as f64 - m > STALE_MS && std::fs::remove_file(&lock).is_ok() => continue,
             Some(_) => {}
             None => continue,
         }
@@ -271,22 +263,6 @@ pub fn registry_path(cfg: &Config) -> Result<String, Fail> {
 fn registered_dirs(path: &str) -> Vec<String> {
     let Ok(bytes) = std::fs::read(path) else { return Vec::new() };
     String::from_utf8_lossy(&bytes).split('\n').map(js::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_string).collect()
-}
-
-/// What `register_scope` would trip over in the JavaScript's own words, or
-/// read differently: a registry or lock that is a directory (bun would leave
-/// an atomicWrite tmp file behind, or loop), a registry not in UTF-8.
-fn registry_check(cfg: &Config) -> Result<(), Fail> {
-    let p = registry_path(cfg)?;
-    if let Ok(m) = std::fs::metadata(&p) {
-        if !m.is_file() || std::str::from_utf8(&std::fs::read(&p).map_err(|_| Fail::HandBack)?).is_err() {
-            return Err(Fail::HandBack);
-        }
-    }
-    if std::fs::metadata(format!("{p}.lock")).is_ok_and(|m| m.is_dir()) {
-        return Err(Fail::HandBack);
-    }
-    Ok(())
 }
 
 /// ts/scope.ts registerScope: remember `dir` (a `.slack-hub/` path).
@@ -342,15 +318,11 @@ pub struct InitPlan {
 }
 
 /// The first half of ts/scope.ts initScope: where the scope goes and what its
-/// settings.yml says (`given`: prefix, channel, as_bot), with every reason to
-/// hand back checked.
+/// settings.yml says (`given`: prefix, channel, as_bot).
 pub fn init_check(cfg: &Config, parent: &str, given: &Obj) -> Result<InitPlan, Fail> {
-    let dir = scope_dir_in(&profiles_write::resolve(&cfg.cwd, parent).ok_or(Fail::HandBack)?);
+    let dir = scope_dir_in(&settings::resolve(cfg, parent));
     let settings = if given.is_empty() { SETTINGS.to_string() } else { format!("{SETTINGS}\n{}\n", yaml::stringify(&Js::Obj(given.clone()))) };
     let register = dir != settings::global_scope_dir(cfg)?;
-    if register {
-        registry_check(cfg)?;
-    }
     Ok(InitPlan { dir, settings, register })
 }
 
@@ -402,28 +374,24 @@ fn leading_comments(text: &str) -> String {
 /// A settings file as updateSettings reads it: its text (none when missing)
 /// and the object it holds (`{}` for anything else).
 fn read_settings_object(path: &str) -> Result<(Option<String>, Obj), Fail> {
+    let prefixed = |m: String| Fail::Error(format!("{path}: {m}"));
     let text = match settings::read_file(path) {
         Ok(t) => t,
-        Err(settings::Fail::Error(m)) => return Err(Fail::Error(format!("{path}: {m}"))),
-        Err(settings::Fail::HandBack) => return Err(Fail::HandBack),
+        Err(settings::Fail::Error(m)) => return Err(prefixed(m)),
+        Err(f) => return Err(f.into()),
     };
-    let raw = match text.as_deref().map(settings::parse).transpose()? {
-        Some(Js::Obj(o)) => o,
-        _ => Obj::default(),
+    let raw = match text.as_deref().map(settings::parse).transpose() {
+        Ok(Some(Js::Obj(o))) => o,
+        Ok(_) => Obj::default(),
+        Err(settings::Fail::Error(m)) => return Err(prefixed(m)),
+        Err(f) => return Err(f.into()),
     };
     Ok((text, raw))
 }
 
-/// What updateSettings would read in the scope's settings file — `shared`:
-/// settings.yml — that it could not write back as bun does: a file the reader
-/// hands back, `subscriptions` that is a list.
-pub fn settings_check(scope: &Scope, shared: bool) -> Result<(), Fail> {
-    let path = settings::join(&scope.dir, if shared { "settings.yml" } else { "settings.local.yml" });
-    match read_settings_object(&path) {
-        Ok((_, raw)) if matches!(raw.get("subscriptions"), Some(Js::Arr(_))) => Err(Fail::HandBack),
-        Err(Fail::HandBack) => Err(Fail::HandBack),
-        _ => Ok(()),
-    }
+/// `name` as an index of a JavaScript array, when it is one.
+fn array_index(name: &str) -> Option<usize> {
+    js::is_index_key(name).then(|| name.parse().ok()).flatten()
 }
 
 /// ts/scope.ts updateSettings: read-modify-write settings.local.yml (or with
@@ -455,27 +423,47 @@ pub fn shared_write_refusal(cfg: &Config, scope: &Scope, cwd: &str) -> Result<Op
     let Some(owner) = settings::read_settings_file(&settings::join(&scope.dir, "settings.yml"))?.owner else {
         return Ok(Some(format!("{} is restricted and names no `owner` in settings.yml: nobody may write it with --shared (edit the file)", scope.dir)));
     };
-    let home = cfg.homedir().to_str().ok_or(Fail::HandBack)?;
-    // The home directory is a replacement string there: `$` would mean something.
-    if home.contains('$') {
-        return Err(Fail::HandBack);
-    }
+    let home = cfg.homedir().to_string_lossy().into_owned();
     let expanded = match owner.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{home}{rest}"),
+        // The home directory is a replacement string there.
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", js_replacement(&home, "~", rest)),
         _ => owner.clone(),
     };
     // `realpathSync(resolve(p))`, else `resolve(p)`.
-    let real = |p: &str| -> Result<String, Fail> {
-        let r = profiles_write::resolve(&cfg.cwd, p).ok_or(Fail::HandBack)?;
-        nodepath::realpath_sync(&r).ok_or(Fail::HandBack)
-    };
-    let o = real(&expanded)?;
-    let c = real(cwd)?;
+    let real = |p: &str| settings::realpath(&settings::resolve(cfg, p));
+    let o = real(&expanded);
+    let c = real(cwd);
     let under = if o.ends_with('/') { o.clone() } else { format!("{o}/") };
     if c == o || c.starts_with(&under) {
         return Ok(None);
     }
     Ok(Some(format!("{} is owned by {owner}: --shared writes run only from under that directory", scope.dir)))
+}
+
+/// What `String.prototype.replace` puts in place of `matched` (no capture
+/// groups, the match at the start, `after` behind it) for `replacement`:
+/// GetSubstitution's `$$`, `$&`, `` $` `` and `$'`; anything else as written.
+fn js_replacement(replacement: &str, matched: &str, after: &str) -> String {
+    let mut out = String::new();
+    let mut chars = replacement.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '$' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek() {
+            Some('$') => out.push('$'),
+            Some('&') => out.push_str(matched),
+            Some('`') => {}
+            Some('\'') => out.push_str(after),
+            _ => {
+                out.push('$');
+                continue;
+            }
+        }
+        chars.next();
+    }
+    out
 }
 
 /// ts/scope.ts setAlias: add or replace an alias in settings.local.yml (or
@@ -490,18 +478,13 @@ pub fn set_alias(cfg: &Config, scope: &Scope, name: &str, sub: &Subscription, sh
         return Err(restricted(scope));
     }
     if shared && !as_owner {
-        let cwd = cfg.cwd.to_str().ok_or(Fail::HandBack)?;
-        if let Some(why) = shared_write_refusal(cfg, scope, cwd)? {
+        let cwd = cfg.cwd.to_string_lossy();
+        if let Some(why) = shared_write_refusal(cfg, scope, &cwd)? {
             return Err(Fail::Restricted(why));
         }
     }
     let before = settings::list_aliases(scope)?.into_iter().find(|a| a.name == name).map(|a| a.sub);
     update_settings(scope, shared, |raw| {
-        let mut subs = match raw.get("subscriptions") {
-            Some(Js::Obj(o)) => o.clone(),
-            Some(Js::Arr(_)) => return Err(Fail::HandBack),
-            _ => Obj::default(),
-        };
         let mut entry = Obj::default();
         entry.set("channel".into(), Js::Str(sub.channel.clone()));
         if let Some(t) = sub.thread_ts.as_ref().filter(|t| !t.is_empty()) {
@@ -511,8 +494,22 @@ pub fn set_alias(cfg: &Config, scope: &Scope, name: &str, sub: &Subscription, sh
         if let Some(n) = sub.note.as_ref().filter(|n| !n.is_empty()) {
             entry.set("note".into(), Js::Str(n.clone()));
         }
-        subs.set(name.to_string(), Js::Obj(entry));
-        raw.set("subscriptions".into(), Js::Obj(subs));
+        match raw.get_mut("subscriptions") {
+            Some(Js::Obj(subs)) => subs.set(name.to_string(), Js::Obj(entry)),
+            // `subs[name] = …` on a list: an index sets an element (one past
+            // the end leaves holes, which YAML.stringify skips); another name
+            // is a property YAML.stringify does not write.
+            Some(Js::Arr(list)) => match array_index(name) {
+                Some(i) if i < list.len() => list[i] = Js::Obj(entry),
+                Some(_) => list.push(Js::Obj(entry)),
+                None => {}
+            },
+            _ => {
+                let mut subs = Obj::default();
+                subs.set(name.to_string(), Js::Obj(entry));
+                raw.set("subscriptions".into(), Js::Obj(subs));
+            }
+        }
         Ok(())
     })?;
     Ok(before)
@@ -536,12 +533,11 @@ pub fn unset_alias(cfg: &Config, scope: &Scope, name: &str, shared: bool) -> Res
         return Ok(Unset::InSettingsYml);
     }
     if in_yml {
-        let cwd = cfg.cwd.to_str().ok_or(Fail::HandBack)?;
-        if let Some(why) = shared_write_refusal(cfg, scope, cwd)? {
+        let cwd = cfg.cwd.to_string_lossy();
+        if let Some(why) = shared_write_refusal(cfg, scope, &cwd)? {
             return Err(Fail::Restricted(why));
         }
     }
-    settings_check(scope, in_yml)?;
     update_settings(scope, in_yml, |raw| {
         match raw.get_mut("subscriptions") {
             Some(Js::Obj(subs)) => {
@@ -550,8 +546,16 @@ pub fn unset_alias(cfg: &Config, scope: &Scope, name: &str, shared: bool) -> Res
                     raw.remove("subscriptions");
                 }
             }
-            // `delete` on a list leaves a hole; on a string or number, nothing.
-            Some(Js::Arr(_)) => return Err(Fail::HandBack),
+            // `delete` on a list leaves a hole, which YAML.stringify skips;
+            // with none left, `Object.keys` is empty.
+            Some(Js::Arr(list)) => {
+                if let Some(i) = array_index(name).filter(|i| *i < list.len()) {
+                    list.remove(i);
+                }
+                if list.is_empty() {
+                    raw.remove("subscriptions");
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -561,22 +565,26 @@ pub fn unset_alias(cfg: &Config, scope: &Scope, name: &str, shared: bool) -> Res
 
 // ─────────────────────────────── the handlers' plumbing ───────────────────────────────
 
-/// Runs a scope command (init, alias, inbox, done) to its exit code, or hands
-/// the invocation back: when it says so, or panics before its first write. A
+/// Runs a scope command (init, alias, inbox, done) to its exit code. A
 /// `Fail::Error` or `Restricted` that reaches here is what yargs' fail
-/// handler prints for a thrown Error: the message, exit 1.
+/// handler prints for a thrown Error: the message, exit 1. A hand-back from
+/// another module's helper is passed on.
 pub fn serve(command: impl FnOnce() -> Result<i32, Fail>) -> ! {
-    let answer = js_fallback::attempt(|| match command() {
-        Ok(code) => Ok(code),
-        Err(Fail::HandBack) => Err(js_fallback::HandBack),
-        Err(Fail::Error(m) | Fail::Restricted(m)) => {
+    match command() {
+        Ok(code) => out::exit(code),
+        Err(f) => exit_with(f),
+    }
+}
+
+/// A failure as the handler's end: the message, exit 1; a hand-back made by
+/// another module's helper is passed on.
+pub fn exit_with(f: Fail) -> ! {
+    match f {
+        Fail::HandBack => out::hand_back(),
+        Fail::Error(m) | Fail::Restricted(m) => {
             out::err(&m);
-            Ok(1)
+            out::exit(1)
         }
-    });
-    match answer {
-        Some(code) => out::exit(code),
-        None => out::hand_back(),
     }
 }
 
@@ -596,6 +604,14 @@ mod tests {
         // `dirname` is path.win32's on Windows: told apart by a backslash
         // (both flavours give "/a" for "/a/b").
         assert_eq!(dirname("a\\b") == "a", nodepath::WIN);
+    }
+
+    /// `"~/x".replace(/^~(?=\/|$)/, home)` as bun gives it.
+    #[test]
+    fn replacement_patterns() {
+        for (home, rest, want) in [("/h", "/x", "/h"), ("/h$$", "/x", "/h$"), ("/a$&b", "/x", "/a~b"), ("/a$`b", "/x", "/ab"), ("/a$'b", "/x", "/a/xb"), ("/a$1$<n>$", "/x", "/a$1$<n>$")] {
+            assert_eq!(js_replacement(home, "~", rest), want, "{home}");
+        }
     }
 
     #[test]

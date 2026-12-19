@@ -18,19 +18,28 @@ use serde_json::Value;
 // ─────────────────────────────── arguments ───────────────────────────────
 
 /// A string argument the commands here take as it is (a positional, or an
-/// option yargs reads as a string): absent (`None`), or one string. Anything
-/// else (an option given twice is an array) goes to the JavaScript.
+/// option yargs reads as a string): absent (`None`), one string, or another
+/// value as `String(x)` writes it. An option given twice (yargs makes an array
+/// of it) is refused: `given_twice`.
 pub fn string(argv: &Argv, key: &str) -> Result<Option<String>, Fail> {
     match argv.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.clone())),
-        Some(_) => Err(Fail::HandBack),
+        Some(Value::Array(_)) => given_twice(key),
+        v => Ok(Some(js::to_string(v))),
     }
+}
+
+/// An option given more than once, which the TypeScript would go on with as
+/// an array where it expects a string: a plain error, exit 1 (Rust-only).
+pub fn given_twice(key: &str) -> ! {
+    out::err(&format!("Error: --{key} was given more than once"));
+    out::exit(1)
 }
 
 /// A string argument yargs always gives (a demanded positional or option).
 pub fn required(argv: &Argv, key: &str) -> Result<String, Fail> {
-    string(argv, key)?.ok_or(Fail::HandBack)
+    Ok(string(argv, key)?.unwrap_or_else(|| "undefined".into()))
 }
 
 /// `argv[key]` in a JavaScript condition (`if (argv.json)`).
@@ -87,7 +96,7 @@ fn cmd_init(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
     let mut settings = Obj::default();
     for (opt, key) in [("prefix", "prefix"), ("channel", "channel")] {
         if truthy(argv, opt) {
-            settings.set(key.into(), given(argv, opt).ok_or(Fail::HandBack)?);
+            settings.set(key.into(), given(argv, opt).unwrap_or(Js::Null));
         }
     }
     // As the middleware left it: `@bot` turns a given --as-bot (or --no-as-bot) on.
@@ -180,7 +189,7 @@ fn message_place(api: &Api, cfg: &Config, token: &str, t: &str, cookie: Option<&
                     None | Some(Value::Null) => &[][..],
                     Some(Value::Array(a)) => a.as_slice(),
                     // `msgs.map` is not a function: bun's TypeError.
-                    Some(_) => return Err(Fail::HandBack),
+                    Some(_) => return Err(Fail::Error("msgs.map is not a function. (In 'msgs.map(asRecord)', 'msgs.map' is undefined)".into())),
                 };
                 let own = msgs.iter().find(|m| m.get("ts").and_then(Value::as_str) == Some(ts.as_str())).or_else(|| msgs.first()).filter(|m| m.is_object());
                 match own.and_then(|m| m.get("thread_ts")) {
@@ -204,15 +213,10 @@ fn cmd_set(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
     // `argv.note ? { note: argv.note } : {}`: one note, or none.
     let note = if truthy(argv, "note") { Some(required(argv, "note")?) } else { None };
     let shared = truthy(argv, "shared");
-    let token = ready.token.clone().ok_or(Fail::HandBack)?;
+    let token = ready.token.clone().ok_or_else(|| Fail::Error("No Slack token found".into()))?;
     ready.tok();
     let cookie = ready.cookie.as_deref();
     let scope = scope_of(cfg, argv)?;
-    // What would hand back at the write, decided before the first request.
-    scope::settings_check(&scope, shared)?;
-    if let Err(settings::Fail::HandBack) = settings::list_aliases(&scope) {
-        return Err(Fail::HandBack);
-    }
     let api = Api::new(cfg).map_err(|_| Fail::HandBack)?;
     let threaded = target::parse_slack_permalink(&target).is_some_and(|u| u.ts.is_some()) || target_thread(cfg, &target)?.ts.is_some();
     let (channel, thread, reply_note) = if threaded {
@@ -292,15 +296,14 @@ fn cmd_who(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
     Ok(if hits.is_empty() { 2 } else { 0 })
 }
 
-/// `readFileSync(path, "utf8")` of the TSV, or the error bun throws.
+/// `readFileSync(path, "utf8")` of the TSV (bytes that are not UTF-8 as
+/// U+FFFD), or the error bun throws.
 fn read_tsv(path: &str) -> Result<String, Fail> {
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(scope::fs_error(&e, "open", path)),
-        Err(e) if settings::is_dir_read(&e, path) => return Err(Fail::Error("EISDIR: illegal operation on a directory, read".into())),
-        Err(_) => return Err(Fail::HandBack),
-    };
-    String::from_utf8(bytes).map_err(|_| Fail::HandBack)
+    match std::fs::read(path) {
+        Ok(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
+        Err(e) if settings::is_dir_read(&e, path) => Err(Fail::Error("EISDIR: illegal operation on a directory, read".into())),
+        Err(e) => Err(scope::fs_error(&e, "open", path)),
+    }
 }
 
 /// `alias import`: a legacy allowlist.tsv (`<thread_ts> TAB <lane>`) into each
@@ -308,11 +311,13 @@ fn read_tsv(path: &str) -> Result<String, Fail> {
 fn cmd_import(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
     let cfg = &ready.cfg;
     let (tsv, channel) = (required(argv, "tsv")?, required(argv, "channel")?);
-    // `argv["lane-dir"] ?? []`, each `String(kv)`: an array of strings here.
+    // `for (const kv of argv["lane-dir"] ?? [])`, each `String(kv)` (a lone
+    // string is iterated by its characters).
     let lane_dirs: Vec<String> = match argv.get("lane-dir") {
         None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(a)) => a.iter().map(|v| v.as_str().map(str::to_string)).collect::<Option<_>>().ok_or(Fail::HandBack)?,
-        Some(_) => return Err(Fail::HandBack),
+        Some(Value::Array(a)) => a.iter().map(|v| js::to_string(Some(v))).collect(),
+        Some(Value::String(s)) => s.chars().map(String::from).collect(),
+        Some(_) => Vec::new(),
     };
     // A Map: a lane given twice keeps its place and takes the later dir.
     let mut dirs: Vec<(String, String)> = Vec::new();
@@ -343,15 +348,6 @@ fn cmd_import(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
                 Some(slot) => slot.1 += 1,
                 None => skipped.push((lane.to_string(), 1)),
             },
-        }
-    }
-    // Everything that could hand back, before the first write.
-    for (_, dir) in &actions {
-        let plan = scope::init_check(cfg, dir, &Obj::default())?;
-        let s = Scope { dir: plan.dir, global: false };
-        scope::settings_check(&s, true)?;
-        if let Err(settings::Fail::HandBack) = settings::list_aliases(&s) {
-            return Err(Fail::HandBack);
         }
     }
     let note = "imported from legacy allowlist".to_string();

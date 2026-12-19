@@ -18,7 +18,7 @@
 import { describe, test, expect } from "../harness.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HERE, WIN, all, exits, modeIs, seps, handedBack, has, parity, type Case, type InlineFixtures, type Outcome, type Route } from "./runner.ts";
+import { HERE, WIN, all, answers, exits, modeIs, native, seps, has, parity, type Case, type InlineFixtures, type Outcome } from "./runner.ts";
 import { bunWrites } from "./yaml-stringify.ts";
 
 const noRequests = (o: Outcome) => expect(o.requests).toEqual([]);
@@ -350,21 +350,50 @@ parity("parity: inbox ls", INBOX_LS);
 parity("parity: inbox nudge", INBOX_NUDGE);
 parity("parity: done", DONE);
 
-// ─────────────────────────────── hand-backs ───────────────────────────────
+// ─────────────────────── what used to be handed back ───────────────────────
 
-const HANDED_BACK: Route[] = [
-  { name: "alias set: subscriptions that are a list", args: ["alias", "set", "board", "C00000001"], files: { [`${SCOPE}/settings.local.yml`]: "subscriptions: [{channel: C1}]\n" } },
-  { name: "alias set: --note twice", args: ["alias", "set", "board", "C00000001", "--note", "a", "--note", "b"] },
-  { name: "alias import: --channel twice", args: ["alias", "import", "t.tsv", "--channel", "C1", "--channel", "C2", "--lane-dir", "x=a"] },
-  { name: "alias ls: settings.yml the reader does not prove", args: ["alias", "ls"], files: { [`${SCOPE}/settings.yml`]: "a: &x 1\nb: *x\n" } },
-  { name: "init: the registry is a directory", args: ["init"], files: { [`${REGISTRY}/`]: "" } },
-  { name: "inbox ls: an inbox file the reader does not prove", args: ["inbox", "ls"], files: { [inboxFile("1")]: "ts: !!str 1\nchannel: C\ntext: x\n" } },
-  { name: "inbox ls: ts that are not numbers", args: ["inbox", "ls"], files: { [inboxFile("1")]: "ts: a\nchannel: C\ntext: x\n", [inboxFile("2")]: "ts: b\nchannel: C\ntext: x\n" } },
-  { name: "done: an inbox file the reader does not prove", args: ["done", "1700000000.000100"], files: { [inboxFile("1700000000.000100")]: entry("1700000000.000100"), [inboxFile("2")]: "a: [b\n" } },
+// Files bun reads with its own YAML parser (anchors, tags, broken files), a
+// registry that is a directory, subscriptions written as a list: the binary
+// answers these as the TypeScript does.
+const FORMERLY_HANDED_BACK: Case[] = [
+  { name: "alias set: subscriptions that are a list", args: ["alias", "set", "board", "C00000001"], files: { [`${SCOPE}/settings.local.yml`]: "subscriptions: [{channel: C1}]\n" }, fixtures: SLACK },
+  { name: "alias set: an index of subscriptions that are a list", args: ["alias", "set", "0", "C00000001"], files: { [`${SCOPE}/settings.local.yml`]: "subscriptions: [{channel: C1}, {channel: C2}]\n" }, fixtures: SLACK },
+  { name: "alias set: one past a list's end", args: ["alias", "set", "3", "C00000001"], files: { [`${SCOPE}/settings.local.yml`]: "subscriptions: [{channel: C1}]\n" }, fixtures: SLACK },
+  { name: "alias ls: settings.yml with an anchor and an alias", args: ["alias", "ls"], files: { [`${SCOPE}/settings.yml`]: "a: &x {channel: C00000001}\nsubscriptions:\n  b: *x\n  c:\n    <<: *x\n    thread_ts: \"1700000000.000100\"\n" } },
+  { name: "alias ls: settings.yml bun fails on", args: ["alias", "ls"], files: { [`${SCOPE}/settings.yml`]: "a: b: c\n" }, check: all(exits(1), has("stderr", "settings.yml: YAML Parse error: Unexpected token")) },
+  { name: "alias unset: settings.local.yml bun fails on", args: ["alias", "unset", "x"], files: { [`${SCOPE}/settings.local.yml`]: "a: [b\n" }, check: exits(1) },
+  { name: "init: the registry is a directory", args: ["init"], files: { [`${REGISTRY}/`]: "" }, mask: [/scopes\.tmp-\d+-\d+/g], check: all(exits(1), has("stderr", WIN ? "EPERM" : "EISDIR")) },
+  { name: "inbox ls: an inbox file with a tag", args: ["inbox", "ls"], files: { [inboxFile("1")]: "ts: !!str 1\nchannel: C\ntext: x\n" } },
+  { name: "inbox ls: an inbox file bun fails on is skipped", args: ["inbox", "ls"], files: { [inboxFile("1")]: "ts: '1\n", [inboxFile("2")]: entry("1700000000.000100") } },
+  { name: "inbox ls: several documents", args: ["inbox", "ls", "--json"], files: { [inboxFile("1")]: "ts: '1'\nchannel: C\ntext: x\n---\nb: 2\n" } },
+  { name: "done: an inbox file bun fails on", args: ["done", "1700000000.000100"], files: { [inboxFile("1700000000.000100")]: entry("1700000000.000100"), [inboxFile("2")]: "a: [b\n" } },
   { name: "alias unset: subscriptions that are a list", args: ["alias", "unset", "0"], files: { [`${SCOPE}/settings.local.yml`]: "subscriptions: [{channel: C1}]\n" } },
+  { name: "alias unset: one of a list's two", args: ["alias", "unset", "1"], files: { [`${SCOPE}/settings.local.yml`]: "subscriptions: [{channel: C1}, {channel: C2}]\n" } },
+  // inbox listen reads inbox/ as inbox ls does (more in realtime.test.ts).
+  { name: "inbox listen: an inbox file bun fails on is skipped", args: ["inbox", "listen", "--timeout", "0"], files: { [inboxFile("1")]: "ts: '1\n", [inboxFile("1700000000.000100")]: entry("1700000000.000100"), [inboxFile("2")]: "ts: !!str 2\nchannel: C\ntext: x\n" } },
+  { name: "inbox listen: --thread twice lets nothing by", args: ["inbox", "listen", "--timeout", "0", "--thread", "1700000000.000100", "--thread", "x"], files: { [inboxFile("1700000000.000100")]: entry("1700000000.000100") }, check: (o) => expect(o.stdout).toBe("") },
 ];
 
-handedBack("parity: scope commands handed back to the JavaScript", HANDED_BACK);
+parity("parity: scope commands the binary used to hand back", FORMERLY_HANDED_BACK);
+
+// The binary's own answers, where the TypeScript would go on with an option
+// given twice as an array, or (inbox files whose ts are not numbers) sort by
+// a comparator that is no order in JavaScriptCore's own way.
+native("native: scope commands", [
+  { name: "alias set: --note twice", args: ["alias", "set", "board", "C00000001", "--note", "a", "--note", "b"], expect: answers({ stderr: "Error: --note was given more than once\n", exit: 1 }) },
+  { name: "alias import: --channel twice", args: ["alias", "import", "t.tsv", "--channel", "C1", "--channel", "C2", "--lane-dir", "x=a"], expect: answers({ stderr: "Error: --channel was given more than once\n", exit: 1 }) },
+  {
+    name: "inbox ls: ts that are not numbers come last, by name", args: ["inbox", "ls"],
+    files: { [inboxFile("1")]: "ts: b\nchannel: C\ntext: x\n", [inboxFile("2")]: entry("1700000000.000200"), [inboxFile("3")]: "ts: a\nchannel: C\ntext: y\n", [inboxFile("4")]: entry("1700000000.000100") },
+    expect: (o) => expect(o.stdout.split("\n").map((l) => l.split("\t")[0])).toEqual(["1700000000.000100", "1700000000.000200", "b", "a", ""]),
+  },
+  {
+    // bun writes a list the file names twice once, with an anchor and an alias.
+    name: "alias set: a settings.local.yml with an alias is written out in full", args: ["alias", "set", "board", "C00000001"], fixtures: SLACK,
+    files: { [`${SCOPE}/settings.local.yml`]: "x: &l [1]\ny: *l\n" },
+    expect: (o) => expect(o.files[`${SCOPE}/settings.local.yml`]).toContain("x: \n  - 1\n\"y\": \n  - 1\nsubscriptions: \n  board: \n    channel: C00000001\n"),
+  },
+]);
 
 // ─────────────────────────────── the YAML corpus ───────────────────────────────
 

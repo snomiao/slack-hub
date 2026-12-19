@@ -15,7 +15,7 @@ import { describe, expect } from "../harness.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  caseTest, modeIs, stdinOnWindows, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, run, same,
+  caseTest, modeIs, seps, stdinOnWindows, WIN, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, answers, dump, exits, handedBack, has, native, run, same,
   type Case, type InlineFixtures, type Outcome, type Route,
 } from "./runner.ts";
 
@@ -158,15 +158,27 @@ const WORKER: Case[] = [
   { name: "_post-worker: a command whose output is no JSON", args: ["_post-worker", `{home}/${JOBS}/m0000001-aaaa.json`], fixtures: BASE, files: { [`${JOBS}/m0000001-aaaa.json`]: job({ jobId: "m0000001-aaaa", status: "queued", forwardArgs: ["auth", "ls"] }) }, check: (o) => expect(o.files[`${JOBS}/m0000001-aaaa.json`]).toContain('"status": "done"') },
 ];
 
+// What the worker and `jobs` used to hand back: a missing job file is the
+// error bun's fs throws; a job file of a shape slack-hub never writes, which
+// the TypeScript meets with a SyntaxError or TypeError in its runtime's
+// words, is one plain line of the binary's own.
+const FORMERLY_HANDED_BACK: Case[] = [
+  { name: "_post-worker: no such job file", args: ["_post-worker", "nope.json"], check: all(exits(1), has("stderr", "ENOENT: no such file or directory, open 'nope.json'")) },
+  { name: "jobs <id>: who and callback that are not strings", args: ["jobs", "m0000001-aaaa"], files: { [`${JOBS}/m0000001-aaaa.json`]: job({ jobId: "m0000001-aaaa", status: "done", who: 7, target: "x" }) } },
+];
+
+native("native: job files slack-hub did not write", [
+  { name: "_post-worker: a job file that is not JSON", args: ["_post-worker", "bad.json"], files: { "work/bad.json": "{" }, expect: answers({ stderr: "bad.json: not a job file slack-hub wrote\n", exit: 1 }) },
+  { name: "jobs <id>: a job file that is not JSON", args: ["jobs", "m0000001-aaaa"], files: { [`${JOBS}/m0000001-aaaa.json`]: "{" }, expect: (o) => answers({ stderr: `<tmp>/home/${JOBS}/m0000001-aaaa.json: not a job file slack-hub wrote\n`, exit: 1 })({ ...o, stderr: seps(o.stderr) }) },
+  { name: "jobs: a status that is not a string", args: ["jobs"], files: { [`${JOBS}/m0000001-aaaa.json`]: job({ jobId: "m0000001-aaaa", status: 5 }) }, expect: (o) => answers({ stderr: `<tmp>/home/${JOBS}/m0000001-aaaa.json: not a job file slack-hub wrote\n`, exit: 1 })({ ...o, stderr: seps(o.stderr) }) },
+]);
+
 const HANDED_BACK: Route[] = [
-  { name: "_post-worker: no such job file (bun's own words)", args: ["_post-worker", "nope.json"] },
-  { name: "_post-worker: a job file that is not JSON", args: ["_post-worker", "bad.json"], files: { "work/bad.json": "{" } },
-  { name: "jobs <id>: a job file that is not JSON", args: ["jobs", "m0000001-aaaa"], files: { [`${JOBS}/m0000001-aaaa.json`]: "{" } },
-  { name: "jobs: a status that is not a string", args: ["jobs"], files: { [`${JOBS}/m0000001-aaaa.json`]: job({ jobId: "m0000001-aaaa", status: 5 }) } },
 ];
 
 jobsParity("parity: --async queues the command", QUEUE);
 jobsParity("parity: --async that queues nothing", NOT_QUEUED);
 jobsParity("parity: jobs", JOBS_CASES);
 jobsParity("parity: _post-worker", WORKER);
+jobsParity("parity: jobs and the worker, formerly handed back", FORMERLY_HANDED_BACK);
 handedBack("parity: jobs and the worker hand back", HANDED_BACK);

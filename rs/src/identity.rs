@@ -98,7 +98,9 @@ pub fn list_identities(cfg: &Config) -> Result<Vec<(String, Identity)>, Fail> {
                 Ok(None) | Err(Fail::Error(_)) => continue,
                 Err(Fail::HandBack) => return Err(Fail::HandBack),
             };
-            identities_from(&settings::parse(&text)?, &mut out);
+            // A file bun fails on is skipped (`catch { continue; }`).
+            let Ok(raw) = settings::parse(&text) else { continue };
+            identities_from(&raw, &mut out);
         }
     }
     Ok(out)

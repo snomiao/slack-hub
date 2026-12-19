@@ -2,15 +2,13 @@
 //! commands over it: `slack inbox ls`, `slack inbox nudge` and `slack done`
 //! (ts/cli.ts 6889-6987).
 //!
-//! An inbox file is read as `Bun.YAML.parse` reads it (rs/src/yaml.rs); one
-//! the reader cannot prove it reads alike hands the invocation back, since
-//! bun might list it or skip it. `inbox nudge --eyes` puts 👀 on what waits
-//! (a reactions.add POST, after which nothing is handed back) and records
-//! `nudged_at` (markNudged). `inbox listen` polls inbox/ every 500 ms until
-//! its --timeout, printing each new entry once (an inbox file the reader
-//! cannot prove, once something is printed, ends it: rs/src/out.rs). Each
-//! command is a `Native::Handler`. `deliver` is ts/inbox.ts's, for
-//! `slack stream --inbox`.
+//! An inbox file is read as `Bun.YAML.parse` reads it (rs/src/yaml.rs, bun's
+//! parser); one that cannot be read or parsed is skipped, as listDir skips
+//! it. `inbox nudge --eyes` puts 👀 on what waits and records `nudged_at`
+//! (markNudged). `inbox listen` polls inbox/ every 500 ms until its
+//! --timeout, printing each new entry once. Each command is a
+//! `Native::Handler`. `deliver` is ts/inbox.ts's, for `slack stream --inbox`:
+//! it returns its errors, never a hand-back of its own.
 
 use crate::alias::truthy as arg;
 use crate::api::{self, Api};
@@ -19,7 +17,7 @@ use crate::scope::{self, Fail};
 use crate::settings::{self, Scope};
 use crate::yaml::{self, Js, Obj};
 use crate::yargs::Argv;
-use crate::{cli, gate, js, js_fallback, nodepath, out, realtime};
+use crate::{gate, js, nodepath, out, realtime};
 use serde_json::{json, Value};
 
 /// One file of inbox/ (ts/inbox.ts Listed<InboxEntry>).
@@ -58,13 +56,14 @@ fn js_sort(names: &mut [String]) {
 
 /// ts/inbox.ts listDir: the `*.yml` files of `dir` that hold an entry (an
 /// object with a string under each of `keys`), by file name. A file that
-/// cannot be read, or holds no entry, is skipped, as the JavaScript skips it.
+/// cannot be read or parsed, or holds no entry, is skipped, as the
+/// JavaScript skips it (a name that is not UTF-8 is as readdirSync spells it,
+/// U+FFFD for what is not, and then is not there to read).
 pub fn list_dir(dir: &str, keys: &[&str]) -> Result<Vec<Listed>, Fail> {
     let Ok(read) = std::fs::read_dir(dir) else { return Ok(Vec::new()) };
     let mut names = Vec::new();
-    for e in read {
-        let e = e.map_err(|_| Fail::HandBack)?;
-        let name = e.file_name().into_string().map_err(|_| Fail::HandBack)?;
+    for e in read.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
         if name.ends_with(".yml") {
             names.push(name);
         }
@@ -73,12 +72,8 @@ pub fn list_dir(dir: &str, keys: &[&str]) -> Result<Vec<Listed>, Fail> {
     let mut out = Vec::new();
     for f in names {
         let p = settings::join(dir, &f);
-        let text = match settings::read_file(&p) {
-            Ok(Some(t)) => t,
-            Ok(None) | Err(settings::Fail::Error(_)) => continue,
-            Err(settings::Fail::HandBack) => return Err(Fail::HandBack),
-        };
-        let Js::Obj(entry) = settings::parse(&text)? else { continue };
+        let Ok(Some(text)) = settings::read_file(&p) else { continue };
+        let Ok(Js::Obj(entry)) = settings::parse(&text) else { continue };
         if !keys.iter().all(|k| matches!(entry.get(k), Some(Js::Str(_)))) {
             continue;
         }
@@ -113,29 +108,43 @@ fn names(file: &str, r: &str, win: bool) -> bool {
 /// and text), by file name, then by `Number(ts)`.
 pub fn list_inbox(scope: &Scope) -> Result<Vec<Listed>, Fail> {
     let out = list_dir(&settings::join(&scope.dir, "inbox"), &["ts", "channel", "text"])?;
-    // `(a, b) => Number(a.ts) - Number(b.ts)`: with a NaN in it the comparator
-    // is no order, and what JavaScriptCore's sort makes of it is its own.
-    let keys: Vec<f64> = out.iter().map(|i| js::string_to_number(i.str("ts"))).collect();
-    if out.len() > 1 && keys.iter().any(|k| !k.is_finite()) {
-        return Err(Fail::HandBack);
-    }
-    let mut keyed: Vec<(f64, Listed)> = keys.into_iter().zip(out).collect();
-    keyed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut keyed: Vec<(f64, Listed)> = out.into_iter().map(|i| (js::string_to_number(i.str("ts")), i)).collect();
+    sort_by_ts(&mut keyed);
     Ok(keyed.into_iter().map(|(_, l)| l).collect())
+}
+
+/// `(a, b) => Number(a.ts) - Number(b.ts)`, a stable sort. With a ts that is
+/// no number (NaN) the comparator is no order, and where JavaScriptCore's
+/// sort puts such an entry is its own: here those come last, in the order of
+/// their names (Rust-only).
+fn sort_by_ts<T>(keyed: &mut [(f64, T)]) {
+    // `Infinity - Infinity` is NaN too: equal infinities are kept in order.
+    keyed.sort_by(|a, b| match (a.0.is_nan(), b.0.is_nan()) {
+        (false, false) => a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal),
+        (x, y) => x.cmp(&y),
+    });
 }
 
 /// ts/inbox.ts markDone: move an inbox entry to archived/, found by its
 /// message ts, or by its file's path or name (with or without `.yml`).
 pub fn mark_done(scope: &Scope, r: &str) -> Result<Option<String>, Fail> {
+    mark_done_ref(scope, &Js::Str(r.to_string()))
+}
+
+/// markDone with a ref of any type (an outbox entry's `in_reply_to`): the
+/// regex and the file names see `String(ref)`; a ts matches only a string.
+pub fn mark_done_ref(scope: &Scope, given: &Js) -> Result<Option<String>, Fail> {
     let items = list_inbox(scope)?;
+    let text = given.js_string();
+    let r = text.as_str();
     let hit = if settings::is_ts(r) {
-        items.iter().find(|i| i.str("ts") == r)
+        // `i.entry.ts === ref`: entries' ts are strings.
+        items.iter().find(|i| matches!(given, Js::Str(_)) && i.str("ts") == r)
     } else {
         items.iter().find(|i| names(&i.file, r, nodepath::WIN))
     };
     let Some(hit) = hit else { return Ok(None) };
     let to = settings::join(&settings::join(&scope.dir, "archived"), &base_name(&hit.file));
-    js_fallback::commit();
     std::fs::rename(&hit.file, &to).map_err(|e| scope::rename_error(&e, &hit.file, &to))?;
     Ok(Some(to))
 }
@@ -183,7 +192,7 @@ fn write_inbox(scope: &Scope, m: &Incoming, alias: &str, now: &str, known: &[&st
     if std::path::Path::new(&inbox).exists() || std::path::Path::new(&settings::join(&scope.dir, &format!("archived/{name}"))).exists() {
         return Ok(false);
     }
-    let r = crate::redact::redact(m.text, known).map_err(|_| Fail::HandBack)?;
+    let r = crate::redact::redact(m.text, known);
     let mut e = Obj::default();
     e.set("ts".into(), Js::Str(m.ts.into()));
     e.set("channel".into(), Js::Str(m.channel_id.into()));
@@ -210,7 +219,9 @@ fn write_inbox(scope: &Scope, m: &Incoming, alias: &str, now: &str, known: &[&st
 /// ts/inbox.ts deliver: `m` into the inbox/ of every registered scope that
 /// subscribes its thread (one file per scope); a new top-level message in a
 /// channel a scope's settings.yml `auto_subscribe`s, and nobody subscribes,
-/// is subscribed there first (`t-<ts>`). The scope dirs written to.
+/// is subscribed there first (`t-<ts>`). The scope dirs written to; a
+/// failure is the error the JavaScript would throw (stream --inbox reports
+/// it).
 pub fn deliver(cfg: &crate::config::Config, m: &Incoming, now: &str, known: &[&str]) -> Result<Vec<String>, Fail> {
     let scopes = scope::registered_scopes(cfg)?;
     let root = m.thread_ts.unwrap_or(m.ts);
@@ -329,7 +340,7 @@ fn cmd_nudge(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
             match api.reaction_add(&token, i.str("channel"), &json!(i.str("ts")), "eyes", cookie.as_deref()) {
                 Ok(_) => {}
                 // What only the JavaScript's runtime would put in words.
-                Err(api::Fail::HandBack) => out::hand_back(),
+                Err(api::Fail::HandBack) => return Err(Fail::HandBack),
                 Err(e) if e.message().contains("already_reacted") => {}
                 Err(e) => {
                     out::err(&format!("⚠ {}:{}: could not add 👀: {}", i.str("channel"), i.str("ts"), gate::friendly_slack_error(&e.message())));
@@ -373,31 +384,33 @@ fn cmd_nudge(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
 /// have passed; filtered by --thread (its root), --alias and --from.
 fn cmd_listen(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
     let scope = settings::find_scope(&ready.cfg)?;
-    let thread = match cli::opt_str(argv, "thread").ok_or(Fail::HandBack)? {
-        Some(t) if !t.is_empty() => Some(t),
-        _ => None,
+    // `!argv.thread || root === argv.thread`: a filter is `None` when not
+    // truthy; one given twice (an array, equal to no string) lets nothing by.
+    let filter = |key: &str| -> Option<Option<String>> {
+        match argv.get(key) {
+            v if !js::truthy(v) => None,
+            Some(Value::String(s)) => Some(Some(s.clone())),
+            Some(Value::Number(n)) => Some(Some(js::to_string(Some(&Value::Number(n.clone()))))),
+            _ => Some(None),
+        }
     };
-    let alias = match cli::opt_str(argv, "alias").ok_or(Fail::HandBack)? {
-        Some(a) if !a.is_empty() => Some(a),
-        _ => None,
-    };
+    let (thread, alias) = (filter("thread"), filter("alias"));
     // `argv.from?.length ? new Set(argv.from.map(String)) : undefined`.
     let from: Option<Vec<String>> = match argv.get("from") {
-        None | Some(Value::Null) => None,
-        Some(Value::Array(a)) if a.is_empty() => None,
-        Some(Value::Array(a)) => Some(a.iter().map(|v| v.as_str().map(str::to_string)).collect::<Option<_>>().ok_or(Fail::HandBack)?),
-        Some(_) => return Err(Fail::HandBack),
+        Some(Value::Array(a)) if !a.is_empty() => Some(a.iter().map(|v| js::to_string(Some(v))).collect()),
+        _ => None,
     };
-    let timeout = argv.get("timeout").and_then(Value::as_f64).filter(|t| t.is_finite()).ok_or(Fail::HandBack)?;
-    let is = |v: Option<&Js>, want: &str| matches!(v, Some(Js::Str(s)) if s == want);
+    // `argv.timeout * 1000`: NaN or Infinity keep it listening for good.
+    let timeout = js::to_number(argv.get("timeout"));
+    let is = |v: Option<&Js>, want: &Option<String>| matches!((v, want), (Some(Js::Str(s)), Some(w)) if s == w);
     let wanted = |e: &Obj| {
         let root = match e.get("thread_ts") {
             None | Some(Js::Null) => e.get("ts"),
             t => t,
         };
-        thread.as_deref().is_none_or(|t| is(root, t))
-            && alias.as_deref().is_none_or(|a| is(e.get("alias"), a))
-            && from.as_ref().is_none_or(|f| f.iter().any(|u| is(e.get("user"), u)))
+        thread.as_ref().is_none_or(|t| is(root, t))
+            && alias.as_ref().is_none_or(|a| is(e.get("alias"), a))
+            && from.as_ref().is_none_or(|f| f.iter().any(|u| is(e.get("user"), &Some(u.clone()))))
     };
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     if arg(argv, "new-only") {
@@ -418,21 +431,22 @@ fn cmd_listen(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
             return Ok(0);
         }
         // Files land by rename, so a short poll is enough.
-        std::thread::sleep(std::time::Duration::from_millis(realtime::timer_ms(500f64.min(0f64.max(until - now))) as u64));
+        // `Math.min(500, Math.max(0, until - Date.now()))`: NaN stays NaN.
+        let left = until - now;
+        let delay = if left.is_nan() { f64::NAN } else { 500f64.min(0f64.max(left)) };
+        std::thread::sleep(std::time::Duration::from_millis(realtime::timer_ms(delay) as u64));
     }
 }
 
 /// `done`: move inbox entries to archived/ without replying; exit 2 when any
 /// is not there.
 fn cmd_done(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
-    // `argv.ref as string[]`.
+    // `argv.ref as string[]` (yargs gives strings for the `<ref..>` it demands).
     let refs: Vec<String> = match argv.get("ref") {
-        Some(Value::Array(a)) => a.iter().map(|v| v.as_str().map(str::to_string)).collect::<Option<_>>().ok_or(Fail::HandBack)?,
-        _ => return Err(Fail::HandBack),
+        Some(Value::Array(a)) => a.iter().map(|v| js::to_string(Some(v))).collect(),
+        v => vec![js::to_string(v)],
     };
     let scope = settings::find_scope(&ready.cfg)?;
-    // What each mark_done reads: every hand-back is decided before the first move.
-    list_inbox(&scope)?;
     let mut missing = 0;
     for r in &refs {
         match mark_done(&scope, r)? {
@@ -449,6 +463,13 @@ fn cmd_done(ready: &Ready, argv: &Argv) -> Result<i32, Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sorts_numbers_first_and_stable() {
+        let mut k = vec![(f64::NAN, 'a'), (2.0, 'b'), (1.0, 'c'), (f64::NAN, 'd'), (f64::INFINITY, 'e'), (1.0, 'f')];
+        sort_by_ts(&mut k);
+        assert_eq!(k.iter().map(|x| x.1).collect::<String>(), "cfbead");
+    }
 
     #[test]
     fn rounds_as_math_round() {
