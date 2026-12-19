@@ -26,24 +26,21 @@ use serde_json::Value;
 struct Opts {
     /// `argv.target` when it is truthy.
     target: Option<String>,
-    limit: f64,
+    /// `argv.limit` as it is (see `cli::num`).
+    limit: Value,
     jsonl: bool,
     unreplied: bool,
 }
 
-/// The handler's argv; `None` hands back what this port does not answer
-/// (an option given twice, an odd workspace).
+/// The handler's argv. `argv.json ? "jsonl" : argv.format`: the array of a
+/// `--format` given twice is no "jsonl", so text. `None` only for a
+/// workspace `cli::workspace` does not answer.
 fn opts(argv: &Argv) -> Option<Opts> {
     cli::workspace(argv)?;
-    let jsonl = cli::flag(argv, "json") || match argv.str("format")? {
-        "text" => false,
-        "jsonl" => true,
-        _ => return None,
-    };
     Some(Opts {
-        target: cli::opt_str(argv, "target")?.filter(|t| !t.is_empty()),
-        limit: cli::number(argv, "limit")?,
-        jsonl,
+        target: argv.str("target").filter(|t| !t.is_empty()).map(str::to_string),
+        limit: cli::num(argv, "limit"),
+        jsonl: cli::flag(argv, "json") || argv.str("format") == Some("jsonl"),
         unreplied: cli::flag(argv, "unreplied"),
     })
 }
@@ -55,14 +52,19 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     // `slack read <alias>`: the thread (or channel) it names.
     let alias = match settings::lookup_alias(&ready.cfg, target) {
         Ok(a) => a,
+        // Passed on from rs/src/settings.rs.
         Err(settings::Fail::HandBack) => out::hand_back(),
         Err(settings::Fail::Error(m)) => cli::fail(&m),
     };
     let format = if o.jsonl { Format::Jsonl } else { Format::Text };
     match alias {
         Some(a) => match a.sub.thread_ts.as_deref() {
-            // Math.max(argv.limit, 100)
-            Some(ts) => cli::serve(ready, |api, token, cookie| thread::cmd_thread(api, token, &a.sub.channel, ts, o.limit.max(100.0), format, cookie, None)),
+            Some(ts) => {
+                // Math.max(argv.limit, 100)
+                let n = js::to_number(Some(&o.limit));
+                let limit = js::num_to_string(if n.is_nan() { n } else { n.max(100.0) });
+                cli::serve(ready, |api, token, cookie| thread::cmd_thread(api, token, &a.sub.channel, ts, &limit, format, cookie, None))
+            }
             None => cli::serve(ready, |api, token, cookie| cmd_msgs_target(api, token, &a.sub.channel, &o, cookie)),
         },
         None => cli::serve(ready, |api, token, cookie| cmd_msgs_target(api, token, target, &o, cookie)),
@@ -89,7 +91,7 @@ fn filter_unreplied(api: &Api, token: &str, channel: &str, msgs: Vec<Value>, sel
 
 /// ts/cli.ts cmdMsgsTarget.
 fn cmd_msgs_target(api: &Api, token: &str, target: &str, o: &Opts, cookie: Option<&str>) -> Result<Vec<String>, Fail> {
-    let limit = js::num_to_string(o.limit);
+    let limit = js::to_string(Some(&o.limit));
     let parsed = target::parse_slack_permalink(target);
     let channel = resolve::resolve_channel(api, token, target, cookie)?;
     let mut msgs = match parsed.and_then(|p| p.thread_ts) {
@@ -120,7 +122,7 @@ fn cmd_msgs_target(api: &Api, token: &str, target: &str, o: &Opts, cookie: Optio
 /// passed anywhere: a desktop token gets resolveCookie()'s.
 fn cmd_msgs(api: &Api, token: &str) -> Result<(), Fail> {
     let mut channels: Vec<Value> = list_conversations(api, token, None)?.iter().map(record).filter(|c| js::get(Some(c), "is_member") == Some(&Value::Bool(true))).collect();
-    sort_desc_by_number(&mut channels, |c| js::to_number(js::coalesce(js::get(Some(c), "updated"), Some(&Value::from(0)))))?;
+    sort_desc_by_number(&mut channels, |c| js::to_number(js::coalesce(js::get(Some(c), "updated"), Some(&Value::from(0)))));
     channels.truncate(10);
     let mut fmt = Fmt::new(api, Cache::new(api.cfg().home().join(".config/slack-cli/cache.json")));
     for ch in &channels {
@@ -149,6 +151,7 @@ fn cmd_msgs(api: &Api, token: &str) -> Result<(), Fail> {
         for m in &msgs {
             let who = fmt.display_user(token, m);
             let raw = js::get(Some(m), "text").and_then(Value::as_str).unwrap_or("").split('\n').next().unwrap_or("").to_string();
+            // Passed on from rs/src/msgfmt.rs, which answers every id.
             if !msgfmt::mentions_safe(&raw) {
                 return Err(Fail::HandBack);
             }
@@ -162,18 +165,19 @@ fn cmd_msgs(api: &Api, token: &str) -> Result<(), Fail> {
 #[cfg(test)]
 mod tests {
     use super::opts;
+    use crate::js;
     use crate::yargs::handler_argv;
 
     #[test]
     fn values() {
         let p = |a: &[&str]| handler_argv(&[&["read"], a].concat()).and_then(|argv| opts(&argv));
         let o = p(&[]).unwrap();
-        assert_eq!((o.target, o.limit, o.jsonl, o.unreplied), (None, 20.0, false, false));
+        assert_eq!((o.target, js::to_string(Some(&o.limit)), o.jsonl, o.unreplied), (None, "20".into(), false, false));
         assert_eq!(p(&[""]).unwrap().target, None);
         let o = p(&["#general", "-n", "5", "--format", "jsonl", "--unreplied"]).unwrap();
-        assert_eq!((o.target.as_deref(), o.limit, o.jsonl, o.unreplied), (Some("#general"), 5.0, true, true));
+        assert_eq!((o.target.as_deref(), js::to_string(Some(&o.limit)), o.jsonl, o.unreplied), (Some("#general"), "5".into(), true, true));
         assert!(p(&["x", "--json"]).unwrap().jsonl);
-        assert!(p(&["x", "-n", "1", "-n", "2"]).is_none());
-        assert!(p(&["x", "--format", "text", "--format", "jsonl"]).is_none());
+        assert_eq!(js::to_string(Some(&p(&["x", "-n", "1", "-n", "2"]).unwrap().limit)), "1,2");
+        assert!(!p(&["x", "--format", "text", "--format", "jsonl"]).unwrap().jsonl);
     }
 }

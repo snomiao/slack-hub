@@ -1,8 +1,7 @@
 //! `slack channel ls` and `slack channel get` (group aliases `channels`,
 //! `ch`; `ls` also as `list`): ts/cli.ts cmdChannels and the inline `get`
 //! handler, as main.rs' NATIVE table dispatches them (yargs.rs has parsed the
-//! command line, the middleware has run); the option values `ls_opts` does
-//! not answer stay with the JavaScript. The group's writes (`invite`,
+//! command line, the middleware has run). The group's writes (`invite`,
 //! `create`, `rename`) are in rs/src/channel_write.rs.
 //! tests/parity/channels-users.test.ts holds the proof.
 
@@ -15,28 +14,24 @@ use crate::{js, out};
 use serde_json::{Map, Value};
 
 struct LsOpts {
-    limit: usize,
-    filter: Option<String>,
+    /// `argv.limit` as it is (see `cli::num`).
+    limit: Value,
+    /// `argv.filter`: a string, or the array of one given twice.
+    filter: Option<Value>,
     all: bool,
     jsonl: bool,
 }
 
 /// `channel ls`'s argv: `cmdChannels(tok, argv.limit, argv.filter, argv.all,
-/// argv.json ? "jsonl" : argv.format, ck)`. `None` hands back a value this
-/// port does not answer (a limit that is not a whole number, a filter or a
-/// format given twice, an odd workspace).
+/// argv.json ? "jsonl" : argv.format, ck)`. `None` only for a workspace
+/// `cli::workspace` does not answer.
 fn ls_opts(argv: &Argv) -> Option<LsOpts> {
     cli::workspace(argv)?;
-    let filter = match argv.get("filter") {
-        None => None,
-        Some(Value::String(f)) => Some(f.clone()),
-        Some(_) => return None,
-    };
     Some(LsOpts {
-        limit: cli::count(argv, "limit")?,
-        filter,
-        all: cli::boolean(argv, "all")?,
-        jsonl: cli::boolean(argv, "json")? || argv.str("format")? == "jsonl",
+        limit: cli::num(argv, "limit"),
+        filter: argv.get("filter").filter(|v| !v.is_null()).cloned(),
+        all: cli::flag(argv, "all"),
+        jsonl: cli::flag(argv, "json") || argv.str("format") == Some("jsonl"),
     })
 }
 
@@ -83,44 +78,70 @@ pub fn record(v: &Value) -> Value {
 
 /// `list.sort((a, b) => Number(key(b)) - Number(key(a)))`: newest first.
 /// With every key a finite number the comparator is consistent, and JSC's
-/// sort is stable, so any stable sort gives its order; a NaN or an infinity
-/// would make the order JSC's own, which is handed back.
-pub fn sort_desc_by_number(list: &mut [Value], key: impl Fn(&Value) -> f64) -> Result<(), Fail> {
+/// sort is stable, so any stable sort gives its order. With a NaN or an
+/// infinity among them (`updated: "soon"`) the comparator says NaN, which is
+/// no order: the order is then the one JavaScriptCore's binary insertion
+/// sort gives (`comparator(item, list[mid]) < 0` sends it left), which is
+/// JSC's own up to seven items; past that JSC first looks for a run, which
+/// this does not, so longer lists can come out otherwise there.
+pub fn sort_desc_by_number(list: &mut [Value], key: impl Fn(&Value) -> f64) {
     if list.len() < 2 {
-        return Ok(());
+        return;
     }
     let keyed: Vec<f64> = list.iter().map(&key).collect();
-    if keyed.iter().any(|k| !k.is_finite()) {
-        return Err(Fail::HandBack);
-    }
     let mut order: Vec<usize> = (0..list.len()).collect();
-    order.sort_by(|&a, &b| keyed[b].partial_cmp(&keyed[a]).unwrap_or(std::cmp::Ordering::Equal));
+    if keyed.iter().all(|k| k.is_finite()) {
+        order.sort_by(|&a, &b| keyed[b].partial_cmp(&keyed[a]).unwrap_or(std::cmp::Ordering::Equal));
+    } else {
+        // comparator(a, b) = key(b) - key(a)
+        let less = |a: usize, b: usize| keyed[b] - keyed[a] < 0.0;
+        for i in 1..order.len() {
+            let v = order[i];
+            let (mut lo, mut hi) = (0, i);
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                if less(v, order[mid]) {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            order[lo..=i].rotate_right(1);
+        }
+    }
     let sorted: Vec<Value> = order.into_iter().map(|i| list[i].clone()).collect();
     list.clone_from_slice(&sorted);
-    Ok(())
 }
 
 /// ts/cli.ts cmdChannels.
 fn answer_ls(api: &Api, token: &str, cookie: Option<&str>, o: &LsOpts) -> Result<Vec<String>, Fail> {
-    let filter = o.filter.as_deref().map(resolve::lower).transpose()?;
+    // `if (!filter)`, then `filter.toLowerCase()` for each channel kept so
+    // far: the array of a --filter given twice has no such method.
+    let filter: Option<Result<String, ()>> = match &o.filter {
+        Some(Value::String(f)) if !f.is_empty() => Some(Ok(resolve::lower(f)?)),
+        Some(v) if js::truthy(Some(v)) => Some(Err(())),
+        _ => None,
+    };
     let mut channels = Vec::new();
     for c in list_conversations(api, token, cookie)?.iter().map(record) {
         if !o.all && js::get(Some(&c), "is_member") != Some(&Value::Bool(true)) {
             continue;
         }
-        if let Some(f) = filter.as_deref().filter(|f| !f.is_empty()) {
+        if let Some(f) = &filter {
+            let Ok(f) = f else { return Err(cli::not_a_function("filter.toLowerCase", "filter.toLowerCase()")) };
             let name = match js::get(Some(&c), "name") {
                 Some(Value::String(n)) => n.as_str(),
                 _ => "",
             };
+            // `None` (passed on as it is) where rs/src/js.rs is not sure of the lower case.
             if !resolve::lower_name(name)?.includes(f).ok_or(Fail::HandBack)? {
                 continue;
             }
         }
         channels.push(c);
     }
-    sort_desc_by_number(&mut channels, |c| js::to_number(js::coalesce(js::get(Some(c), "updated"), Some(&Value::from(0)))))?;
-    channels.truncate(o.limit);
+    sort_desc_by_number(&mut channels, |c| js::to_number(js::coalesce(js::get(Some(c), "updated"), Some(&Value::from(0)))));
+    cli::slice_to(&mut channels, js::to_number(Some(&o.limit)));
     if o.jsonl {
         return Ok(channels.iter().map(js::stringify).collect());
     }
@@ -186,28 +207,39 @@ mod tests {
         handler_argv(&[&["channel", "ls"], a].concat()).and_then(|argv| ls_opts(&argv))
     }
 
+    fn ids(v: &[Value]) -> Vec<&str> {
+        v.iter().map(|c| c["id"].as_str().unwrap()).collect()
+    }
+
     #[test]
     fn values() {
         let o = ls(&["-n", "5", "-f", "gen", "--all", "--format", "jsonl", "-w", "acme"]).unwrap();
-        assert_eq!((o.limit, o.filter.as_deref(), o.all, o.jsonl), (5, Some("gen"), true, true));
+        assert_eq!((js::to_string(Some(&o.limit)), o.filter, o.all, o.jsonl), ("5".into(), Some(Value::from("gen")), true, true));
         let o = ls(&["--json", "--format=text"]).unwrap();
-        assert!(o.jsonl && o.limit == 200 && !o.all);
+        assert!(o.jsonl && js::to_string(Some(&o.limit)) == "200" && !o.all);
         let o = ls(&["-n5", "--all", "false", "-f"]).unwrap();
-        assert_eq!((o.limit, o.all, o.filter.as_deref()), (5, false, Some("")));
-        for bad in [&["--limit", "abc"][..], &["-n", "1.5"], &["-f", "a", "-f", "b"]] {
-            assert!(ls(bad).is_none(), "{bad:?}");
-        }
+        assert_eq!((js::to_string(Some(&o.limit)), o.all, o.filter), ("5".into(), false, Some(Value::from(""))));
+        assert_eq!(js::to_string(Some(&ls(&["-n", "1.5"]).unwrap().limit)), "1.5");
+        assert_eq!(ls(&["-f", "a", "-f", "b"]).unwrap().filter, Some(serde_json::json!(["a", "b"])));
         let get = |a: &[&str]| handler_argv(&[&["channel", "get"], a].concat()).and_then(|argv| get_opts(&argv));
         assert_eq!(get(&["general", "--as-user"]).as_deref(), Some("general"));
     }
 
     #[test]
     fn newest_first_and_stable() {
+        let key = |c: &Value| js::to_number(js::coalesce(js::get(Some(c), "updated"), Some(&Value::from(0))));
         let mut v: Vec<Value> = serde_json::from_str(r#"[{"id":"a","updated":1},{"id":"b"},{"id":"c","updated":"3"},{"id":"d","updated":1}]"#).unwrap();
-        sort_desc_by_number(&mut v, |c| js::to_number(js::coalesce(js::get(Some(c), "updated"), Some(&Value::from(0))))).ok().unwrap();
-        let ids: Vec<&str> = v.iter().map(|c| c["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["c", "a", "d", "b"]);
-        let mut nan: Vec<Value> = serde_json::from_str(r#"[{"updated":"x"},{"updated":1}]"#).unwrap();
-        assert!(sort_desc_by_number(&mut nan, |c| js::to_number(c.get("updated"))).is_err());
+        sort_desc_by_number(&mut v, key);
+        assert_eq!(ids(&v), ["c", "a", "d", "b"]);
+        // What bun gives (`[…].sort((a, b) => Number(b.updated ?? 0) - Number(a.updated ?? 0))`).
+        let mut nan: Vec<Value> = serde_json::from_str(r#"[{"id":"a","updated":"x"},{"id":"b","updated":1}]"#).unwrap();
+        sort_desc_by_number(&mut nan, key);
+        assert_eq!(ids(&nan), ["a", "b"]);
+        let mut nan: Vec<Value> = serde_json::from_str(r#"[{"id":"a","updated":1},{"id":"b","updated":"x"},{"id":"c","updated":3},{"id":"d","updated":2},{"id":"e","updated":"y"}]"#).unwrap();
+        sort_desc_by_number(&mut nan, key);
+        assert_eq!(ids(&nan), ["a", "b", "c", "d", "e"]);
+        let mut nan: Vec<Value> = serde_json::from_str(r#"[{"id":"a","updated":1},{"id":"b","updated":3},{"id":"c","updated":"x"},{"id":"d","updated":2},{"id":"e","updated":5},{"id":"f"},{"id":"g","updated":4}]"#).unwrap();
+        sort_desc_by_number(&mut nan, key);
+        assert_eq!(ids(&nan), ["e", "g", "b", "d", "a", "c", "f"]);
     }
 }

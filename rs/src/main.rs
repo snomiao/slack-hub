@@ -78,7 +78,6 @@ mod js;
 mod js_date;
 mod js_fallback;
 mod jsre;
-mod legacy;
 mod lists;
 mod locales;
 mod mentions;

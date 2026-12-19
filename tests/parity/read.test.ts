@@ -407,16 +407,51 @@ const WHO: Case[] = [
 
 // ─────────────────────────────── hand-back ───────────────────────────────
 
+// Values given twice: the TypeScript carries on with the array yargs makes.
+// A limit is written as `String()` writes it ("1,2"), a format array is no
+// format it knows (text), a filter or --since array fails at the first
+// string method called on it, in JavaScriptCore's words.
+const TWICE: Case[] = [
+  { name: "twice: read #general -n 1 -n 2", args: ["read", "#general", "-n", "1", "-n", "2"], fixtures: WORLD, check: histParams("C00000001", "1,2") },
+  { name: "twice: read #general --format text --format jsonl", args: ["read", "#general", "--format", "text", "--format", "jsonl"], fixtures: WORLD },
+  { name: "twice: read <thread alias> -n 1 -n 2", args: ["read", "standup", "-n", "1", "-n", "2"], files: SCOPE, fixtures: WORLD },
+  { name: "twice: thread --since 1 --since 2", args: [...T, "--since", "1", "--since", "2"], fixtures: THREAD_WORLD, check: exits(1) },
+  { name: "twice: thread --since <ISO> --since x", args: [...T, "--since", "2026-05-11T06:01:04.000100", "--since", "x"], fixtures: THREAD_WORLD, check: exits(1) },
+  { name: "twice: thread --format jsonl --format tsv", args: [...T, "--format", "jsonl", "--format", "tsv"], fixtures: THREAD_WORLD },
+  { name: "twice: thread -n 1 -n 2", args: [...T, "-n", "1", "-n", "2"], fixtures: { ...THREAD_WORLD, [repl("C00000001", ROOT, "1,2")]: { ok: true, messages: [PARENT, R1] } } },
+  { name: "twice: dump -d 1 -d 2", args: ["dump", "-d", "1", "-d", "2"], fixtures: DUMP, check: has("stderr", "(cutoff: 1,2d)") },
+  { name: "twice: dump -f a -f b", args: ["dump", "-f", "a", "-f", "b"], fixtures: DUMP, check: exits(1) },
+  { name: "twice: dump -f a -f b, no channel to filter", args: ["dump", "-f", "a", "-f", "b"], fixtures: { [ALL_TYPES]: page("channels", [{ id: "D00000001", is_im: true, is_member: true }]) }, check: exits(0) },
+  { name: "twice: dump -l 1 --limit 2", args: ["dump", "-l", "1", "--limit", "2"], fixtures: { ...DUMP, ...dumpHistory("1,2") } },
+];
+
+// Shapes the TypeScript's runtime settles: an `updated` that is not a number
+// makes the comparator say NaN, and the order is JavaScriptCore's sort's
+// (seven conversations or fewer, which this binary sorts as JSC does); a
+// message from before 1970 is still a local date.
+const ODD_UPDATED = [
+  { id: "C00000001", name: "a", is_member: true, updated: 1 },
+  { id: "C00000002", name: "b", is_member: true, updated: "soon" },
+  { id: "C00000003", name: "c", is_member: true, updated: 3 },
+  { id: "C00000004", name: "d", is_member: true, updated: 2 },
+  { id: "C00000005", name: "e", is_member: true, updated: 5 },
+  { id: "C00000006", name: "f", is_member: true },
+  { id: "C00000007", name: "g", is_member: true, updated: 4 },
+];
+const SHAPES: Case[] = [
+  {
+    name: "read, an `updated` that is not a number", args: ["read"],
+    fixtures: { ...USERS, [ALL_TYPES]: page("channels", ODD_UPDATED), ...Object.assign({}, ...ODD_UPDATED.map((c) => recent(c.id, [{ user: "U00000001", ts: "1.0", text: `in ${c.name}` }]))) },
+  },
+  {
+    name: "dump, an `updated` that is not a number", args: ["dump"],
+    fixtures: { ...USERS, [ALL_TYPES]: page("channels", ODD_UPDATED), ...Object.assign({}, ...ODD_UPDATED.map((c) => ({ [hist(c.id, "200")]: { ok: true, messages: [{ user: "U00000001", ts: ago(HOUR), text: `in ${c.name}` }] } }))) },
+  },
+  { name: "dump, a message from before 1970", args: ["dump", "-d", "30000"], fixtures: { ...DUMP, [hist("C00000002", "200")]: { ok: true, messages: [{ ts: "-86400.000000", text: "old" }] } } },
+  { name: "dump, a message from 1965 in New York", args: ["dump", "-d", "30000"], env: { TZ: "America/New_York" }, fixtures: { ...DUMP, [hist("C00000002", "200")]: { ok: true, messages: [{ ts: "-157766400.000000", text: "old" }] } } },
+];
+
 const HANDED_BACK: Route[] = [
-  // Values given twice: the TypeScript gets an array.
-  ...[
-    ["read", "#general", "-n", "1", "-n", "2"], ["read", "#general", "--format", "text", "--format", "jsonl"],
-    ["thread", "C00000001", ROOT, "--since", "1", "--since", "2"], ["thread", "C00000001", ROOT, "--format", "jsonl", "--format", "tsv"],
-    ["dump", "-d", "1", "-d", "2"], ["dump", "-f", "a", "-f", "b"], ["dump", "-l", "1", "--limit", "2"],
-  ].map((args) => ({ name: `hand-back: ${args.join(" ")}`, args })),
-  // What only the TypeScript's runtime can say.
-  { name: "hand-back: read, an `updated` that is not a number", args: ["read"], fixtures: { [ALL_TYPES]: page("channels", [{ id: "C1", is_member: true, updated: "soon" }, { id: "C2", is_member: true }]) }, requests: "some" },
-  { name: "hand-back: dump, an `updated` that is not a number", args: ["dump"], fixtures: { [ALL_TYPES]: page("channels", [{ id: "C1", is_member: true, updated: "soon" }, { id: "C2", is_member: true }]) }, requests: "some" },
   { name: "hand-back: read, SLACK_HUB_NO_NATIVE=1", args: ["read", "#general"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   { name: "hand-back: dump, SLACK_HUB_NO_NATIVE=1", args: ["dump"], env: { SLACK_HUB_NO_NATIVE: "1" } },
   { name: "hand-back: thread --json, SLACK_HUB_NO_NATIVE=1", args: [...T, "--json"], env: { SLACK_HUB_NO_NATIVE: "1" } },
@@ -462,6 +497,8 @@ parity("parity: read/thread/dump, what JavaScript itself decides", RUNTIME.filte
 native("native: read/thread/dump, JSON serde_json alone does not read", RUNTIME.filter((c) => c.name === "runtime: read, a lone surrogate").map((c) => ({
   ...c, expect: answers({ stdout: '{"ts":null,"user":null,"username":null,"bot_id":null,"thread_ts":null,"text":"\ufffd"}\n', exit: 0 }),
 })));
+parity("parity: read/thread/dump, values given twice", TWICE);
+parity("parity: read/thread/dump, shapes the runtime settles", SHAPES);
 handedBack("parity: read/thread/dump shapes handed back", HANDED_BACK);
 onATerminal("parity: read/dump on a terminal", TERMINAL);
 nativeWithRoot("parity: read/thread/dump installed from npm", INSTALLED);

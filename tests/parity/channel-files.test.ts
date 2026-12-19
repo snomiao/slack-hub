@@ -12,10 +12,9 @@
 // Most cases drop the quiet-hours clock (SLACK_QUIET_TZ=Invalid/Zone); the
 // ones about it keep it, with the runner normalising its minute.
 import { describe, expect } from "../harness.ts";
-import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
+import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync, zstdCompressSync } from "node:zlib";
 import {
   caseTest, ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, onATerminal, run, same,
   type Case, type InlineFixtures, type Outcome, type Route,
@@ -263,6 +262,11 @@ const FILES_LS: Case[] = [
   { name: "files ls: pages as a string", args: ["files", "ls"], fixtures: { "files.list": { ok: true, files: FILES.slice(0, 1), paging: { pages: "2" } } }, check: called("files.list", 2) },
   { name: "files ls: pages not a number", args: ["files", "ls"], fixtures: { "files.list": { ok: true, files: FILES.slice(0, 1), paging: { pages: "many" } } }, check: called("files.list", 1) },
   { name: "files ls: files not a list", args: ["files", "ls"], fixtures: { "files.list": { ok: true, files: "x", paging: null } } },
+  // Given twice: the array, as the query writes it ("a,b"), or failing in parseSlackPermalink.
+  { name: "files ls --type a --type b", args: ["files", "ls", "--type", "a", "--type", "b"], fixtures: { ...WORLD, ...listPage(1, FILES.slice(0, 1), 1, { types: "a,b" }) }, check: has("stdout", "report.pdf") },
+  { name: "files ls -u a -u b", args: ["files", "ls", "-u", "U00000001", "-u", "U00000002"], fixtures: { ...WORLD, ...listPage(1, FILES.slice(0, 1), 1, { user: "U00000001,U00000002" }) } },
+  { name: "files ls -c a -c b", args: ["files", "ls", "-c", "#general", "-c", "#random"], fixtures: FILES_FX, check: all(exits(1), noRequests) },
+  { name: "files ls -l 1 -l 2: one page, nothing shown", args: ["files", "ls", "-l", "1", "-l", "2"], fixtures: PAGED, check: all(called("files.list", 1), (o) => expect(o.stdout).toBe("")) },
   { name: "files ls: numbers as JSON.stringify writes them", args: ["files", "ls", "--json"], fixtures: { "files.list": { __raw: '{"ok":true,"files":[{"id":"F1","size":1.0,"created":12345678901234567890,"2":"x","user":-0}]}' } }, check: has("stdout", '"size":1,') },
 ];
 
@@ -307,6 +311,22 @@ const DOWNLOAD: Case[] = [
   { name: "download: 201 is ok", args: ["download", "F00000002"], fixtures: dlWith({ name: "c.txt" }, { __status: 201, __raw: "made" }), check: file("work/c.txt", "made") },
   { name: "download: no answer", args: ["download", "F00000002"], fixtures: fileInfo("F00000002", { url_private: "http://127.0.0.1:1/x" }), check: all(exits(1), has("stderr", "Slack request failed on the download: no answer from http://127.0.0.1:1")) },
   { name: "download: a URL that is none", args: ["download", "F00000002"], fixtures: fileInfo("F00000002", { url_private: "not a url" }), check: has("stderr", "Slack request failed on the download: no answer from not a url") },
+  // What fetch decodes, decoded here too.
+  { name: "download: a gzip-encoded body", args: ["download", "F00000002"], fixtures: dlWith({ name: "g.txt" }, { __rawBase64: gzipSync("zipped").toString("base64"), __headers: { "content-encoding": "gzip" } }), check: file("work/g.txt", "zipped") },
+  { name: "download: a deflate-encoded body", args: ["download", "F00000002"], fixtures: dlWith({ name: "d.txt" }, { __rawBase64: deflateSync("deflated").toString("base64"), __headers: { "content-encoding": "deflate" } }), check: file("work/d.txt", "deflated") },
+  { name: "download: a raw deflate body", args: ["download", "F00000002"], fixtures: dlWith({ name: "d.txt" }, { __rawBase64: deflateRawSync("raw deflated").toString("base64"), __headers: { "content-encoding": "deflate" } }) },
+  { name: "download: a br-encoded body", args: ["download", "F00000002"], fixtures: dlWith({ name: "b.txt" }, { __rawBase64: brotliCompressSync("brotli").toString("base64"), __headers: { "content-encoding": "br" } }), check: file("work/b.txt", "brotli") },
+  { name: "download: a zstd-encoded body", args: ["download", "F00000002"], fixtures: dlWith({ name: "z.txt" }, { __rawBase64: zstdCompressSync("zstd").toString("base64"), __headers: { "content-encoding": "zstd" } }) },
+  { name: "download: two codings, left as they came", args: ["download", "F00000002"], fixtures: dlWith({ name: "gb.txt" }, { __rawBase64: brotliCompressSync(gzipSync("both")).toString("base64"), __headers: { "content-encoding": "gzip, br" } }) },
+  { name: "download: identity beside gzip, any case", args: ["download", "F00000002"], fixtures: dlWith({ name: "gi.txt" }, { __rawBase64: gzipSync("gi").toString("base64"), __headers: { "content-encoding": "Identity, GZIP" } }), check: file("work/gi.txt", "gi") },
+  { name: "download: an empty gzip body", args: ["download", "F00000002"], fixtures: dlWith({ name: "e.txt" }, { __raw: "", __headers: { "content-encoding": "gzip" } }) },
+  { name: "download: a br body that is not br", args: ["download", "F00000002"], fixtures: dlWith({ name: "n.txt" }, { __raw: "not br", __headers: { "content-encoding": "br" } }), check: exits(1) },
+  { name: "download: an encoding fetch does not know", args: ["download", "F00000002"], fixtures: dlWith({ name: "u.txt" }, { __raw: "plain", __headers: { "content-encoding": "x-unknown" } }) },
+  { name: "download: a gzip body that is not gzip", args: ["download", "F00000002"], fixtures: dlWith({ name: "n.txt" }, { __raw: "not gzip", __headers: { "content-encoding": "gzip" } }), check: exits(1) },
+  { name: "download: a zstd body that is not zstd", args: ["download", "F00000002"], fixtures: dlWith({ name: "n.txt" }, { __raw: "not zstd", __headers: { "content-encoding": "zstd" } }), check: exits(1) },
+  // What writeFileSync throws, in node:fs's words.
+  { name: "download into a directory that is not there", args: ["download", "F00000001", "missing/x.txt"], fixtures: DL_FX, check: exits(1) },
+  { name: "download: a path past a file", args: ["download", "F00000001", "a.txt/x"], files: { "work/a.txt": "" }, fixtures: DL_FX, check: exits(1) },
   { name: "download: a path with a space and past ASCII", args: ["download", "F00000002"], fixtures: { ...fileInfo("F00000002", { name: "s.txt", url_private: "{mock}/dl/a b/ü.txt?x=1 2" }), [k("dl/a%20b/%C3%BC.txt", { x: "1 2" })]: { __raw: "spaced" } }, check: file("work/s.txt", "spaced") },
 ];
 
@@ -327,6 +347,11 @@ const UPLOAD: Case[] = [
   { name: "upload: an ISO ts without its fraction", args: ["upload", "#general:2023-11-14T22:13:20Z", "a.txt"], files: TXT, fixtures: WORLD, check: exits(1) },
   { name: "upload: --channel-id skips the lookup", args: ["upload", "#whatever", "a.txt", "--channel-id", "C00000002"], files: TXT, fixtures: WORLD, check: notCalled("conversations.list") },
   { name: "upload: to yourself", args: ["upload", "@me", "a.txt"], files: TXT, fixtures: WORLD, check: has("stderr", 'Warning: "@me" is a DM to yourself — Slack will NOT notify you of your own upload.') },
+  // Given twice: the array the TypeScript carries on with.
+  { name: "upload --title twice", args: ["upload", "#general", "a.txt", "--title", "a", "--title", "b"], files: TXT, fixtures: WORLD, check: has("stdout", "  Title: a,b\n") },
+  { name: "upload --channel-id twice", args: ["upload", "#general", "a.txt", "--channel-id", "C1", "--channel-id", "C2"], files: TXT, fixtures: WORLD, check: exits(1) },
+  { name: "upload --channel-id twice, without an identity", args: ["upload", "#general", "a.txt", "--channel-id", "C1", "--channel-id", "C2"], files: TXT, fixtures: { ...WORLD, "auth.test": { ok: false, error: "invalid_auth" } } },
+  { name: "upload: a directory, its size as stat gives it", args: ["upload", "#general", "docs"], files: TXT, fixtures: WORLD, check: has("stdout", "  File:  docs\n") },
   { name: "upload: an alias", args: ["upload", "standup", "a.txt"], files: { ...TXT, "work/.slack-hub/settings.yml": 'subscriptions:\n  standup: { channel: C00000001, thread_ts: "1700000000.000100" }\n' }, fixtures: WORLD, check: has("stdout", "  To:    C00000001 (thread 1700000000.000100)") },
   { name: "upload: a file that is not there", args: ["upload", "#general", "nope.txt"], files: TXT, fixtures: WORLD, check: all(exits(1), has("stderr", "Error: file not found: nope.txt"), noRequests) },
   { name: "upload: the second file is not there", args: ["upload", "#general", "a.txt", "gone.md", "also-gone"], files: TXT, fixtures: WORLD, check: has("stderr", "Error: file not found: gone.md\n") },
@@ -360,22 +385,18 @@ const UPLOAD_SENT: Case[] = [
   { name: "upload: the second file's upload refused", args: ["upload", "#general", "a.txt", "docs/b.md"], files: TXT, fixtures: fx({ "upload-slot": { __sequence: [{ __raw: "ok" }, { __status: 502 }] } }), check: all(has("stdout", "[1/2] ✓ Uploaded"), has("stderr", "Upload PUT failed: 502 Bad Gateway")) },
   { name: "upload: files.completeUploadExternal refuses", args: ["upload", "#general", "a.txt"], files: TXT, fixtures: fx({ "files.completeUploadExternal": { ok: false, error: "invalid_channel" } }), check: all(exits(1), has("stderr", "Slack error on files.completeUploadExternal: invalid_channel")) },
   { name: "upload: its answer is not JSON", args: ["upload", "#general", "a.txt"], files: TXT, fixtures: fx({ "files.completeUploadExternal": { __raw: "<html>" } }), check: has("stderr", "Slack error on files.completeUploadExternal: the answer (HTTP 200) is not JSON") },
+  // fetch(String(url)) for an upload URL that is not a string.
+  { name: "upload: an upload URL that is not a string", args: ["upload", "#general", "a.txt"], files: TXT, fixtures: urlFx({ ok: true, upload_url: ["x"], file_id: "F1" }), check: exits(1) },
+  // Arrays of an option given twice, into the JSON body as they are.
+  { name: "upload --title twice, sent", args: ["upload", "#general", "a.txt", "--title", "a", "--title", "b"], files: TXT, fixtures: WORLD, check: bodyOf("files.completeUploadExternal", '"title":["a","b"]') },
+  { name: "upload --channel-id twice, sent without an identity", args: ["upload", "#general", "a.txt", "--channel-id", "C1", "--channel-id", "C2"], files: TXT, fixtures: { ...WORLD, "auth.test": { ok: false, error: "invalid_auth" } }, check: bodyOf("files.completeUploadExternal", '"channel_id":["C1","C2"]') },
+  // readFileSync of a directory, after the upload URL is asked for.
+  { name: "upload: a directory, sent", args: ["upload", "#general", "docs"], files: TXT, fixtures: WORLD, check: all(exits(1), called("files.getUploadURLExternal")) },
 ];
 
 // ─────────────────────────────── handed back ───────────────────────────────
 
 const HANDED_BACK: Route[] = [
-  // Options given twice, which the TypeScript would carry on with as arrays.
-  { name: "hand-back: files ls --type a --type b", args: ["files", "ls", "--type", "a", "--type", "b"] },
-  { name: "hand-back: upload --title twice", args: ["upload", "#general", "a.txt", "--title", "a", "--title", "b"], files: TXT },
-  { name: "hand-back: upload --channel-id twice", args: ["upload", "#general", "a.txt", "--channel-id", "C1", "--channel-id", "C2"], files: TXT },
-  // What only bun can report: reading a directory, writing where it cannot.
-  { name: "hand-back: upload of a directory", args: ["upload", "#general", "docs"], files: TXT },
-  { name: "hand-back: download into a directory that is not there", args: ["download", "F00000001", "missing/x.txt"], fixtures: DL_FX, requests: "some" },
-  // What fetch decodes.
-  { name: "hand-back: download of a gzip-encoded body", args: ["download", "F00000002"], fixtures: dlWith({}, { __rawBase64: gzipSync("zipped").toString("base64"), __headers: { "content-encoding": "gzip" } }), requests: "some" },
-  // Past the gate (its code worked out as safetyCode does), before the upload.
-  { name: "hand-back: an upload URL that is not a string", args: ["upload", "#general", "a.txt", `--code=${safetyCode("C00000001", "a.txt", "a.txt", ME)}`], files: TXT, fixtures: urlFx({ ok: true, upload_url: ["x"], file_id: "F1" }), requests: "some" },
 ];
 
 // What JavaScript itself decides: a capital sigma's lower case, a file: URL
@@ -403,11 +424,6 @@ const TERMINAL: Case[] = [
   { name: "terminal: upload, the preview", args: ["upload", "#general", "a.txt"], files: TXT, fixtures: WORLD, check: has("stdout", "\x1b[31mRerun with --code=") },
   { name: "terminal: rename, refused", args: ["channel", "rename", "@alice", "x"], fixtures: WORLD, check: has("stdout", "\x1b[31mError: @alice is a DM") },
 ];
-
-/** ts/cli.ts safetyCode. */
-function safetyCode(...parts: string[]): string {
-  return createHash("sha256").update(parts.join("\n")).digest("hex").slice(0, 4);
-}
 
 /** Only auth.test was asked (the gate's identity). */
 function noRequestsBut(method: string) {

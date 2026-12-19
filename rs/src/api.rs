@@ -73,9 +73,9 @@ pub struct Raw {
     /// The body, whole (raw_get); raw_post does not read it, as uploadFile
     /// does not.
     pub body: Vec<u8>,
-    /// A Content-Encoding other than `identity`: bun's fetch decodes such a
-    /// body, so the bytes the JavaScript gets are not these.
-    pub encoded: bool,
+    /// The Content-Encoding header: bun's fetch decodes such a body, so the
+    /// bytes the JavaScript gets are not these (rs/src/files.rs decodes them).
+    pub encoding: Option<String>,
 }
 
 impl Raw {
@@ -440,7 +440,7 @@ fn raw(what: &str, url: &str, req: reqwest::blocking::RequestBuilder, body: bool
         None => Answer::from_response(req.send().map_err(|_| no_answer(what, url))?, body),
     };
     let status = res.status;
-    let encoded = header_value(&res, "content-encoding").is_some_and(|e| !js::trim(&e).eq_ignore_ascii_case("identity"));
+    let encoding = header_value(&res, "content-encoding");
     // `await res.arrayBuffer()`, not caught: a file's error is bun's; a body
     // cut off is said in jsonOrSay's words.
     let body = match (body, res.body) {
@@ -449,7 +449,7 @@ fn raw(what: &str, url: &str, req: reqwest::blocking::RequestBuilder, body: bool
         (true, Err(Some(e))) => return Err(Fail::Error(e)),
         (true, Err(None)) => return Err(Fail::Error(format!("Slack request failed on {what}: the answer (HTTP {status}) was cut off"))),
     };
-    Ok(Raw { status, reason: Some(res.reason), body, encoded })
+    Ok(Raw { status, reason: Some(res.reason), body, encoding })
 }
 
 /// `new URLSearchParams(params).toString()`.
@@ -1117,7 +1117,7 @@ mod tests {
         let api = Api::new(&cfg).ok().unwrap();
         let r = api.raw_post("the upload", &format!("{base}/api/upload-slot"), "application/octet-stream", vec![0, 1, 255]).ok().unwrap();
         // The reason phrase the server sent; the body unread, as uploadFile leaves it.
-        assert_eq!((r.status, r.reason.as_deref(), r.body.as_slice(), r.ok(), r.encoded), (200, Some("Whatever"), &b""[..], true, false));
+        assert_eq!((r.status, r.reason.as_deref(), r.body.as_slice(), r.ok(), r.encoding.as_deref()), (200, Some("Whatever"), &b""[..], true, None));
         let r = api.raw_get("the download", &format!("{base}/files/x"), &[("Authorization", "Bearer xoxp-t"), ("Cookie", "d=c")]).ok().unwrap();
         assert_eq!(r.body.as_slice(), &b"uploaded"[..]);
         // A file: URL: the file, as bun's fetch reads it; a data: URL: its data.
