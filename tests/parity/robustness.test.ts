@@ -182,7 +182,7 @@ const BAD_PROXY = (value: string, url: string): Case & { expect: (o: Outcome) =>
 native("a proxy that cannot be used is never passed over", [
   BAD_PROXY("http://u:p#w@127.0.0.1:9", "the proxy in HTTP_PROXY is not an http:// or https:// URL that can be read, and nothing was sent"),
   BAD_PROXY("socks5://127.0.0.1:9", "the proxy in HTTP_PROXY is not"),
-  { name: "the relay's /health too", args: ["relay", "health", "--url", "{mock}", "--token", "t"], env: { http_proxy: "not a url" }, fixtures: { health: { ok: true } }, expect: all(exits(1), noRequests, has("stderr", "the proxy in http_proxy is not")) },
+  { name: "the relay's /health too", args: ["relay", "health", "--url", "{mock}", "--token", "t"], env: { http_proxy: "not a url" }, fixtures: { health: { ok: true } }, expect: all(exits(1), noRequests, has("stderr", `the proxy in ${WIN ? "HTTP_PROXY" : "http_proxy"} is not`)) },
 ]);
 
 parity("parity: the relay goes through the user's proxy", [
@@ -195,7 +195,7 @@ describe.skipIf(!ENABLED || !OPENSSL)("the relay's certificate", () => {
   test("NODE_EXTRA_CA_CERTS and NODE_TLS_REJECT_UNAUTHORIZED=0 count, as for the API", { timeout: 90_000 }, async () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "slack-parity-tls-")));
     const [key, cert] = [join(dir, "key.pem"), join(dir, "cert.pem")];
-    const made = spawnSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", key, "-out", cert, "-days", "2", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost", "-addext", "basicConstraints=critical,CA:FALSE"], { encoding: "utf8" });
+    const made = spawnSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", key, "-out", cert, "-days", "2", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost", "-addext", "basicConstraints=critical,CA:FALSE", "-addext", "extendedKeyUsage=serverAuth"], { encoding: "utf8" });
     expect(made.status, made.stderr).toBe(0);
     const server = createTlsServer({ key: readFileSync(key), cert: readFileSync(cert) }, (_req, res) => { res.setHeader("content-type", "application/json"); res.end('{"ok":true}'); });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -255,5 +255,6 @@ parity("parity: agent run starts its command with the CLI's environment", [
     name: "an identity's token", args: ["@bot", ...RUN, "sh", "-c", "echo \"$SLACK_BOT_TOKEN $SLACK_HUB_IDENTITY\""], fixtures: SESSION, skip: NO_SH,
     files: { ".config/slack-hub/settings.yml": "identities:\n  bot: {kind: bot, env_file: ~/bot.env}\n", "bot.env": "SLACK_BOT_TOKEN=xoxb-identity\n" }, check: all(exits(0), has("stdout", "xoxb-identity bot\n")),
   },
-  { name: "a file that is no program", args: [...RUN, "./x.sh"], env: { SLACK_BOT_TOKEN: "xoxb-fake" }, fixtures: SESSION, skip: NO_SH, files: { "work/x.sh": "echo hi\n" }, modes: { "work/x.sh": 0o755 }, check: exits(1) },
+  // macOS' own posix_spawnp gives such a file to sh, so the binary runs it there.
+  { name: "a file that is no program", args: [...RUN, "./x.sh"], env: { SLACK_BOT_TOKEN: "xoxb-fake" }, fixtures: SESSION, skip: { ...NO_SH, darwin: "its posix_spawnp runs the file with sh" }, files: { "work/x.sh": "echo hi\n" }, modes: { "work/x.sh": 0o755 }, check: exits(1) },
 ]);
