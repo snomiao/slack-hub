@@ -865,9 +865,9 @@ Or place it in `~/.config/slack-cli/.env` or a local `.env` file.
 
 A `.env` file in the directory you run `slack` in does not decide where a saved
 token or cookie goes: an API base, relay address, proxy or certificate setting
-found there counts only for credentials from that same file. Otherwise it is
-left out, and one line on stderr says so. To use such a setting with a saved
-token, put it in your environment or in `~/.config/slack-cli/.env`.
+found there counts only for credentials from that same file, and only when it is
+written out in full (no `$NAME` in it). Otherwise it is left out, and one line on
+stderr says so. To use such a setting with a saved token, put it in your environment or in `~/.config/slack-cli/.env`.
 
 See [`SKILL.md`](SKILL.md) for a full token-acquisition walkthrough.
 
