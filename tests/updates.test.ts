@@ -210,7 +210,7 @@ describe.skipIf(!UNIX)("a version that runs as the native program alone (update-
       await checkedAgain();
       const state = readState(it.file);
       expect(state.latest).toBe(LATEST);
-      expect(state.command).toBe(`it needs the native program, which is missing here, so it was not installed. ${HOW}`);
+      expect(state.command).toBe(`it needs the native program, which is missing here. ${HOW}`);
       if (HAVE_PTY) {
         expect((await it.onTty("--version")).stdout).toContain(`slack-hub ${LATEST} is available (this is ${VERSION}). Update: ${state.command}\n`);
         // The next day's check finds the same version: nothing more is said.

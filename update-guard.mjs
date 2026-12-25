@@ -73,7 +73,7 @@ export async function guardedCheck(options) {
   const state = await check({ ...options, auto: options.auto && runs, fetchImpl: answering(manifest) });
   if (manifest === null || runs || compareVersions(manifest.version, current) <= 0) return state;
   // The notice ends with `command`. Said once for each version, not once a day.
-  state.command = `it needs the native program, which is missing here, so it was not installed. ${howToGetIt(install, pkg, current, manifest)}`;
+  state.command = `it needs the native program, which is missing here. ${howToGetIt(install, pkg, current, manifest)}`;
   if (before.latest === state.latest && before.command === state.command && before.notified === before.checked) state.notified = state.checked;
   writeState(file, state);
   return state;
