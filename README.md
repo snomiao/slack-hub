@@ -329,6 +329,12 @@ ANS=$(slack ask "@bob" "本番に出してよい?" "出してよい" "待って"
 slack ask "#eng" "@alice この PR 出してよい?" "出す" "待つ"     # only alice's answer counts
 slack ask "#eng" "@here 誰か見れる?" "見る" "あとで"            # anyone in #eng; real broadcast
 # (In a 1:1 DM the other party counts automatically — no tag needed.)
+# Choices name who acts, not a pronoun: "alice 来上", not "我来上". A choice is what the
+# answerer clicks, and the answer is kept on record in its words: 「我」 names nobody once
+# someone else clicks it. The ask, ask --edit and poll gates list each pronoun in the choices
+# (zh 我 我们 你 你们 您 咱们, ja 私 僕 俺 あなた 君 我々, en I me my we us our you your) with
+# its choice number and context, under "--- Pronouns ---". The question and --body are not
+# checked. Warning only; the --code run is unchanged. Limits (CJK compounds, acronyms): see SKILL.md.
 # A tag that resolves to no one (no match, ambiguous, or the user list could not be read)
 # refuses the ask rather than dropping that answerer. With --as-bot, @tags and an
 # @user destination resolve with the bot token (it needs users:read).

@@ -578,6 +578,90 @@ describe("ask interprets escapes, and the gate previews what will post", () => {
   });
 });
 
+// A choice is what the answerer clicks, and the answer is kept on record in
+// its words: a choice 「我来上」 names nobody. The gate says so — choices only,
+// warning only.
+describe("ask/poll gate warns on personal pronouns in the choices (CLI)", { timeout: 60_000 }, () => {
+  test("the preview lists each pronoun in a choice with its number, word and context — and still offers the code", async () => {
+    const m = await startMock({ inline: { ...AUTH } });
+    try {
+      const r = await run(["ask", "#chan", "@bob 这次由我来上线吗？", "我来上", "bob 来上", "--body", "背景: can you check", "--channel-id", CHAN], m.baseUrl);
+      expect(r.exitCode).toBe(1);
+      const at = r.stdout.indexOf("--- Pronouns ---");
+      expect(at).toBeGreaterThan(r.stdout.indexOf("  Language: ja"));
+      expect(r.stdout.slice(at)).toContain("名前");
+      expect(r.stdout).toContain("    選択肢 1: 「我」 — [我]来上\n");
+      expect(r.stdout).not.toContain("選択肢 2");
+      // The question and the body are not checked.
+      expect(r.stdout).not.toContain("    質問: ");
+      expect(r.stdout).not.toContain("「you」");
+      expect(r.stderr).toMatch(/Rerun with --code=[0-9a-f]{4}/);
+      expect(m.requests.some((q) => q.method === "chat.postMessage")).toBe(false);
+    } finally {
+      await m.stop();
+    }
+  });
+
+  test("the copy follows the card's language: en", async () => {
+    const m = await startMock({ inline: { ...AUTH } });
+    try {
+      const r = await run(["ask", "#chan", "@bob Should I deploy?", "I will", "bob will", "--channel-id", CHAN, "--lang", "en"], m.baseUrl);
+      expect(r.stdout).toContain("write who acts by name");
+      expect(r.stdout).toContain(`    choice 1: "I" — [I] will\n`);
+      expect(r.stdout).not.toContain("question: ");
+    } finally {
+      await m.stop();
+    }
+  });
+
+  test("the --code run is unchanged: same code, same post, no warning", async () => {
+    const m = await startMock({ inline: { ...AUTH } });
+    try {
+      const base = ["ask", "#chan", "@bob 这次由我来上线吗？", "我来上", "bob 来上", "--channel-id", CHAN];
+      const dry = await run(base, m.baseUrl);
+      expect(dry.stdout).toContain("--- Pronouns ---");
+      const before = m.requests.length;
+      const r = await run([...base, `--code=${extractCode(dry.stderr)}`], m.baseUrl);
+      expect(r.exitCode).toBe(0);
+      expect(r.stderr).toContain("✓ Asked:");
+      expect(`${r.stdout}\n${r.stderr}`).not.toContain("Pronouns");
+      expect(`${r.stdout}\n${r.stderr}`).not.toContain("人称代名詞");
+      const posted = JSON.parse(m.requests.slice(before).find((q) => q.method === "chat.postMessage")!.body).text as string;
+      expect(posted).toContain("这次由我来上线吗？");
+      expect(posted).toContain(":one: 我来上");
+      expect(posted).not.toContain("人称代名詞");
+    } finally {
+      await m.stop();
+    }
+  });
+
+  test("choices that name people have no pronoun section, whatever the question says", async () => {
+    const m = await startMock({ inline: { ...AUTH } });
+    try {
+      const r = await run(["ask", "#chan", "@bob 这次由我来上线吗？", "bob 来上", "alice 来上", "--body", "can you check", "--channel-id", CHAN], m.baseUrl);
+      expect(r.exitCode).toBe(1);
+      expect(r.stdout).toContain("  Question:");
+      expect(r.stdout).not.toContain("Pronouns");
+    } finally {
+      await m.stop();
+    }
+  });
+
+  test("poll's gate warns the same way", async () => {
+    const m = await startMock({ inline: { ...AUTH } });
+    try {
+      const r = await run(["poll", "#chan", "Which day works for you?", "Mon", "Tue works for me", "--channel-id", CHAN], m.baseUrl);
+      expect(r.exitCode).toBe(1);
+      expect(r.stdout).toContain("--- Pronouns ---");
+      expect(r.stdout).toContain(`    choice 2: "me" — …works for [me]\n`);
+      expect(r.stdout).not.toContain(`"you"`);
+      expect(m.requests.some((q) => q.method === "chat.postMessage")).toBe(false);
+    } finally {
+      await m.stop();
+    }
+  });
+});
+
 describe("ask restricts answers to the people tagged (CLI)", { timeout: 90_000 }, () => {
   const inline = (messages: unknown[]): InlineFixtures => ({
     ...AUTH,

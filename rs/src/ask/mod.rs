@@ -20,6 +20,7 @@ mod ls;
 mod pending;
 pub mod poll;
 mod post;
+mod pronoun;
 mod push;
 mod slack;
 mod void;

@@ -1,5 +1,5 @@
 {
-  "$comment": "slack-hub language pack. Strings slack ask posts into Slack, and the patterns the choice-question hint looks for. Loaded at call time: edit and rerun, no rebuild. A .slack-hub/locales/<lang>.json overrides keys here. ask.* marked WIRE are matched back exactly on questions already posted: never reword them.",
+  "$comment": "slack-hub language pack. Strings slack ask posts into Slack (ask.pronoun* are the exception: the ask/poll gate's pronoun warning, shown to the asker and never posted), and the patterns the choice-question hint looks for. Loaded at call time: edit and rerun, no rebuild. A .slack-hub/locales/<lang>.json overrides keys here. ask.* marked WIRE are matched back exactly on questions already posted: never reword them.",
   "lang": "en",
   "locale_prefixes": [
     "en"
@@ -20,7 +20,11 @@
     "howReply": "reply",
     "howReplyN": "reply ({n})",
     "voidStamp": "_Void{reason} — this question no longer takes answers._",
-    "supersededBy": "↪ Replaced by: {link}"
+    "supersededBy": "↪ Replaced by: {link}",
+    "pronounHeader": "⚠ Personal pronouns in the choices. A choice is what the answerer clicks, and the answer is kept on record in its words: write who acts by name (a person or a lane, e.g. alice, deploybot) instead. Warning only.",
+    "pronounMatch": "{field}: \"{word}\" — {context}",
+    "pronounMore": "… and {n} more",
+    "pronounChoice": "choice {n}"
   },
   "choice_patterns": [
     "\\((?:\\s*(?:yes|no)\\s*/){1,}\\s*(?:yes|no)\\s*\\)",
