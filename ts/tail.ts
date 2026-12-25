@@ -202,7 +202,17 @@ export type TailOpts = {
   exitOnMessage?: boolean;
   cookie?: string;
   noRtm?: boolean;
+  /** Print a liveness line when the tail is up, and a heartbeat while it stays up. */
+  healthLine?: boolean;
 };
+
+/**
+ * How often the health line repeats while the tail is up.
+ *
+ * A tail that prints nothing is a tail a watcher cannot trust: silence has to
+ * mean "quiet", not "dead". The heartbeat says which one it is.
+ */
+export const HEALTH_INTERVAL_MS = 60_000;
 
 // Normalize a --watch-thread argument into a Slack ts ("1700000000.000000").
 // Accepts a raw dotted ts, a compact 16-digit ts (no dot), or a permalink.
@@ -312,16 +322,45 @@ export async function cmdTail(
     ...(opts.cookie !== undefined ? { cookie: opts.cookie } : {}),
   };
 
+  // The liveness line: a tail that prints nothing is a tail a watcher cannot
+  // trust, because silence has to mean "quiet" and not "dead". It says which
+  // transport carries the tail, and then repeats while the tail stays up.
+  const healthLine = opts.healthLine === true;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  const announce = (transport: "rtm" | "poll"): void => {
+    if (!healthLine) return;
+    process.stdout.write(`[tail] live via ${transport}\n`);
+    if (heartbeat !== undefined) return;
+    heartbeat = setInterval(() => {
+      process.stdout.write("[tail] alive\n");
+    }, HEALTH_INTERVAL_MS);
+    // The tail itself keeps the process up (the socket, or the poll loop's
+    // sleep); the timer must not keep it up on its own.
+    (heartbeat as unknown as { unref?: () => void }).unref?.();
+  };
+
   // RTM path: xoxc token + cookie + no backfill requested. Skipped when a
   // deadline or exit-on-message is set so that logic stays in the poll loop.
   if (
     token.startsWith("xoxc-") && opts.cookie !== undefined && opts.noRtm !== true &&
     opts.since === undefined && opts.timeout === undefined && opts.exitOnMessage !== true
   ) {
-    await _internals.tailRTM(token, opts.cookie, channelId, pollOpts, seen, cache, signal);
+    const outcome = await _internals.tailRTM(
+      token, opts.cookie, channelId,
+      { ...pollOpts, onLive: () => announce("rtm") },
+      seen, cache, signal,
+    );
     if (signal?.aborted) return;
-    console.error("RTM unavailable — switching to polling.");
+    // Say which of the two it was: an RTM that never came up and one that came
+    // up and then dropped are different problems.
+    console.error(
+      outcome.connected
+        ? "RTM connection lost — switching to polling."
+        : "RTM unavailable — switching to polling.",
+    );
   }
+
+  announce("poll");
 
   let isFirstPoll = true;
   let lastPollEndTime = _internals.now();

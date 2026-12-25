@@ -1838,13 +1838,13 @@ pub static LEVELS: &[Level] = &[
     // slack tail
     Level {
         key: "tail",
-        keys: &["version", "workspace", "w", "as-user", "help", "target", "since", "thread", "watch-thread", "me", "interval", "timeout", "exit-on-message", "rtm"],
+        keys: &["version", "workspace", "w", "as-user", "help", "target", "since", "thread", "watch-thread", "me", "interval", "timeout", "exit-on-message", "rtm", "health-line"],
         alias: &[("workspace", &["w"]), ("help", &["h"]), ("target", &[])],
         array: &[],
-        boolean: &["version", "as-user", "help", "me", "exit-on-message", "rtm"],
+        boolean: &["version", "as-user", "help", "me", "exit-on-message", "rtm", "health-line"],
         string: &["workspace", "w", "target", "since", "thread", "watch-thread", "timeout"],
         number: &["interval"],
-        defaults: &[("me", Lit::Bool(false)), ("interval", Lit::Num(60000.0)), ("exit-on-message", Lit::Bool(false)), ("rtm", Lit::Bool(true))],
+        defaults: &[("me", Lit::Bool(false)), ("interval", Lit::Num(60000.0)), ("exit-on-message", Lit::Bool(false)), ("rtm", Lit::Bool(true)), ("health-line", Lit::Bool(false))],
         choices: &[],
         demanded: &[],
         hidden: &[],
@@ -4751,7 +4751,10 @@ Options:
       --exit-on-message  Stop as soon as the first new message from someone else
                          arrives (wait-for-reply)     [boolean] [default: false]
       --rtm              Use RTM WebSocket when available (xoxc + cookie); pass
-                         --no-rtm to force polling     [boolean] [default: true]"#,
+                         --no-rtm to force polling     [boolean] [default: true]
+      --health-line      Print '[tail] live via <rtm|poll>' when the tail is up,
+                         and '[tail] alive' every 60s, so a watcher can tell
+                         'quiet' from 'dead'          [boolean] [default: false]"#,
     // 103
     r#"slack thread <target> <ts>
 

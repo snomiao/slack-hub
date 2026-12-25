@@ -265,7 +265,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
     ready.tok();
     realtime::catch(&[realtime::SIGINT], Some(exit_now));
     out::commit();
-    let o = Opts { since, thread, watch, timeout, interval, me: cli::flag(argv, "me"), exit_on_message: cli::flag(argv, "exit-on-message"), rtm: cli::flag(argv, "rtm") };
+    let o = Opts { since, thread, watch, timeout, interval, me: cli::flag(argv, "me"), exit_on_message: cli::flag(argv, "exit-on-message"), rtm: cli::flag(argv, "rtm"), health_line: cli::flag(argv, "health-line") };
     match cmd_tail(&api, token, ready.cookie.as_deref(), t.as_deref(), &o) {
         Ok(()) => out::exit(0),
         Err(Fail::HandBack) => out::hand_back(),
@@ -282,7 +282,11 @@ struct Opts {
     me: bool,
     exit_on_message: bool,
     rtm: bool,
+    health_line: bool,
 }
+
+/// How often the health line repeats while the tail is up (ts/tail.ts).
+const HEALTH_INTERVAL_MS: f64 = 60_000.0;
 
 /// ts/tail.ts cmdTail.
 fn cmd_tail(api: &Api, token: &str, cookie: Option<&str>, t: Option<&str>, o: &Opts) -> Result<(), Fail> {
@@ -370,10 +374,23 @@ fn cmd_tail(api: &Api, token: &str, cookie: Option<&str>, t: Option<&str>, o: &O
 
     if let Some(c) = cookie {
         if token.starts_with("xoxc-") && o.rtm && o.since.is_none() && o.timeout.is_none() && !o.exit_on_message {
-            rtm::tail(api, &mut fmt, token, c, &channel, &f, &mut seen);
-            out::err("RTM unavailable — switching to polling.");
+            let outcome = rtm::tail(api, &mut fmt, token, c, &channel, &f, &mut seen, o.health_line);
+            // Say which of the two it was: an RTM that never came up and one
+            // that came up and then dropped are different problems.
+            out::err(if outcome.connected {
+                "RTM connection lost — switching to polling."
+            } else {
+                "RTM unavailable — switching to polling."
+            });
         }
     }
+
+    // The liveness line: a tail that prints nothing is a tail a watcher cannot
+    // trust, because silence has to mean "quiet" and not "dead".
+    if o.health_line {
+        out::out("[tail] live via poll");
+    }
+    let mut last_health = now_ms();
 
     let mut first_poll = true;
     let mut last_poll_end = now_ms();
@@ -417,6 +434,10 @@ fn cmd_tail(api: &Api, token: &str, cookie: Option<&str>, t: Option<&str>, o: &O
         if o.exit_on_message && saw_other {
             return Ok(());
         }
+        if o.health_line && now_ms() - last_health >= HEALTH_INTERVAL_MS {
+            out::out("[tail] alive");
+            last_health = now_ms();
+        }
         last_poll_end = now_ms();
         let remaining = deadline - now_ms();
         if remaining <= 0.0 {
@@ -427,7 +448,10 @@ fn cmd_tail(api: &Api, token: &str, cookie: Option<&str>, t: Option<&str>, o: &O
 }
 
 mod rtm {
-    //! ts/rtm.ts tailRTMImpl: client.boot's WebSocket, three tries 2 s apart.
+    //! ts/rtm.ts tailRTMImpl: client.boot's WebSocket, three tries, each one
+    //! waiting longer than the last. Every attempt says why it ended: a tail
+    //! that dies says nothing, and a watcher cannot tell "no messages" from
+    //! "the connection is gone".
     use super::{line, str_of, Filter, Seen};
     use crate::api::{Api, Fail};
     use crate::msgfmt::Fmt;
@@ -435,35 +459,82 @@ mod rtm {
     use crate::{js, out, realtime};
     use serde_json::{json, Value};
 
-    pub fn tail(api: &Api, fmt: &mut Fmt, token: &str, cookie: &str, channel: &str, f: &Filter, seen: &mut Seen) {
-        for attempt in 0..3 {
-            match api.post_session(token, "client.boot", &[], Some(cookie)) {
-                Ok(resp) => {
-                    if let Some(Value::String(url)) = js::get(Some(&resp), "url") {
-                        if !url.is_empty() {
-                            stream(fmt, token, url, channel, f, seen);
-                        }
-                    }
-                }
-                Err(Fail::HandBack) if !out::past_hand_back() => out::hand_back(),
-                Err(_) => {}
-            }
-            if attempt < 2 {
-                realtime::sleep(2000.0);
-            }
-        }
+    /// What became of the RTM stream: did the socket ever open? The reason
+    /// each attempt ended goes to stderr as it happens (ts/rtm.ts RtmOutcome).
+    pub struct Outcome {
+        /// Did the socket open at any point?
+        pub connected: bool,
     }
 
-    /// connectAndStream: until the socket closes (or fails to open).
-    fn stream(fmt: &mut Fmt, token: &str, url: &str, channel: &str, f: &Filter, seen: &mut Seen) {
-        let Ok(mut ws) = Ws::connect(url, &[], None) else { return };
+    /// Why a socket failed, in words the TypeScript runtime can say too. The two
+    /// runtimes must agree on the line byte for byte (the parity suite compares
+    /// them), and the detail each one has is its own — bun names the URL it
+    /// could not reach, the Rust runtime knows the handshake. So the reason is
+    /// a shared vocabulary, and the detail that IS the same on both sides (what
+    /// Slack answered) is passed through untouched.
+    const SOCKET_WOULD_NOT_OPEN: &str = "the socket could not be opened";
+    const CONNECTION_CLOSED: &str = "the connection closed";
+
+    /// The first retry waits this long; every later one grows by φ (ts/stream.ts phiDelay).
+    const RETRY_BASE_MS: f64 = 2000.0;
+    /// The backoff never waits longer than this.
+    const RETRY_CAP_MS: f64 = 30_000.0;
+
+    pub fn tail(api: &Api, fmt: &mut Fmt, token: &str, cookie: &str, channel: &str, f: &Filter, seen: &mut Seen, health_line: bool) -> Outcome {
+        let mut connected = false;
+        for attempt in 0..3 {
+            let reason = match api.post_session(token, "client.boot", &[], Some(cookie)) {
+                Ok(resp) => match js::get(Some(&resp), "url") {
+                    Some(Value::String(url)) if !url.is_empty() => {
+                        let (up, why) = stream(fmt, token, url, channel, f, seen, health_line);
+                        connected |= up;
+                        why
+                    }
+                    _ => "client.boot returned no WebSocket URL".to_string(),
+                },
+                Err(Fail::HandBack) if !out::past_hand_back() => out::hand_back(),
+                Err(e) => e.message(),
+            };
+            let more = attempt < 2;
+            let wait = if more { realtime::phi_delay(attempt as f64 + 1.0, RETRY_BASE_MS, RETRY_CAP_MS) } else { 0.0 };
+            out::err(&format!(
+                "RTM attempt {}/3 failed: {reason}{}",
+                attempt + 1,
+                if more { format!(" — retrying in {:.1}s", wait / 1000.0) } else { String::new() }
+            ));
+            if !more {
+                break;
+            }
+            realtime::sleep(wait);
+        }
+        Outcome { connected }
+    }
+
+    /// connectAndStream: until the socket closes (or fails to open). Returns
+    /// whether it ever opened, and why it ended.
+    fn stream(fmt: &mut Fmt, token: &str, url: &str, channel: &str, f: &Filter, seen: &mut Seen, health_line: bool) -> (bool, String) {
+        let mut ws = match Ws::connect(url, &[], None) {
+            Ok(ws) => ws,
+            Err(_) => return (false, SOCKET_WOULD_NOT_OPEN.to_string()),
+        };
         out::err_plain("Connected via RTM (experimental).");
+        if health_line {
+            out::out("[tail] live via rtm");
+        }
+        let mut last_health = realtime::now_ms();
         loop {
-            let data = match ws.read(std::time::Duration::from_secs(3600)) {
-                Ok(None) => continue,
+            let data = match ws.read(std::time::Duration::from_secs(60)) {
+                // Nothing for a minute: the heartbeat says the tail is still up.
+                Ok(None) => {
+                    if health_line && realtime::now_ms() - last_health >= super::HEALTH_INTERVAL_MS {
+                        out::out("[tail] alive");
+                        last_health = realtime::now_ms();
+                    }
+                    continue;
+                }
                 Ok(Some(Frame::Text(t))) => t,
                 Ok(Some(Frame::Binary(b))) => String::from_utf8_lossy(&b).into_owned(),
-                Err(_) => return,
+                Err(_) => return (true, CONNECTION_CLOSED.to_string()),
             };
             let Ok(data) = serde_json::from_str::<Value>(&data) else { continue };
             if data.is_null() {
@@ -486,6 +557,21 @@ mod rtm {
             seen.add(&ts);
             let l = line(fmt, token, &data, None);
             out::out(&l);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{RETRY_BASE_MS, RETRY_CAP_MS};
+        use crate::realtime::phi_delay;
+
+        #[test]
+        fn the_retry_wait_grows_and_is_capped() {
+            // The first wait is the flat 2 s the RTM used before; the next one grows.
+            assert_eq!(phi_delay(1.0, RETRY_BASE_MS, RETRY_CAP_MS), 2000.0);
+            assert_eq!(phi_delay(2.0, RETRY_BASE_MS, RETRY_CAP_MS), 3236.0);
+            // Never waits longer than the cap, however many attempts there were.
+            assert_eq!(phi_delay(30.0, RETRY_BASE_MS, RETRY_CAP_MS), 30_000.0);
         }
     }
 }

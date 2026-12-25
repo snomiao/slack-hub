@@ -666,7 +666,10 @@ into a second board.
 
 - **Transport: RTM WebSocket** (default) when the token is a desktop session
   (`xoxc-` + cookie) and none of `--since`, `--timeout`, `--exit-on-message` is
-  given. If RTM can't connect it says `RTM unavailable — switching to polling.`
+  given. If RTM can't connect it says why — every attempt reports the reason
+  it ended (`RTM attempt 1/3 failed: …`) and retries with a growing φ backoff,
+  then says `RTM unavailable — switching to polling.` A stream that *was* up and
+  then dropped says `RTM connection lost — switching to polling.` instead.
 - **Fallback: polling** every `--interval` ms (default `60000` = 60 s; e.g.
   `--interval=3000` for near-real-time at the cost of more API calls). Used for
   other tokens, with any of the three flags above, or with `--no-rtm`.
@@ -685,6 +688,15 @@ make a "wait for a reply, then act" primitive that won't hang:
 
 ```sh
 slack tail "@alice" --exit-on-message --timeout 30m --interval 15000
+```
+
+A tail that prints nothing is a tail a watcher cannot trust: silence has to
+mean "quiet", not "dead". `--health-line` says which transport is carrying the
+tail (`[tail] live via rtm` / `[tail] live via poll`) and then repeats
+`[tail] alive` every 60 s while it stays up:
+
+```sh
+slack tail "@alice" --exit-on-message --timeout 30m --health-line
 ```
 
 **Note:** Cross-channel mention streaming (`--me` without a target) is not yet
