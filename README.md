@@ -119,6 +119,12 @@ so it is not installed: the notice and `slack upgrade` say how to get the
 native program, and this version keeps working. `slack upgrade --to <version>`
 with that very version installs it all the same.
 
+Where the native program is there, slack-hub first tries such a version in its
+cache directory, and installs it only when its native program could be fetched
+and starts. If `slack` does not start after the install, the version before is
+put back from a copy, without the registry. The background check tries each
+version once; the notice says what happened, and `slack upgrade` tries again.
+
 To change this, set one of these in the environment (not in a `.env` file):
 
 - `SLACK_HUB_UPDATES=notify`: check and tell, but never install.

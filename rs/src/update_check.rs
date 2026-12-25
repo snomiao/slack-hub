@@ -167,7 +167,7 @@ fn version_on_disk(root: &Path) -> Option<String> {
 /// with node or bun and returns its exit code.
 pub fn upgrade(config: &Config, args: &[String]) -> i32 {
     let root = config.root.as_deref();
-    let script = root.map(|r| r.join("updates.mjs")).filter(|s| s.is_file());
+    let script = root.map(script_of).filter(|s| s.is_file());
     if let (Some(root), Some(script), Some(runtime)) = (root, script, find_runtime()) {
         let mut cmd = Command::new(runtime);
         cmd.arg(script)
@@ -524,8 +524,15 @@ fn find_runtime() -> Option<PathBuf> {
     None
 }
 
+/// `update-guard.mjs` where the package has one, which takes the same arguments
+/// and goes through updates.mjs; else updates.mjs.
+fn script_of(root: &Path) -> PathBuf {
+    let guard = root.join("update-guard.mjs");
+    if guard.is_file() { guard } else { root.join("updates.mjs") }
+}
+
 fn spawn_check(config: &Config, root: &Path, auto: bool) {
-    let script = root.join("updates.mjs");
+    let script = script_of(root);
     let Some(runtime) = find_runtime().filter(|_| script.is_file()) else {
         return;
     };

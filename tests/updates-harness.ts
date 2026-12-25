@@ -4,7 +4,7 @@
 // managers that only write down how they were called, and an environment
 // with nothing of this machine's in it. Nothing is installed anywhere.
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -147,6 +147,57 @@ export function fakeManagers(base: string): { bin: string; log: string; seen: st
   writeFileSync(join(bin, "node"), `#!/bin/sh\nexec "${BUN}" "$@"\n`);
   chmodSync(join(bin, "node"), 0o755);
   return { bin, log, seen };
+}
+
+/** slack-hub (bunGlobalInstall's `root`) with its native program and the
+ *  command `slack`, and a package manager in fakeManagers' `bin` that does
+ *  install LATEST, which is the native program alone: into the directory it
+ *  runs in, or with -g over `root`. `onTrial` and `onInstall` are shell lines
+ *  it ends with, in the node_modules it installed into. With `npm`, `root` is
+ *  moved to npm's layout first; returns where it is then, and the command. */
+export function nativeInstall(base: string, root: string, bin: string, { onTrial = "", onInstall = "", npm = false } = {}): { root: string; slack: string } {
+  const prefix = join(base, "npm-prefix");
+  if (npm) {
+    mkdirSync(join(prefix, "lib", "node_modules"), { recursive: true });
+    renameSync(root, join(prefix, "lib", "node_modules", "slack-hub"));
+    root = join(prefix, "lib", "node_modules", "slack-hub");
+  }
+  const program = (version: string): string => `#!/bin/sh\necho '${version} (rust, release)'\n`;
+  platformPackage(root);
+  writeFileSync(join(dirname(root), `slack-hub-${PLATFORM}`, "bin", "slack"), program(VERSION));
+  // As the packer writes it.
+  writeFileSync(join(root, "package.json"), JSON.stringify({ ...pkgJson, optionalDependencies: { [`slack-hub-${PLATFORM}`]: VERSION } }));
+  // The command a package manager links: here it starts the program at once.
+  mkdirSync(join(root, "rustify"));
+  writeFileSync(join(root, "rustify", "slack"), `#!/bin/sh\nexec "${dirname(root)}/slack-hub-${PLATFORM}/bin/slack" "$@"\n`);
+  chmodSync(join(root, "rustify", "slack"), 0o755);
+  const slack = join(npm ? prefix : join(base, "home", ".bun"), "bin", "slack");
+  mkdirSync(dirname(slack), { recursive: true });
+  symlinkSync(join(root, "rustify", "slack"), slack);
+  // npm keeps the platform package inside the package.
+  if (npm) {
+    rmSync(join(root, "node_modules"));
+    mkdirSync(join(root, "node_modules"));
+    symlinkSync(join(ROOT, "node_modules", "yargs"), join(root, "node_modules", "yargs"), "dir");
+    renameSync(join(dirname(root), `slack-hub-${PLATFORM}`), join(root, "node_modules", `slack-hub-${PLATFORM}`));
+    writeFileSync(join(root, "rustify", "slack"), `#!/bin/sh\nexec "${root}/node_modules/slack-hub-${PLATFORM}/bin/slack" "$@"\n`);
+  }
+  const manager = join(bin, npm ? "npm" : "bun");
+  const manifest = JSON.stringify({ name: "slack-hub", version: LATEST, rustify: { mode: "native", bins: { slack: "slack" } } });
+  writeFileSync(manager, readFileSync(manager, "utf8") + `case "$*" in *" -g "*) to="${dirname(root)}" ;; *) to="$PWD/node_modules" ;; esac
+rm -rf "$to/slack-hub" "$to/slack-hub-${PLATFORM}"
+mkdir -p "$to/slack-hub/rustify" "$to/slack-hub-${PLATFORM}/bin"
+cd "$to"
+echo '${manifest}' > slack-hub/package.json
+echo '{}' > slack-hub-${PLATFORM}/package.json
+printf '${program(LATEST).replaceAll("\n", "\\n").replaceAll("'", "'\\''")}' > slack-hub-${PLATFORM}/bin/slack
+printf '#!/bin/sh\\nexec "%s/slack-hub-${PLATFORM}/bin/slack" "$@"\\n' "$to" > slack-hub/rustify/slack
+chmod +x slack-hub-${PLATFORM}/bin/slack slack-hub/rustify/slack
+case "$*" in *" -g "*) :; ${onInstall}
+;; *) :; ${onTrial}
+;; esac
+`);
+  return { root, slack };
 }
 
 export type Ran = { status: number | null; stdout: string; stderr: string };

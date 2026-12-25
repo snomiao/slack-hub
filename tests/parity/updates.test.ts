@@ -10,8 +10,8 @@ import { basename, dirname } from "node:path";
 import { readState, writeState } from "../../updates.mjs";
 import { afterAll, beforeAll, describe, expect, test } from "../harness.ts";
 import {
-  HAVE_PTY, LATEST, ROOT, VERSION, bunGlobalInstall, checkedState, cleanEnv, fakeManagers, noticeText, onATerminal,
-  runCommand, startRegistry, stateFileOf, stateFilesIn, tempBase, until, type Registry,
+  HAVE_PTY, LATEST, PLATFORM, ROOT, VERSION, bunGlobalInstall, checkedState, cleanEnv, fakeManagers, nativeInstall, noticeText, onATerminal,
+  platformPackage, runCommand, startRegistry, stateFileOf, stateFilesIn, tempBase, until, type Registry,
 } from "../updates-harness.ts";
 import { ENABLED, RUST_BIN, SELF, all, exits, has, parity } from "./runner.ts";
 
@@ -49,6 +49,7 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
   test("slack upgrade installs with the package manager that installed this copy", { timeout: 30_000 }, async () => {
     const b = fresh();
     const root = bunGlobalInstall(b, false);
+    platformPackage(root);
     const { bin, log, seen } = fakeManagers(b);
     const r = await runCommand(RUST_BIN, ["upgrade"], cleanEnv(b, registry.url, { ...TRACE, SLACK_HUB_PACKAGE_ROOT: root, SLACK_TOKEN: "from-the-shell" }, bin), b);
     expect(r.stderr).not.toContain(HANDED_BACK);
@@ -64,6 +65,7 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
   test("slack upgrade waits for a background install that holds the install lock", { timeout: 60_000 }, async () => {
     const b = fresh();
     const root = bunGlobalInstall(b, false);
+    platformPackage(root);
     const { bin, log } = fakeManagers(b);
     const lock = `${stateFileOf(b, root)}.install-lock`;
     mkdirSync(dirname(lock), { recursive: true });
@@ -79,6 +81,28 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
     expect(readFileSync(log, "utf8")).toBe("bun add -g slack-hub@latest\n");
     expect(existsSync(lock)).toBe(false);
   });
+
+  // A version that is the native program alone goes through update-guard.mjs
+  // (tests/updates.test.ts has its cases), started by the binary too.
+  for (const how of ["upgrade", "--version"]) {
+    test(`slack ${how}: a native-only version that lost its program is put back`, { timeout: 60_000 }, async () => {
+      const native = await startRegistry({ rustify: { mode: "native" } });
+      try {
+        const b = fresh();
+        const { bin, log } = fakeManagers(b);
+        const { root, slack } = nativeInstall(b, bunGlobalInstall(b, false), bin, { onInstall: `rm -rf slack-hub-${PLATFORM}` });
+        const env = cleanEnv(b, native.url, { SLACK_HUB_PACKAGE_ROOT: root }, bin);
+        const r = await runCommand(RUST_BIN, [how], env, b);
+        const why = /it did not start after the install, so \S+ was put back/;
+        if (how === "upgrade") expect(r.stderr).toMatch(why);
+        else expect(await until(() => why.test(readState(stateFileOf(b, root)).failed ?? ""))).toBe(true);
+        expect(readFileSync(log, "utf8")).toBe(`bun add slack-hub@${LATEST} --ignore-scripts\nbun add -g slack-hub@${LATEST}\n`);
+        expect((await runCommand(slack, ["--version"], env, b)).stdout).toBe(`${VERSION} (rust, release)\n`);
+      } finally {
+        await native.close();
+      }
+    });
+  }
 
   for (const args of [["--help"], ["-h"], ["help"], ["--check", "--help"], ["--to", "1.2.3", "--help"]]) {
     test(`slack upgrade ${args.join(" ")}: the usage, from the table; nothing is asked or installed`, { timeout: 30_000 }, async () => {
