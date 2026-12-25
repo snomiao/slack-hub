@@ -280,6 +280,51 @@ describe.skipIf(!UNIX)("a version that runs as the native program alone (update-
     expect(await it.says()).toBe(OLD);
   });
 
+  test("while it is being installed, the notice does not name the package manager's command", { timeout: 60_000 }, async () => {
+    const it = withNative({ onTrial: `while [ ! -e "$HOME/go-on" ]; do sleep 0.1; done; ${LOSE}` });
+    // What an earlier check left: its command would install LATEST unchecked.
+    writeState(it.file, { ...checkedState(Date.now()), attempted: "1", latest: "9.0.0" });
+    await it.run("--version");
+    expect(await until(() => it.installs() === TRIAL)).toBe(true);
+    const meanwhile = readState(it.file);
+    expect(meanwhile.command).toBe("slack upgrade");
+    // Nor is LATEST announced before it is known what became of it.
+    expect(meanwhile.latest).toBe("9.0.0");
+    if (HAVE_PTY) {
+      const { stdout } = await it.onTty("--version");
+      expect(stdout).toContain(`slack-hub 9.0.0 is available (this is ${VERSION}). Update: slack upgrade\n`);
+      expect(stdout).not.toContain("add -g");
+    }
+    writeFileSync(join(it.env.HOME!, "go-on"), "");
+    expect(await until(() => readState(it.file).failed !== undefined)).toBe(true);
+    expect(readState(it.file)).toMatchObject({ latest: LATEST, command: `slack upgrade (${NOT_FETCHED})` });
+  });
+
+  test("an install that works is not announced before it is done", { timeout: 60_000 }, async () => {
+    const it = withNative({ onInstall: `while [ ! -e "$HOME/go-on" ]; do sleep 0.1; done` });
+    await it.run("--version");
+    expect(await until(() => it.installs() === TRIAL + INSTALL)).toBe(true);
+    const { latest, command } = readState(it.file);
+    expect({ latest, command }).toEqual({ latest: undefined, command: "slack upgrade" });
+    writeFileSync(join(it.env.HOME!, "go-on"), "");
+    expect(await until(() => readState(it.file).installed === LATEST)).toBe(true);
+    expect(readState(it.file).latest).toBe(LATEST);
+  });
+
+  // The stand-in does what npm does with these settings: every install that
+  // does not say otherwise is global.
+  test("the trial does not replace this copy where npm is set to install globally", { timeout: 60_000 }, async () => {
+    const it = withNative({ npm: true, onTrial: LOSE }, native, { npm_config_global: "true" });
+    const npm = join(it.bin, "npm");
+    writeFileSync(npm, readFileSync(npm, "utf8").replace('case "$*" in', () =>
+      `case "$*" in *" -g "*) ;; *" --no-global --location=project"*) ;; *) [ "$npm_config_global" = true ] && set -- "$@" -g "" ;; esac\ncase "$*" in`));
+    await it.run("--version");
+    expect(await until(() => readState(it.file).failed !== undefined)).toBe(true);
+    expect(it.version()).toBe(VERSION);
+    expect(await it.says()).toBe(OLD);
+    expect(it.installs()).toBe(`npm add slack-hub@${LATEST} --ignore-scripts --include=optional --no-global --location=project\n`);
+  });
+
   for (const npm of [false, true]) {
     const name = npm ? "npm" : "bun";
     test(`where it is not in place after the install, the version before is put back, once (${name})`, { timeout: 60_000 }, async () => {

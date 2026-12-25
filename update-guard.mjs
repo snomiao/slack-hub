@@ -88,6 +88,10 @@ function recordHow(file, before, state, text) {
 const WINDOWS = process.platform === "win32";
 const LOCK_STALE = 10 * 60 * 1000;
 const UPGRADE = "slack upgrade";
+// The trial stays in its own directory, also where the user's settings make
+// every install global (npm's `global` and `location`, pnpm's `global`): it
+// would replace the slack that works, before a copy of it is kept.
+const TRIAL_FLAGS = { npm: " --include=optional --no-global --location=project", pnpm: " --no-global", bun: "" };
 
 /** updates.mjs's install lock, which it does not export: whether this process has it now. */
 function takeLock(file) {
@@ -179,7 +183,7 @@ async function installNative({ install, pkg, to, file, env, stdio, begin }) {
     // With the user's own package manager and settings: the same registry, and
     // the real install then finds the downloads in the manager's cache.
     writeFileSync(path.join(trial, "package.json"), "{}");
-    run(`${manager} add ${pkg}@${to} --ignore-scripts${manager === "npm" ? " --include=optional" : ""}`, trial, env, "ignore", 3);
+    run(`${manager} add ${pkg}@${to} --ignore-scripts${TRIAL_FLAGS[manager]}`, trial, env, "ignore", 3);
     const tried = path.join(trial, "node_modules", pkg);
     version = versionAt(tried) ?? to;
     if (existsSync(tried) && !nativeOnly(JSON.parse(readFileSync(path.join(tried, "package.json"), "utf8")))) return { version, hybrid: true };
@@ -223,32 +227,41 @@ async function installNative({ install, pkg, to, file, env, stdio, begin }) {
   }
 }
 
-/** The background check where the native program is there and `manifest` is a native-only version. */
+/**
+ * The background check where the native program is there and `manifest` is a
+ * native-only version. It records what updates.mjs's `check` does, but the
+ * version only at the end, and never the package manager's command: the notice
+ * of a slack that runs meanwhile would name it, and it checks nothing.
+ */
 async function nativeCheck(options, install, manifest) {
   const { pkg, tool, current, root, env = process.env } = options;
   const { version } = manifest;
+  if (compareVersions(version, current) <= 0) return check({ ...options, auto: false, fetchImpl: answering(manifest) });
   const file = stateFile(tool, env, process.platform, root);
   const before = readState(file);
-  const state = await check({ ...options, auto: false, fetchImpl: answering(manifest) });
-  if (compareVersions(version, current) <= 0) return state;
-  // What the notice names: not the package manager's command, which checks nothing.
+  const now = String(Date.now());
   let text = before.latest === version && before.command?.startsWith(UPGRADE) ? before.command : UPGRADE;
+  // Also in place of a command an earlier check left there.
+  writeState(file, { ...before, attempted: now, command: text });
+  const deprecated = (await manifestOf(pkg, current, env))?.deprecated;
+  const result = {};
   if (
     // Each version once, so the state has to hold that it was tried.
-    options.auto && state.tried !== version && readState(file).attempted === state.attempted &&
+    options.auto && before.tried !== version && readState(file).attempted === now &&
     compareVersions(version, versionAt(root) ?? current) > 0 && canUpdate(install) && takeLock(file)
   ) {
     const begin = () => writeState(file, { ...readState(file), tried: version });
     const { why, again } = await installNative({ install, pkg, to: version, file, env, stdio: "ignore", begin });
-    if (why) state.failed = `${Date.now()} ${why}`;
-    else {
-      state.installed = version;
-      delete state.failed;
-    }
-    if (!again) state.tried = version;
+    // writeState leaves out what is undefined.
+    Object.assign(result, why ? { failed: `${now} ${why}` } : { installed: version, failed: undefined });
+    if (!again) result.tried = version;
     text = why ? `${UPGRADE} (${why})` : UPGRADE;
   }
-  if (text === UPGRADE) writeState(file, { ...state, command: text });
+  const state = {
+    ...readState(file), attempted: now, checked: now, latest: version, command: text, ...result,
+    deprecated: typeof deprecated === "string" ? deprecated : "", deprecatedVersion: typeof deprecated === "string" && deprecated ? current : "",
+  };
+  if (text === UPGRADE) writeState(file, state);
   else recordHow(file, before, state, text);
   return state;
 }
