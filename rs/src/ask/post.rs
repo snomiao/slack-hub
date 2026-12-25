@@ -223,7 +223,7 @@ pub fn cmd_ask(c: &Ctx, token: &str, a: &AskArgs) -> Result<(), Stop> {
         );
     };
     let explain = a.explain.unwrap_or_else(|| explain_default(c));
-    let message = ask_build_text(c.copies, &question, &body, &reactable, &overflow, thread_only, lang, explain);
+    let message = ask_build_text(c.copies, &question, &body, &reactable, &overflow, thread_only, lang, explain, false);
     let mut warn = |m: &str| out::err(m);
     urlguard::guard_url_boundaries(&message, a.allow_url_adjacent, &mut warn, &urlguard::ALL_SIDES, true).map_err(Stop::Error)?;
 
