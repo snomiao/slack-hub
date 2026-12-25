@@ -285,14 +285,17 @@ fn decoded(body: Vec<u8>, encoding: Option<&str>, url: &str) -> Result<Vec<u8>, 
     Ok(out)
 }
 
-/// cmdDownload: files.info, the file's bytes with the token (and the cookie,
-/// whatever the token), written to `dest`, into `dest` when it is a
+/// cmdDownload: files.info, the file's bytes with the same token (and the
+/// cookie, for a desktop token only), written to `dest`, into `dest` when it is a
 /// directory, or to the file's own name in the working directory.
 fn cmd_download(api: &Api, token: &str, cookie: Option<&str>, r: &str, dest: Option<&str>) -> Result<(), Fail> {
     let Some(file_id) = parse_file_id(r) else {
         return Err(Fail::Error(format!("Not a file ID or file permalink: {r}\nExpected F… or https://<ws>.slack.com/files/<UID>/<FID>/<name>")));
     };
-    let info = api.get(token, "files.info", &[("file", &file_id)], cookie)?;
+    // Both requests carry the same credentials, so what a working directory's
+    // .env may decide (project_env.rs) is settled before the first.
+    let cookie = api.public_cookie(token, cookie);
+    let info = api.get(token, "files.info", &[("file", &file_id)], cookie.as_deref())?;
     let f = js::get(Some(&info), "file");
     let name = gate::string(f, "name").or_else(|| gate::string(f, "title")).unwrap_or(&file_id).to_string();
     let url = gate::string(f, "url_private_download").or_else(|| gate::string(f, "url_private")).unwrap_or("");

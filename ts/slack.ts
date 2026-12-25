@@ -112,8 +112,13 @@ function call(token: string, method: string, init: RequestInit, cookie?: string)
   return withRateLimitWait(() => callOnce(token, method, init, cookie));
 }
 
+/** The cookie a request with this token carries: a desktop token's own, and
+ *  none beside any other token. */
+export const publicCookie = (token: string, cookie?: string): string | undefined =>
+  token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
+
 async function callOnce(token: string, method: string, init: RequestInit, cookie?: string): Promise<Json> {
-  cookie = token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
+  cookie = publicCookie(token, cookie);
   const extraHeaders: Record<string, string> = {};
   if (cookie) extraHeaders["Cookie"] = `d=${cookie}`;
   const started = performance.now();
@@ -253,7 +258,7 @@ export function enableReadCache(on = true): void {
 }
 
 function readCacheKey(token: string, method: string, qs: string, cookie?: string): string {
-  const effectiveCookie = token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
+  const effectiveCookie = publicCookie(token, cookie);
   return JSON.stringify([base(token, effectiveCookie), token, effectiveCookie, method, qs]);
 }
 
@@ -335,7 +340,7 @@ export async function authTest(
 export async function authScopes(token: string, cookie?: string): Promise<{
   userId: string; user: string; botId: string; team: string; url: string; scopes: string[];
 }> {
-  cookie = token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
+  cookie = publicCookie(token, cookie);
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   if (cookie) headers["Cookie"] = `d=${cookie}`;
   const started = performance.now();

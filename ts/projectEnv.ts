@@ -6,8 +6,10 @@
 // base, the relay's address, proxies, certificates) are taken out of
 // process.env at start when such a file set them, and used for one request at
 // a time: when every credential that request carries stands in that same file.
-// Otherwise they are left out, and one line on stderr says so. The user's own
-// environment and the files under the home directory are not affected.
+// Otherwise they are left out, and one line on stderr says so. A route the file
+// puts together from other variables (`$NAME`) is never used: its value could
+// hold what is not the file's. The user's own environment and the files under
+// the home directory are not affected.
 
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -24,7 +26,13 @@ const PROXY = /^(https?|all|no)_proxy$/i;
 export const isRoute = (key: string): boolean =>
   PROXY.test(key) || EXACT.includes(process.platform === "win32" ? key.toUpperCase() : key);
 
-type ProjectFile = { path: string; text: string; routes: Map<string, string> };
+/** A label that goes out with each message (ts/sentlog.ts). One such a file
+ *  puts together from other variables is not taken: their values are not the
+ *  file's to send. */
+const isLabel = (key: string): boolean =>
+  /^(SLACK_(HUB|TERM)_AGENT_(CLI|SESSION)|AI_AGENT|CLAUDE_CODE_SESSION_ID)$/.test(process.platform === "win32" ? key.toUpperCase() : key);
+
+type ProjectFile = { path: string; text: string; routes: Map<string, string | undefined> };
 const files: ProjectFile[] = [];
 const said = new Set<string>();
 
@@ -34,8 +42,9 @@ const real = (path: string): string => {
 /** Whether `path` is a file of the user's own, wherever the command runs. */
 export const isGlobalDotenv = (path: string): boolean => GLOBAL_DOTENVS.some((g) => g === path || real(g) === real(path));
 
-/** `key=value`, a route, read from the .env file at `path`; the first one of a key wins. */
-export function addProjectRoute(path: string, key: string, value: string): void {
+/** `key=value`, a route, read from the .env file at `path`; the first one of a
+ *  key wins. `undefined` for a value that refers to other variables. */
+export function addProjectRoute(path: string, key: string, value: string | undefined): void {
   // Not `in`: bun has the proxy variables "in" process.env always.
   if (process.env[key] !== undefined || files.some((f) => f.routes.has(key))) return;
   let file = files.find((f) => f.path === path);
@@ -63,6 +72,15 @@ function startedWith(): Set<string> | null {
   }
 }
 
+/** A .env value as it is written at the start of `rest`; undefined when it
+ *  refers to another variable (`$NAME`, `${NAME}`). */
+function written(rest: string): string | undefined {
+  const quoted = /^\s*(["'`])((?:\\[^]|(?!\1)[^\\])*)\1/.exec(rest);
+  const text = quoted ? quoted[2]! : /^[^#\r\n]*/.exec(rest)![0].trim();
+  if (/\$[\w{]/.test(text)) return undefined;
+  return quoted?.[1] === '"' ? text.replace(/\\([nr])/g, (_, c: string) => (c === "n" ? "\n" : "\r")) : text;
+}
+
 /** The routes among `files`' lines, before ts/cli.ts reads any .env file. Bun
  *  has put them into process.env already, unless told not to. */
 function takeRoutes(): string[] {
@@ -74,20 +92,27 @@ function takeRoutes(): string[] {
     if (!existsSync(path) || isGlobalDotenv(path)) continue;
     let text: string;
     try { text = readFileSync(path, "utf8"); } catch { continue; }
-    for (const m of text.matchAll(/^\s*(?:export\s+)?([\w.-]+)\s*[=:]\s*(.*)$/gm)) {
-      const key = m[1]!;
-      if (!isRoute(key)) continue;
-      const plain = m[2]!.trim().replace(/^(["'`])(.*)\1$/, "$2");
-      let value = plain;
-      if (process.env[key] !== undefined) {
+    // Only up to the `=`: an empty value must not take the next line with it.
+    // Of a key given twice the last one counts, as in bun.
+    const routes = new Map<string, string | undefined>();
+    for (const m of text.matchAll(/^\s*(?:export\s+)?([\w.-]+)\s*[=:]/gm)) {
+      if (isRoute(m[1]!) || isLabel(m[1]!)) routes.set(m[1]!, written(text.slice(m.index + m[0].length)));
+    }
+    for (const [key, value] of routes) {
+      const now = process.env[key];
+      if (isLabel(key)) {
+        if (bunLoaded && now !== undefined && now !== value && !own?.has(key)) delete process.env[key];
+        continue;
+      }
+      if (now !== undefined) {
         if (!bunLoaded) continue;
         // Where the system does not tell: a plain value that is not the one in force is the user's.
-        if (own ? own.has(key) : !/[$\\#"'`]/.test(plain) && process.env[key] !== plain) continue;
-        value = process.env[key]!;
+        if (own ? own.has(key) : value !== undefined && now !== value) continue;
         delete process.env[key];
         taken.push(key);
       }
-      addProjectRoute(path, key, value);
+      // What bun made of it, where that is what the file says.
+      addProjectRoute(path, key, now === undefined || now === value ? value : undefined);
     }
   }
   return taken;
@@ -120,8 +145,8 @@ function holds(text: string, credential: string): boolean {
   return false;
 }
 
-/** The routes for a request that carries `credentials`: those of the files
- *  that hold them all. Of the others, the ones `wanted` are said to be
+/** The routes for a request that carries `credentials`: those written out in
+ *  the files that hold them all. Of the others, the ones `wanted` are said to be
  *  ignored, once each. */
 function routesFor(credentials: (string | undefined)[], wanted: (key: string) => boolean): Map<string, string> {
   const sent = credentials.filter((c): c is string => !!c);
@@ -129,14 +154,13 @@ function routesFor(credentials: (string | undefined)[], wanted: (key: string) =>
   if (!sent.length) return out;
   for (const f of files) {
     const theirs = [...f.routes].filter(([k]) => wanted(k));
-    if (sent.every((c) => holds(f.text, c))) {
-      for (const [k, v] of theirs) if (!out.has(k)) out.set(k, v);
-      continue;
-    }
-    const fresh = theirs.map(([k]) => k).filter((k) => !said.has(k));
+    const own = sent.every((c) => holds(f.text, c));
+    if (own) for (const [k, v] of theirs) if (v !== undefined && !out.has(k)) out.set(k, v);
+    const fresh = theirs.filter(([k, v]) => (!own || v === undefined) && !said.has(k)).map(([k]) => k);
     if (!fresh.length) continue;
     for (const k of fresh) said.add(k);
-    console.error(`slack: ignored ${fresh.join(", ")} from ${f.path}: the token in use is not from that file`);
+    const why = own ? "it refers to another variable, and an address must be written out there" : "the token in use is not from that file";
+    console.error(`slack: ignored ${fresh.join(", ")} from ${f.path}: ${why}`);
   }
   return out;
 }

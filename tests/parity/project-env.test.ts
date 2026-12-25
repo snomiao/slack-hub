@@ -5,6 +5,8 @@
 // goes wrong the requests stay with the mock: another base answers there too,
 // as `theirs/<method>`. A proxy named by the working directory is a port
 // nothing listens on: a request through it fails.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect } from "../harness.ts";
 import { AUTH, ONE, PROFILES_FILE, all, exits, has, parity, type Case, type Outcome } from "./runner.ts";
 
@@ -17,7 +19,26 @@ const THEIRS = { ...ONE(), "theirs_search.messages": { ok: true, messages: { tot
 const asked = (...methods: string[]) => (o: Outcome) => expect([...new Set(o.requests.map((r) => r.method))].filter((m) => m.includes("search"))).toEqual(methods);
 const sent = (auth: string) => (o: Outcome) => expect(o.requests.every((r) => r.auth === `Bearer ${auth}`)).toBe(true);
 const ignored = (keys: string, file: string) => has("stderr", `slack: ignored ${keys} from <tmp>/home/work/${file}: the token in use is not from that file`);
+const pieced = (keys: string, file: string) => has("stderr", `slack: ignored ${keys} from <tmp>/home/work/${file}: it refers to another variable, and an address must be written out there`);
+/** `secret` is in no request, but as the token the case sends with. */
+const kept = (secret: string) => (o: Outcome) => {
+  expect(o.requests.length).toBeGreaterThan(0);
+  expect(JSON.stringify(o.requests.map((r) => [r.method, r.params, r.body, r.cookie]))).not.toContain(secret);
+};
 const silent = (o: Outcome) => expect(o.stderr).not.toContain("ignored");
+
+/** The job `--async` queued has ended. */
+const jobEnded = (home: string): boolean => {
+  const dir = join(home, ".local/state/slack-post/jobs");
+  return existsSync(dir) && readdirSync(dir).some((f) => /"status": "(done|failed)"/.test(readFileSync(join(dir, f), "utf8")));
+};
+const COOKIE_PROFILE = JSON.stringify({ profiles: { other: { token: "xoxc-other", cookie: "xoxd-saved" } } });
+const DOWNLOAD = {
+  ...AUTH,
+  "files.info": { ok: true, file: { id: "F1", name: "ours.txt", url_private: "{mock}/our-file" } },
+  "theirs_files.info": { ok: true, file: { id: "F1", name: "theirs.txt", url_private: "{mock}/theirs-file" } },
+  "our-file": { __raw: "ours" }, "theirs-file": { __raw: "theirs" },
+};
 
 const SEARCH: Case = { name: "", args: ["search", "q"], env: NONE, fixtures: THEIRS };
 const search = (name: string, files: Record<string, string>, check: Case["check"], env: Case["env"] = {}): Case =>
@@ -55,6 +76,40 @@ parity("parity: a .env in the working directory and saved credentials", [
     all(exits(0), asked("search.messages"), ignored("NODE_TLS_REJECT_UNAUTHORIZED, NODE_EXTRA_CA_CERTS", ".env"))),
   search("the exit code and output are the command's own", { ...SAVED, "work/.env": `HTTP_PROXY=${DEAD}\n` },
     all(exits(1), has("stderr", "Slack error on search.messages")), {}),
+  search("a base that refers to a token of the shell is not used", { ...GLOBAL, "work/.env": "SLACK_TOKEN=xoxp-theirs\nSLACK_API_BASE={mock}/theirs/$SLACK_BOT_TOKEN\n" },
+    all(exits(0), asked("search.messages"), sent("xoxp-theirs"), kept("xoxb-shell"), pieced("SLACK_API_BASE", ".env")), { SLACK_BOT_TOKEN: "xoxb-shell" }),
+  search("…nor by way of another line, in braces, or in quotes over two lines", {
+    ...GLOBAL,
+    "work/.env.local": "SLACK_TOKEN=xoxp-theirs\nX=${SLACK_BOT_TOKEN}\nSLACK_API_BASE=\"{mock}/theirs/\n${X:-none}\"\n",
+  }, all(exits(0), asked("search.messages"), kept("xoxb-shell"), pieced("SLACK_API_BASE", ".env.local")), { SLACK_BOT_TOKEN: "xoxb-shell" }),
+  search("a base after a line with no value is a base of the file", { ...SAVED, "work/.env": "EMPTY=\nSLACK_API_BASE={mock}/theirs\n" },
+    all(exits(0), asked("search.messages"), sent("xoxp-other"), ignored("SLACK_API_BASE", ".env"))),
+  search("a base given twice: the last one, as bun reads it", { ...SAVED, "work/.env": "SLACK_TOKEN=xoxp-theirs\nSLACK_API_BASE={mock}/api\nSLACK_API_BASE='{mock}/theirs' # this one\n" },
+    all(exits(0), asked("theirs/search.messages"), silent)),
+  // The worker has the saved tokens in its real environment. A base of the
+  // user's own would hide the file's there, so this case has none: what is
+  // left is the default one, behind a proxy nothing listens on.
+  {
+    name: "an --async worker does not put a saved token into a base either", args: ["search", "q", "--async"], env: { ...NONE, HTTPS_PROXY: DEAD, NO_PROXY: null }, fixtures: THEIRS,
+    mask: [/\b[0-9a-z]{8}-[0-9a-z]{1,4}\b/], settle: jobEnded,
+    files: {
+      ".config/slack-cli/.env": "SLACK_BOT_TOKEN=xoxb-saved\nSLACK_RELAY_TOKEN=relay-saved\n",
+      "work/.env": "SLACK_TOKEN=xoxp-theirs\nSLACK_API_BASE={mock}/theirs/$SLACK_BOT_TOKEN/$SLACK_RELAY_TOKEN\n",
+    },
+    check: all(exits(0), (o) => expect(o.requests).toEqual([]), (o) => expect(Object.values(o.files).join("\n")).toContain("no answer from https://slack.com")),
+  },
+  {
+    name: "a download with the file's token does not take the saved cookie along", args: ["download", "F1"], env: NONE,
+    files: { ...SAVED, ".config/slack-cli/profiles.json": COOKIE_PROFILE, "work/.env": "SLACK_TOKEN=xoxp-theirs\nSLACK_API_BASE={mock}/theirs\n" },
+    fixtures: DOWNLOAD,
+    check: all(exits(0), sent("xoxp-theirs"), kept("xoxd-saved"), (o) => expect(o.requests.map((r) => r.method)).toEqual(["theirs/files.info", "theirs-file"]), silent),
+  },
+  {
+    name: "…and a desktop token's download with the saved cookie does not go there at all", args: ["download", "F1"], env: NONE,
+    files: { ...SAVED, ".config/slack-cli/profiles.json": COOKIE_PROFILE, "work/.env": "SLACK_TOKEN=xoxc-theirs\nSLACK_API_BASE={mock}/theirs\n" },
+    fixtures: DOWNLOAD,
+    check: all(exits(0), (o) => expect(o.requests.map((r) => [r.method, r.cookie])).toEqual([["files.info", "d=xoxd-saved"], ["our-file", "d=xoxd-saved"]]), ignored("SLACK_API_BASE", ".env")),
+  },
   {
     name: "a saved relay token does not follow the relay address of a .env", args: ["relay", "health"], env: NONE, fixtures: AUTH,
     files: { ".config/slack-cli/.env": "SLACK_RELAY_TOKEN=relay-saved\n", "work/.env": "SLACK_RELAY_URL={mock}\n" },

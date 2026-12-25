@@ -33,6 +33,9 @@ pub fn bun_files(node_env: Option<&str>) -> &'static [&'static str] {
 struct Map {
     entries: Vec<(Vec<u8>, Vec<u8>)>,
     index: HashMap<Vec<u8>, usize>,
+    /// The entries whose value is not as written in the file: a `$` in it
+    /// was expanded.
+    expanded: Vec<usize>,
 }
 
 impl Map {
@@ -321,6 +324,7 @@ impl<'a> Parser<'a> {
         for i in count..map.entries.len() {
             if let Some(expanded) = Parser::expand(map, &map.entries[i].1) {
                 map.entries[i].1 = expanded;
+                map.expanded.push(i);
             }
         }
     }
@@ -332,12 +336,23 @@ impl<'a> Parser<'a> {
 /// cannot read is reported as bun reports it, and skipped.
 #[cfg(test)]
 pub fn bun_env(cwd: &Path, start: &[(String, String)]) -> Vec<(String, String)> {
-    bun_env_by_file(cwd, start).into_iter().map(|(k, v, _)| (k, v)).collect()
+    bun_env_by_file(cwd, start).into_iter().map(|v| (v.key, v.value)).collect()
 }
 
-/// `bun_env`, each variable with the name of the file it came from.
-pub fn bun_env_by_file(cwd: &Path, start: &[(String, String)]) -> Vec<(String, String, &'static str)> {
-    let mut map = Map { entries: Vec::new(), index: HashMap::new() };
+/// One variable of a .env file, as bun reads it.
+pub struct Added {
+    pub key: String,
+    pub value: String,
+    /// The name of the file it came from.
+    pub file: &'static str,
+    /// Whether the value stands in the file as it is; not so when it was put
+    /// together from other variables (`$NAME`).
+    pub literal: bool,
+}
+
+/// `bun_env`, each variable with where it came from.
+pub fn bun_env_by_file(cwd: &Path, start: &[(String, String)]) -> Vec<Added> {
+    let mut map = Map { entries: Vec::new(), index: HashMap::new(), expanded: Vec::new() };
     for (k, v) in start {
         if !k.is_empty() {
             map.put(k.as_bytes(), v.as_bytes().to_vec());
@@ -372,7 +387,12 @@ pub fn bun_env_by_file(cwd: &Path, start: &[(String, String)]) -> Vec<(String, S
         .skip(first)
         .map(|(i, (k, v))| {
             let file = added.iter().find(|(count, _)| i < *count).map_or(".env", |(_, name)| *name);
-            (String::from_utf8_lossy(k).into_owned(), String::from_utf8_lossy(v).into_owned(), file)
+            Added {
+                key: String::from_utf8_lossy(k).into_owned(),
+                value: String::from_utf8_lossy(v).into_owned(),
+                file,
+                literal: !map.expanded.contains(&i),
+            }
         })
         .collect()
 }

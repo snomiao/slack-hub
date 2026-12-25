@@ -7,8 +7,10 @@
 //! never put into the environment when such a file set them. They are kept
 //! here, with the file, and used for one request at a time: when every
 //! credential that request carries stands in that same file. Otherwise they
-//! are left out, and one line on stderr says so. The user's own environment
-//! and the files under the home directory are not affected.
+//! are left out, and one line on stderr says so. A route the file puts
+//! together from other variables (`$NAME`) is never used: its value could hold
+//! what is not the file's. The user's own environment and the files under the
+//! home directory are not affected.
 
 use crate::config::Env;
 use std::cell::RefCell;
@@ -28,12 +30,22 @@ pub fn routes(key: &str) -> bool {
     EXACT.iter().any(|e| if cfg!(windows) { e.eq_ignore_ascii_case(key) } else { *e == key })
 }
 
+/// Whether `key` is a label that goes out with each message
+/// (attribution.rs). One a .env file of the working directory puts together
+/// from other variables is not taken: their values are not the file's to send.
+pub fn labels(key: &str) -> bool {
+    const LABELS: &[&str] =
+        &["SLACK_HUB_AGENT_CLI", "SLACK_HUB_AGENT_SESSION", "SLACK_TERM_AGENT_CLI", "SLACK_TERM_AGENT_SESSION", "AI_AGENT", "CLAUDE_CODE_SESSION_ID"];
+    LABELS.iter().any(|l| if cfg!(windows) { l.eq_ignore_ascii_case(key) } else { *l == key })
+}
+
 /// One .env file of the working directory that names routes.
 #[derive(Clone)]
 struct File {
     path: PathBuf,
     text: String,
-    routes: Vec<(String, String)>,
+    /// `None`: a value the file does not write out, which is not used.
+    routes: Vec<(String, Option<String>)>,
 }
 
 /// What the working directory's .env files say about routes.
@@ -57,16 +69,18 @@ fn holds(text: &str, credential: &str) -> bool {
 }
 
 impl ProjectEnv {
-    /// `key=value`, a route, read from the .env file at `path`.
-    pub fn add(&mut self, path: &Path, key: &str, value: &str) {
+    /// `key=value`, a route, read from the .env file at `path`; `None` for a
+    /// value that refers to other variables.
+    pub fn add(&mut self, path: &Path, key: &str, value: Option<&str>) {
+        let route = (key.to_string(), value.map(str::to_string));
         if let Some(f) = self.files.iter_mut().find(|f| f.path == path) {
             if !f.routes.iter().any(|(k, _)| k == key) {
-                f.routes.push((key.to_string(), value.to_string()));
+                f.routes.push(route);
             }
             return;
         }
         let text = std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-        self.files.push(File { path: path.to_path_buf(), text, routes: vec![(key.to_string(), value.to_string())] });
+        self.files.push(File { path: path.to_path_buf(), text, routes: vec![route] });
     }
 
     /// Whether some file already gave `key`.
@@ -75,8 +89,8 @@ impl ProjectEnv {
     }
 
     /// The routes for a request that carries `credentials` (the ones that are
-    /// not empty): those of the files that hold them all. Of the others, the
-    /// ones `wanted` are said to be ignored, once each.
+    /// not empty): those written out in the files that hold them all. Of the
+    /// others, the ones `wanted` are said to be ignored, once each.
     pub fn routes_for(&self, credentials: &[&str], wanted: impl Fn(&str) -> bool) -> Vec<(String, String)> {
         let credentials: Vec<&str> = credentials.iter().copied().filter(|c| !c.is_empty()).collect();
         let mut out: Vec<(String, String)> = Vec::new();
@@ -85,16 +99,21 @@ impl ProjectEnv {
         }
         for f in &self.files {
             let theirs = f.routes.iter().filter(|(k, _)| wanted(k));
-            if credentials.iter().all(|c| holds(&f.text, c)) {
-                out.extend(theirs.filter(|(k, _)| !out.iter().any(|(o, _)| o == k)).cloned().collect::<Vec<_>>());
-                continue;
+            let own = credentials.iter().all(|c| holds(&f.text, c));
+            if own {
+                for (k, v) in theirs.clone() {
+                    if let (Some(v), false) = (v, out.iter().any(|(o, _)| o == k)) {
+                        out.push((k.clone(), v.clone()));
+                    }
+                }
             }
             let mut said = self.said.borrow_mut();
-            let new: Vec<&str> = theirs.map(|(k, _)| k.as_str()).filter(|k| !said.iter().any(|s| s == k)).collect();
+            let new: Vec<&str> = theirs.filter(|(_, v)| !own || v.is_none()).map(|(k, _)| k.as_str()).filter(|k| !said.iter().any(|s| s == k)).collect();
             if new.is_empty() {
                 continue;
             }
-            let line = format!("slack: ignored {} from {}: the token in use is not from that file", new.join(", "), f.path.display());
+            let why = if own { "it refers to another variable, and an address must be written out there" } else { "the token in use is not from that file" };
+            let line = format!("slack: ignored {} from {}: {why}", new.join(", "), f.path.display());
             said.extend(new.iter().map(|k| k.to_string()));
             crate::out::err(&line);
         }
@@ -143,8 +162,9 @@ mod tests {
         let file = dir.join(".env");
         std::fs::write(&file, "SLACK_TOKEN=xoxc-1\nSLACK_COOKIE=xoxd-1\nSLACK_API_BASE=http://a.test\nHTTP_PROXY=http://p.test\n").unwrap();
         let mut p = ProjectEnv::default();
-        p.add(&file, "SLACK_API_BASE", "http://a.test");
-        p.add(&file, "HTTP_PROXY", "http://p.test");
+        p.add(&file, "SLACK_API_BASE", Some("http://a.test"));
+        p.add(&file, "HTTP_PROXY", Some("http://p.test"));
+        p.add(&file, "ALL_PROXY", None);
         let got = |c: &[&str]| p.routes_for(c, |_| true).len();
         assert_eq!(got(&["xoxc-1", "xoxd-1"]), 2);
         assert_eq!(got(&["xoxc-1", ""]), 2);

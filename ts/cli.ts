@@ -102,6 +102,7 @@ import {
   reactionRemove,
   reactionsGet,
   filesInfo,
+  publicCookie,
   filesList,
   listRecords,
   slackListsAccessSet,
@@ -5943,6 +5944,9 @@ async function cmdDownload(token: string, cookie: string | undefined, ref: strin
       `Expected F… or https://<ws>.slack.com/files/<UID>/<FID>/<name>`,
     );
   }
+  // Both requests carry the same credentials, so what a working directory's
+  // .env may decide (projectEnv.ts) is settled before the first.
+  cookie = publicCookie(token, cookie);
   const info = asRecord((await filesInfo(token, fileId, cookie)) as Json);
   const f = asRecord(info.file);
   const name = typeof f.name === "string" ? f.name : typeof f.title === "string" ? f.title : fileId;

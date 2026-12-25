@@ -245,12 +245,13 @@ impl Config {
         // first value of a key wins, and the process's own value beats them all.
         let global = [homedir.join(".slack-cli").join(".env.local"), homedir.join(".config").join("slack-cli").join(".env")];
         let mut project = ProjectEnv::default();
-        for (k, v, name) in dotenv::bun_env_by_file(&cwd, &start_env.vars) {
-            let path = cwd.join(name);
-            if project_env::routes(&k) && !same_path(&global, &path) {
-                project.add(&path, &k, &v);
-            } else {
-                start_env.vars.push((k, v));
+        for v in dotenv::bun_env_by_file(&cwd, &start_env.vars) {
+            let path = cwd.join(v.file);
+            let own = same_path(&global, &path);
+            if project_env::routes(&v.key) && !own {
+                project.add(&path, &v.key, v.literal.then_some(&v.value));
+            } else if v.literal || own || !project_env::labels(&v.key) {
+                start_env.vars.push((v.key, v.value));
             }
         }
         let mut env = Env { vars: start_env.vars.clone() };
@@ -269,7 +270,7 @@ impl Config {
                     }
                     if project_env::routes(k) && !same_path(&global, path) {
                         if !env.has(k) && !project.has(k) {
-                            project.add(path, k, v);
+                            project.add(path, k, Some(v));
                         }
                     } else if !env.has(k) {
                         env.vars.push((k.to_string(), v.to_string()));

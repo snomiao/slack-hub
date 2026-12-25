@@ -691,8 +691,8 @@ impl<'a> Api<'a> {
     }
 
     /// `cookie ?? resolveCookie()` for a desktop token, and no cookie for any
-    /// other: what callOnce and authScopes send.
-    fn public_cookie(&self, token: &str, cookie: Option<&str>) -> Option<String> {
+    /// other: what callOnce, authScopes and a download send.
+    pub fn public_cookie(&self, token: &str, cookie: Option<&str>) -> Option<String> {
         if token.starts_with("xoxc-") {
             cookie.map(str::to_string).or_else(|| self.cfg.default_cookie())
         } else {
