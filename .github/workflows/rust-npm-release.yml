@@ -14,6 +14,10 @@ on:
     paths:
       - "rs/**"
       - "package.json"
+      - "scripts/test-packed.mjs"
+      - "sdk/**"
+      - "locales/**"
+      - "updates.mjs"
       - ".github/workflows/rust-npm-release.yml"
       # The proof that the binary behaves like the TypeScript, and what it runs on.
       # A change to the TypeScript can break parity as well as one to the Rust.
@@ -71,6 +75,27 @@ jobs:
         slack news --help => slack news
         slack auth ls => No workspaces configured
         slack sent => No sent messages match
+
+  # The package as it was packed, before anything is tagged: ./client and
+  # ./worker import, updates.mjs and locales/ are in it. While the
+  # pipeline cannot pack them (snomiao/rustify#119) it says it is waiting;
+  # release.yml releases nothing then.
+  packed:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-dist
+          path: npm-dist
+      - run: node scripts/test-packed.mjs npm-dist/main --waiting-is-a-warning
 
   # The parity suites run on darwin-arm64 in the build above, against the
   # binary that ships (parity-platforms). The Rust's own unit tests have
