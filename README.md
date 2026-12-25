@@ -419,6 +419,31 @@ slack tail "#general" --me          # only messages that mention you
 slack tail "@bob" --exit-on-message --timeout 30m   # wait for a reply, then exit
 ```
 
+### poll --multi — several votes each, cast with ☑️
+
+`slack poll` seeds the choices as 1️⃣..🔟 reactions. With `--multi` a voter may
+press several, and a ☑️ pill is seeded after them: **a voter's picks count only
+once they press ☑️**. A half-made selection is never counted, and anyone can still
+change their picks until the poll closes.
+
+![slack poll --multi: press your choices, then ☑️ to cast the vote](docs/poll-multi.svg)
+
+```bash
+slack poll "#lunch" "Lunch on Friday?" Ramen Sushi Curry --multi --code=<hash>
+slack poll --results "<permalink>"   # read-only count; names who pressed choices but not ☑️
+slack poll --close "<permalink>"     # freeze the tally and record who chose what
+slack poll --close "<permalink>" --no-record   # tally only, no per-voter record
+```
+
+- **Results:** `--results` counts only voters who pressed ☑️ and lists the rest
+  on stderr (`⚠ Pressed choices but not ☑️ yet (not counted): …`).
+- **Close:** `--close` writes the tally into the message and, under `投票の内訳`,
+  one line per voter with what they chose (`@bob 1️⃣ 3️⃣`). Reactions can be taken
+  back later, so this record is what stays. It is on for every poll, single or
+  `--multi`; pass `--no-record` when the tally alone is enough.
+- **Older polls:** a `--multi` poll posted before ☑️ existed has no ☑️ in its
+  instruction line, so it is still counted the old way, every pressed choice.
+
 ### --async — send in the background
 
 Add `--async` to any command to queue it and return at once with a job id. A worker runs it in the background with the same `@who` identity and, for `-`, the same piped stdin. A write still needs its `--code`: get it from a run without `--async` first.
