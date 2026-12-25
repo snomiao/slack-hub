@@ -1,6 +1,7 @@
 # Builds the Rust `slack` binary for every platform, packs it together with
-# the JavaScript the package still ships, and checks on Linux, macOS and
-# Windows (x64 and arm64) that `bun i -g` / `npm i -g` gives a working command.
+# the files the package ships (the SDK, the locale packs, updates.mjs), and
+# checks on Linux, macOS and Windows (x64 and arm64) that `bun i -g` /
+# `npm i -g` gives a working command.
 #
 # It does not publish. Releases still go through release.yml.
 #
@@ -13,6 +14,10 @@ on:
     paths:
       - "rs/**"
       - "package.json"
+      - "scripts/test-packed.mjs"
+      - "sdk/**"
+      - "locales/**"
+      - "updates.mjs"
       - ".github/workflows/rust-npm-release.yml"
       # The proof that the binary behaves like the TypeScript, and what it runs on.
       # A change to the TypeScript can break parity as well as one to the Rust.
@@ -54,9 +59,7 @@ jobs:
       # The binary answers natively on macOS too (auth's Keychain readers
       # among them: tests/parity/auth-import.test.ts has cases only a Mac
       # runs, with a `security` stub), and on Windows: the suites run on all
-      # three. What Windows still hands back (a message read from stdin, the
-      # browser imports, relay init) each case marks (`handback: { win32 }`)
-      # and shows reaching the JavaScript there.
+      # three.
       parity-platforms: '["linux-x64", "darwin-arm64", "win32-x64"]'
       # Close to 3,000 cases, two runs each, and the zone runs: some 18
       # minutes on a developer machine, more on a hosted runner.
@@ -65,13 +68,34 @@ jobs:
       # those that need a token and Slack.
       smoke: slack --version
       smoke-extra: |
-        [native] slack --version => (rust, release)
-        [native] slack --help => slack <command>
+        slack --version => (rust, release)
+        slack --help => slack <command>
         slack-hub watch --help => slack watch <target>
-        [native] slack search --help => slack search <query>
-        [native] slack news --help => slack news
-        [native] slack auth ls => No workspaces configured
-        [native] slack sent => No sent messages match
+        slack search --help => slack search <query>
+        slack news --help => slack news
+        slack auth ls => No workspaces configured
+        slack sent => No sent messages match
+
+  # The package as it was packed, before anything is tagged: ./client and
+  # ./worker import, updates.mjs and locales/ are in it. While the
+  # pipeline cannot pack them (snomiao/rustify#119) it says it is waiting;
+  # release.yml releases nothing then.
+  packed:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-dist
+          path: npm-dist
+      - run: node scripts/test-packed.mjs npm-dist/main --waiting-is-a-warning
 
   # The parity suites run on darwin-arm64 in the build above, against the
   # binary that ships (parity-platforms). The Rust's own unit tests have

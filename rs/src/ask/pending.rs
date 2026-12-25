@@ -8,8 +8,9 @@
 //! says how many it skipped). With `--push` the answers go to their askers
 //! (push.rs).
 //!
-//! Everything a pass prints comes after its last read, so until then it can
-//! still hand the invocation back. The sent-log marks a push pass makes while
+//! Everything a pass prints comes after its last read (until then only
+//! another module's helper may still hand the invocation back). The sent-log
+//! marks a push pass makes while
 //! reading (an identity found, a question found settled) are kept until the
 //! reads are done and applied, in their order, just before the pushes.
 
@@ -108,10 +109,8 @@ fn find_identity(c: &Ctx, row: &SentRow, bot: Option<&str>, ids: &[(String, Iden
                 continue;
             }
             let mut env = c.cfg.env.clone();
-            match apply_identity_to(c.cfg, &mut env, name, ids) {
-                Err(_) => return Err(Fail::HandBack),
-                Ok(Err(_)) => continue,
-                Ok(Ok(_)) => {}
+            if apply_identity_to(c.cfg, &mut env, name, ids).is_err() {
+                continue;
             }
             if can_read(env.get("SLACK_BOT_TOKEN"))? == Some(true) {
                 who = Some(name.clone());
@@ -132,7 +131,7 @@ fn row_tokens(c: &Ctx, row: &SentRow, tokens: &Tokens, ids: &[(String, Identity)
         return Ok(Ok(tokens.clone()));
     }
     let mut env = c.cfg.env.clone();
-    let kind = match apply_identity_to(c.cfg, &mut env, who, ids).map_err(|_| Fail::HandBack)? {
+    let kind = match apply_identity_to(c.cfg, &mut env, who, ids) {
         Err(e) => return Ok(Err(e)),
         Ok(k) => k,
     };
@@ -167,11 +166,11 @@ enum Seen {
 /// handler reports is `Err`.
 pub fn cmd_ask_pending(c: &Ctx, tokens: &Tokens, ids: &[(String, Identity)], opts: &PendingOpts) -> Result<Pass, Stop> {
     let mut checked: Vec<String> = Vec::new();
-    let all = match uncollected_asks(c.cfg, opts.since_ms).map_err(|_| Stop::HandBack)? {
+    let all = match uncollected_asks(c.cfg, opts.since_ms) {
         Some(rows) => rows,
-        None => die(&format!("Error: {SENT_LOG_UNAVAILABLE}\n  ({})", sent_db_path_text(c.cfg).map_err(|_| Stop::HandBack)?), EXIT_ERROR),
+        None => die(&format!("Error: {SENT_LOG_UNAVAILABLE}\n  ({})", sent_db_path_text(c.cfg)), EXIT_ERROR),
     };
-    let log_path = sent_db_path_text(c.cfg).map_err(|_| Stop::HandBack)?;
+    let log_path = sent_db_path_text(c.cfg);
     let recent = tz::now_ms() - 24.0 * 3_600_000.0;
     let key = |r: &SentRow| format!("{}:{}", r.channel, r.ts);
     let mut rows: Vec<SentRow> = all
@@ -189,8 +188,8 @@ pub fn cmd_ask_pending(c: &Ctx, tokens: &Tokens, ids: &[(String, Identity)], opt
     let mut marks: Vec<Mark> = Vec::new();
     // The log is machine-wide, a token reads one workspace.
     let current_team = match (tokens.user.as_deref().filter(|t| !t.is_empty()), tokens.bot.as_deref().filter(|t| !t.is_empty())) {
-        (Some(u), _) => self_identity(c.api, u, tokens.cookie.as_deref())?.map(|s| s.team).unwrap_or_default(),
-        (None, Some(b)) => self_identity(c.api, b, None)?.map(|s| s.team).unwrap_or_default(),
+        (Some(u), _) => self_identity(c.api, u, tokens.cookie.as_deref()).map(|s| s.team).unwrap_or_default(),
+        (None, Some(b)) => self_identity(c.api, b, None).map(|s| s.team).unwrap_or_default(),
         (None, None) => String::new(),
     };
     let mut other_teams: Vec<(String, usize)> = Vec::new();
@@ -290,7 +289,7 @@ pub fn cmd_ask_pending(c: &Ctx, tokens: &Tokens, ids: &[(String, Identity)], opt
                 let who = l.explain_now.iter().map(|u| format!("<@{u}>")).collect::<Vec<_>>().join(" ");
                 explain_asked.push(format!("{link}: \u{2139}\u{FE0F} an explanation was requested ({who}) — explain in the thread"));
             }
-            let alive = sentlog::sender_alive(c.cfg, row).map_err(|_| Fail::HandBack)?;
+            let alive = sentlog::sender_alive(c.cfg, row);
             let base = |answer: String, how: String, free_text: bool| Item {
                 row: row.clone(),
                 link: link.clone(),
@@ -340,33 +339,30 @@ pub fn cmd_ask_pending(c: &Ctx, tokens: &Tokens, ids: &[(String, Identity)], opt
                 break;
             }
             Err(Fail::Error(m)) => problems.push(format!("{link}: {m}")),
-            Err(Fail::HandBack) => return Err(Stop::HandBack),
         }
     }
 
-    // What printing needs that only the JavaScript may know: asked first,
-    // while the invocation can still be handed back.
+    // The local clock the text times are read in.
     let text_out = !opts.json;
     if text_out {
-        tz::check_local_clock(c.cfg).map_err(|_| Stop::HandBack)?;
+        tz::check_local_clock(c.cfg);
     }
     let mut asked_at: Vec<String> = Vec::new();
     if text_out {
         for it in &pending {
-            asked_at.push(format_ymd_hm(it.row.sent_at / 1000.0).map_err(|_| Stop::HandBack)?);
+            asked_at.push(format_ymd_hm(it.row.sent_at / 1000.0));
         }
     }
 
     if opts.push {
-        let lock = push::prepare_lock(c.cfg)?;
-        // From here on the pass writes: no hand-back.
-        out::commit_write("ask --pending --push");
+        // From here on the pass writes.
         for m in &marks {
             match m {
                 Mark::Identity(ch, ts, who) => sentlog::mark_ask_identity(c.cfg, ch, ts, who),
                 Mark::Settled(ch, ts, exit) => sentlog::mark_ask_settled(c.cfg, ch, ts, *exit),
             }
         }
+        let lock = push::prepare_lock(c.cfg)?;
         if let Err(e) = push::push_all(c, &lock, &mut pending, &opts.self_args, &mut problems) {
             return Err(Stop::Error(e));
         }
@@ -506,37 +502,6 @@ pub fn cmd_ask_pending(c: &Ctx, tokens: &Tokens, ids: &[(String, Identity)], opt
     summary += &format!(" — checked {} uncollected question(s) (log: {log_path})", n_rows);
     out::err(&summary);
     Ok(pass)
-}
-
-/// askPushWatch without a relay (with one it is handed back): a full pass
-/// now and every `--interval` minutes (2 mid-round, after a pass a 429 cut
-/// short), printing only what each pushed. Never returns.
-pub fn watch(c: &Ctx, tokens: &Tokens, ids: &[(String, Identity)], base: &PendingOpts, since: &str, minutes: f64) -> ! {
-    out::err("slack ask --watch: no SLACK_RELAY_URL / SLACK_RELAY_TOKEN — checking every interval only");
-    // A round: full passes until every question has been looked at once.
-    let mut round: Vec<String> = Vec::new();
-    loop {
-        let since_ms = match sentlog::parse_since(c.cfg, since, tz::now_ms()) {
-            Ok(Some(t)) => t,
-            Ok(None) => base.since_ms,
-            Err(_) => out::hand_back(),
-        };
-        let opts = PendingOpts { since_ms, watch: true, only: None, skip: Some(round.clone()), ..base.clone() };
-        match cmd_ask_pending(c, tokens, ids, &opts) {
-            Ok(pass) if pass.throttled => {
-                for k in pass.checked {
-                    if !round.contains(&k) {
-                        round.push(k);
-                    }
-                }
-            }
-            Ok(_) => round.clear(),
-            Err(Stop::Error(m)) => out::err(&format!("slack ask --watch: pass failed: {}", gate::friendly_slack_error(&m))),
-            Err(Stop::HandBack) => out::hand_back(),
-        }
-        let wait = if round.is_empty() { minutes } else { minutes.min(2.0) } * 60_000.0;
-        std::thread::sleep(std::time::Duration::from_secs_f64(wait / 1000.0));
-    }
 }
 
 #[cfg(test)]

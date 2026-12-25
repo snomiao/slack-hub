@@ -13,10 +13,9 @@
 
 use crate::api::{Api, Fail};
 use crate::cache::{Cache, Lookups};
-use crate::config::{Config, HandBack};
-use crate::delete::truthy_str;
+use crate::config::Config;
 use crate::middleware::Ready;
-use crate::send::Stop;
+use crate::send::{self, Stop};
 use crate::yargs::Argv;
 use crate::{cli, gate, js, newlines, out, resolve, search, target};
 use serde_json::{json, Value};
@@ -69,16 +68,12 @@ fn name(v: Option<&Value>) -> Option<String> {
 }
 
 /// loadTodoConfig: `~/.config/slack-cli/todo.json` over the defaults,
-/// fail-soft; `Err` for JSON only the JavaScript reads.
-pub fn load_todo_config(cfg: &Config) -> Result<TodoConfig, HandBack> {
+/// fail-soft.
+pub fn load_todo_config(cfg: &Config) -> TodoConfig {
     let mut c = TodoConfig::default();
     let path = cfg.home().join(".config").join("slack-cli").join("todo.json");
-    let Ok(bytes) = std::fs::read(path) else { return Ok(c) };
-    let raw = match js::json_parse(&String::from_utf8_lossy(&bytes)) {
-        Ok(Some(v)) => v,
-        Ok(None) => return Ok(c),
-        Err(()) => return Err(HandBack),
-    };
+    let Ok(bytes) = std::fs::read(path) else { return c };
+    let Some(raw) = js::parse_json(&String::from_utf8_lossy(&bytes)) else { return c };
     if let Some(m) = name(js::get(Some(&raw), "marker")) {
         c.marker = m;
     }
@@ -92,7 +87,7 @@ pub fn load_todo_config(cfg: &Config) -> Result<TodoConfig, HandBack> {
             c.flags[i] = v;
         }
     }
-    Ok(c)
+    c
 }
 
 /// hasTerm: `hasmy::eyes:` / `has::eyes:`, negated with `-`.
@@ -141,10 +136,9 @@ fn cache(cfg: &Config, argv: &Argv) -> Cache {
     Cache::enabled(cfg.home().join(".config").join("slack-cli").join("cache.json"), argv.get("cache") != Some(&Value::Bool(false)))
 }
 
-/// A string option kept only when truthy (`if (argv.in) opts.in = argv.in`);
-/// a truthy value that is not a string hands back.
+/// A string option kept only when truthy (`if (argv.in) opts.in = argv.in`).
 fn truthy_opt(argv: &Argv, key: &str) -> Option<String> {
-    truthy_str(argv, key).unwrap_or_else(|_| out::hand_back())
+    send::arg_truthy(argv, key)
 }
 
 // ─────────────────────────────── ls ───────────────────────────────
@@ -152,29 +146,21 @@ fn truthy_opt(argv: &Argv, key: &str) -> Option<String> {
 /// runTodoLs and cmdTodoLs: `mine` for `mytodo ls` (or `todo ls --mine`).
 fn run_ls(ready: &Ready, argv: &Argv, mine: bool) -> ! {
     let cfg = &ready.cfg;
-    let state = match argv.get("state") {
-        None | Some(Value::Null) => "open".to_string(),
-        Some(Value::String(s)) => s.clone(),
-        Some(_) => out::hand_back(),
-    };
+    let state = send::arg_str(argv, "state").unwrap_or_else(|| "open".to_string());
     let mine = mine || argv.get("mine") == Some(&Value::Bool(true));
-    let Some(count) = cli::count(argv, "n") else { out::hand_back() };
+    let count = cli::count(argv, "n");
     let json = argv.get("json") == Some(&Value::Bool(true));
     let in_ = truthy_opt(argv, "in");
     let from = truthy_opt(argv, "from");
     let cookie = ready.cookie.clone().filter(|c| !c.is_empty());
-    let Some(token) = ready.token.clone() else { out::hand_back() };
+    let token = send::token_of(ready);
     ready.tok();
-    let Ok(api) = Api::new(cfg) else { out::hand_back() };
-    let Ok(c) = load_todo_config(cfg) else { out::hand_back() };
+    let api = Api::open(cfg);
+    let c = load_todo_config(cfg);
     let query = build_todo_query(&state, &c, !mine, in_.as_deref(), from.as_deref());
     if !json {
         let me = match api.auth_scopes(&token, cookie.as_deref()) {
-            Ok(a) => match gate::SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team) {
-                Some(s) => Some(s),
-                None => out::hand_back(),
-            },
-            Err(Fail::HandBack) => out::hand_back(),
+            Ok(a) => gate::SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team),
             Err(_) => None,
         };
         let scope = if mine { "your reactions only [hasmy:]" } else { "anyone's reactions [has:]" };
@@ -183,7 +169,6 @@ fn run_ls(ready: &Ready, argv: &Argv, mine: bool) -> ! {
     }
     match api.retry("search.messages", || search::cmd_search(&api, &token, &query, count, json, cookie.as_deref(), cache(cfg, argv))) {
         Ok(()) => out::exit(0),
-        Err(Fail::HandBack) => out::hand_back(),
         Err(e) => cli::fail(&e.message()),
     }
 }
@@ -221,18 +206,19 @@ fn includes(users: &[String], self_id: &Value) -> bool {
 }
 
 /// reactionsGet: `{name, users}` per reaction (`String(name ?? "")`, the
-/// users as strings); `Err` (hand back) where the TypeScript would throw a
-/// TypeError.
+/// users as strings). A null reaction fails with bun's TypeError; reactions
+/// that are not a list fail plainly (bun's TypeError there quotes its own
+/// transpiled source).
 fn reactions_get(api: &Api, token: &str, channel: &str, ts: &str, cookie: Option<&str>) -> Result<Vec<(String, Vec<String>)>, Stop> {
     let resp = api.retry("reactions.get", || api.get(token, "reactions.get", &[("channel", channel), ("timestamp", ts), ("full", "true")], cookie))?;
     let list = match js::coalesce(js::get(js::get(Some(&resp), "message"), "reactions"), None) {
         None => return Ok(Vec::new()),
         Some(Value::Array(a)) => a,
-        Some(_) => return Err(Stop::HandBack),
+        Some(_) => return Err(Stop::Error("Error: reactions.get answered with reactions that are not a list".into())),
     };
     list.iter()
         .map(|r| match r {
-            Value::Null => Err(Stop::HandBack),
+            Value::Null => Err(Stop::Error("null is not an object (evaluating 'r.name')".into())),
             Value::Object(_) => {
                 let name = js::to_string(Some(js::coalesce(js::get(Some(r), "name"), None).unwrap_or(&Value::String(String::new()))));
                 let users = js::array(js::get(Some(r), "users")).iter().map(|u| js::to_string(Some(u))).collect();
@@ -244,7 +230,6 @@ fn reactions_get(api: &Api, token: &str, channel: &str, ts: &str, cookie: Option
 }
 
 fn react(api: &Api, token: &str, method: &str, channel: &str, ts: &str, emoji: &str, cookie: Option<&str>) -> Result<Value, Fail> {
-    out::commit_write(method);
     if method == "reactions.add" {
         return api.retry(method, || api.reaction_add(token, channel, &json!(ts), emoji, cookie));
     }
@@ -272,7 +257,6 @@ fn todo_set(api: &Api, lookups: &mut Lookups, token: &str, channel: &str, ts: &s
     if !mine.contains(&target_emoji) {
         match react(api, token, "reactions.add", channel, ts, target_emoji, cookie) {
             Ok(_) => {}
-            Err(Fail::HandBack) => out::hand_back(),
             Err(e) => return Err(Stop::Error(e.message())),
         }
     }
@@ -284,7 +268,6 @@ fn todo_set(api: &Api, lookups: &mut Lookups, token: &str, channel: &str, ts: &s
         }
         match react(api, token, "reactions.remove", channel, ts, emoji, cookie) {
             Ok(_) => removed.push(emoji.to_string()),
-            Err(Fail::HandBack) => out::hand_back(),
             Err(_) => leftover.push(emoji.to_string()),
         }
     }
@@ -300,13 +283,12 @@ fn colons(list: &[String]) -> String {
 fn write_cmd(ready: &Ready, argv: &Argv, run: impl FnOnce(&Api, &mut Lookups, &str, Option<&str>, Option<&str>) -> Result<(), Stop>) -> ! {
     let channel_id = truthy_opt(argv, "channel-id");
     let cookie = ready.cookie.clone().filter(|c| !c.is_empty());
-    let Some(token) = ready.token.clone() else { out::hand_back() };
+    let token = send::token_of(ready);
     ready.tok();
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     let mut lookups = Lookups::new(cache(&ready.cfg, argv));
     match run(&api, &mut lookups, &token, channel_id.as_deref(), cookie.as_deref()) {
         Ok(()) => out::exit(0),
-        Err(Stop::HandBack) => out::hand_back(),
         Err(Stop::Error(m)) => {
             out::err(&gate::friendly_slack_error(&m));
             out::exit(1)
@@ -316,8 +298,8 @@ fn write_cmd(ready: &Ready, argv: &Argv, run: impl FnOnce(&Api, &mut Lookups, &s
 
 /// The `todo set` handler (cmdTodoSet).
 pub fn set(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(target_s), Some(state)) = (argv.str("target").map(str::to_string), argv.str("state").map(str::to_string)) else { out::hand_back() };
-    let Ok(c) = load_todo_config(&ready.cfg) else { out::hand_back() };
+    let (target_s, state) = (send::arg_str(argv, "target").unwrap_or_default(), send::arg_str(argv, "state").unwrap_or_default());
+    let c = load_todo_config(&ready.cfg);
     write_cmd(ready, argv, |api, lookups, token, channel_id, cookie| {
         let (channel, ts) = todo_target(api, lookups, token, &target_s, channel_id, cookie)?;
         let target_emoji = c.progress(&state);
@@ -340,16 +322,15 @@ pub fn set(ready: &Ready, argv: &Argv) -> ! {
 
 /// The `todo flag` handler (cmdTodoFlag).
 pub fn flag(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(target_s), Some(flag)) = (argv.str("target").map(str::to_string), argv.str("flag").map(str::to_string)) else { out::hand_back() };
+    let (target_s, flag) = (send::arg_str(argv, "target").unwrap_or_default(), send::arg_str(argv, "flag").unwrap_or_default());
     let remove = js::truthy(argv.get("remove"));
-    let Ok(c) = load_todo_config(&ready.cfg) else { out::hand_back() };
+    let c = load_todo_config(&ready.cfg);
     write_cmd(ready, argv, |api, lookups, token, channel_id, cookie| {
         let (channel, ts) = todo_target(api, lookups, token, &target_s, channel_id, cookie)?;
         let emoji = c.flag(&flag);
         let method = if remove { "reactions.remove" } else { "reactions.add" };
         match react(api, token, method, &channel, &ts, emoji, cookie) {
             Ok(_) => {}
-            Err(Fail::HandBack) => out::hand_back(),
             Err(e) => return Err(Stop::Error(e.message())),
         }
         out::out(&format!("✓ {} {flag} :{emoji}: (ts: {ts})", if remove { "Cleared" } else { "Flagged" }));
@@ -368,29 +349,35 @@ struct Finding {
     fixed: Option<Result<(), String>>,
 }
 
-/// `(x ?? [])` for a list the TypeScript iterates: `Err` (hand back) where it
-/// would throw.
-fn list_or_empty(v: Option<&Value>) -> Result<&[Value], Stop> {
+/// `(x ?? [])` for a list the TypeScript calls `what` on: anything else
+/// fails with bun's TypeError, `expr` being the expression it quotes.
+fn list_or_empty<'a>(v: Option<&'a Value>, expr: &str, call: &str) -> Result<&'a [Value], Stop> {
     match js::coalesce(v, None) {
         None => Ok(&[]),
         Some(Value::Array(a)) => Ok(a),
-        Some(_) => Err(Stop::HandBack),
+        Some(_) => Err(Stop::Error(format!("{expr} is not a function. (In '{call}', '{expr}' is undefined)"))),
     }
 }
 
 /// The names of the reactions `self_id` made on a history message.
 fn my_reactions(m: &Value, self_id: &Value) -> Result<Vec<String>, Stop> {
     let mut mine = Vec::new();
-    for r in list_or_empty(js::get(Some(m), "reactions"))? {
+    let reactions = list_or_empty(js::get(Some(m), "reactions"), "(m.reactions ?? []).filter", "(m.reactions ?? []).filter((r) => (r.users ?? []).map(String).includes(selfId))")?;
+    for r in reactions {
         if r.is_null() {
-            return Err(Stop::HandBack);
+            return Err(Stop::Error("null is not an object (evaluating 'r.users')".into()));
         }
-        let users: Vec<String> = list_or_empty(js::get(Some(r), "users"))?.iter().map(|u| js::to_string(Some(u))).collect();
+        let users: Vec<String> = list_or_empty(js::get(Some(r), "users"), "(r.users ?? []).map", "(r.users ?? []).map(String)")?.iter().map(|u| js::to_string(Some(u))).collect();
         if includes(&users, self_id) {
             mine.push(js::to_string(Some(js::coalesce(js::get(Some(r), "name"), None).unwrap_or(&Value::String(String::new())))));
         }
     }
     Ok(mine)
+}
+
+/// `resp.response_metadata?.next_cursor || undefined`.
+fn cursor_of(resp: &Value) -> Option<String> {
+    js::get(js::get(Some(resp), "response_metadata"), "next_cursor").filter(|v| js::truthy(Some(v))).map(|v| js::to_string(Some(v)))
 }
 
 /// What `todo doctor` is given (cmdTodoDoctor's args).
@@ -423,11 +410,31 @@ fn cmd_doctor(api: &Api, lookups: &mut Lookups, token: &str, a: &DoctorArgs, c: 
         }
         let mut resp = api.retry("conversations.history", || api.get(token, "conversations.history", &params, cookie))?;
         newlines::repair_messages(&mut resp)?;
-        let messages = list_or_empty(js::get(Some(&resp), "messages"))?;
+        // `resp.messages ?? []`, counted, then iterated: a text is its
+        // characters (none of them a message with a ts).
+        let messages: &[Value] = match js::coalesce(js::get(Some(&resp), "messages"), None) {
+            None => &[],
+            Some(Value::Array(a)) => a,
+            Some(Value::String(t)) => {
+                scanned += js::utf16_len(t);
+                if t.is_empty() || cursor_of(&resp).is_none() {
+                    break;
+                }
+                cursor = cursor_of(&resp);
+                if scanned as f64 >= limit {
+                    truncated = true;
+                    break;
+                }
+                continue;
+            }
+            Some(Value::Number(_)) => return Err(Stop::Error("number is not iterable".into())),
+            Some(Value::Object(_)) => return Err(Stop::Error("{} is not iterable".into())),
+            Some(v) => return Err(Stop::Error(format!("{} is not iterable", js::to_string(Some(v))))),
+        };
         scanned += messages.len();
         for m in messages {
             if m.is_null() {
-                return Err(Stop::HandBack);
+                return Err(Stop::Error("null is not an object (evaluating 'm.ts')".into()));
             }
             let ts = js::to_string(Some(js::coalesce(js::get(Some(m), "ts"), None).unwrap_or(&Value::String(String::new()))));
             if ts.is_empty() {
@@ -441,7 +448,7 @@ fn cmd_doctor(api: &Api, lookups: &mut Lookups, token: &str, a: &DoctorArgs, c: 
             let text = js::to_string(Some(js::coalesce(js::get(Some(m), "text"), None).unwrap_or(&Value::String(String::new()))));
             findings.push(Finding { ts, text: text.split('\n').next().unwrap_or("").to_string(), emoji: found, fixed: None });
         }
-        cursor = js::get(js::get(Some(&resp), "response_metadata"), "next_cursor").filter(|v| js::truthy(Some(v))).map(|v| js::to_string(Some(v)));
+        cursor = cursor_of(&resp);
         if cursor.is_none() || messages.is_empty() {
             break;
         }
@@ -457,7 +464,6 @@ fn cmd_doctor(api: &Api, lookups: &mut Lookups, token: &str, a: &DoctorArgs, c: 
             let attempt = || -> Result<(), Fail> {
                 match react(api, token, "reactions.add", &channel, &f.ts, &keep, cookie) {
                     Ok(_) => {}
-                    Err(e @ Fail::HandBack) => return Err(e),
                     Err(e) if e.message().contains("already_reacted") => {}
                     Err(e) => return Err(e),
                 }
@@ -466,11 +472,7 @@ fn cmd_doctor(api: &Api, lookups: &mut Lookups, token: &str, a: &DoctorArgs, c: 
                 }
                 Ok(())
             };
-            f.fixed = Some(match attempt() {
-                Ok(()) => Ok(()),
-                Err(Fail::HandBack) => out::hand_back(),
-                Err(e) => Err(e.message()),
-            });
+            f.fixed = Some(attempt().map_err(|e| e.message()));
         }
     }
 
@@ -501,19 +503,18 @@ fn cmd_doctor(api: &Api, lookups: &mut Lookups, token: &str, a: &DoctorArgs, c: 
 
 /// The `todo doctor` handler.
 pub fn doctor(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(channel), Some(limit)) = (argv.str("in").map(str::to_string), cli::number(argv, "limit")) else { out::hand_back() };
+    let (channel, limit) = (send::arg_str(argv, "in").unwrap_or_default(), send::arg_number(argv, "limit").unwrap_or(f64::NAN));
     let fix = js::truthy(argv.get("fix"));
     let channel_id = truthy_opt(argv, "channel-id");
     let cookie = ready.cookie.clone().filter(|c| !c.is_empty());
-    let Some(token) = ready.token.clone() else { out::hand_back() };
+    let token = send::token_of(ready);
     ready.tok();
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
-    let Ok(c) = load_todo_config(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
+    let c = load_todo_config(&ready.cfg);
     let mut lookups = Lookups::new(cache(&ready.cfg, argv));
     let a = DoctorArgs { channel, channel_id, limit, fix };
     match cmd_doctor(&api, &mut lookups, &token, &a, &c, cookie.as_deref()) {
         Ok(()) => out::exit(0),
-        Err(Stop::HandBack) => out::hand_back(),
         Err(Stop::Error(m)) => cli::fail(&m),
     }
 }

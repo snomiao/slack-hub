@@ -5,14 +5,12 @@
 //! `channels`, `ch`). tests/parity/channel-files.test.ts holds the proof.
 //!
 //! Each handler prints its own failures and exits (none reaches yargs'
-//! `.fail`). Up to the write, whatever only the JavaScript can answer is
-//! handed back; from it on (`out::commit_write`), every failure is reported
-//! here.
+//! `.fail`).
 
-use crate::api::{Api, Fail};
+use crate::api::Api;
 use crate::gate::{self, SelfId};
 use crate::middleware::Ready;
-use crate::send::Code;
+use crate::send::{arg_str, Code};
 use crate::yargs::Argv;
 use crate::{js, jsre, out, quiet, resolve};
 use serde_json::{json, Value};
@@ -32,29 +30,25 @@ fn confirms(code: Option<&Code>, expected: &str) -> bool {
     code.is_some_and(|c| c.matchable && c.text == expected)
 }
 
-/// A string array of argv (`<users..>`, `--invite`); `None` when an element
-/// is not a string.
-fn strings(v: Option<&Value>) -> Option<Vec<String>> {
-    v?.as_array()?.iter().map(|v| v.as_str().map(str::to_string)).collect()
+/// A string array of argv (`<users..>`, `--invite`), each element as
+/// `String(x)` writes it; empty when absent.
+fn strings(v: Option<&Value>) -> Vec<String> {
+    match v {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(a)) => a.iter().map(|v| js::to_string(Some(v))).collect(),
+        Some(v) => vec![js::to_string(Some(v))],
+    }
 }
 
-/// `s.replace(/^#/, "").toLowerCase()`; `None` for a lower case this binary
-/// is not sure of.
-fn channel_name(s: &str) -> Option<String> {
-    js::to_lower(s.strip_prefix('#').unwrap_or(s))
-}
-
-/// Would resolveUserId(ref) be answered here? A name it would lower-case is
-/// checked before anything is sent, so a name this binary cannot lower-case
-/// is handed back rather than found unanswerable after a write.
-fn resolvable(r: &str) -> bool {
-    let bare = r.strip_prefix('@').unwrap_or(r);
-    resolve::is_user_id(bare) || !r.starts_with('@') || !matches!(resolve::norm_name(bare), Err(Fail::HandBack))
+/// `s.replace(/^#/, "").toLowerCase()`.
+fn channel_name(s: &str) -> String {
+    let s = s.strip_prefix('#').unwrap_or(s);
+    js::to_lower(s).unwrap_or_else(|| s.to_lowercase())
 }
 
 /// The token and cookie the channel commands act with (`tok`, `ck`).
 fn tokens(ready: &Ready) -> (String, Option<&str>) {
-    let Some(t) = ready.token.clone() else { out::hand_back() };
+    let t = crate::send::token_of(ready);
     ready.tok();
     (t, ready.cookie.as_deref())
 }
@@ -75,7 +69,6 @@ fn write_identity<'r>(ready: &'r Ready, argv: &Argv, api: &Api) -> (String, Opti
         // Promise.all: the first to fail is what is thrown.
         let (selected, theirs) = match (selected, theirs) {
             (Ok(a), Ok(b)) => (a, b),
-            (Err(Fail::HandBack), _) | (_, Err(Fail::HandBack)) => out::hand_back(),
             (Err(e), _) | (_, Err(e)) => crate::cli::fail(&e.message()),
         };
         if !js::strict_eq(Some(&selected.url), Some(&theirs.url)) {
@@ -86,14 +79,14 @@ fn write_identity<'r>(ready: &'r Ready, argv: &Argv, api: &Api) -> (String, Opti
     (bot, None, true)
 }
 
-/// selfIdentity, its hand-back taken.
+/// selfIdentity.
 fn me(api: &Api, token: &str, cookie: Option<&str>) -> Option<SelfId> {
-    crate::delete::self_identity(api, token, cookie).unwrap_or_else(|_| out::hand_back())
+    crate::delete::self_identity(api, token, cookie)
 }
 
 /// requireCode with the clock line of now.
 fn gate(ready: &Ready, code: Option<&Code>, expected: &str, lines: &[String]) -> ! {
-    let Ok(clock) = gate::clock_line(&ready.cfg, quiet::now_ms(), None) else { out::hand_back() };
+    let clock = gate::clock_line(&ready.cfg, quiet::now_ms(), None);
     gate::require_code(code.map(|c| c.text.as_str()), expected, lines, clock.as_deref())
 }
 
@@ -109,12 +102,9 @@ fn looks_like_user_id(s: &str) -> bool {
 
 /// The `channel invite` handler.
 pub fn invite(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(channel_ref), Some(users)) = (argv.str("channel").map(str::to_string), strings(argv.get("users"))) else { out::hand_back() };
+    let (channel_ref, users) = (arg_str(argv, "channel").unwrap_or_default(), strings(argv.get("users")));
     let code = code_of(argv);
-    if !users.iter().filter(|r| !looks_like_user_id(r)).all(|r| resolvable(r)) {
-        out::hand_back()
-    }
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     let (token, cookie, as_bot) = write_identity(ready, argv, &api);
     let resolved = resolve::resolve_channel(&api, &token, &channel_ref, cookie).and_then(|channel| {
         let mut ids = Vec::new();
@@ -125,7 +115,6 @@ pub fn invite(ready: &Ready, argv: &Argv) -> ! {
     });
     let (channel, ids) = match resolved {
         Ok(v) => v,
-        Err(Fail::HandBack) => out::hand_back(),
         Err(e) => {
             out::err(&gate::friendly_slack_error(&e.message()));
             out::exit(1)
@@ -145,10 +134,8 @@ pub fn invite(ready: &Ready, argv: &Argv) -> ! {
         ];
         gate(ready, code.as_ref(), &expected, &lines);
     }
-    out::commit_write("conversations.invite");
     match api.post(&token, "conversations.invite", &json!({ "channel": channel, "users": users_s }), cookie) {
         Ok(_) => {}
-        Err(Fail::HandBack) => out::hand_back(),
         Err(e) => {
             let raw = e.message();
             // Inviting someone already there is not a failure worth exit 1.
@@ -167,15 +154,12 @@ pub fn invite(ready: &Ready, argv: &Argv) -> ! {
 
 /// The `channel create` handler.
 pub fn create(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(name), Some(invites)) = (argv.str("name").and_then(channel_name), strings(argv.get("invite"))) else { out::hand_back() };
+    let invites = strings(argv.get("invite"));
+    let name = channel_name(&arg_str(argv, "name").unwrap_or_default());
     let is_private = argv.get("private") == Some(&Value::Bool(true));
     let invites: Vec<String> = invites.into_iter().filter(|r| !r.is_empty()).collect();
     let code = code_of(argv);
-    let to_resolve = |r: &&String| !(r.starts_with('U') || r.starts_with('W'));
-    if !invites.iter().filter(to_resolve).all(|r| resolvable(r)) {
-        out::hand_back()
-    }
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     let (token, cookie, as_bot) = write_identity(ready, argv, &api);
     let me = me(&api, &token, cookie);
     let mark = if is_private { "🔒 " } else { "#" };
@@ -193,10 +177,8 @@ pub fn create(ready: &Ready, argv: &Argv) -> ! {
         lines.push(FOOTER.to_string());
         gate(ready, code.as_ref(), &expected, &lines);
     }
-    out::commit_write("conversations.create");
     let resp = match api.post(&token, "conversations.create", &json!({ "name": name, "is_private": is_private }), cookie) {
         Ok(r) => r,
-        Err(Fail::HandBack) => out::hand_back(),
         Err(e) => {
             out::err(&e.message());
             out::exit(1)
@@ -212,37 +194,30 @@ pub fn create(ready: &Ready, argv: &Argv) -> ! {
     }
     let mut ids: Vec<String> = Vec::new();
     for r in &invites {
-        if !to_resolve(&r) {
+        if r.starts_with('U') || r.starts_with('W') {
             ids.push(r.clone());
             continue;
         }
         match resolve::resolve_user_id(&api, &token, r, cookie) {
             Ok(u) => ids.push(u),
-            Err(Fail::HandBack) => out::hand_back(),
             Err(e) => out::err(&format!("  ! could not resolve {r}: {}", e.message())),
         }
     }
     // A guest's invite can succeed without adding them: warn first
     // (fail-soft, a failed lookup says nothing).
     for uid in &ids {
-        match api.get(&token, "users.info", &[("user", uid)], cookie) {
-            Ok(info) => {
-                let u = js::get(Some(&info), "user");
-                if js::get(u, "is_ultra_restricted") == Some(&Value::Bool(true)) {
-                    out::err(&format!("⚠ {uid} is a single-channel guest — Slack restricts them to their one existing channel; this invite will likely report success but not actually add them."));
-                } else if js::get(u, "is_restricted") == Some(&Value::Bool(true)) {
-                    out::err(&format!("⚠ {uid} is a multi-channel guest — double-check they were actually added (guest invites can silently no-op depending on workspace restrictions)."));
-                }
+        if let Ok(info) = api.get(&token, "users.info", &[("user", uid)], cookie) {
+            let u = js::get(Some(&info), "user");
+            if js::get(u, "is_ultra_restricted") == Some(&Value::Bool(true)) {
+                out::err(&format!("⚠ {uid} is a single-channel guest — Slack restricts them to their one existing channel; this invite will likely report success but not actually add them."));
+            } else if js::get(u, "is_restricted") == Some(&Value::Bool(true)) {
+                out::err(&format!("⚠ {uid} is a multi-channel guest — double-check they were actually added (guest invites can silently no-op depending on workspace restrictions)."));
             }
-            Err(Fail::HandBack) => out::hand_back(),
-            Err(_) => {}
         }
     }
     if !ids.is_empty() {
-        out::commit_write("conversations.invite");
         match api.post(&token, "conversations.invite", &json!({ "channel": id, "users": ids.join(",") }), cookie) {
             Ok(_) => out::out(&format!("✓ Invited {} member{}", ids.len(), if ids.len() == 1 { "" } else { "s" })),
-            Err(Fail::HandBack) => out::hand_back(),
             Err(e) => out::err(&format!("  ! invite failed: {}", e.message())),
         }
     }
@@ -258,23 +233,29 @@ fn looks_like_channel_id(s: &str) -> bool {
 }
 
 /// The properties every object has in JavaScript (Object.prototype's, in
-/// bun): `hint[code]` finds them too, and prints what only bun prints.
+/// bun): `hint[code]` finds them too, and console.error prints the function
+/// (or the prototype) as bun inspects it.
 const OBJECT_PROTOTYPE: &[&str] = &[
     "constructor", "__defineGetter__", "__defineSetter__", "hasOwnProperty", "__lookupGetter__", "__lookupSetter__",
     "isPrototypeOf", "propertyIsEnumerable", "toString", "valueOf", "__proto__", "toLocaleString",
 ];
 
 /// The guidance for a refused rename: `raw.match(/Slack error on
-/// conversations\.rename: (\w+)/)?.[1]` looked up in the handler's hints.
-/// `Err` where the lookup finds one of Object.prototype's properties.
-fn rename_hint(raw: &str, new_name: &str, old_name: &str) -> Result<Option<String>, ()> {
-    let Ok(re) = jsre::Re::new(r"Slack error on conversations\.rename: (\w+)", "") else { return Err(()) };
+/// conversations\.rename: (\w+)/)?.[1]` looked up in the handler's hints,
+/// Object.prototype's properties included (as bun's console.error prints
+/// them: `[Function: toString]`).
+fn rename_hint(raw: &str, new_name: &str, old_name: &str) -> Option<String> {
+    let re = jsre::Re::new(r"Slack error on conversations\.rename: (\w+)", "").expect("the TypeScript's own pattern");
     let u = jsre::utf16(raw);
-    let Some(code) = re.exec(&u, 0).and_then(|m| m.text(&u, 1)) else { return Ok(None) };
+    let code = re.exec(&u, 0).and_then(|m| m.text(&u, 1))?;
     if OBJECT_PROTOTYPE.contains(&code.as_str()) {
-        return Err(());
+        return Some(match code.as_str() {
+            "constructor" => "[Function: Object]".to_string(),
+            "__proto__" => "[Object: null prototype] {}".to_string(),
+            name => format!("[Function: {name}]"),
+        });
     }
-    Ok(Some(match code.as_str() {
+    Some(match code.as_str() {
         "name_taken" => format!("Error: a channel named #{new_name} already exists."),
         "invalid_name" => format!("Error: \"{new_name}\" is not a valid channel name (lowercase letters, numbers, hyphens, underscores; max 80 chars)."),
         "invalid_name_specials" => format!("Error: \"{new_name}\" contains characters Slack doesn't allow in channel names."),
@@ -283,14 +264,14 @@ fn rename_hint(raw: &str, new_name: &str, old_name: &str) -> Result<Option<Strin
         "not_authorized" => format!("Error: this token isn't allowed to rename #{old_name} (workspace settings may restrict renaming to admins or the channel creator)."),
         "not_in_channel" => format!("Error: this token isn't a member of #{old_name} — join it first."),
         "is_archived" => format!("Error: #{old_name} is archived — unarchive it before renaming."),
-        _ => return Ok(None),
-    }))
+        _ => return None,
+    })
 }
 
 /// The `channel rename` handler.
 pub fn rename(ready: &Ready, argv: &Argv) -> ! {
-    let new_name = argv.str("newName").or_else(|| argv.str("new-name"));
-    let (Some(r), Some(new_name)) = (argv.str("channel").map(str::to_string), new_name.map(str::to_string)) else { out::hand_back() };
+    let new_name = if argv.has("newName") { arg_str(argv, "newName") } else { arg_str(argv, "new-name") }.unwrap_or_default();
+    let r = arg_str(argv, "channel").unwrap_or_default();
     let dry_run = argv.get("dryRun").or_else(|| argv.get("dry-run")) == Some(&Value::Bool(true));
     let code = code_of(argv);
     if r.starts_with('@') {
@@ -299,12 +280,11 @@ pub fn rename(ready: &Ready, argv: &Argv) -> ! {
     }
     // A bare word is a channel name unless it is shaped like an ID.
     let channel_ref = if r.starts_with('#') || looks_like_channel_id(&r) { r.clone() } else { format!("#{r}") };
-    let Some(new_name) = channel_name(&new_name) else { out::hand_back() };
+    let new_name = channel_name(&new_name);
     let (token, cookie) = tokens(ready);
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     let channel_id = match resolve::resolve_channel(&api, &token, &channel_ref, cookie) {
         Ok(c) => c,
-        Err(Fail::HandBack) => out::hand_back(),
         Err(e) => {
             out::err(&format!("Error: could not resolve channel {r}: {}", e.message()));
             out::exit(1)
@@ -322,7 +302,6 @@ pub fn rename(ready: &Ready, argv: &Argv) -> ! {
             }
             gate::string(ch, "name").map_or(bare_ref, str::to_string)
         }
-        Err(Fail::HandBack) => out::hand_back(),
         Err(e) => {
             if e.message().contains("channel_not_found") {
                 out::err(&format!("Error: could not resolve channel {r}: channel not found (or not visible to this token)."));
@@ -349,7 +328,6 @@ pub fn rename(ready: &Ready, argv: &Argv) -> ! {
         ];
         gate(ready, code.as_ref(), &expected, &lines);
     }
-    out::commit_write("conversations.rename");
     match api.post(&token, "conversations.rename", &json!({ "channel": channel_id, "name": new_name }), cookie) {
         Ok(resp) => {
             // `{ id: resp.channel?.id ?? channel, name: resp.channel?.name ?? name }`.
@@ -359,10 +337,9 @@ pub fn rename(ready: &Ready, argv: &Argv) -> ! {
             out::out(&format!("✓ Renamed #{old_name} -> #{}  ({})", js::to_string(Some(&renamed)), js::to_string(Some(&id))));
             out::exit(0)
         }
-        Err(Fail::HandBack) => out::hand_back(),
         Err(e) => {
             let raw = e.message();
-            let Ok(hint) = rename_hint(&raw, &new_name, &old_name) else { out::hand_back() };
+            let hint = rename_hint(&raw, &new_name, &old_name);
             out::err(&hint.unwrap_or_else(|| gate::friendly_slack_error(&raw)));
             out::exit(1)
         }
@@ -377,20 +354,21 @@ mod tests {
     fn shapes() {
         assert!(looks_like_user_id("U12") && looks_like_user_id("W0ABC") && !looks_like_user_id("U1") && !looks_like_user_id("Uab") && !looks_like_user_id("@U123"));
         assert!(looks_like_channel_id("C00000001") && looks_like_channel_id("G12345678") && !looks_like_channel_id("D12345678") && !looks_like_channel_id("C1234567"));
-        assert_eq!(channel_name("#Dev-Ops").as_deref(), Some("dev-ops"));
-        assert_eq!(channel_name("##x").as_deref(), Some("#x"));
-        assert_eq!(channel_name("Σ"), None);
-        assert!(resolvable("@alice") && resolvable("U1") && resolvable("@U0000001") && resolvable("bob") && !resolvable("@Σ"));
+        assert_eq!(channel_name("#Dev-Ops"), "dev-ops");
+        assert_eq!(channel_name("##x"), "#x");
+        assert_eq!(channel_name("ΣΑΣ"), "σας");
     }
 
     #[test]
     fn hints() {
         let h = |raw: &str| rename_hint(raw, "new", "old");
-        assert_eq!(h("Slack error on conversations.rename: name_taken"), Ok(Some("Error: a channel named #new already exists.".into())));
-        assert_eq!(h("Slack error on conversations.rename: is_archived — x"), Ok(Some("Error: #old is archived — unarchive it before renaming.".into())));
-        assert_eq!(h("Slack error on conversations.rename: missing_scope"), Ok(None));
-        assert_eq!(h("Slack rate limited on conversations.rename — retry after 60s"), Ok(None));
-        assert_eq!(h("Slack error on conversations.rename: toString"), Err(()));
-        assert_eq!(h("Slack error on conversations.rename: -x"), Ok(None));
+        assert_eq!(h("Slack error on conversations.rename: name_taken"), Some("Error: a channel named #new already exists.".into()));
+        assert_eq!(h("Slack error on conversations.rename: is_archived — x"), Some("Error: #old is archived — unarchive it before renaming.".into()));
+        assert_eq!(h("Slack error on conversations.rename: missing_scope"), None);
+        assert_eq!(h("Slack rate limited on conversations.rename — retry after 60s"), None);
+        assert_eq!(h("Slack error on conversations.rename: toString").as_deref(), Some("[Function: toString]"));
+        assert_eq!(h("Slack error on conversations.rename: constructor").as_deref(), Some("[Function: Object]"));
+        assert_eq!(h("Slack error on conversations.rename: __proto__").as_deref(), Some("[Object: null prototype] {}"));
+        assert_eq!(h("Slack error on conversations.rename: -x"), None);
     }
 }

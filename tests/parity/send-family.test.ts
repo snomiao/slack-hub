@@ -2,9 +2,7 @@
 // `schedule send|ls|rm` and `doctor` (rs/src/{reply,edit,delete,react,
 // schedule,doctor}.rs), against ts/cli.ts.
 //
-// Every case runs the binary with the real package as its root and
-// RUSTIFY_HANDBACK_TRACE set, so an outcome equal to the TypeScript's is the
-// binary's own (a hand-back would print the trace line).
+// Every case runs the binary with the real package as its root.
 //
 // Most cases drop the quiet-hours clock (SLACK_QUIET_TZ=Invalid/Zone) and
 // attribution (SLACK_HUB_ATTRIBUTION=off); the ones about them keep them,
@@ -14,17 +12,18 @@ import { spawnSync } from "node:child_process";
 import { readlinkSync } from "node:fs";
 import { join } from "node:path";
 import {
-  STDIN_TEXT_ON_WINDOWS, backOnWindows, caseTest, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, onATerminal, run, same, user,
-  type Case, type InlineFixtures, type Outcome, type Route,
+  stdinOnWindows, caseTest, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, has, onATerminal, run, same, user,
+  type Case, type InlineFixtures, type Outcome,
 } from "./runner.ts";
+import { answers, native as nativeCases } from "./runner.ts";
 import { askBuildResolvedText, askBuildText, askBuildVoidText } from "../../ts/ask.ts";
 import { pollBuildText } from "../../ts/poll.ts";
 
 const QUIET = { SLACK_QUIET_TZ: "Invalid/Zone", SLACK_HUB_ATTRIBUTION: "off" };
 const q = (c: Case): Case => ({ ...c, env: { ...QUIET, ...c.env } });
-const NATIVE_ENV = SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" };
+const NATIVE_ENV = SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT };
 
-/** TypeScript and binary on one case; the binary must not hand back. */
+/** TypeScript and binary on one case. */
 function familyParity(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED)(title, () => {
     for (const c of cases) {
@@ -207,6 +206,24 @@ const SCHEDULE: Case[] = [
   { name: "schedule send: in Kolkata", args: ["schedule", "send", "#general", "x", "--at", AT], env: { TZ: "Asia/Calcutta" }, fixtures: SCHED, check: has("stdout", "GMT+5:30") },
   { name: "schedule send: in UTC", args: ["schedule", "send", "#general", "x", "--at", AT], env: { TZ: "UTC" }, fixtures: SCHED, check: has("stdout", "10:00:00 UTC (local)") },
   { name: "schedule send: in the Azores", args: ["schedule", "send", "#general", "x", "--at", "2026-12-25T10:00Z"], env: { TZ: "Atlantic/Azores" }, fixtures: SCHED },
+  // --at as `new Date(…)` reads it beyond ISO 8601 (rs/src/js_date.rs; the
+  // corpus of tests/parity/post-at.ts has many more).
+  ...["Dec 25 2026", "Dec 25 2026 10:00 PM", "December 25, 2026 10:00", "2026/12/25 10:00", "12/25/2026", "12/25/2026 9:30 am", "Dec 25 10:00",
+    "Thu, 25 Dec 2026 10:00:00 GMT", "Fri Dec 25 2026 10:00:00 GMT+0900 (Japan Standard Time)", "Dec 25 2026 10:00 +0530", "2026-12-25T10:00+0900",
+    "Dec 25 2026 10:00 EST", "25 Dec 2026", "Dez 25 2026", "+275760-09-13", "-000001-01-01", "2041-06-01T00:00", "1999-12-31T23:59"].map((at): Case => ({
+    name: `schedule send: --at ${JSON.stringify(at)}`, args: ["schedule", "send", "#general", "x", "--at", at], fixtures: SCHED,
+  })),
+  // Zones the recorded names leave out: one offset with two names over the
+  // years (Istanbul's +3 was EEST, now GMT+3), Morocco's GMT+1.
+  { name: "schedule send: in Istanbul", args: ["schedule", "send", "#general", "x", "--at", AT], env: { TZ: "Europe/Istanbul" }, fixtures: SCHED, check: has("stdout", "GMT+3 (local)") },
+  { name: "schedule send: in Istanbul, 2015's summer", args: ["schedule", "send", "#general", "x", "--at", "2015-07-01T10:00"], env: { TZ: "Europe/Istanbul" }, fixtures: SCHED, check: has("stdout", "EEST (local)") },
+  { name: "schedule send: in Kaliningrad", args: ["schedule", "send", "#general", "x", "--at", AT], env: { TZ: "Europe/Kaliningrad" }, fixtures: SCHED, check: has("stdout", "EET (local)") },
+  { name: "schedule send: in Casablanca, 2025", args: ["schedule", "send", "#general", "x", "--at", "2025-12-25T10:00"], env: { TZ: "Africa/Casablanca" }, fixtures: SCHED, check: has("stdout", "GMT+1 (local)") },
+  // A local time a DST change skips: the offset before it (2:30 is 3:30);
+  // one it repeats: the earlier.
+  { name: "schedule send: --at a local time DST skips", args: ["schedule", "send", "#general", "x", "--at", "2026-03-08T02:30"], env: { TZ: "America/New_York" }, fixtures: SCHED, check: has("stdout", "2026-03-08 03:30:00 GMT-4 (local)") },
+  { name: "schedule send: --at a local time DST repeats", args: ["schedule", "send", "#general", "x", "--at", "2026-11-01T01:30"], env: { TZ: "America/New_York" }, fixtures: SCHED, check: has("stdout", "2026-11-01 01:30:00 GMT-4 (local)") },
+  { name: "schedule send: --at a local time Lord Howe skips half an hour of", args: ["schedule", "send", "#general", "x", "--at", "2026-10-04T02:15"], env: { TZ: "Australia/Lord_Howe" }, fixtures: SCHED },
   // Without TZ the zone is the one /etc/localtime links to (where it is a
   // link); on Windows the one Windows is set to. tests/parity/system-zone.test.ts
   // runs these again with the machine in other zones, on CI.
@@ -312,9 +329,9 @@ const REPLY: Case[] = [
   { name: "reply: no destination", args: ["reply"], fixtures: REPLY_FX, check: all(exits(1), has("stderr", "Error: message is empty")) },
   { name: "reply: a message but no destination", args: ["reply", "", "on it"], fixtures: REPLY_FX, check: all(exits(2), has("stderr", "Error: reply needs a destination (alias, permalink, #chan:<ts>) or --to <permalink>")) },
   { name: "reply: an empty message", args: ["reply", `#general:${TS1}`, " "], fixtures: REPLY_FX, check: all(exits(1), noRequests) },
-  backOnWindows({ name: "reply: stdin", args: ["reply", `#general:${TS1}`, "-"], stdin: "from a pipe\n", files: scope("prefix: \"[ops]\"\n"), fixtures: REPLY_FX, check: has("stdout", "  Message: [ops] from a pipe\n") }, STDIN_TEXT_ON_WINDOWS),
-  backOnWindows({ name: "reply: stdin with --to", args: ["reply", "--to", LINK1, "-"], stdin: "piped\n", fixtures: REPLY_FX, check: has("stdout", "  Message: piped\n") }, STDIN_TEXT_ON_WINDOWS),
-  backOnWindows({ name: "reply: stdin that is `-` itself", args: ["reply", `#general:${TS1}`, "-"], stdin: "-\n", fixtures: REPLY_FX, check: has("stderr", "Error: message is empty") }, STDIN_TEXT_ON_WINDOWS),
+  stdinOnWindows({ name: "reply: stdin", args: ["reply", `#general:${TS1}`, "-"], stdin: "from a pipe\n", files: scope("prefix: \"[ops]\"\n"), fixtures: REPLY_FX, check: has("stdout", "  Message: [ops] from a pipe\n") }),
+  stdinOnWindows({ name: "reply: stdin with --to", args: ["reply", "--to", LINK1, "-"], stdin: "piped\n", fixtures: REPLY_FX, check: has("stdout", "  Message: piped\n") }),
+  stdinOnWindows({ name: "reply: stdin that is `-` itself", args: ["reply", `#general:${TS1}`, "-"], stdin: "-\n", fixtures: REPLY_FX, check: has("stderr", "Error: message is empty") }),
   { name: "reply: an unknown channel", args: ["reply", `#nope:${TS1}`, "x"], fixtures: REPLY_FX, check: exits(1) },
   { name: "reply: restricted, a subscribed thread", args: ["reply", "standup", "on it"], files: scope(`restrict_to_subscriptions: true\nprefix: "[ops]"\n${SUBS}`), fixtures: REPLY_FX, check: has("stdout", "  Message: [ops] on it\n") },
   { name: "reply: restricted, a channel subscription takes its threads", args: ["reply", `#general:${TS2}`, "on it"], files: scope(`restrict_to_subscriptions: true\n${SUBS}`), fixtures: REPLY_FX, check: exits(1) },
@@ -337,7 +354,6 @@ const REPLIED: Case[] = [
   { name: "replied: --json", args: ["reply", "--to", LINK1, "on it", "--json"], fixtures: REPLY_FX, check: has("stdout", `{"ok":true,"channel":"C00000001","ts":"1700000000.000100","thread_ts":"${TS1}","permalink":`) },
   { name: "replied: --broadcast", args: ["reply", `#general:${TS1}`, "on it", "--broadcast"], fixtures: REPLY_FX, check: bodyOf("chat.postMessage", '"reply_broadcast":true') },
 ];
-
 
 // ─────────────────────────────── edit, tick ───────────────────────────────
 
@@ -430,42 +446,55 @@ confirmed("parity: tick, confirmed", TICKED.map(q));
 // On a terminal bun colours console.error red, but not process.stderr.write,
 // which edit's mention warnings go through.
 onATerminal("parity: edit on a terminal", [
-  { name: "terminal: edit's warnings, plain and red", args: ["edit", `#general:${TS1}`, "cc @nobody"], env: { ...QUIET, SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" }, fixtures: BASE, check: has("stdout", "warn: ") },
+  { name: "terminal: edit's warnings, plain and red", args: ["edit", `#general:${TS1}`, "cc @nobody"], env: { ...QUIET, SLACK_HUB_PACKAGE_ROOT: ROOT }, fixtures: BASE, check: has("stdout", "warn: ") },
 ]);
 
-// ─────────────────────────────── hand-backs ───────────────────────────────
+// reply's text from stdin, with a capital sigma among the names to compare
+// its @alice with: lower-cased as JavaScript does (Final_Sigma).
+familyParity("parity: reply, a capital sigma among the names", [
+  stdinOnWindows({
+    name: "reply: stdin, a capital sigma to compare", args: ["reply", `#general:${TS1}`, "-"], stdin: "piped reply @alice\n",
+    files: scope("prefix: \"[ops]\"\n"), fixtures: { ...REPLY_FX, "users.list": { ok: true, members: [{ id: "U1", name: "ΣΑΣ" }] } },
+    check: has("stdout", "Message: [ops] piped reply @alice\n"),
+  }),
+].map(q));
 
-const HANDED_BACK: Route[] = [
-  { name: "hand-back: schedule send --at a date JavaScript reads its own way", args: ["schedule", "send", "#general", "x", "--at", "Dec 25 2026"], env: QUIET },
-  { name: "hand-back: schedule send --at past 2040", args: ["schedule", "send", "#general", "x", "--at", "2041-06-01T00:00"], env: QUIET },
-  { name: "hand-back: schedule send in a zone with two names for one offset", args: ["schedule", "send", "#general", "x", "--at", AT], env: { ...QUIET, TZ: "Europe/Istanbul" } },
-  { name: "hand-back: schedule send --at a local time DST skips", args: ["schedule", "send", "#general", "x", "--at", "2026-03-08T02:30"], env: { ...QUIET, TZ: "America/New_York" } },
-  { name: "hand-back: schedule send --at given twice", args: ["schedule", "send", "#general", "x", "--at", AT, "--at", AT], env: QUIET },
-  { name: "hand-back: reply --prefix given twice", args: ["reply", `#general:${TS1}`, "x", "--prefix", "a", "--prefix", "b"], env: QUIET, fixtures: REPLY_FX, requests: "some" },
-  { name: "hand-back: schedule ls, a list that is not one", args: ["schedule", "ls"], env: QUIET, fixtures: { ...BASE, "chat.scheduledMessages.list": { ok: true, scheduled_messages: "x" } }, requests: "some" },
-  { name: "hand-back: delete --channel-id given twice", args: ["delete", `#general:${TS1}`, "--channel-id", "C1", "--channel-id", "C2"], env: QUIET },
-];
-handedBack("parity: the send family's states handed back", HANDED_BACK);
+// What Slack lists for `schedule ls` in shapes the TypeScript's loop fails
+// on: bun's own words (a RangeError for a time that is no date, a TypeError
+// for a null message or a text that is not a string), the lines before them
+// printed.
+const LISTED = (v: unknown): InlineFixtures => ({ ...BASE, "chat.scheduledMessages.list": { ok: true, scheduled_messages: v } });
+const ONE = { id: "Q00000001", channel_id: "C00000001", post_at: 1800000000, text: "hi\nthere" };
+familyParity("parity: schedule ls, odd answers", [
+  { name: "schedule ls: a list that is a text", args: ["schedule", "ls"], fixtures: LISTED("x"), check: all(exits(1), has("stderr", "Invalid Date\n")) },
+  { name: "schedule ls: an empty text", args: ["schedule", "ls"], fixtures: LISTED(""), check: has("stdout", "(no scheduled messages)\n") },
+  { name: "schedule ls: a number", args: ["schedule", "ls"], fixtures: LISTED(5), check: has("stderr", "number is not iterable") },
+  { name: "schedule ls: true", args: ["schedule", "ls"], fixtures: LISTED(true), check: has("stderr", "true is not iterable") },
+  { name: "schedule ls: an object", args: ["schedule", "ls"], fixtures: LISTED({ a: 1 }), check: has("stderr", "{} is not iterable") },
+  { name: "schedule ls: an object of length 0", args: ["schedule", "ls"], fixtures: LISTED({ length: 0 }), check: has("stdout", "(no scheduled messages)\n") },
+  { name: "schedule ls: one, then null", args: ["schedule", "ls"], fixtures: LISTED([ONE, null]), check: all(has("stdout", "Q00000001  2027-01-15T08:00:00.000Z  [C00000001]  hi\n"), has("stderr", "null is not an object (evaluating 'm.post_at')")) },
+  { name: "schedule ls: an entry that is no object", args: ["schedule", "ls"], fixtures: LISTED([5]), check: has("stderr", "Invalid Date") },
+  { name: "schedule ls: no text", args: ["schedule", "ls"], fixtures: LISTED([{ ...ONE, text: undefined }]), check: has("stderr", "undefined is not an object (evaluating 'm.text.split')") },
+  { name: "schedule ls: a null text", args: ["schedule", "ls"], fixtures: LISTED([{ ...ONE, text: null }]), check: has("stderr", "null is not an object (evaluating 'm.text.split')") },
+  { name: "schedule ls: a text that is a number", args: ["schedule", "ls"], fixtures: LISTED([{ ...ONE, text: 5 }]), check: has("stderr", "m.text.split is not a function.") },
+  { name: "schedule ls: times that are lists and objects", args: ["schedule", "ls"], fixtures: LISTED([{ ...ONE, post_at: [1800000000] }, { ...ONE, post_at: {} }]), check: has("stderr", "Invalid Date") },
+  { name: "schedule ls: ids of other types", args: ["schedule", "ls"], fixtures: LISTED([{ ...ONE, id: [1, null, 2], channel_id: { a: 1 } }, { post_at: "1800000000", text: "" }]), check: has("stdout", "1,,2  2027-01-15T08:00:00.000Z  [[object Object]]  hi\n") },
+].map(q));
 
-// A hand-back after reply read stdin: the binary puts the text back where
-// the JavaScript reads it. The real package answers, so only what it prints
-// is compared (its requests come after the binary's own reads).
-describe.skipIf(!ENABLED || SELF || process.platform === "win32")("parity: reply's stdin survives a hand-back", () => {
-  test("the text piped in reaches the JavaScript", { timeout: 60_000 }, async () => {
-    // A name with a capital sigma to compare the text's @alice with: a
-    // hand-back on every system, after the text is read.
-    const c: Case = {
-      name: "reply stdin hand-back", args: ["reply", `#general:${TS1}`, "-"], stdin: "piped reply @alice\n", env: QUIET,
-      files: scope("prefix: \"[ops]\"\n"),
-      fixtures: { ...REPLY_FX, "users.list": { ok: true, members: [{ id: "U1", name: "ΣΑΣ" }] } },
-    };
-    const tsOut = await run(TS_IMPL, c);
-    expect(tsOut.stdout).toContain("Message: [ops] piped reply @alice\n");
-    const rsOut = await run(RS_IMPL, c, NATIVE_ENV);
-    expect(rsOut.stderr.startsWith("rustify: handed back to the JavaScript\n")).toBe(true);
-    expect({ stdout: rsOut.stdout, stderr: rsOut.stderr.replace("rustify: handed back to the JavaScript\n", ""), exit: rsOut.exit }).toEqual({ stdout: tsOut.stdout, stderr: tsOut.stderr, exit: tsOut.exit });
-  });
-});
+// An option given twice, which yargs makes an array: the TypeScript carries
+// the array on, into bun's TypeError (`at.replace is not a function`,
+// `prefix?.trim is not a function`) or into the request as it is
+// (`channel: ["C1", "C2"]`). The binary refuses it before it would be used.
+const twice = (key: string) => answers({ stderr: `Error: --${key} was given more than once\n`, exit: 1 });
+nativeCases("native: the send family's options given twice", [
+  { name: "twice: schedule send --at", args: ["schedule", "send", "#general", "x", "--at", AT, "--at", AT], fixtures: BASE, expect: twice("at") },
+  { name: "twice: reply --prefix", args: ["reply", `#general:${TS1}`, "x", "--prefix", "a", "--prefix", "b"], fixtures: REPLY_FX, expect: twice("prefix") },
+  { name: "twice: reply --to", args: ["reply", "x", "--to", LINK1, "--to", LINK1], fixtures: REPLY_FX, expect: twice("to") },
+  { name: "twice: delete --channel-id", args: ["delete", `#general:${TS1}`, "--channel-id", "C1", "--channel-id", "C2"], fixtures: BASE, expect: twice("channel-id") },
+  { name: "twice: edit --channel-id", args: ["edit", `#general:${TS1}`, "new", "--channel-id", "C1", "--channel-id", "C2"], fixtures: BASE, expect: twice("channel-id") },
+  { name: "twice: react --channel-id", args: ["react", `#general:${TS1}`, "eyes", "--channel-id", "C1", "--channel-id", "C2"], fixtures: BASE, expect: all(twice("channel-id"), (o: Outcome) => expect(o.requests).toEqual([])) },
+  { name: "twice: schedule rm --channel-id", args: ["schedule", "rm", "#general", "Q00000001", "--channel-id", "C1", "--channel-id", "C2"], fixtures: BASE, expect: twice("channel-id") },
+].map((c) => ({ ...c, env: QUIET })));
 
 // ─────────────────────────────── the corpus ───────────────────────────────
 

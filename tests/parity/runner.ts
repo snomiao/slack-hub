@@ -1,17 +1,17 @@
 // The parity runner: everything the parity suites share.
 //
-// A command may be served by the Rust binary only once a parity suite shows
-// that it behaves exactly like the TypeScript; tests/parity.test.ts explains
-// what a case compares. The suites are tests/parity.test.ts (search, news,
-// thread, the hand-back, terminals and pipes) and one file per command group
-// in tests/parity/*.test.ts, so groups can be ported side by side. Each of
-// those imports this module and calls parity() with its cases (and
-// handedBack() with the invocations that must still reach the JavaScript).
+// The Rust binary answers every command; the parity suites hold it to the
+// TypeScript in ts/, which stays in the repository as the reference.
+// tests/parity.test.ts explains what a case compares. The suites are
+// tests/parity.test.ts (search, news, thread, terminals and pipes) and one
+// file per command group in tests/parity/*.test.ts. Each of those imports
+// this module and calls parity() with its cases (and native() with the
+// answers the binary gives where the TypeScript's come from its runtime).
 
 import { describe, test, expect } from "../harness.ts";
 import { isUtf8 } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,7 +36,7 @@ export const SELF = process.env.PARITY_SELF === "1";
 export type Os = "linux" | "darwin" | "win32";
 export const OS = process.platform as Os;
 export const WIN = OS === "win32";
-/** Per system: why a case is not run there, or why the binary hands it back there. */
+/** Per system: why a case is not run there. */
 export type ByOs = Partial<Record<Os, string>>;
 export const DUMP = process.env.PARITY_DUMP;
 export function dump(name: string, outcomes: Record<string, Outcome>): void {
@@ -117,10 +117,6 @@ export type Setup = {
   /** Not run on these systems, with why: a POSIX shell or tool in the
    *  case, a signal Windows has no way to send. Every other system runs it. */
   skip?: ByOs;
-  /** Handed back to the JavaScript on these systems, with why: there the
-   *  case shows that the binary reaches ts/cli.ts with the arguments as
-   *  typed (as handedBack() does), and has sent no write before it. */
-  handback?: ByOs;
 };
 export type Case = Setup & {
   name: string;
@@ -417,7 +413,7 @@ export function windowsEnv(home: string): Record<string, string> {
 }
 
 export type Impl = { cmd: string; args: string[] };
-export const TS_IMPL: Impl = { cmd: "bun", args: [process.env.PARITY_TS === "dist" ? join(ROOT, "dist", "cli.js") : TS_ENTRY] };
+export const TS_IMPL: Impl = { cmd: "bun", args: [TS_ENTRY] };
 export const RS_IMPL: Impl = SELF ? TS_IMPL : { cmd: RUST_BIN, args: [] };
 
 /** How long the mock holds each answer: long enough that requests a client
@@ -708,7 +704,7 @@ export const all = (...checks: ((o: Outcome) => void)[]) => (o: Outcome) => chec
 /** Why a case cannot be run on this system, if it cannot: its own `skip`,
  *  or on Windows a signal it is ended by (Windows has no way to send a
  *  console program SIGINT or SIGTERM from here: node's kill() ends it at
- *  once, and a hand-back's bun outlives it). */
+ *  once). */
 export function skipHere(c: Setup): string | undefined {
   const own = c.skip?.[OS];
   if (own) return own;
@@ -723,47 +719,24 @@ export function withoutCheck<T extends { check?: unknown }>(c: T): Omit<T, "chec
   return rest;
 }
 
-/** `c`, handed back to the JavaScript on Windows (its `handback`), with why. */
-export function backOnWindows<T extends Setup>(c: T, why: string): T {
-  return { ...c, handback: { ...c.handback, win32: c.handback?.win32 ?? why } };
-}
-
 /** Why a command that reads stdin as ts/cli.ts stdinText does (`await
- *  Bun.stdin.text()`) is handed back on Windows: there bun 1.4 ends it at
- *  that line, exit 0 and nothing said, before it has read a byte. */
+ *  Bun.stdin.text()`) is not compared on Windows: there bun 1.4 ends it at
+ *  that line, exit 0 and nothing said, before it has read a byte, where the
+ *  binary reads stdin as everywhere else (the native cases in send.test.ts
+ *  prove it there). */
 export const STDIN_TEXT_ON_WINDOWS = "bun 1.4's Bun.stdin.text() ends the command, exit 0, nothing said";
 
-/** Slack methods that change something: a case the binary hands back must
- *  not have sent any of them first (the JavaScript would send it again). */
-export const WRITE_METHOD = /^(chat\.(postMessage|update|delete|scheduleMessage|deleteScheduledMessage|meMessage)|reactions\.(add|remove)|files\.(completeUploadExternal|delete)|conversations\.(create|invite|rename|archive|kick|setTopic|setPurpose)|pins\.(add|remove)|stars\.(add|remove)|saved\.(add|update|delete)|drafts\.(create|update|delete)|slackLists\.|agents\.)/;
-
-/** The binary on a case that it hands back here (`handback`): it must reach
- *  the package's ts/cli.ts with the arguments as typed, under bun, having
- *  sent no write. */
-export async function expectHandedBack(c: Case | Route): Promise<void> {
-  const root = pkg();
-  try {
-    const out = await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: root, RUSTIFY_HANDBACK_TRACE: null });
-    const typed = c.args.map((a) => a.replaceAll("{home}", join("<tmp>", "home")).replaceAll("{base}", "<tmp>").replaceAll("{mock}", "<mock>"));
-    expect({ stdout: out.stdout, stderr: out.stderr, exit: out.exit }).toEqual({ stdout: `${JSON.stringify({ handedBack: typed, runtime: "bun" })}\n`, stderr: "", exit: 0 });
-    expect(out.requests.map((r) => r.method).filter((m) => WRITE_METHOD.test(m))).toEqual([]);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+/** `c`, not compared on Windows: STDIN_TEXT_ON_WINDOWS. */
+export function stdinOnWindows<T extends Setup>(c: T): T {
+  return { ...c, skip: { ...c.skip, win32: c.skip?.win32 ?? STDIN_TEXT_ON_WINDOWS } };
 }
 
 /** One case of a suite, as `test(name, …)` with the case's marks for this
- *  system: skipped where it cannot run, and where the binary hands it back,
- *  a check that it does (expectHandedBack) instead of `body`. */
-export function caseTest(c: Case | Route, timeout: number, body: () => Promise<void>): void {
+ *  system: skipped where it cannot run. */
+export function caseTest(c: Case, timeout: number, body: () => Promise<void>): void {
   const skip = skipHere(c);
   if (skip) {
     test.skip(`${c.name} [not on ${OS}: ${skip}]`, () => {});
-    return;
-  }
-  const back = c.handback?.[OS];
-  if (back && !SELF) {
-    test(`${c.name} [handed back on ${OS}: ${back}]`, { timeout }, () => expectHandedBack(c));
     return;
   }
   // The case's `check` once the outcomes have been compared: what differs
@@ -801,31 +774,29 @@ export function parity(title: string, cases: Case[]): void {
   });
 }
 
-/** A package root as npm installs one: its ts/cli.ts only prints its arguments
- *  and runtime; its dist/cli.js, a decoy, fails. */
+/** A package root as npm installs one: the package.json, the locale packs
+ *  and the update script the binary reads from it, and no TypeScript. */
 export const pkg = (): string => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "slack-parity-pkg-")));
-  mkdirSync(join(root, "ts"));
-  mkdirSync(join(root, "dist"));
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "slack-hub" }));
-  writeFileSync(join(root, "ts", "cli.ts"), 'console.log(JSON.stringify({ handedBack: process.argv.slice(2), runtime: typeof Bun === "undefined" ? "node" : "bun" }));\n');
-  writeFileSync(join(root, "dist", "cli.js"), 'console.error("handed back to dist/cli.js, not ts/cli.ts"); process.exit(3);\n');
+  cpSync(join(ROOT, "locales"), join(root, "locales"), { recursive: true });
+  cpSync(join(ROOT, "updates.mjs"), join(root, "updates.mjs"));
   return root;
 };
 
-/** Every invocation here must reach the JavaScript exactly as typed: the file
- *  the published `slack` runs, ts/cli.ts, under bun. */
-export type Route = Setup & { name: string; args: string[]; native?: false; requests?: "none" | "some" };
-export function handedBack(title: string, routes: Route[]): void {
+/** A case the binary answers on its own where the TypeScript's answer comes
+ *  from its runtime (bun's error report, a file only bun reads, a JavaScript
+ *  quirk not carried over): what the binary must answer is `expect`, checked
+ *  on its outcome alone. The binary runs from an installed package. Each
+ *  such case is a difference from the TypeScript; the ledger says so. */
+export type NativeCase = Case & { expect: (o: Outcome) => void };
+export function native(title: string, cases: NativeCase[]): void {
   describe.skipIf(!ENABLED || SELF)(title, () => {
-    for (const r of routes) {
-      caseTest(r, 60_000, async () => {
+    for (const c of cases) {
+      caseTest(c, 60_000, async () => {
         const root = pkg();
         try {
-          const out = await run(RS_IMPL, r, { SLACK_HUB_PACKAGE_ROOT: root });
-          expect({ stdout: out.stdout, stderr: out.stderr, exit: out.exit }).toEqual({ stdout: `${JSON.stringify({ handedBack: r.args, runtime: "bun" })}\n`, stderr: "", exit: 0 });
-          if (r.requests === "some") expect(out.requests.length).toBeGreaterThan(0);
-          else if (r.fixtures === undefined) expect(out.requests).toEqual([]);
+          c.expect(await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: root }));
         } finally {
           rmSync(root, { recursive: true, force: true });
         }
@@ -833,6 +804,12 @@ export function handedBack(title: string, routes: Route[]): void {
     }
   });
 }
+
+/** `expect` for a native case: exactly this on stdout and stderr, and this
+ *  exit code, as the outcome has them: the run's temp directory as `<tmp>`
+ *  (`<tmp>/home` is HOME), the mock's URL as `<mock>`. */
+export const answers = (want: { stdout?: string; stderr?: string; exit: number }) => (o: Outcome) =>
+  expect({ stdout: o.stdout, stderr: o.stderr, exit: o.exit }).toEqual({ stdout: want.stdout ?? "", stderr: want.stderr ?? "", exit: want.exit });
 
 /** Cases served natively from an installed package (with a package root). */
 export function nativeWithRoot(title: string, cases: Case[]): void {

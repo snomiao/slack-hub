@@ -10,18 +10,17 @@
 //     (rs/src/middleware.rs, rs/src/bot_intent.rs).
 //
 // The cases run search, news and thread, the commands served natively, so
-// every outcome below is the Rust's own. The refusals of writes are the
-// binary's own for `send`; the other writes (`react`, …) pass through the
-// hand-back until each is dispatched natively.
+// every outcome below is the Rust's own.
 //
 // settings-yaml.ts holds a corpus of settings.yml documents; the test at the
 // bottom checks that bun still reads each as settings-yaml.json records,
 // which is what the Rust's unit tests (`cargo test`) compare against.
 import { describe, test, expect } from "../harness.ts";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ENABLED, WIN, caseTest, HERE, ONE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, parity, run, same, type Case, type InlineFixtures, type Outcome, type Route } from "./runner.ts";
+import { ENABLED, WIN, answers, caseTest, native, seps, HERE, ONE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, has, parity, run, same, type Case, type InlineFixtures, type Outcome } from "./runner.ts";
 import { YAML_CASES, bunReads } from "./settings-yaml.ts";
+import { DOTENV_CASES, bunLoads } from "./dotenv-corpus.ts";
 
 const THREAD: InlineFixtures = { "conversations.replies": { ok: true, messages: [{ user: "U00000001", ts: "1700000000.000100", text: "root" }] }, "users.info__user=U00000001": { ok: true, user: { id: "U00000001", name: "alice" } } };
 const auth = (token: string) => (o: Outcome) => expect(o.requests[0]?.auth).toBe(`Bearer ${token}`);
@@ -144,7 +143,29 @@ const SETTINGS: Case[] = [
   { name: "settings: the token is resolved before settings are read", args: ["search", "q"], env: { SLACK_TOKEN: null }, files: { [`${GLOBAL_SETTINGS}/`]: "" }, check: has("stderr", "No Slack token found") },
   { name: "settings: the legacy-token warning, then the settings error", args: ["search", "q"], env: { SLACK_TOKEN: null, SLACK_MCP_XOXP_TOKEN: "xoxp-legacy" }, files: { ...PROFILES_FILE, ".slack-cli/workspace": "other", [`${GLOBAL_SETTINGS}/`]: "" }, check: all(has("stderr", "Warning:"), exits(1)) },
   { name: "settings: a settings.local.yml that is a directory is skipped", args: ["search", "q"], files: { [GLOBAL_SETTINGS]: "x: 1\n", ".config/slack-hub/settings.local.yml/": "" }, fixtures: ONE(), check: exits(0) },
+
+  // What bun's own parser reads (the binary runs a port of it), and the
+  // documents it fails on, in its words (`<file>: YAML Parse error: …`, exit 1).
+  ...[
+    "a: &x 1\nb: *x\n", "a: !!str 1\n", "%YAML 1.2\n---\na: 1\n", "---\na: 1\n---\nb: 2\n", "a: 1\n...\n", "x: .inf\n", "x: 0x10\n", "x: 12345678901234567\n",
+    "a: [\n  x\n]\n", "[a]: b\n", "a: |\n", "base: &b {prefix: \"[x]\"}\n<<: *b\n", "prefix: !!str 5\n", "- a\n- b\n", "a:\tb\n",
+  ].map((yaml): Case => ({ name: `settings.yml: ${JSON.stringify(yaml)}`, args: ["search", "q"], files: { [GLOBAL_SETTINGS]: yaml }, fixtures: ONE(), check: exits(0) })),
+  ...[
+    ["\ta: 1\n", "Tab characters cannot be used as indentation"], ["a: b\n- c\n", "Unexpected token"], ["a: [b\n", "Unexpected token"], ["a: b: c\n", "Unexpected token"],
+    ["a: \"x\n", "Unexpected EOF"], ["a: *b\n", "Unresolved alias"], ["a: \"\\q\"\n", "Unexpected character"], ["%YAML 1.2\n%YAML 1.2\n---\n", "Multiple YAML directives"],
+    ["a: &x &y 1\n", "Multiple anchors"], ["a: !e!x 1\n", "Unresolved tag handle"],
+  ].map(([yaml, why]: string[]): Case => ({ name: `settings.yml: ${JSON.stringify(yaml)}`, args: ["search", "q"], files: { [GLOBAL_SETTINGS]: yaml! }, check: all(exits(1), has("stderr", `settings.yml: YAML Parse error: ${why}\n`), noRequests) })),
+  { name: "settings.local.yml bun fails on (it skips it)", args: ["search", "q"], files: { ".config/slack-hub/settings.local.yml": "a: [b\n" }, fixtures: ONE(), check: exits(0) },
+  { name: "@who: settings.yml bun fails on", args: ["@x", "search", "q"], files: { [GLOBAL_SETTINGS]: "a: b: c\n" }, check: all(exits(1), has("stderr", "YAML Parse error: Unexpected token")) },
+  { name: "@who: identities through an alias and a merge key", args: ["@nobody", "search", "q"], files: { [GLOBAL_SETTINGS]: "bot: &bot {kind: bot}\nidentities:\n  a: *bot\n  b:\n    <<: *bot\n    env: B\n" }, check: has("stderr", "Known: @a, @b") },
+  { name: "settings.yml: a settings.yml that is not UTF-8", args: ["@nobody", "search", "q"], build: (home) => (mkdirSync(join(home, ".config/slack-hub"), { recursive: true }), writeFileSync(join(home, GLOBAL_SETTINGS), Buffer.from("identities:\n  a\xff: {kind: bot}\n  b: {kind: bot}\n", "latin1"))), check: has("stderr", "Known: @b") },
 ];
+
+// A document bun reads into an object that holds itself, which the binary
+// cannot hold: an error of its own, exit 1 (bun goes on).
+native("native: settings.yml the binary cannot hold", [
+  { name: "settings.yml: a cyclic alias", args: ["search", "q"], files: { [GLOBAL_SETTINGS]: "a: &x [*x]\n" }, expect: (o) => answers({ stderr: "<tmp>/home/.config/slack-hub/settings.yml: a cyclic alias (an alias inside the node it names) is not supported\n", exit: 1 })({ ...o, stderr: seps(o.stderr) }) },
+]);
 
 // ─────────────────────────────── the middleware ───────────────────────────────
 
@@ -214,6 +235,26 @@ parity("parity: settings.yml", SETTINGS);
 parity("parity: the global middleware", MIDDLEWARE);
 parity("parity: dotenv files", DOTENV);
 
+// Every form bun's own .env parser reads (rs/src/dotenv.rs is a port of it),
+// and the variables bun's runtime also reads, which are only values here.
+parity("parity: bun's .env forms", [
+  ...[
+    "X=$Y\nY=1\n", "X=\"a\\tb\"\n", "X=\"multi\nline\"\n", "X='$HOME'\n", "X=`bt`\n", "X: v\n", "X.Y=1\n", "BARE\n", "X=a\\b\n", "X=${Y:-d}\n", "X=a\rb\n",
+    "NO_COLOR=1\n", "BUN_CONFIG_VERBOSE_FETCH=1\n", "NODE_OPTIONS=--x\n", "LANG=C\n", "SLACK_TOKEN=${NOPE:-xoxp-from-default}\n", "export SLACK_TOKEN='xoxp-q'\n",
+  ].map((text) => ({ name: `bun .env: ${JSON.stringify(text)}`, args: ["search", "q"], env: { SLACK_TOKEN: null }, files: { "work/.env": text } })),
+  { name: "bun .env: TZ, when the environment has none", args: ["search", "q"], env: { TZ: null }, files: { "work/.env": "TZ=UTC\n" } },
+  { name: "bun .env: a .env that is a directory", args: ["search", "q"], files: { "work/.env.local/": "" } },
+]);
+
+describe("dotenv corpus", () => {
+  test("bun loads each set of files as dotenv.json records", { timeout: 120_000 }, () => {
+    const file = join(HERE, "dotenv.json");
+    const records = bunLoads(DOTENV_CASES);
+    if (process.env.PARITY_WRITE_DOTENV === "1") writeFileSync(file, JSON.stringify({ records }, null, 1) + "\n");
+    expect(JSON.parse(readFileSync(file, "utf8")).records).toEqual(JSON.parse(JSON.stringify(records)));
+  });
+});
+
 describe.skipIf(!ENABLED || SELF)("parity: writes the middleware refuses", () => {
   for (const c of REFUSALS) {
     caseTest(c, 60_000, async () => {
@@ -225,29 +266,6 @@ describe.skipIf(!ENABLED || SELF)("parity: writes the middleware refuses", () =>
     });
   }
 });
-
-// ─────────────────────────────── hand-backs ───────────────────────────────
-
-// What the Rust does not read, so the JavaScript answers.
-const HANDED_BACK: Route[] = [
-  // bun .env forms whose reading is not proven the same.
-  ...[
-    "X=$Y\nY=1\n", "X=\"a\\tb\"\n", "X=\"multi\nline\"\n", "X='$HOME'\n", "X=`bt`\n", "X: v\n", "X.Y=1\n", "BARE\n", "X=a\\b\n", "X=${Y:-d}\n", "X=a\rb\n",
-    "NO_COLOR=1\n", "BUN_CONFIG_VERBOSE_FETCH=1\n", "NODE_OPTIONS=--x\n", "LANG=C\n",
-  ].map((text) => ({ name: `bun .env: ${JSON.stringify(text)}`, args: ["search", "q"], files: { "work/.env": text } })),
-  { name: "bun .env: TZ, when the environment has none", args: ["search", "q"], env: { TZ: null }, files: { "work/.env": "TZ=UTC\n" } },
-  { name: "bun .env: a .env that is a directory", args: ["search", "q"], files: { "work/.env.local/": "" } },
-  // settings.yml bun might read differently, or fails on with its own message.
-  ...[
-    "a: &x 1\nb: *x\n", "a: !!str 1\n", "%YAML 1.2\n---\na: 1\n", "---\na: 1\n---\nb: 2\n", "a: 1\n...\n", "x: .inf\n", "x: 0x10\n", "x: 12345678901234567\n",
-    "a: [\n  x\n]\n", "\ta: 1\n", "a:\tb\n", "a: [b\n", "a: b: c\n", "a: \"x\n", "[a]: b\n", "a: |\n",
-  ].map((yaml) => ({ name: `settings.yml: ${JSON.stringify(yaml)}`, args: ["search", "q"], files: { [GLOBAL_SETTINGS]: yaml } })),
-  { name: "settings.local.yml bun fails on (it skips it)", args: ["search", "q"], files: { ".config/slack-hub/settings.local.yml": "a: [b\n" } },
-  { name: "@who: settings.yml bun fails on", args: ["@x", "search", "q"], files: { [GLOBAL_SETTINGS]: "a: b: c\n" } },
-  { name: "@who: a command not served natively", args: ["@b", "stream", "-e", "("], files: { [GLOBAL_SETTINGS]: "identities: {b: {kind: bot}}\n" }, env: { SLACK_BOT_TOKEN: "xoxb-b" } },
-];
-
-handedBack("parity: what the middleware hands back to the JavaScript", HANDED_BACK);
 
 // ─────────────────────────────── the YAML corpus ───────────────────────────────
 

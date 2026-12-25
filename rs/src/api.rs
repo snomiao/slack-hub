@@ -2,29 +2,31 @@
 //! errors (their text carries the query string), the same rate-limit waiting.
 //!
 //! A request that gets no answer, or an answer that is not JSON, fails with
-//! the TypeScript's own words (ts/slack.ts fetchOrSay, jsonOrSay), so it is
-//! reported natively, after a write too. What is still the runtime's alone —
-//! an answer that is JSON to bun but not to serde (a lone surrogate escape, a
-//! number past f64), a base URL bun answers itself (`file:`, `data:`) — is
-//! `Fail::HandBack`: the JavaScript does the read again. So is a `null`
-//! answer, until the hand-back is gone (`out::past_hand_back`: a write sent,
-//! a prompt or a line printed); then it is the TypeError bun throws at
-//! `body.ok`, in bun's words.
+//! the TypeScript's own words (ts/slack.ts fetchOrSay, jsonOrSay). An answer
+//! that is JSON to bun but not to serde (a lone surrogate escape, a number
+//! past f64) is read as `js::parse_json` reads it; a `null` answer is the
+//! TypeError bun throws at `body.ok`, in bun's words. A redirect is followed
+//! as fetch follows it (the Authorization and Cookie headers dropped on the
+//! way to another origin, a 301/302/303 POST sent on as a GET; see `raw`).
+//! A URL fetch answers itself is answered as bun's fetch does: a `file:`
+//! URL with the file (HTTP 200; one that cannot be read is a body cut off),
+//! a `data:` URL with its data; any other scheme is "no answer".
 //!
 //! Header values go out as bun's fetch sends them: a character up to U+00FF
 //! as one byte (latin1), and one past it makes fetch throw before sending
 //! (fetchOrSay's "no answer").
 
-use crate::config::Config;
+use crate::config::{Config, Env};
 use crate::{js, out};
 use reqwest::blocking::Response;
+use reqwest::header::HeaderMap;
 use serde_json::Value;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 pub enum Fail {
-    HandBack,
     /// An Error with this message.
     Error(String),
     /// ts/slack.ts RateLimitError.
@@ -35,7 +37,6 @@ impl Fail {
     /// `e.message`.
     pub fn message(&self) -> String {
         match self {
-            Fail::HandBack => String::new(),
             Fail::Error(m) => m.clone(),
             Fail::RateLimit { retry_after, method } => format!("Slack rate limited on {method} — retry after {}s", js::num_to_string(*retry_after)),
         }
@@ -66,18 +67,14 @@ pub struct AuthScopes {
 /// A response as raw_get and raw_post give it.
 pub struct Raw {
     pub status: u16,
-    /// `res.statusText`: the reason phrase the server sent (hyper keeps the
-    /// one that is not the standard phrase of the status, and bun gives the
-    /// server's). `None` where bun's could be another text (a byte past
-    /// ASCII, an answer with no status line of HTTP/1): a caller hands back
-    /// rather than print it.
+    /// `res.statusText` (see `status_text`). Always `Some`.
     pub reason: Option<String>,
     /// The body, whole (raw_get); raw_post does not read it, as uploadFile
     /// does not.
     pub body: Vec<u8>,
-    /// A Content-Encoding other than `identity`: bun's fetch decodes such a
-    /// body, so the bytes the JavaScript gets are not these.
-    pub encoded: bool,
+    /// The Content-Encoding header: bun's fetch decodes such a body, so the
+    /// bytes the JavaScript gets are not these (rs/src/files.rs decodes them).
+    pub encoding: Option<String>,
 }
 
 impl Raw {
@@ -87,9 +84,114 @@ impl Raw {
     }
 }
 
+/// An answer as fetch gives it, its body read: `Err` when it could not be
+/// read whole, with the error bun throws reading it where that is known (a
+/// file's).
+struct Answer {
+    status: u16,
+    headers: HeaderMap,
+    reason: String,
+    body: Result<Vec<u8>, Option<String>>,
+}
+
+impl Answer {
+    /// A network answer; its body read when `read`.
+    fn from_response(res: Response, read: bool) -> Answer {
+        let (status, headers, reason) = (res.status().as_u16(), res.headers().clone(), status_text(&res));
+        let body = if read { res.bytes().map(|b| b.to_vec()).map_err(|_| None) } else { Ok(Vec::new()) };
+        Answer { status, headers, reason, body }
+    }
+
+    /// What bun's fetch answers without the network: a `file:` URL's file
+    /// (status 200, the body unreadable when the file is), a `data:` URL's
+    /// data; `Some(Err)` where fetch throws (a `data:` URL it cannot decode),
+    /// `None` for any other URL.
+    fn local(url: &str) -> Option<Result<Answer, ()>> {
+        let u = reqwest::Url::parse(url).ok()?;
+        let ok = |body: Result<Vec<u8>, Option<String>>| Answer { status: 200, headers: HeaderMap::new(), reason: "OK".into(), body };
+        match u.scheme() {
+            "file" => Some(Ok(ok(match u.to_file_path() {
+                Ok(p) => std::fs::read(&p).map_err(|e| Some(fs_error(&e, &p.display().to_string()))),
+                Err(()) => Err(None),
+            }))),
+            "data" => Some(data_url(url).map(|b| ok(Ok(b)))),
+            _ => None,
+        }
+    }
+}
+
+/// The error bun throws when a file cannot be opened, in its words.
+fn fs_error(e: &std::io::Error, path: &str) -> String {
+    let (code, text) = match e.kind() {
+        std::io::ErrorKind::NotFound => ("ENOENT", "no such file or directory"),
+        std::io::ErrorKind::PermissionDenied => ("EACCES", "permission denied"),
+        std::io::ErrorKind::IsADirectory => ("EISDIR", "illegal operation on a directory"),
+        _ => return format!("{e}, open '{path}'"),
+    };
+    format!("{code}: {text}, open '{path}'")
+}
+
+/// The bytes of a `data:` URL (the fetch standard's data: URL processor):
+/// what follows the first comma, percent-decoded, and base64-decoded when
+/// the part before it ends in `;base64`.
+fn data_url(url: &str) -> Result<Vec<u8>, ()> {
+    let rest = &url[url.find(':').ok_or(())? + 1..];
+    let rest = rest.split_once('#').map_or(rest, |(a, _)| a);
+    let (meta, data) = rest.split_once(',').ok_or(())?;
+    let mut bytes = Vec::new();
+    let b = data.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        match (b[i], b.get(i + 1).copied().and_then(hex), b.get(i + 2).copied().and_then(hex)) {
+            (b'%', Some(h), Some(l)) => {
+                bytes.push((h * 16 + l) as u8);
+                i += 3;
+            }
+            (c, _, _) => {
+                bytes.push(c);
+                i += 1;
+            }
+        }
+    }
+    let base64 = meta.trim_end_matches([' ', '\t', '\n', '\r', '\x0c']).to_ascii_lowercase().ends_with(";base64");
+    if !base64 {
+        return Ok(bytes);
+    }
+    // forgiving-base64 decode.
+    let mut s: Vec<u8> = bytes.into_iter().filter(|c| !matches!(c, b' ' | b'\t' | b'\n' | b'\r' | b'\x0c')).collect();
+    if s.len() % 4 == 0 && s.ends_with(b"==") {
+        s.truncate(s.len() - 2);
+    } else if s.len() % 4 == 0 && s.ends_with(b"=") {
+        s.truncate(s.len() - 1);
+    }
+    if s.len() % 4 == 1 {
+        return Err(());
+    }
+    let val = |c: u8| match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    };
+    let mut out = Vec::new();
+    let (mut acc, mut n) = (0u32, 0);
+    for c in s {
+        acc = (acc << 6) | u32::from(val(c).ok_or(())?);
+        n += 6;
+        if n >= 8 {
+            n -= 8;
+            out.push((acc >> n) as u8);
+        }
+    }
+    Ok(out)
+}
+
 /// `res.status === 429`: a RateLimitError with Retry-After (default 60).
-fn rate_limited(res: &Response, method: &str) -> Option<Fail> {
-    if res.status().as_u16() != 429 {
+fn rate_limited(res: &Answer, method: &str) -> Option<Fail> {
+    if res.status != 429 {
         return None;
     }
     let raw = header_value(res, "retry-after").unwrap_or_else(|| "60".to_string());
@@ -98,8 +200,8 @@ fn rate_limited(res: &Response, method: &str) -> Option<Fail> {
 }
 
 /// `res.headers.get(name)`: every value of the header, joined with ", ".
-fn header_value(res: &Response, name: &str) -> Option<String> {
-    let values = res.headers().get_all(name).iter().map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned()).collect::<Vec<_>>();
+fn header_value(res: &Answer, name: &str) -> Option<String> {
+    let values = res.headers.get_all(name).iter().map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned()).collect::<Vec<_>>();
     (!values.is_empty()).then(|| values.join(", "))
 }
 
@@ -117,23 +219,28 @@ fn no_answer(what: &str, url: &str) -> Fail {
     Fail::Error(format!("Slack request failed on {what}: no answer from {}", origin_of(url)))
 }
 
+/// Fails when the proxy asked for cannot be used: going direct instead would
+/// pass it over.
+fn proxied(net: &Net, what: &str, url: &str) -> Result<(), Fail> {
+    match crate::netenv::proxy_problem(&net.env, url) {
+        Some(why) => Err(Fail::Error(format!("Slack request failed on {what}: {why}"))),
+        None => Ok(()),
+    }
+}
+
 /// ts/slack.ts jsonOrSay, where the JavaScript then reads `.ok` of the value:
 /// the body as text (UTF-8, a BOM dropped), then JSON.
-fn json_body(what: &str, res: Response) -> Res {
-    let status = res.status().as_u16();
-    let bytes = res.bytes().map_err(|_| Fail::Error(format!("Slack request failed on {what}: the answer (HTTP {status}) was cut off")))?;
+fn json_body(what: &str, res: Answer) -> Res {
+    let status = res.status;
+    let bytes = res.body.map_err(|_| Fail::Error(format!("Slack request failed on {what}: the answer (HTTP {status}) was cut off")))?;
     let text = String::from_utf8_lossy(&bytes);
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
-    let body: Value = match serde_json::from_str(text) {
-        Ok(v) => v,
-        // JSON.parse takes what serde does not (a lone surrogate escape, a
-        // number past f64): the JavaScript reads it, this binary cannot.
-        Err(_) if js_json_parses(text) => return Err(Fail::HandBack),
-        Err(_) => return Err(Fail::Error(format!("Slack error on {what}: the answer (HTTP {status}) is not JSON"))),
+    let Some(body) = js::parse_json(text) else {
+        return Err(Fail::Error(format!("Slack error on {what}: the answer (HTTP {status}) is not JSON")));
     };
     if body.is_null() {
         // `null.ok` is a TypeError in the JavaScript.
-        return Err(if out::past_hand_back() { Fail::Error(NULL_OK.into()) } else { Fail::HandBack });
+        return Err(Fail::Error(NULL_OK.into()));
     }
     Ok(body)
 }
@@ -305,45 +412,49 @@ fn slack_error(body: &Value) -> (Option<Value>, String) {
     (err, text)
 }
 
-/// `res.statusText` as bun gives it for an HTTP/1 answer: the phrase of the
-/// status line. See `Raw::reason`.
-fn status_text(res: &Response) -> Option<String> {
-    if !matches!(res.version(), reqwest::Version::HTTP_10 | reqwest::Version::HTTP_11) {
-        return None;
-    }
-    let phrase = match res.extensions().get::<hyper::ext::ReasonPhrase>() {
-        Some(p) => p.as_bytes(),
-        None => res.status().canonical_reason()?.as_bytes(),
+/// `res.statusText`: for an HTTP/1 answer the phrase of its status line
+/// (each byte one character, as bun reads it), else the status's standard
+/// phrase (bun's fetch speaks HTTP/1, where a server sends that), else "".
+fn status_text(res: &Response) -> String {
+    let phrase = match res.version() {
+        reqwest::Version::HTTP_10 | reqwest::Version::HTTP_11 => res.extensions().get::<hyper::ext::ReasonPhrase>().map(|p| p.as_bytes().to_vec()),
+        _ => None,
     };
-    phrase.is_ascii().then(|| String::from_utf8_lossy(phrase).into_owned())
+    match phrase {
+        Some(p) => p.iter().map(|&b| char::from(b)).collect(),
+        None => res.status().canonical_reason().unwrap_or("").to_string(),
+    }
 }
 
-/// Where fetch would not simply send this request to this URL: a scheme bun
-/// answers itself (`file:`, `data:`) or refuses in its own words, a URL with
-/// a user name or password in it. A URL that is not one at all is fetch's
-/// "no answer", as with reqwest.
-pub fn fetch_answers_itself(url: &str) -> bool {
-    reqwest::Url::parse(url).is_ok_and(|u| !matches!(u.scheme(), "http" | "https") || !u.username().is_empty() || u.password().is_some())
-}
+// fetch's redirect rule, as reqwest's default policy follows it: the
+// Authorization and Cookie headers dropped on the way to another origin, a
+// 301/302/303 POST sent on as a GET. fetch gives up after 20, reqwest's
+// default after 10 (`.redirect(Policy::limited(20))` on the client's
+// builder makes it fetch's).
 
 /// A bare fetchOrSay(`what`, url), with `body` whether the caller reads the
 /// answer's body: no answer is that error; a body that cannot be read whole
-/// is the runtime's (`arrayBuffer()`), so handed back. fetch follows a
-/// redirect, with rules of its own about which headers go along: an answer
-/// that redirects is handed back (raw_client follows none).
-fn raw(what: &str, url: &str, req: reqwest::blocking::RequestBuilder, body: bool) -> Result<Raw, Fail> {
-    if fetch_answers_itself(url) {
-        return Err(Fail::HandBack);
-    }
-    let res = req.send().map_err(|_| no_answer(what, url))?;
-    let status = res.status().as_u16();
-    if matches!(status, 301 | 302 | 303 | 307 | 308) && res.headers().contains_key("location") {
-        return Err(Fail::HandBack);
-    }
-    let reason = status_text(&res);
-    let encoded = header_value(&res, "content-encoding").is_some_and(|e| !js::trim(&e).eq_ignore_ascii_case("identity"));
-    let body = if body { res.bytes().map_err(|_| Fail::HandBack)?.to_vec() } else { Vec::new() };
-    Ok(Raw { status, reason, body, encoded })
+/// is said as jsonOrSay says it ("was cut off").
+fn raw(what: &str, url: &str, net: &Net, make: impl Fn() -> reqwest::blocking::RequestBuilder, body: bool) -> Result<Raw, Fail> {
+    let res = match Answer::local(url) {
+        Some(local) => local.map_err(|()| no_answer(what, url))?,
+        None => {
+            proxied(net, what, url)?;
+            // Only the download (the one that reads the body) is a GET.
+            net.exchange(make, body, body).map_err(|()| no_answer(what, url))?
+        }
+    };
+    let status = res.status;
+    let encoding = header_value(&res, "content-encoding");
+    // `await res.arrayBuffer()`, not caught: a file's error is bun's; a body
+    // cut off is said in jsonOrSay's words.
+    let body = match (body, res.body) {
+        (false, _) => Vec::new(),
+        (true, Ok(b)) => b,
+        (true, Err(Some(e))) => return Err(Fail::Error(e)),
+        (true, Err(None)) => return Err(Fail::Error(format!("Slack request failed on {what}: the answer (HTTP {status}) was cut off"))),
+    };
+    Ok(Raw { status, reason: Some(res.reason), body, encoding })
 }
 
 /// `new URLSearchParams(params).toString()`.
@@ -362,11 +473,92 @@ pub fn query_string(params: &[(&str, &str)]) -> String {
     params.iter().map(|(k, v)| format!("{}={}", enc(k), enc(v))).collect::<Vec<_>>().join("&")
 }
 
+/// How requests with some credentials go out: the API's base and the client
+/// (proxy, certificates) of the environment they may use (project_env.rs).
+struct Net {
+    env: Env,
+    client: reqwest::blocking::Client,
+    /// Whether it had an answer yet: later requests may reuse a connection
+    /// the server is about to close.
+    answered: Cell<bool>,
+}
+
+impl Net {
+    fn new(env: Env, idle: Duration) -> Result<Net, Fail> {
+        // fetch's limit of 20 redirects; it follows them as fetch does (see
+        // `raw`).
+        let client = crate::netenv::client(&env, idle, 20).map_err(|e| Fail::Error(format!("slack: cannot start the HTTP client: {e}")))?;
+        Ok(Net { env, client, answered: Cell::new(false) })
+    }
+
+    fn base(&self) -> String {
+        base_of(&self.env)
+    }
+
+    /// Sends what `make` builds and reads the answer (its body when `read`).
+    ///
+    /// `again` is for a request that only reads: when the connection was
+    /// dropped before an answer, one that was kept alive most likely, it is
+    /// asked once more, as fetch does. One that changes something is never
+    /// sent twice: the first may have arrived. Nor is any request whose
+    /// connection stayed silent.
+    fn exchange(&self, make: impl Fn() -> reqwest::blocking::RequestBuilder, read: bool, again: bool) -> Result<Answer, ()> {
+        let mut again = again && self.answered.get();
+        loop {
+            match transact(make(), read) {
+                Ok(a) => {
+                    self.answered.set(true);
+                    return Ok(a);
+                }
+                Err(dropped) => {
+                    if !(again && dropped) {
+                        return Err(());
+                    }
+                    again = false;
+                }
+            }
+        }
+    }
+}
+
+/// One request and its answer; `Err(true)` when the connection was made and
+/// then dropped without one. A command that catches signals itself
+/// (realtime.rs) does not wait on it once it was asked to stop.
+fn transact(req: reqwest::blocking::RequestBuilder, read: bool) -> Result<Answer, bool> {
+    let go = move || {
+        let _timers = crate::netenv::timers();
+        req.send().map(|r| Answer::from_response(r, read)).map_err(|e| !e.is_connect() && !e.is_timeout() && !e.is_builder())
+    };
+    if !crate::realtime::interruptible() {
+        return go();
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(go());
+    });
+    loop {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(r) => return r,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !crate::realtime::stopping() => {}
+            Err(_) => return Err(false),
+        }
+    }
+}
+
+fn base_of(env: &Env) -> String {
+    let b = env.get("SLACK_API_BASE").unwrap_or("https://slack.com/api");
+    b.strip_suffix('/').unwrap_or(b).to_string()
+}
+
 pub struct Api<'a> {
     cfg: &'a Config,
-    client: reqwest::blocking::Client,
-    /// For raw_get and raw_post: follows no redirect (see `raw`).
-    raw_client: std::cell::OnceCell<reqwest::blocking::Client>,
+    /// One for each set of credentials' environment, made when first used.
+    nets: RefCell<Vec<Rc<Net>>>,
+    /// The one the last request went through: an upload's or a download's
+    /// URL comes from its answer.
+    last: RefCell<Option<Rc<Net>>>,
+    /// How long a silent connection is waited on.
+    idle: Duration,
     /// SLACK_RATELIMIT_WAIT_SEC, read when ts/slack.ts is imported: before the
     /// dotenv files are loaded, so only the process's own environment counts.
     wait_budget: f64,
@@ -413,20 +605,20 @@ fn bare(method: &str) -> &str {
 
 impl<'a> Api<'a> {
     pub fn new(cfg: &'a Config) -> Result<Api<'a>, Fail> {
-        // bun's fetch sets no time limit; reqwest's blocking client would
-        // give up after 30 s, where the JavaScript is still waiting.
-        let client = reqwest::blocking::Client::builder().timeout(None).build().map_err(|_| Fail::HandBack)?;
-        // A base URL whose scheme bun's fetch answers itself (`file:`,
-        // `data:`, `s3:`) or rejects in its own words: the JavaScript's. One
-        // that is no URL at all makes every request fail with fetchOrSay's
-        // text, which this binary gives too.
-        let base = cfg.env.get("SLACK_API_BASE").unwrap_or("https://slack.com/api");
-        if reqwest::Url::parse(base).is_ok_and(|u| !matches!(u.scheme(), "http" | "https")) {
-            return Err(Fail::HandBack);
-        }
+        // bun's fetch sets no time limit but gives up on a silent connection
+        // (netenv::IDLE). A base URL that is not http(s) (or no URL at all)
+        // makes every request fail with fetchOrSay's text. Proxies and
+        // certificates are read as bun's fetch reads them (netenv).
         let v = cfg.start_env.get("SLACK_RATELIMIT_WAIT_SEC").map_or(f64::NAN, js::string_to_number);
         let wait_budget = if v.is_finite() && v >= 0.0 { v } else { 120.0 };
-        Ok(Api { cfg, client, raw_client: std::cell::OnceCell::new(), wait_budget })
+        Ok(Api { cfg, nets: RefCell::new(Vec::new()), last: RefCell::new(None), idle: crate::netenv::IDLE, wait_budget })
+    }
+
+    /// `new`, or the command ends with its error: its message, exit 1 (an
+    /// HTTP client that cannot start: a proxy or certificate setting it
+    /// cannot read).
+    pub fn open(cfg: &'a Config) -> Api<'a> {
+        Api::new(cfg).unwrap_or_else(|e| crate::cli::fail(&e.message()))
     }
 
     /// ts/slack.ts setRateLimitWait: how long a call may wait out 429s from
@@ -441,40 +633,66 @@ impl<'a> Api<'a> {
         self.cfg
     }
 
-    fn base(&self) -> String {
-        let b = self.cfg.env.get("SLACK_API_BASE").unwrap_or("https://slack.com/api");
-        b.strip_suffix('/').unwrap_or(b).to_string()
+    /// The way out for a request that carries `credentials`.
+    fn net(&self, credentials: &[&str]) -> Result<Rc<Net>, Fail> {
+        let env = self.cfg.api_env(credentials);
+        let known = self.nets.borrow().iter().find(|n| n.env.equals(&env)).cloned();
+        let net = match known {
+            Some(n) => n,
+            None => {
+                let n = Rc::new(Net::new(env, self.idle)?);
+                self.nets.borrow_mut().push(n.clone());
+                n
+            }
+        };
+        *self.last.borrow_mut() = Some(net.clone());
+        Ok(net)
+    }
+
+    /// The way out of the request that named this URL.
+    fn last_net(&self) -> Result<Rc<Net>, Fail> {
+        let last = self.last.borrow().clone();
+        last.map_or_else(|| self.net(&[]), Ok)
     }
 
     /// The request as `fetch` sends it from callOnce, callSessionOnce and
     /// authScopes: the Authorization header, and the Cookie header when
     /// `cookie` is not empty. `what` names the request in fetchOrSay's error.
-    fn send(&self, token: &str, method: &str, what: &str, how: &How, cookie: Option<&str>) -> Result<Response, Fail> {
-        let url = format!("{}/{method}", self.base());
-        let mut req = match how {
-            How::Get => self.client.get(&url),
-            How::Post { content_type, body, deadline } => {
-                let req = self.client.post(&url).header("Content-Type", *content_type).body(body.clone());
-                match deadline {
-                    // The signal fired already (a rate-limit wait used it up): fetch rejects at once.
-                    Some(d) => match d.checked_duration_since(std::time::Instant::now()).filter(|left| !left.is_zero()) {
-                        Some(left) => req.timeout(left),
-                        None => return Err(no_answer(what, &url)),
-                    },
-                    None => req,
-                }
-            }
-        };
-        req = req.header("Authorization", header(&format!("Bearer {token}")).ok_or_else(|| no_answer(what, &url))?);
-        if let Some(c) = cookie.filter(|c| !c.is_empty()) {
-            req = req.header("Cookie", header(&format!("d={c}")).ok_or_else(|| no_answer(what, &url))?);
+    fn send(&self, token: &str, method: &str, what: &str, how: &How, cookie: Option<&str>) -> Result<Answer, Fail> {
+        let cookie = cookie.filter(|c| !c.is_empty());
+        let net = self.net(&[token, cookie.unwrap_or_default()])?;
+        let url = format!("{}/{method}", net.base());
+        if let Some(local) = Answer::local(&url) {
+            return local.map_err(|()| no_answer(what, &url));
         }
-        req.send().map_err(|_| no_answer(what, &url))
+        proxied(&net, what, &url)?;
+        let authorization = header(&format!("Bearer {token}")).ok_or_else(|| no_answer(what, &url))?;
+        let cookie = cookie.map(|c| header(&format!("d={c}")).ok_or_else(|| no_answer(what, &url))).transpose()?;
+        let mut left = None;
+        if let How::Post { deadline: Some(d), .. } = how {
+            // The signal fired already (a rate-limit wait used it up): fetch rejects at once.
+            left = Some(d.checked_duration_since(std::time::Instant::now()).filter(|left| !left.is_zero()).ok_or_else(|| no_answer(what, &url))?);
+        }
+        let make = || {
+            let mut req = match how {
+                How::Get => net.client.get(&url),
+                How::Post { content_type, body, .. } => net.client.post(&url).header("Content-Type", *content_type).body(body.clone()),
+            };
+            if let Some(left) = left {
+                req = req.timeout(left);
+            }
+            req = req.header("Authorization", authorization.clone());
+            if let Some(c) = &cookie {
+                req = req.header("Cookie", c.clone());
+            }
+            req
+        };
+        net.exchange(make, true, matches!(how, How::Get)).map_err(|()| no_answer(what, &url))
     }
 
     /// `cookie ?? resolveCookie()` for a desktop token, and no cookie for any
-    /// other: what callOnce and authScopes send.
-    fn public_cookie(&self, token: &str, cookie: Option<&str>) -> Option<String> {
+    /// other: what callOnce, authScopes and a download send.
+    pub fn public_cookie(&self, token: &str, cookie: Option<&str>) -> Option<String> {
         if token.starts_with("xoxc-") {
             cookie.map(str::to_string).or_else(|| self.cfg.default_cookie())
         } else {
@@ -489,7 +707,7 @@ impl<'a> Api<'a> {
         let res = self.send(token, method, method, how, cookie.as_deref());
         land_seed();
         let res = res?;
-        timing(bare(method), res.status().as_str(), Some(started));
+        timing(bare(method), &res.status.to_string(), Some(started));
         if let Some(e) = rate_limited(&res, method) {
             return Err(e);
         }
@@ -531,7 +749,7 @@ impl<'a> Api<'a> {
         let res = self.send(token, method, method, how, cookie);
         land_seed();
         let res = res?;
-        timing(bare(method), res.status().as_str(), Some(started));
+        timing(bare(method), &res.status.to_string(), Some(started));
         if let Some(e) = rate_limited(&res, method) {
             return Err(e);
         }
@@ -567,7 +785,6 @@ impl<'a> Api<'a> {
                     waited += retry_after;
                     let e = Fail::RateLimit { retry_after, method: m };
                     out::err(&format!("slack: {} — waiting", e.message()));
-                    out::commit();
                     sleep_ms(retry_after * 1000.0);
                 }
                 r => return r,
@@ -579,7 +796,8 @@ impl<'a> Api<'a> {
     /// desktop token goes out with, the method and the query.
     fn read_key(&self, token: &str, method: &str, query: &str, cookie: Option<&str>) -> String {
         let cookie = self.public_cookie(token, cookie);
-        js::stringify(&serde_json::json!([self.base(), token, cookie, method, query]))
+        let base = base_of(&self.cfg.api_env(&[token, cookie.as_deref().unwrap_or_default()]));
+        js::stringify(&serde_json::json!([base, token, cookie, method, query]))
     }
 
     /// ts/slack.ts `get`: the params as a query string; auth.test,
@@ -607,7 +825,7 @@ impl<'a> Api<'a> {
 
     /// ts/slack.ts `post`: `JSON.stringify(body)` as an application/json
     /// body. A write may change what the lookups answer: the read cache is
-    /// emptied first. A write calls `out::commit_write` before it.
+    /// emptied first.
     pub fn post(&self, token: &str, method: &str, body: &Value, cookie: Option<&str>) -> Res {
         READS.with(|r| r.borrow_mut().clear());
         let how = How::Post { content_type: "application/json", body: js::stringify(body), deadline: None };
@@ -623,7 +841,6 @@ impl<'a> Api<'a> {
             Err(Fail::Error(m)) if token.starts_with("xoxb-") && channel.starts_with('C') && m == "Slack error on reactions.add: not_in_channel" => {
                 match self.post(token, "conversations.join", &serde_json::json!({ "channel": channel }), cookie) {
                     Ok(_) => {}
-                    Err(Fail::HandBack) => return Err(Fail::HandBack),
                     Err(e) => {
                         return Err(Fail::Error(format!(
                             "Could not join channel to add reaction: {}\n  Invite the bot to the channel, or grant channels:join for public channels.",
@@ -683,7 +900,7 @@ impl<'a> Api<'a> {
         let res = self.send(token, "auth.test", "auth.test", &How::Get, cookie.as_deref());
         land_seed();
         let res = res?;
-        timing("auth.test", res.status().as_str(), Some(started));
+        timing("auth.test", &res.status.to_string(), Some(started));
         if let Some(e) = rate_limited(&res, "auth.test") {
             return Err(e);
         }
@@ -706,32 +923,25 @@ impl<'a> Api<'a> {
         })
     }
 
-    /// The client raw_get and raw_post send with: as `client`, but it
-    /// follows no redirect.
-    fn raw_client(&self) -> Result<&reqwest::blocking::Client, Fail> {
-        if let Some(c) = self.raw_client.get() {
-            return Ok(c);
-        }
-        let c = reqwest::blocking::Client::builder().timeout(None).redirect(reqwest::redirect::Policy::none()).build().map_err(|_| Fail::HandBack)?;
-        Ok(self.raw_client.get_or_init(|| c))
-    }
-
     /// `fetchOrSay(what, url, { headers })` (a download, `what` "the
     /// download"): no rate-limit wait, no JSON; the body read whole. A header
     /// value fetch would refuse is its "no answer", as in `send`.
     pub fn raw_get(&self, what: &str, url: &str, headers: &[(&str, &str)]) -> Result<Raw, Fail> {
-        let mut req = self.raw_client()?.get(url);
-        for &(k, v) in headers {
-            req = req.header(k, header(v).ok_or_else(|| no_answer(what, url))?);
-        }
-        raw(what, url, req, true)
+        let net = self.last_net()?;
+        let headers = headers.iter().map(|&(k, v)| Ok((k, header(v).ok_or_else(|| no_answer(what, url))?))).collect::<Result<Vec<_>, Fail>>()?;
+        let make = || headers.iter().fold(net.client.get(url), |req, (k, v)| req.header(*k, v.clone()));
+        raw(what, url, &net, make, true)
     }
 
     /// `fetchOrSay(what, url, { method: "POST", headers: { "Content-Type": … },
     /// body })` (the upload slot, `what` "the upload"): no Authorization, no
     /// rate-limit wait, no JSON, and the answer's body left unread.
     pub fn raw_post(&self, what: &str, url: &str, content_type: &str, body: Vec<u8>) -> Result<Raw, Fail> {
-        raw(what, url, self.raw_client()?.post(url).header("Content-Type", content_type).body(body), false)
+        // The idle time runs while the body goes out, so a large one gets the
+        // time a slow line (10 kB/s) needs for it.
+        let idle = self.idle + Duration::from_secs(body.len() as u64 / 10_000);
+        let net = Net::new(self.last_net()?.env.clone(), idle)?;
+        raw(what, url, &net, || net.client.post(url).header("Content-Type", content_type).body(body.clone()), false)
     }
 
     /// ts/todo.ts withRateLimitRetry: back off and retry a 429 three times.
@@ -928,13 +1138,10 @@ mod tests {
     }
 
     #[test]
-    fn null_once_the_hand_back_is_gone() {
+    fn a_null_answer_is_buns_type_error() {
         let (base, _) = server(|_| (200, vec![], "null"));
         let cfg = config(&base);
         let api = Api::new(&cfg).ok().unwrap();
-        assert!(matches!(api.get("xoxp-t", "auth.test", &[], None), Err(Fail::HandBack)));
-        // This thread's output state: as after a write (or a prompt).
-        out::commit_write("chat.postMessage");
         assert_eq!(message(api.get("xoxp-t", "auth.test", &[], None)), "null is not an object (evaluating 'body.ok')");
         // fetch refuses a header past latin1 before sending: no request.
         assert_eq!(message(api.get("xoxp-日", "auth.test", &[], None)), format!("Slack request failed on auth.test?: no answer from {base}"));
@@ -965,8 +1172,8 @@ mod tests {
         assert_eq!(message(api.get("xoxp-t", "html", &[("a", "1")], None)), "Slack error on html?a=1: the answer (HTTP 502) is not JSON");
         assert_eq!(message(api.post("xoxp-t", "html", &json!({}), None)), "Slack error on html: the answer (HTTP 502) is not JSON");
         assert_eq!(message(api.post_session("xoxc-t", "html", &[], Some("c"))), "Slack error on html: the answer (HTTP 502) is not JSON");
-        assert!(matches!(api.get("xoxp-t", "surrogate", &[], None), Err(Fail::HandBack)));
-        assert!(matches!(api.get("xoxp-t", "null", &[], None), Err(Fail::HandBack)));
+        assert_eq!(api.get("xoxp-t", "surrogate", &[], None).ok(), Some(json!({ "ok": true, "x": "\u{fffd}" })));
+        assert_eq!(message(api.get("xoxp-t", "null", &[], None)), "null is not an object (evaluating 'body.ok')");
         let nowhere = Config::for_tests(&[("SLACK_API_BASE", "http://127.0.0.1:1/api")]);
         let api = Api::new(&nowhere).ok().unwrap();
         assert_eq!(message(api.get("xoxp-t", "users.list", &[("limit", "200")], None)), "Slack request failed on users.list?limit=200: no answer from http://127.0.0.1:1");
@@ -975,7 +1182,13 @@ mod tests {
         let relative = Config::for_tests(&[("SLACK_API_BASE", "")]);
         let api = Api::new(&relative).ok().unwrap();
         assert_eq!(message(api.get("xoxp-t", "auth.test", &[], None)), "Slack request failed on auth.test?: no answer from /auth.test?");
-        assert!(Api::new(&Config::for_tests(&[("SLACK_API_BASE", "file:///tmp")])).is_err());
+        let file = Config::for_tests(&[("SLACK_API_BASE", "file:///nonexistent/api")]);
+        let api = Api::new(&file).ok().unwrap();
+        // bun's fetch answers a file: URL itself: 200, and a body it cannot read.
+        assert_eq!(message(api.get("xoxp-t", "auth.test", &[], None)), "Slack request failed on auth.test?: the answer (HTTP 200) was cut off");
+        let data = Config::for_tests(&[("SLACK_API_BASE", "data:application/json,{\"ok\":true,\"x\":1}#")]);
+        let api = Api::new(&data).ok().unwrap();
+        assert_eq!(api.get("xoxp-t", "auth.test", &[], None).ok(), Some(json!({ "ok": true, "x": 1 })));
     }
 
     #[test]
@@ -1017,16 +1230,140 @@ mod tests {
         let api = Api::new(&cfg).ok().unwrap();
         let r = api.raw_post("the upload", &format!("{base}/api/upload-slot"), "application/octet-stream", vec![0, 1, 255]).ok().unwrap();
         // The reason phrase the server sent; the body unread, as uploadFile leaves it.
-        assert_eq!((r.status, r.reason.as_deref(), r.body.as_slice(), r.ok(), r.encoded), (200, Some("Whatever"), &b""[..], true, false));
+        assert_eq!((r.status, r.reason.as_deref(), r.body.as_slice(), r.ok(), r.encoding.as_deref()), (200, Some("Whatever"), &b""[..], true, None));
         let r = api.raw_get("the download", &format!("{base}/files/x"), &[("Authorization", "Bearer xoxp-t"), ("Cookie", "d=c")]).ok().unwrap();
         assert_eq!(r.body.as_slice(), &b"uploaded"[..]);
-        // What fetch would answer itself, or follow: the JavaScript's.
-        assert!(matches!(api.raw_get("the download", "file:///etc/hostname", &[]), Err(Fail::HandBack)));
-        assert!(matches!(api.raw_get("the download", &base.replace("://", "://u:p@"), &[]), Err(Fail::HandBack)));
+        // A file: URL: the file, as bun's fetch reads it; a data: URL: its data.
+        let file = std::env::temp_dir().join(format!("slack-hub-api-test-{}", std::process::id()));
+        std::fs::write(&file, b"on disk").unwrap();
+        let file_url = reqwest::Url::from_file_path(&file).unwrap().to_string();
+        assert_eq!(api.raw_get("the download", &file_url, &[]).ok().map(|r| (r.status, r.body)), Some((200, b"on disk".to_vec())));
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(message(api.raw_get("the download", &file_url, &[])), format!("ENOENT: no such file or directory, open '{}'", file.display()));
+        assert_eq!(api.raw_get("the download", "data:text/plain;base64,aGk%3D", &[]).ok().map(|r| r.body), Some(b"hi".to_vec()));
+        assert_eq!(api.raw_get("the download", "data:,a%20b", &[]).ok().map(|r| r.body), Some(b"a b".to_vec()));
+        assert_eq!(message(api.raw_get("the download", "data:;base64,a", &[])), "Slack request failed on the download: no answer from null");
+        // A user name and password in the URL: Basic authorization, as bun sends it.
+        api.raw_get("the download", &format!("{}/files/creds", base.replace("://", "://u:p@")), &[]).ok().unwrap();
         assert_eq!(message(api.raw_get("the download", "not a url", &[])), "Slack request failed on the download: no answer from not a url");
         assert_eq!(message(api.raw_get("the download", &format!("{base}/files/x"), &[("Cookie", "d=\u{100}")])), format!("Slack request failed on the download: no answer from {base}"));
         let seen = seen.lock().unwrap();
         assert_eq!((seen[0].line.as_str(), seen[0].header("content-type"), seen[0].header("authorization"), seen[0].body.as_slice()), ("POST /api/upload-slot HTTP/1.1", Some("application/octet-stream"), None, &[0u8, 1, 255][..]));
         assert_eq!((seen[1].line.as_str(), seen[1].header("authorization"), seen[1].header("cookie")), ("GET /files/x HTTP/1.1", Some("Bearer xoxp-t"), Some("d=c")));
+        assert_eq!((seen[2].line.as_str(), seen[2].header("authorization")), ("GET /files/creds HTTP/1.1", Some("Basic dTpw")));
+    }
+
+    #[test]
+    fn redirects_are_followed_as_fetch_follows_them() {
+        let (base, seen) = server(|r| match r.line.split(' ').nth(1).unwrap_or("") {
+            "/same" => (302, vec![("location", "/final")], ""),
+            // The same server under another name: another origin.
+            "/other" => {
+                let port = r.header("host").and_then(|h| h.rsplit(':').next()).unwrap_or("");
+                (307, vec![("location", &*Box::leak(format!("http://localhost:{port}/final").into_boxed_str()))], "")
+            }
+            "/loop" => (302, vec![("location", "/loop")], ""),
+            _ => (200, vec![], "done"),
+        });
+        let cfg = config(&base);
+        let api = Api::new(&cfg).ok().unwrap();
+        let auth = [("Authorization", "Bearer xoxp-t"), ("Cookie", "d=c")];
+        assert_eq!(api.raw_get("the download", &format!("{base}/same"), &auth).ok().unwrap().body, b"done");
+        assert_eq!(api.raw_get("the download", &format!("{base}/other"), &auth).ok().unwrap().body, b"done");
+        assert_eq!(message(api.raw_get("the download", &format!("{base}/loop"), &[])), format!("Slack request failed on the download: no answer from {base}"));
+        let r = api.raw_post("the upload", &format!("{base}/same"), "text/plain", b"x".to_vec()).ok().unwrap();
+        assert_eq!(r.status, 200);
+        let seen = seen.lock().unwrap();
+        // Same origin: the headers go along. Another origin: they do not.
+        assert_eq!((seen[1].line.as_str(), seen[1].header("authorization"), seen[1].header("cookie")), ("GET /final HTTP/1.1", Some("Bearer xoxp-t"), Some("d=c")));
+        assert_eq!((seen[3].line.as_str(), seen[3].header("authorization"), seen[3].header("cookie")), ("GET /final HTTP/1.1", None, None));
+        assert!(seen.iter().filter(|r| r.line.starts_with("GET /loop")).count() > 10);
+        // A POST answered with a 302 goes on as a GET, without its body.
+        let last = seen.last().unwrap();
+        assert_eq!((last.line.as_str(), last.body.as_slice()), ("GET /final HTTP/1.1", &b""[..]));
+    }
+
+    /// A server on a free port that answers the first request of the first
+    /// connection, then drops or stays silent; how many requests it saw.
+    fn unreliable(silent: bool) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            let mut kept = Vec::new();
+            for (n, stream) in listener.incoming().flatten().enumerate() {
+                let mut out = stream.try_clone().unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut first = n == 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    let mut len = 0;
+                    loop {
+                        let mut h = String::new();
+                        reader.read_line(&mut h).unwrap();
+                        if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                            len = v.trim().parse().unwrap();
+                        }
+                        if h.trim_end().is_empty() {
+                            break;
+                        }
+                    }
+                    reader.read_exact(&mut vec![0; len]).unwrap();
+                    log.lock().unwrap().push(line.split(' ').next().unwrap().to_string());
+                    if !first && (silent || n == 0) {
+                        break;
+                    }
+                    first = false;
+                    out.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 11\r\n\r\n{\"ok\":true}").unwrap();
+                }
+                if silent {
+                    kept.push(out);
+                }
+            }
+        });
+        (base, seen)
+    }
+
+    #[test]
+    fn a_dropped_read_is_repeated_once_and_a_write_never() {
+        for (post, want) in [(false, vec!["GET", "GET", "GET"]), (true, vec!["GET", "POST"])] {
+            let (base, seen) = unreliable(false);
+            let cfg = config(&base);
+            let api = Api::new(&cfg).ok().unwrap();
+            api.get("xoxp-t", "a", &[], None).ok().unwrap();
+            let r = if post { api.post("xoxp-t", "b", &json!({}), None) } else { api.get("xoxp-t", "b", &[], None) };
+            assert_eq!(r.is_ok(), !post);
+            assert_eq!(*seen.lock().unwrap(), want);
+        }
+    }
+
+    #[test]
+    fn a_silent_connection_is_given_up_on_and_nothing_is_repeated() {
+        for post in [false, true] {
+            let (base, seen) = unreliable(true);
+            let cfg = config(&base);
+            let mut api = Api::new(&cfg).ok().unwrap();
+            api.idle = Duration::from_millis(400);
+            api.get("xoxp-t", "a", &[], None).ok().unwrap();
+            let at = Instant::now();
+            let r = if post { api.post("xoxp-t", "b", &json!({}), None) } else { api.get("xoxp-t", "b", &[], None) };
+            assert_eq!(message(r), format!("Slack request failed on b{}: no answer from {base}", if post { "" } else { "?" }));
+            assert!(at.elapsed() < Duration::from_secs(60));
+            assert_eq!(seen.lock().unwrap().len(), 2);
+        }
+    }
+
+    #[test]
+    fn a_proxy_that_cannot_be_used_stops_the_request() {
+        let (base, seen) = server(|_| (200, vec![], r#"{"ok":true}"#));
+        let cfg = Config::for_tests(&[("SLACK_API_BASE", &base), ("HTTP_PROXY", "http://u:p#w@127.0.0.1:9")]);
+        let api = Api::new(&cfg).ok().unwrap();
+        let m = message(api.get("xoxp-t", "auth.test", &[], None));
+        assert!(m.contains("the proxy in HTTP_PROXY") && !m.contains("p#w"), "{m}");
+        assert!(seen.lock().unwrap().is_empty());
     }
 }

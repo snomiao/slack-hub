@@ -2,10 +2,8 @@
 // on (rs/src/{gate,quiet,urlguard,escapes,mentions,guards,locales,sentlog,
 // attribution}.rs), against ts/cli.ts runSend/cmdSend.
 //
-// Every case runs the binary with the real package as its root and
-// RUSTIFY_HANDBACK_TRACE set: the root is where the locale packs are (the
-// choice hint reads them), and a hand-back would print the trace line, so
-// an outcome equal to the TypeScript's is the binary's own.
+// Every case runs the binary with the real package as its root: the root is
+// where the locale packs are (the choice hint reads them).
 //
 // Most cases drop the quiet-hours clock (SLACK_QUIET_TZ=Invalid/Zone) and
 // attribution (SLACK_HUB_ATTRIBUTION=off); the ones about them keep them,
@@ -16,14 +14,15 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  STDIN_TEXT_ON_WINDOWS, backOnWindows, caseTest, ENABLED, HERE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, onATerminal, run, same, user,
-  type Case, type InlineFixtures, type Outcome, type Route,
+  native, stdinOnWindows, caseTest, ENABLED, HERE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, has, onATerminal, run, same, user,
+  type Case, type InlineFixtures, type Outcome,
 } from "./runner.ts";
 import { bunGives } from "./write-text.ts";
+import { answers, native as nativeCases } from "./runner.ts";
 
 const QUIET = { SLACK_QUIET_TZ: "Invalid/Zone", SLACK_HUB_ATTRIBUTION: "off" };
 
-/** TypeScript and binary on one case; the binary must not hand back. */
+/** TypeScript and binary on one case. */
 function sendParity(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED)(title, () => {
     for (const c of cases) {
@@ -31,7 +30,7 @@ function sendParity(title: string, cases: Case[]): void {
         const tsOut = await run(TS_IMPL, c);
         c.check?.(tsOut);
         expect(tsOut.signal).toBeNull();
-        const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
+        const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT });
         dump(c.name, { ts: tsOut, rs: rsOut });
         same(rsOut, tsOut);
       });
@@ -122,7 +121,7 @@ function confirmed(title: string, cases: Case[]): void {
         const cc = q({ ...c, args: [...c.args, `--code=${code}`] });
         const tsOut = await run(TS_IMPL, cc);
         c.check?.(tsOut);
-        const rsOut = await run(RS_IMPL, cc, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
+        const rsOut = await run(RS_IMPL, cc, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT });
         dump(c.name, { ts: tsOut, rs: rsOut });
         same(rsOut, tsOut);
       });
@@ -274,6 +273,7 @@ const WHO = { SLACK_HUB_ATTRIBUTION: null, SLACK_HUB_AGENT_CLI: "test-cli", SLAC
 const LOGGED: Case[] = [
   { name: "log: metadata and a sent.sqlite row", args: ["send", "#general", "hello"], env: WHO, fixtures: BASE, check: all(body('"metadata":{"event_type":"slack_hub_sent","event_payload":{"kind":"send","pid":"<pid>"'), (o) => expect(o.files[".config/slack-cli/sent.sqlite"]).toContain('"identity": "me"')) },
   { name: "log: a thread reply, as the bot", args: ["send", "#general:1700000000.000100", "hello", "--as-bot"], env: { ...WHO, SLACK_BOT_TOKEN: BOT }, fixtures: { ...BOT_FX, "conversations.replies": HISTORY(THREAD_MSGS) }, check: (o) => expect(o.files[".config/slack-cli/sent.sqlite"]).toContain('"as_bot": 1') },
+  { name: "log: a .env in the working directory does not put another variable into the metadata", args: ["send", "#general", "hello"], env: { ...WHO, SLACK_HUB_AGENT_SESSION: null, OTHER: "not-for-slack" }, files: { "work/.env": "SLACK_HUB_AGENT_SESSION=$OTHER\n" }, fixtures: BASE, check: (o) => { body('"session_id":"$OTHER"')(o); expect(JSON.stringify(o.requests)).not.toContain("not-for-slack"); } },
   { name: "log: AI_AGENT names the CLI", args: ["send", "#general", "hello"], env: { SLACK_HUB_ATTRIBUTION: null, AI_AGENT: "claude-code_2.0_agent", CLAUDE_PID: "77", CLAUDE_CODE_SESSION_ID: "s2" }, fixtures: BASE, check: body('"agent_pid":77,"cli":"claude-code","session_id":"s2"') },
   { name: "log: SLACK_HUB_SENT_DB", args: ["send", "#general", "hello"], env: { ...WHO, SLACK_HUB_SENT_DB: "{home}/logs/sent.db" }, fixtures: BASE, check: (o) => expect(Object.keys(o.files)).toContain("logs/sent.db") },
   { name: "log: a log that cannot be opened", args: ["send", "#general", "hello"], env: { ...WHO, SLACK_HUB_SENT_DB: "{home}/a-dir" }, files: { "a-dir/": "" }, fixtures: BASE, check: all(exits(0), has("stderr", "  (could not record to the sent log: cannot open the sent log: this runtime has no SQLite")) },
@@ -311,7 +311,12 @@ const REFUSED: Case[] = [
 sendParity("parity: send's confirm gate", GATE.map(q));
 sendParity("parity: send's text (escapes, URLs, mentions, the lint)", TEXT.map(q));
 sendParity("parity: send's warnings", WARN.map(q));
-sendParity("parity: send's stdin and empty messages", INPUT.map((c) => q(c.name.startsWith("stdin:") ? backOnWindows(c, STDIN_TEXT_ON_WINDOWS) : c)));
+sendParity("parity: send's stdin and empty messages", INPUT.map((c) => q(c.name.startsWith("stdin:") ? stdinOnWindows(c) : c)));
+// The binary reads stdin on every system, Windows too, where the JavaScript
+// ends at Bun.stdin.text() (STDIN_TEXT_ON_WINDOWS).
+native("native: send reads stdin, on every system", INPUT.filter((c) => c.name === "stdin: the message from a pipe" || c.name === "stdin: empty").map((c) => ({
+  ...q(c), expect: (o: Outcome) => c.check?.(o),
+})));
 sendParity("parity: send's destinations", DEST.map(q));
 sendParity("parity: send --to", TO_CASES.map(q));
 sendParity("parity: send --as-bot", AS_BOT.map(q));
@@ -321,7 +326,7 @@ confirmed("parity: send, confirmed", SENT);
 confirmed("parity: send --as-bot, confirmed", AS_BOT_SENT);
 confirmed("parity: send with attribution and the sent log", LOGGED);
 
-// ─────────────────────────────── hand-backs ───────────────────────────────
+// ─────────────────────────────── command-line shapes ───────────────────────────────
 
 // Every shape yargs takes, read by rs/src/yargs.rs: usage errors and help are
 // yargs' own (answered before the handler), the rest reaches the handler as
@@ -341,28 +346,32 @@ const SHAPES: Case[] = [
 ];
 
 // A recipient in Casablanca: from September 2026 bun's own ICU (Linux,
-// Windows) reads the zone's clock an hour off the binary's tz database, so
-// the binary hands the gate back there (rs/src/tz.rs READ_DIFFERENTLY_ICU).
-// Apple's zone data, which bun reads on macOS, reads it as the binary does:
-// there the binary answers the gate itself.
+// Windows) reads the zone's clock an hour ahead of the binary's tz database
+// (rs/src/tz.rs READ_DIFFERENTLY_ICU), which has Morocco back on UTC; the
+// binary prints its own reading there. Apple's zone data, which bun reads on
+// macOS, reads it as the binary does.
 const CASABLANCA: InlineFixtures = { ...DM_OPEN, "users.info__user=U00000001": user("U00000001", "alice", { tz: "Africa/Casablanca" }) };
-const CASABLANCA_ON_MACOS = "Apple's zone data reads Casablanca's clock as the binary does: answered natively there (`gate: a recipient in Casablanca, on macOS`)";
-const CASABLANCA_HANDED_BACK = "bun's own ICU reads Casablanca's clock an hour off the binary's: handed back here (`hand-back: a recipient in a zone whose rules the binary does not share`)";
+const CASABLANCA_ON_MACOS = "Apple's zone data reads Casablanca's clock as the binary does: compared with bun there (`gate: a recipient in Casablanca, on macOS`)";
+const CASABLANCA_ELSEWHERE = "bun's own ICU reads Casablanca's clock an hour ahead of the binary's: answered natively (`gate: a recipient in Casablanca, the binary's reading`)";
 sendParity("parity: send's gate, a recipient in Casablanca", [
-  { name: "gate: a recipient in Casablanca, on macOS", args: ["send", "D00000001", "x"], env: { SLACK_HUB_ATTRIBUTION: "off" }, fixtures: CASABLANCA, skip: { linux: CASABLANCA_HANDED_BACK, win32: CASABLANCA_HANDED_BACK }, check: has("stdout", "(Africa/Casablanca, recipient)") },
+  { name: "gate: a recipient in Casablanca, on macOS", args: ["send", "D00000001", "x"], env: { SLACK_HUB_ATTRIBUTION: "off" }, fixtures: CASABLANCA, skip: { linux: CASABLANCA_ELSEWHERE, win32: CASABLANCA_ELSEWHERE }, check: has("stdout", "(Africa/Casablanca, recipient)") },
+]);
+native("native: send's gate, a recipient in Casablanca", [
+  {
+    name: "gate: a recipient in Casablanca, the binary's reading", args: ["send", "D00000001", "x"], env: { SLACK_HUB_ATTRIBUTION: "off" }, fixtures: CASABLANCA, skip: { darwin: CASABLANCA_ON_MACOS },
+    // The gate, answered, its clock line in Morocco's time of the tz
+    // database's 2026f: UTC. (The runner writes `<now>` only for the time
+    // bun's Intl gives, which on Linux and Windows is an hour ahead.)
+    expect: (o) => {
+      const utc = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", hour12: false, weekday: "short", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(ms);
+      const line = (stamp: string) => `🕐 ${stamp} (Africa/Casablanca, recipient)`;
+      const clock = o.stdout.split("\n").find((l) => l.startsWith("🕐 "));
+      const now = Date.now();
+      expect({ exit: o.exit, clock: [line("<now>"), line(utc(now)), line(utc(now - 60_000))].includes(clock ?? "") ? "UTC" : clock }).toEqual({ exit: 1, clock: "UTC" });
+    },
+  },
 ]);
 
-// What the binary leaves to the JavaScript: argv values it does not carry,
-// and states it cannot vouch for, before anything is sent.
-const HANDED_BACK: Route[] = [
-  { name: "hand-back: --channel-id given twice", args: ["send", "#general", "x", "--channel-id", "C00000001", "--channel-id", "C00000002"], env: QUIET },
-  { name: "hand-back: --user-id given twice", args: ["send", "@alice", "x", "--user-id", "U1", "--user-id", "U2"], env: QUIET },
-  { name: "hand-back: --to given twice", args: ["send", "#general", "x", "--to", "a", "--to", "b"], env: QUIET },
-  { name: "hand-back: a pack whose choice_patterns is an object", args: ["send", "#general", "x"], env: QUIET, files: { "work/.slack-hub/locales/en.json": '{"lang":"en","choice_patterns":{"a":"x"}}' } },
-  { name: "hand-back: auth.test's user id is not a string", args: ["send", "#general", "x"], env: QUIET, fixtures: { ...BASE, "auth.test": { ok: true, user_id: 5, user: "me" } }, requests: "some" },
-  { name: "hand-back: a name with a capital sigma to compare", args: ["send", "#general", "@alice"], env: QUIET, fixtures: { ...BASE, "users.list": { ok: true, members: [{ id: "U1", name: "ΣΑΣ" }] } }, requests: "some" },
-  { name: "hand-back: a recipient in a zone whose rules the binary does not share", args: ["send", "D00000001", "x"], env: { SLACK_HUB_ATTRIBUTION: "off" }, fixtures: CASABLANCA, requests: "some", skip: { darwin: CASABLANCA_ON_MACOS } },
-];
 sendParity("parity: send's command lines, as yargs reads them", SHAPES.map(q));
 
 // On a terminal the gate names the thread's people (threadMsgLine): the
@@ -370,26 +379,38 @@ sendParity("parity: send's command lines, as yargs reads them", SHAPES.map(q));
 onATerminal("parity: send's gate on a terminal", [
   { name: "terminal: a thread of people, each named", args: ["send", "#general:1700000000.000100", "x"], fixtures: { ...BASE, "conversations.replies": HISTORY([{ user: "U00000001", ts: "1700000000.000100", text: "root" }, { user: "U00000002", ts: "1700000001.000100", text: "two" }, { user: "U00000003", ts: "1700000002.000100", text: "" }, { user: "U00000005", ts: "1700000003.000100", text: "four" }]) }, check: all(has("stdout", "@Ca$&rol $$ $` $'"), has("stdout", "@Alice: root — THREAD REPLY")) },
 ].map(q));
-handedBack("parity: send states handed back", HANDED_BACK);
 
-// A hand-back after stdin was read: the binary puts the message back where
-// the JavaScript reads it. The real package answers, so only what it prints
-// is compared (its requests come after the binary's own reads).
-describe.skipIf(!ENABLED || SELF || process.platform === "win32")("parity: stdin survives a hand-back", () => {
-  test("the message piped in reaches the JavaScript", { timeout: 60_000 }, async () => {
-    // A name with a capital sigma to compare the message's @alice with: a
-    // hand-back on every system, after the message is read.
-    const c: Case = {
-      name: "stdin hand-back", args: ["send", "#general", "-"], stdin: "piped @alice\n", env: QUIET,
-      fixtures: { ...BASE, "users.list": { ok: true, members: [{ id: "U1", name: "ΣΑΣ" }] } },
-    };
-    const tsOut = await run(TS_IMPL, c);
-    expect(tsOut.stdout).toContain("Message: piped @alice\n");
-    const rsOut = await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
-    expect(rsOut.stderr.startsWith("rustify: handed back to the JavaScript\n")).toBe(true);
-    expect({ stdout: rsOut.stdout, stderr: rsOut.stderr.replace("rustify: handed back to the JavaScript\n", ""), exit: rsOut.exit }).toEqual({ stdout: tsOut.stdout, stderr: tsOut.stderr, exit: tsOut.exit });
-  });
-});
+// A name with a capital sigma to compare the message's @alice with, lower-
+// cased as JavaScript does (Final_Sigma); the message from stdin.
+sendParity("parity: send, a capital sigma among the names", [
+  { name: "a name with a capital sigma to compare", args: ["send", "#general", "@alice"], fixtures: { ...BASE, "users.list": { ok: true, members: [{ id: "U1", name: "ΣΑΣ" }] } } },
+  stdinOnWindows({ name: "the message from stdin, a capital sigma to compare", args: ["send", "#general", "-"], stdin: "piped @alice\n", fixtures: { ...BASE, "users.list": { ok: true, members: [{ id: "U1", name: "ΣΑΣ" }] } }, check: has("stdout", "Message: piped @alice\n") }),
+].map(q));
+// An option given twice, which yargs makes an array: the TypeScript carries
+// the array on, into bun's TypeError (`channelId.startsWith is not a
+// function`, `s.match is not a function`) or into the request as it is
+// (conversations.open with `users: ["U1", "U2"]`). The binary refuses it
+// before anything is sent.
+const twice = (key: string) => answers({ stderr: `Error: --${key} was given more than once\n`, exit: 1 });
+nativeCases("native: send's options given twice", [
+  { name: "twice: --channel-id", args: ["send", "#general", "x", "--channel-id", "C00000001", "--channel-id", "C00000002"], fixtures: BASE, expect: all(twice("channel-id"), noRequests) },
+  { name: "twice: --user-id", args: ["send", "@alice", "x", "--user-id", "U1", "--user-id", "U2"], fixtures: BASE, expect: all(twice("user-id"), noRequests) },
+  { name: "twice: --to", args: ["send", "#general", "x", "--to", "a", "--to", "b"], fixtures: BASE, expect: all(twice("to"), noRequests) },
+].map((c) => ({ ...c, env: QUIET })));
+
+// auth.test's fields of another type, as the gate's templates write them.
+sendParity("parity: send, auth.test's ids of another type", [
+  { name: "gate: auth.test's user id is a number", args: ["send", "#general", "x"], fixtures: { ...BASE, "auth.test": { ok: true, user_id: 5, user: "me" } }, check: all(exits(1), has("stdout", "  From: @me (5)\n")) },
+  { name: "gate: auth.test's user id is a number, a code given", args: ["send", "#general", "x", "--code", "abcd"], fixtures: { ...BASE, "auth.test": { ok: true, user_id: 5, user: "me" } }, check: has("stderr", "Code mismatch (got abcd, expected ") },
+].map(q));
+
+// A pack whose choice_patterns cannot be iterated: bun's TypeError (`{} is
+// not iterable`, exit 1) in the TypeScript; the binary passes that pack's
+// patterns over, as it does a broken pattern, and carries on (rs/src/locales.rs).
+native("send: a pack the binary reads past", [
+  { name: "a pack whose choice_patterns is an object", args: ["send", "#general", "x"], env: QUIET, files: { "work/.slack-hub/locales/en.json": '{"lang":"en","choice_patterns":{"a":"x"}}' }, fixtures: BASE, expect: (o) => { expect(o.exit).toBe(1); expect(o.stderr).toContain("Rerun with --code="); expect(o.stderr).not.toContain("hint:"); } },
+]);
+
 
 // ─────────────────────────────── the corpus ───────────────────────────────
 

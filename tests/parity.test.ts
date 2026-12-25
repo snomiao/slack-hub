@@ -12,10 +12,7 @@
 //     thing normalised: it is "now + 1 hour", so it is checked to be that),
 //     and the mode of every file and directory there.
 //
-// Then the routing cases check the binary's hand-back: an invocation the Rust
-// does not implement (other commands, option values and configuration it does
-// not read) must reach the JavaScript unchanged. --help, --version and usage
-// errors are tests/parity/cli.test.ts's.
+// --help, --version and usage errors are tests/parity/cli.test.ts's.
 //
 // The binary is $RUSTIFY_BIN_DIR/slack in CI (rustify's parity job) and
 // rs/target/release/slack locally (`cargo build --release --manifest-path
@@ -25,20 +22,17 @@
 // PARITY_SELF=1 runs the TypeScript against itself. Every case has to pass
 // that way first, or it compares something that is not deterministic.
 // PARITY_DUMP=<dir> writes both outcomes of every case there, for reading.
-// PARITY_TS=dist compares against the bundle dist/cli.js instead (`bun run
-// build` first). It ships in the package, but the published `slack` runs
-// ts/cli.ts: npm does not apply publishConfig.bin.
 //
 // The runner and the fixtures every suite shares are in tests/parity/runner.ts;
 // the command groups ported after these have a file each in tests/parity/.
 import { describe, test, expect } from "./harness.ts";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  AUTH, DEPLOY, DEPLOY_MATCHES, ENABLED, ONE, PAGED, PROFILES_FILE, RAW_JSON, RS_IMPL, SELF, TS_IMPL, USERS, WIN,
-  all, ch, exits, handedBack, has, nativeWithRoot, onATerminal, page, paged, parity, pkg, pm, run, user,
-  type Case, type Impl, type InlineFixtures, type Outcome, type Route,
+  AUTH, DEPLOY, DEPLOY_MATCHES, ENABLED, ONE, PAGED, PROFILES_FILE, RAW_JSON, RS_IMPL, SELF, TS_IMPL, USERS,
+  all, ch, exits, has, native, nativeWithRoot, onATerminal, page, paged, parity, pkg, pm, run, user,
+  type Case, type Impl, type InlineFixtures, type Outcome,
 } from "./parity/runner.ts";
 
 
@@ -90,6 +84,15 @@ const SEARCH: Case[] = [
   { name: "search --count 0", args: ["search", "deploy", "--count", "0"], fixtures: PAGED },
   { name: "search --count 0 --json", args: ["search", "deploy", "--count", "0", "--json"], fixtures: PAGED },
   { name: "search -n 100: stops at the last page", args: ["search", "deploy", "-n", "100"], fixtures: PAGED },
+  // Any number yargs makes of --count: searchAll pages while `all.length <
+  // max` and slices with it (a negative count from the end, a fraction cut).
+  { name: "search --count -1: one page, the last match dropped", args: ["search", "deploy", "--count", "-1"], fixtures: PAGED },
+  { name: "search --count 1.5 --json", args: ["search", "deploy", "--count", "1.5", "--json"], fixtures: PAGED },
+  { name: "search --count 4.5", args: ["search", "deploy", "--count", "4.5"], fixtures: PAGED },
+  { name: "search --count 1e21: every page", args: ["search", "deploy", "--count", "1e21"], fixtures: PAGED },
+  // Twice: the array [5, 7] is NaN to `>=` and 0 to slice.
+  { name: "search --count twice: every page, no match shown", args: ["search", "deploy", "--count", "5", "--count", "7"], fixtures: PAGED, check: exits(0) },
+  { name: "search --count twice --json", args: ["search", "deploy", "-n", "5", "-n", "7", "--json"], fixtures: PAGED },
   {
     name: "search -n 100: stops at an empty page", args: ["search", "deploy", "-n", "100"],
     fixtures: { ...paged([[pm(1), pm(2)], [], [pm(3)]]), ...USERS, ...AUTH },
@@ -104,6 +107,10 @@ const SEARCH: Case[] = [
   { name: "search: a response without `messages`", args: ["search", "deploy", "--json"], fixtures: { "search.messages": { ok: true, query: "deploy" } } },
   { name: "search: `messages` without `matches`", args: ["search", "deploy", "--json"], fixtures: { "search.messages": { ok: true, messages: { total: 0 }, after: 1 } } },
   { name: "search: `messages: null`", args: ["search", "deploy", "--json"], fixtures: { "search.messages": { ok: true, messages: null, after: 1 } } },
+  // searchAll's `out.messages.matches = …` on a string: the TypeError strict code throws.
+  { name: "search: `messages` that is a string", args: ["search", "q"], fixtures: { "search.messages": { ok: true, messages: "x" } }, check: exits(1) },
+  { name: "search: `messages` that is a number", args: ["search", "q", "--json"], fixtures: { "search.messages": { ok: true, messages: 5 } }, check: exits(1) },
+  { name: "search: `messages` that is an array", args: ["search", "q", "--json"], fixtures: { "search.messages": { ok: true, messages: [1] } } },
 
   // Where the token comes from.
   { name: "token: none anywhere", args: ["search", "deploy"], env: { SLACK_TOKEN: null }, check: all(exits(1), has("stderr", "No Slack token found")) },
@@ -280,8 +287,22 @@ const NEWS_CASES: Case[] = [
   { name: "news: TZ=Pacific/Kiritimati (UTC+14)", args: ["news", "-l", "30"], fixtures: NEWS, env: { TZ: "Pacific/Kiritimati" } },
   { name: "news: TZ=UTC", args: ["news", "-l", "30"], fixtures: NEWS, env: { TZ: "UTC" } },
   { name: "news: TZ unset (the system's zone)", args: ["news", "-l", "30"], fixtures: NEWS, env: { TZ: null } },
-  { name: "news: TZ in POSIX form, America/New_York to bun's own ICU", args: ["news", "-l", "30"], fixtures: NEWS, env: { TZ: "EST5EDT" }, handback: { darwin: "Apple's ICU knows no EST5EDT" } },
+  { name: "news: TZ in POSIX form, America/New_York to bun's own ICU (UTC to Apple's, which knows no EST5EDT)", args: ["news", "-l", "30"], fixtures: NEWS, env: { TZ: "EST5EDT" } },
+  { name: "news: TZ naming no zone is UTC", args: ["news", "-l", "30"], fixtures: NEWS, env: { TZ: "Foo/Bar" } },
+  { name: "news: a message from before 1970", args: ["news"], fixtures: { "search.messages": page([{ ts: "-86400.000000", text: "old" }]) } },
+  { name: "news: a message from 1900", args: ["news"], fixtures: { "search.messages": page([{ ts: "-2208988800.000000", text: "old" }]) } },
+  { name: "news: an empty TZ is UTC", args: ["news", "-l", "30"], fixtures: NEWS, env: { TZ: "" } },
+  { name: "news: TZ with a leading colon", args: ["news", "-l", "30"], fixtures: NEWS, env: { TZ: ":America/New_York" } },
+  { name: "news: TZ a POSIX rule, the system's zone", args: ["news", "-l", "30"], fixtures: NEWS, env: { TZ: "EST5EDT,M3.2.0,M11.1.0" } },
+  { name: "news: TZ from a dotenv file is never set", args: ["news", "-l", "30"], fixtures: NEWS, env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=America/New_York\n" } },
   { name: "news: no matches", args: ["news"], fixtures: { "search.messages": page([]) } },
+  // Any number yargs makes of --limit: `matches.slice(0, limit)`.
+  { name: "news --limit -2", args: ["news", "--limit", "-2"], fixtures: NEWS },
+  { name: "news --limit 2.9", args: ["news", "--limit", "2.9"], fixtures: NEWS },
+  { name: "news --limit twice: nothing", args: ["news", "-l", "1", "--limit", "2"], fixtures: NEWS },
+  // Before 1970, a local day all the same.
+  { name: "news: a message from before 1970", args: ["news"], fixtures: { ...USERS, "search.messages": page([{ ts: "-86400.000000", text: "old", user: "U00000001", channel: ch("general") }]) } },
+  { name: "news: a message from 1965 in New York", args: ["news"], env: { TZ: "America/New_York" }, fixtures: { ...USERS, "search.messages": page([{ ts: "-157766400.000000", text: "old", user: "U00000001", channel: ch("general") }]) } },
   { name: "news: a response without `messages`", args: ["news"], fixtures: { "search.messages": { ok: true } } },
   {
     name: "news: odd shapes (no ts, a ts that is not a number, not an object)", args: ["news"],
@@ -302,67 +323,35 @@ const NEWS_CASES: Case[] = [
   { name: "news: the lookup cache", args: ["news", "-l", "4"], fixtures: NEWS, files: { ".config/slack-cli/cache.json": JSON.stringify({ channels: {}, users: { "T00000001\tU00000001": { value: "alice-cached", expires: 99999999999999 } } }) } },
 ];
 
-// Every invocation here must reach the JavaScript exactly as typed, and the
-// file the published `slack` runs: ts/cli.ts, under bun. The package root's
-// ts/cli.ts only prints its arguments and runtime; its dist/cli.js, a decoy,
-// fails.
-const HANDED_BACK: Route[] = [
-  { name: "a command in a state not served natively", args: ["stream", "-e", "("] },
-  { name: "news --limit abc", args: ["news", "--limit", "abc"] },
-  { name: "news --limit twice", args: ["news", "-l", "1", "--limit", "2"] },
-  // Apple's ICU knows no EST5EDT; bun's own takes it for America/New_York.
-  { name: "news: TZ in POSIX form", args: ["news"], env: { TZ: "EST5EDT" }, skip: { linux: "native: bun's ICU takes EST5EDT for America/New_York (a case of its own)", win32: "native: bun's ICU takes EST5EDT for America/New_York (a case of its own)" } },
-  { name: "news: TZ naming no zone", args: ["news"], env: { TZ: "Foo/Bar" } },
-  { name: "news: an empty TZ", args: ["news"], env: { TZ: "" } },
-  { name: "news: TZ with a leading colon", args: ["news"], env: { TZ: ":Asia/Tokyo" } },
+
+// The process's environment and the files read before any command
+// (rs/src/config.rs, rs/src/netenv.rs, rs/src/middleware.rs).
+const ENV_CASES: Case[] = [
+  // bun has `"TZ" in process.env` always, so the CLI's dotenv files never set it.
   { name: "news: TZ from a dotenv file", args: ["news"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=America/New_York\n" } },
-  { name: "news: SLACK_HUB_NO_NATIVE=1", args: ["news"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-  { name: "news: a message from before 1970", args: ["news"], fixtures: { "search.messages": page([{ ts: "-86400.000000", text: "old" }]) }, requests: "some" },
-  { name: "a write command in a state not served natively", args: ["react", "#general:1700000000.000100", "eyes", "--channel-id", "C00000001", "--channel-id", "C00000002"] },
-  { name: "search --count abc", args: ["search", "q", "--count", "abc"] },
-  { name: "search --count -1", args: ["search", "q", "--count", "-1"] },
-  { name: "search --count 1.5", args: ["search", "q", "--count", "1.5"] },
-  { name: "search --count twice", args: ["search", "q", "--count", "5", "--count", "7"] },
   { name: "search -w with no value", args: ["search", "q", "-w"] },
   { name: "search -w with an empty value", args: ["search", "q", "-w", ""] },
   { name: "search -w that names an Object.prototype key", args: ["search", "q", "-w", "constructor"] },
-  { name: "SLACK_HUB_NO_NATIVE=1", args: ["search", "q"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-
-  // Files the JavaScript would fail to read, with the runtime's own message.
+  // Files the TypeScript fails to read: its runtime's message, exit 1.
   { name: "profiles.json that is not JSON", args: ["search", "q"], files: { ".config/slack-cli/profiles.json": "{nope" } },
   { name: "profiles.json without `profiles`", args: ["search", "q"], files: { ".config/slack-cli/profiles.json": "{}" } },
   { name: "profiles.json with a profile without a token", args: ["search", "q"], files: { ".config/slack-cli/profiles.json": JSON.stringify({ profiles: { a: { team: "x" } } }) } },
   { name: "profiles.json that is a directory", args: ["search", "q"], files: { ".config/slack-cli/profiles.json/": "" } },
   { name: "a lockfile that is a directory", args: ["search", "q"], files: { ...PROFILES_FILE, "work/.slack-cli/workspace/": "" } },
   { name: "a dotenv file that is a directory", args: ["search", "q"], files: { ".config/slack-cli/.env/": "" } },
-  // settings.yml, identities and the .env files bun loads from the cwd are
-  // read natively now: tests/parity/global.test.ts.
+  // What only bun reads is not read: it configures bun, not the CLI.
   { name: "a bunfig.toml in the cwd", args: ["search", "q"], files: { "work/bunfig.toml": "" } },
   { name: "BUN_OPTIONS", args: ["search", "q"], env: { BUN_OPTIONS: "--smol" } },
   { name: "a cache.json that is not JSON", args: ["search", "q"], files: { ".config/slack-cli/cache.json": "{nope" } },
   // The home is USERPROFILE on Windows.
-  { name: "HOME unset", args: ["search", "q"], env: { HOME: null }, skip: { win32: "libuv gives a child the parent's USERPROFILE where its environment has none" } },
-  // How bun's fetch and Rust's HTTP client read these is not proven the same.
+  // Both runs then share the machine's real home: a search with no matches
+  // looks nobody up, so neither reads nor writes its cache.json.
+  { name: "HOME unset", args: ["search", "q"], env: { HOME: null }, fixtures: { "search.messages": page([]) }, skip: { win32: "libuv gives a child the parent's USERPROFILE where its environment has none" } },
+  // Proxies and certificates, read as bun's fetch reads them (rs/src/netenv.rs).
   { name: "HTTPS_PROXY", args: ["search", "q"], env: { HTTPS_PROXY: "http://127.0.0.1:9" } },
   { name: "no_proxy", args: ["search", "q"], env: { no_proxy: "*" } },
-  { name: "a proxy in a dotenv file", args: ["search", "q"], files: { ".config/slack-cli/.env": "HTTP_PROXY=http://127.0.0.1:9\n" } },
   { name: "NODE_EXTRA_CA_CERTS", args: ["search", "q"], env: { NODE_EXTRA_CA_CERTS: "/nonexistent.pem" } },
   { name: "NODE_TLS_REJECT_UNAUTHORIZED in a dotenv file", args: ["search", "q"], files: { ".config/slack-cli/.env": "NODE_TLS_REJECT_UNAUTHORIZED=0\n" } },
-  // Responses the JavaScript would fail on with the runtime's own message.
-  // Nothing is printed before it, so the JavaScript simply runs the search again.
-  // (An answer that is not JSON, or no answer at all, is reported in the
-  // TypeScript's own words now, natively: see SEARCH.)
-  { name: "a lone surrogate", args: ["search", "q"], fixtures: { "search.messages": { __raw: String.raw`{"ok":true,"messages":{"matches":[{"text":"\ud800"}]}}` } }, requests: "some" },
-  { name: "`messages` that is a string", args: ["search", "q"], fixtures: { "search.messages": { ok: true, messages: "x" } }, requests: "some" },
-  {
-    name: "a null block next to rich_text", args: ["search", "q"], requests: "some",
-    fixtures: { "search.messages": page([{ text: "a b", blocks: [{ type: "rich_text", elements: [] }, null] }]) },
-  },
-  {
-    name: "an emoji code point past U+10FFFF", args: ["search", "q"], requests: "some",
-    fixtures: { "search.messages": page([{ text: "a b", blocks: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "emoji", name: "x", unicode: "110000" }, { type: "text", text: "\nb" }] }] }] }]) },
-  },
-  { name: "a mention id a RegExp cannot hold", args: ["search", "q"], fixtures: { "search.messages": page([{ text: "<@U1234567(8>" }]) }, requests: "some" },
 ];
 
 const THREAD_FIXTURES: InlineFixtures = { "conversations.replies": { ok: true, messages: DEPLOY_MATCHES }, ...USERS, ...AUTH };
@@ -382,11 +371,6 @@ const THREAD_CASES: Case[] = [
   })),
   { name: "thread: rate limit, no wait budget", args: ["thread", "C00000001", "1700000000.000100"], env: { SLACK_RATELIMIT_WAIT_SEC: "0" }, fixtures: { "conversations.replies": { __status: 429, __headers: { "retry-after": "1" }, ok: false } } },
 ];
-HANDED_BACK.push(
-  // Targets other than an id, and ISO stamps, are native: tests/parity/channels-users.test.ts;
-  // --json, --format and --since too: tests/parity/read.test.ts.
-  { name: "thread: no-native override", args: ["thread", "C00000001", "1700000000.000100"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-);
 
 // With a package root — installed from npm — `search` is still served natively.
 const NATIVE_WITH_ROOT: Case[] = [
@@ -398,31 +382,68 @@ const NATIVE_WITH_ROOT: Case[] = [
 
 // ─────────────────────────────── tests ───────────────────────────────
 
-parity("parity: TypeScript against Rust", [...SEARCH, ...NEWS_CASES, ...THREAD_CASES]);
+// What JavaScript itself decides, answered as it does: JSON that serde_json
+// alone does not read, bun's TypeError and RangeError at the newline repair,
+// and a mention id that is a RegExp pattern.
+const RUNTIME: Case[] = [
+  { name: "a lone surrogate", args: ["search", "q"], fixtures: { "search.messages": { __raw: String.raw`{"ok":true,"messages":{"matches":[{"text":"\ud800"}]}}` } } },
+  {
+    name: "a null block next to rich_text", args: ["search", "q"],
+    fixtures: { "search.messages": page([{ text: "a b", blocks: [{ type: "rich_text", elements: [] }, null] }]) },
+  },
+  {
+    name: "an emoji code point past U+10FFFF", args: ["search", "q"],
+    fixtures: { "search.messages": page([{ text: "a b", blocks: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "emoji", name: "x", unicode: "110000" }, { type: "text", text: "\nb" }] }] }] }]) },
+  },
+  { name: "a mention id a RegExp cannot hold", args: ["search", "q"], fixtures: { "search.messages": page([{ text: "<@U1234567(8>" }]) } },
+  { name: "a mention id that is a pattern", args: ["search", "q"], fixtures: { "search.messages": page([{ text: "<@U1234567[8|x> <@U1234567> <@U1234567\\|y> z>" }]) } },
+];
 
-handedBack("parity: what the binary hands back to the JavaScript", HANDED_BACK);
+parity("parity: TypeScript against Rust", [...SEARCH, ...NEWS_CASES, ...THREAD_CASES, ...ENV_CASES]);
+parity("parity: what JavaScript itself decides", RUNTIME);
+
+// A lone surrogate is U+FFFD as soon as it is read: printed as text that is
+// what bun writes too (above), but JSON.stringify would write the escape
+// `\ud800` where the binary writes the character U+FFFD. A number past f64
+// (Infinity to JavaScript) is read as null.
+native("native: JSON serde_json alone does not read", [
+  {
+    name: "search --json: a lone surrogate and a number past f64", args: ["search", "q", "--json"],
+    fixtures: { "search.messages": { __raw: String.raw`{"ok":true,"messages":{"matches":[{"text":"a\ud800b","n":1e400}],"paging":{"pages":1}}}` } },
+    expect: (o) => { expect(o.exit).toBe(0); expect(o.stdout).toContain('"text": "a\ufffdb"'); expect(o.stdout).toContain('"n": null'); },
+  },
+]);
+
+// A proxy that only a dotenv file of the CLI's own sets (~/.config/slack-cli/.env):
+// bun 1.4.0's fetch looked at proxies only as bun started, later bun at every
+// request; the binary uses it, as the newer bun does. The proxy here listens
+// nowhere, so the search fails at it, in the TypeScript's words.
+native("native: a proxy in a dotenv file is used", [
+  {
+    name: "a proxy in a dotenv file", args: ["search", "q"], files: { ".config/slack-cli/.env": "HTTP_PROXY=http://127.0.0.1:9\n" },
+    expect: (o) => { expect(o.exit).toBe(1); expect(o.stdout).toBe(""); expect(o.stderr).toMatch(/^Slack request failed on search\.messages\?.*: no answer from <mock>\n$/); expect(o.requests).toEqual([]); },
+  },
+]);
+
+// NaN and Infinity from yargs, which the handlers read as the TypeScript does.
+parity("parity: counts yargs reads as NaN or Infinity", [
+  { name: "news --limit abc", args: ["news", "--limit", "abc"] },
+  { name: "search --count abc", args: ["search", "q", "--count", "abc"] },
+  { name: "search --count Infinity", args: ["search", "q", "--count", "Infinity"] },
+]);
+
 
 describe.skipIf(!ENABLED || SELF)("parity: without bun", () => {
-  // ts/cli.ts is bun's to run (its first line asks for bun), so without bun the
-  // hand-back says bun is needed, and a node on PATH is not given the file.
-  test("without bun, a hand-back says bun is needed", { timeout: 60_000 }, async () => {
+  // The binary needs no JavaScript runtime to answer: with neither bun nor
+  // node on PATH, the outcome is the one it gives with them.
+  test("without bun or node on PATH, the same answer", { timeout: 60_000 }, async () => {
     const root = pkg();
     const path = realpathSync(mkdtempSync(join(tmpdir(), "slack-parity-path-")));
     try {
-      writeFileSync(join(path, "node"), '#!/bin/sh\necho "node was given $1" >&2\nexit 9\n', { mode: 0o755 });
-      const out = await run(RS_IMPL, { args: ["stream", "-e", "("] }, { SLACK_HUB_PACKAGE_ROOT: root, PATH: path });
-      const script = join(root, "ts", "cli.ts");
-      // Windows: in the words and exit code of the command prompt's shim
-      // (rs/src/js_fallback.rs missing_runtime).
-      expect({ stdout: out.stdout, stderr: out.stderr, exit: out.exit }).toEqual(WIN ? {
-        stdout: "",
-        stderr: `cannot run ${script}: it needs bun; bun was not found in PATH. See https://bun.sh\n`,
-        exit: 1,
-      } : {
-        stdout: "",
-        stderr: `cannot run ${script}: it needs bun, which could not be started (No such file or directory (os error 2)). See https://bun.sh\n`,
-        exit: 127,
-      });
+      const c = { args: ["news", "--limit", "abc"], fixtures: NEWS };
+      const withBun = await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: root });
+      const without = await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: root, PATH: path });
+      expect({ stdout: without.stdout, stderr: without.stderr, exit: without.exit }).toEqual({ stdout: withBun.stdout, stderr: withBun.stderr, exit: withBun.exit });
     } finally {
       rmSync(root, { recursive: true, force: true });
       rmSync(path, { recursive: true, force: true });

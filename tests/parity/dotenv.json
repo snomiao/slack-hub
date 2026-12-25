@@ -1,0 +1,375 @@
+{
+ "records": [
+  {
+   "files": {
+    ".env": "X=plain\nX2 = spaced \nexport X3=exp\n  export   X4=1\n"
+   },
+   "added": {
+    "X": "plain",
+    "X2": "spaced",
+    "X3": "exp",
+    "X4": "1"
+   }
+  },
+  {
+   "files": {
+    ".env": "X: v\nX2:v\nX3 :  w\nX4:\tt\n"
+   },
+   "added": {
+    "X": "v",
+    "X3": "w",
+    "X4": "t"
+   }
+  },
+  {
+   "files": {
+    ".env": "X.Y=1\nX-Y=2\n_Z=3\n9A=4\nexport=5\nexport X=6\n"
+   },
+   "added": {
+    "9A": "4",
+    "X": "6",
+    "X-Y": "2",
+    "X.Y": "1",
+    "_Z": "3",
+    "export": "5"
+   }
+  },
+  {
+   "files": {
+    ".env": "BARE\n=nokey\nX\n# X=commented\n  # X2=c\nX3=ok\n"
+   },
+   "added": {
+    "BARE": "nokey",
+    "X3": "ok"
+   }
+  },
+  {
+   "files": {
+    ".env": "X=1\nX=2\n"
+   },
+   "added": {
+    "X": "2"
+   }
+  },
+  {
+   "files": {
+    ".env": "X=\nX2=\"\"\nX3=''\nX4=``\nX5=#c\nX6= \n"
+   },
+   "added": {
+    "X": "",
+    "X2": "",
+    "X3": "",
+    "X4": "",
+    "X5": "",
+    "X6": ""
+   }
+  },
+  {
+   "files": {
+    ".env": "X=a # c\nX2=a#c\nX3=\"a\" # c\nX4=\"a\" junk\nX5='a'#c\nX6=`a` x\n"
+   },
+   "added": {
+    "X": "a",
+    "X2": "a",
+    "X3": "a",
+    "X4": "a",
+    "X5": "a",
+    "X6": "a"
+   }
+  },
+  {
+   "files": {
+    ".env": "X=a\"b\nX2=a'b\nX3=a\\b\nX4=a`b\nX5=\"unterminated\nX6='open\n"
+   },
+   "added": {
+    "X": "a\"b",
+    "X2": "a'b",
+    "X3": "a\\b",
+    "X4": "a`b",
+    "X5": "\"unterminated",
+    "X6": "'open"
+   }
+  },
+  {
+   "files": {
+    ".env": "X=a\rb\nX2=c\r\nX3=d\n"
+   },
+   "added": {
+    "X": "a",
+    "X2": "c",
+    "X3": "d"
+   }
+  },
+  {
+   "files": {
+    ".env": "﻿X=bom\r\nX2=crlf\r\n"
+   },
+   "added": {
+    "X": "bom",
+    "X2": "crlf"
+   }
+  },
+  {
+   "files": {
+    ".env": "X=tab\there\nX2=\t lead\nX3=trail\t \n"
+   },
+   "added": {
+    "X": "tab\there",
+    "X2": "lead",
+    "X3": "trail"
+   }
+  },
+  {
+   "files": {
+    ".env": "X=\"a\\tb\"\nX2=\"a\\nb\"\nX3=\"a\\\\b\"\nX4=\"a\\\"b\"\nX5=\"a\\rb\"\nX6=\"a\\$b\"\n"
+   },
+   "added": {
+    "X": "a\\tb",
+    "X2": "a\nb",
+    "X3": "a\\\\b",
+    "X4": "a\\\"b",
+    "X5": "a\rb",
+    "X6": "a$b"
+   }
+  },
+  {
+   "files": {
+    ".env": "X='a\\nb'\nX2='a\\'b'\nX3=`a\\nb`\nX4=`a\\`b`\n"
+   },
+   "added": {
+    "X": "a\\nb",
+    "X2": "a\\'b",
+    "X3": "a\\nb",
+    "X4": "a\\`b"
+   }
+  },
+  {
+   "files": {
+    ".env": "X=\"multi\nline\"\nX2='multi\nline'\nX3=`multi\nline`\nX4=\"cr\r\nlf\"\nX5=\"lone\rcr\"\n"
+   },
+   "added": {
+    "X": "multi\nline",
+    "X2": "multi\nline",
+    "X3": "multi\nline",
+    "X4": "cr\nlf",
+    "X5": "lone\ncr"
+   }
+  },
+  {
+   "files": {
+    ".env": "X=$Y\nY=1\n"
+   },
+   "env": {
+    "Y": "shell"
+   },
+   "added": {
+    "X": "shell"
+   }
+  },
+  {
+   "files": {
+    ".env": "Y=1\nX=$Y\n"
+   },
+   "env": {
+    "Y": "shell"
+   },
+   "added": {
+    "X": "shell"
+   }
+  },
+  {
+   "files": {
+    ".env": "X=$Z\nZ=1\n"
+   },
+   "added": {
+    "X": "1",
+    "Z": "1"
+   }
+  },
+  {
+   "files": {
+    ".env": "X=$Z\nZ=$Y\n"
+   },
+   "env": {
+    "Y": "shell"
+   },
+   "added": {
+    "X": "$Y",
+    "Z": "shell"
+   }
+  },
+  {
+   "files": {
+    ".env": "X='$HOME_X'\nX2=\"${HOME_X}\"\nX3=`$HOME_X`\n"
+   },
+   "env": {
+    "HOME_X": "/h"
+   },
+   "added": {
+    "X": "/h",
+    "X2": "/h",
+    "X3": "/h"
+   }
+  },
+  {
+   "files": {
+    ".env": "X=${Y:-d}\nX2=${W:-d}\nX3=${W-d}\nX4=${W:-${Y}}\nX5=${W:-${V:-deep}}\nX6=${W:=d}\n"
+   },
+   "env": {
+    "Y": "shell"
+   },
+   "added": {
+    "X": "shell",
+    "X2": "d",
+    "X3": "${W-d}",
+    "X4": "shell",
+    "X5": "deep",
+    "X6": "${W:=d}"
+   }
+  },
+  {
+   "files": {
+    ".env": "X=\\$Y\nX2=$$\nX3=${Y}x\nX4=$Yx\nX5=a$\nX6=$\nX7=${\nX8=${Y\nX9=$1abc\nX10=${1}\n"
+   },
+   "env": {
+    "Y": "shell"
+   },
+   "added": {
+    "X": "$Y",
+    "X10": "",
+    "X2": "$$",
+    "X3": "shellx",
+    "X4": "",
+    "X5": "a$",
+    "X6": "$",
+    "X7": "${",
+    "X8": "${Y",
+    "X9": ""
+   }
+  },
+  {
+   "files": {
+    ".env": "X=\"a\\$Y\"\nX2=pre${Y}post\nX3=$Y$Y\nX4=${Y}${Y}\nX5=${ Y }\nX6=${Y.Z}\n"
+   },
+   "env": {
+    "Y": "s"
+   },
+   "added": {
+    "X": "a$Y",
+    "X2": "prespost",
+    "X3": "ss",
+    "X4": "ss",
+    "X5": "${ Y }",
+    "X6": "${Y.Z}"
+   }
+  },
+  {
+   "files": {
+    ".env": "TZ=UTC\nNO_COLOR=1\nLANG=C\nLC_ALL=C\nBUN_CONFIG_VERBOSE_FETCH=1\nNODE_OPTIONS=--x\nNODE_ENV=test\nPATH_X=1\n"
+   },
+   "added": {
+    "BUN_CONFIG_VERBOSE_FETCH": "1",
+    "LANG": "C",
+    "LC_ALL": "C",
+    "NODE_ENV": "test",
+    "NODE_OPTIONS": "--x",
+    "NO_COLOR": "1",
+    "PATH_X": "1",
+    "TZ": "UTC"
+   }
+  },
+  {
+   "files": {
+    ".env": "X=env\nA=env\n",
+    ".env.local": "X=local\nB=local\n",
+    ".env.development": "X=dev\nC=dev\n",
+    ".env.development.local": "X=devlocal\nD=devlocal\n"
+   },
+   "added": {
+    "A": "env",
+    "B": "local",
+    "C": "dev",
+    "D": "devlocal",
+    "X": "devlocal"
+   }
+  },
+  {
+   "files": {
+    ".env": "X=env\n",
+    ".env.local": "X=local\n",
+    ".env.production": "X=prod\n",
+    ".env.production.local": "X=prodlocal\n",
+    ".env.development": "X=dev\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "added": {
+    "X": "prodlocal"
+   }
+  },
+  {
+   "files": {
+    ".env": "X=env\n",
+    ".env.local": "X=local\n",
+    ".env.test": "X=test\n",
+    ".env.test.local": "X=testlocal\n"
+   },
+   "env": {
+    "NODE_ENV": "test"
+   },
+   "added": {
+    "X": "testlocal"
+   }
+  },
+  {
+   "files": {
+    ".env": "X=env\n",
+    ".env.local": "X=local\n"
+   },
+   "env": {
+    "NODE_ENV": "staging"
+   },
+   "added": {
+    "X": "local"
+   }
+  },
+  {
+   "files": {
+    ".env.local": "A=$B\nC=local\n",
+    ".env": "B=env\nD=$C\n"
+   },
+   "added": {
+    "A": "",
+    "B": "env",
+    "C": "local",
+    "D": "local"
+   }
+  },
+  {
+   "files": {
+    ".env": "X=1\n",
+    ".env.local/": ""
+   },
+   "added": {
+    "X": "1"
+   }
+  },
+  {
+   "files": {
+    ".env": ""
+   },
+   "added": {}
+  },
+  {
+   "files": {
+    ".env": "X=日本語\nX2=\"ü ß\"\nX3=😀\n"
+   },
+   "added": {
+    "X": "日本語",
+    "X2": "ü ß",
+    "X3": "😀"
+   }
+  }
+ ]
+}

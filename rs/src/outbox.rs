@@ -12,12 +12,12 @@
 //! permalink, archiving the inbox entry it answers; a failure stays queued
 //! with `attempts` and `error`.
 //!
-//! Everything that could make the binary hand back is decided before the
-//! first change: the files, the redactions and the inbox that `flush` will
-//! read and write are checked while it plans.
+//! An option given twice is refused
+//! (`alias::given_twice`), a queued file bun cannot parse is skipped, as
+//! listDir skips it.
 
 use crate::alias;
-use crate::api::{self, Api};
+use crate::api::Api;
 use crate::config::Config;
 use crate::inbox::{self, Listed};
 use crate::middleware::Ready;
@@ -27,7 +27,7 @@ use crate::send::{self, Post, Stop};
 use crate::settings::{self, Scope, Settings};
 use crate::yaml::{self, Js, Obj};
 use crate::yargs::Argv;
-use crate::{escapes, gate, js, js_fallback, out, resolve, target, urlguard};
+use crate::{escapes, gate, js, out, resolve, target, urlguard};
 use serde_json::Value;
 
 /// `process.argv.slice(2)`: the arguments as given (`@who` included), less
@@ -53,28 +53,13 @@ pub fn list_outbox(scope: &Scope) -> Result<Vec<Listed>, Fail> {
 // ─────────────────────────────── outbox add ───────────────────────────────
 
 pub fn add(ready: &Ready, argv: &Argv) -> ! {
-    let (Ok(Some(dest)), Ok(Some(message))) = (alias::string(argv, "dest"), alias::string(argv, "message")) else { out::hand_back() };
-    let Ok(in_reply_to) = alias::string(argv, "in-reply-to") else { out::hand_back() };
-    let stdin = escapes::is_stdin_arg(Some(&message), &raw_args());
-    let text = if stdin { escapes::stdin_text() } else { message };
-    let answer = js_fallback::attempt(|| match cmd_add(ready, &dest, &text, in_reply_to.filter(|r| !r.is_empty())) {
-        Ok(code) => Ok(code),
-        Err(Fail::HandBack) => Err(js_fallback::HandBack),
-        Err(Fail::Error(m) | Fail::Restricted(m)) => {
-            out::err(&m);
-            Ok(1)
-        }
-    });
-    match answer {
-        Some(code) => out::exit(code),
-        None => {
-            if !escapes::give_back_stdin() {
-                out::err("slack: stdin was read and cannot be given back; run the command again with SLACK_HUB_NO_NATIVE=1");
-                out::exit(1)
-            }
-            out::hand_back()
-        }
-    }
+    scope::serve(|| {
+        let (dest, message) = (alias::required(argv, "dest")?, alias::required(argv, "message")?);
+        let in_reply_to = alias::string(argv, "in-reply-to")?;
+        let stdin = escapes::is_stdin_arg(Some(&message), &raw_args());
+        let text = if stdin { escapes::stdin_text() } else { message };
+        cmd_add(ready, &dest, &text, in_reply_to.filter(|r| !r.is_empty()))
+    })
 }
 
 /// `outbox add`: the reply queued, redacted (ts/inbox.ts addOutbox).
@@ -88,7 +73,7 @@ fn cmd_add(ready: &Ready, dest: &str, text: &str, in_reply_to: Option<String>) -
     let file = settings::join(&settings::join(&scope.dir, "outbox"), &name);
     // Redacted before it is written: a secret never reaches the disk, nor,
     // then, Slack.
-    let r = redact::redact(text, &[]).map_err(|_| Fail::HandBack)?;
+    let r = redact::redact(text, &[]);
     let mut e = Obj::default();
     e.set("to".into(), Js::Str(dest.to_string()));
     e.set("text".into(), Js::Str(r.text));
@@ -216,7 +201,6 @@ fn reply_target(api: &Api, cfg: &Config, token: &str, cookie: Option<&str>, scop
 
 fn settings_stop(f: settings::Fail) -> Stop {
     match f {
-        settings::Fail::HandBack => Stop::HandBack,
         settings::Fail::Error(m) => Stop::Error(m),
     }
 }
@@ -233,19 +217,11 @@ struct Planned {
 }
 
 pub fn flush(ready: &Ready, argv: &Argv) -> ! {
-    let answer = js_fallback::attempt(|| match plan_flush(ready, argv) {
-        Ok(next) => Ok(next),
-        Err(Fail::HandBack) => Err(js_fallback::HandBack),
-        Err(Fail::Error(m) | Fail::Restricted(m)) => {
-            out::err(&m);
-            Ok(Next::Exit(1))
-        }
-    });
-    match answer {
-        None => out::hand_back(),
-        Some(Next::Exit(code)) => out::exit(code),
-        Some(Next::Gate { provided, expected, lines, clock }) => gate::require_code(provided.as_deref(), &expected, &lines, clock.as_deref()),
-        Some(Next::Send(batch)) => send_batch(ready, *batch),
+    match plan_flush(ready, argv) {
+        Err(f) => scope::exit_with(f),
+        Ok(Next::Exit(code)) => out::exit(code),
+        Ok(Next::Gate { provided, expected, lines, clock }) => gate::require_code(provided.as_deref(), &expected, &lines, clock.as_deref()),
+        Ok(Next::Send(batch)) => send_batch(ready, *batch),
     }
 }
 
@@ -277,7 +253,8 @@ fn plan_flush(ready: &Ready, argv: &Argv) -> Result<Next, Fail> {
     let given = match argv.get("as-bot") {
         None | Some(Value::Null) => None,
         Some(Value::Bool(b)) => Some(*b),
-        Some(_) => return Err(Fail::HandBack),
+        Some(Value::Array(_)) => alias::given_twice("as-bot"),
+        v => Some(js::truthy(v)),
     };
     if settings::is_restricted(&scope)? && given.is_some_and(|b| b != settings.as_bot.unwrap_or(false)) {
         out::err(&format!("Error: {} is restricted: as_bot comes from settings.yml; --as-bot is refused", scope.dir));
@@ -285,7 +262,7 @@ fn plan_flush(ready: &Ready, argv: &Argv) -> Result<Next, Fail> {
     }
     let as_bot = given.or(settings.as_bot).unwrap_or(false);
     let code = alias::string(argv, "code")?;
-    let Some(look_tok) = ready.token.clone() else { return Err(Fail::HandBack) };
+    let Some(look_tok) = ready.token.clone() else { return Err(Fail::Error("No Slack token found".into())) };
     ready.tok();
     let look_ck = ready.cookie.clone();
     let (send_tok, send_ck) = if as_bot {
@@ -297,13 +274,12 @@ fn plan_flush(ready: &Ready, argv: &Argv) -> Result<Next, Fail> {
     } else {
         (look_tok.clone(), look_ck.clone())
     };
-    let api = Api::new(cfg).map_err(|_| Fail::HandBack)?;
+    let api = Api::open(cfg);
     let mut plan: Vec<Planned> = Vec::new();
     let mut refused: Vec<String> = Vec::new();
     for item in items {
         let dest = item.str("to").to_string();
         let r = match reply_target(&api, cfg, &look_tok, look_ck.as_deref(), &scope, &settings, &dest) {
-            Err(Stop::HandBack) => return Err(Fail::HandBack),
             Err(Stop::Error(m)) => {
                 refused.push(format!("{}: {}", item.file, gate::friendly_slack_error(&m)));
                 continue;
@@ -324,20 +300,8 @@ fn plan_flush(ready: &Ready, argv: &Argv) -> Result<Next, Fail> {
             refused.push(format!("{}: {}", item.file, gate::friendly_slack_error(&m)));
             continue;
         }
-        // What sending it will need, settled now: recordSent redacts the
-        // queued text, archives the inbox entry it answers (by a string ts or
-        // name), and recordFailure counts `attempts` up.
-        let redacted = redact::redact(item.str("text"), &[]).map_err(|_| Fail::HandBack)?;
-        match item.entry.get("in_reply_to") {
-            Some(Js::Str(r)) if !r.is_empty() => {
-                inbox::list_inbox(&scope)?;
-            }
-            v if inbox::truthy(v) => return Err(Fail::HandBack),
-            _ => {}
-        }
-        if !matches!(item.entry.get("attempts"), None | Some(Js::Null | Js::Num(_) | Js::Str(_) | Js::Bool(_))) {
-            return Err(Fail::HandBack);
-        }
+        // recordSent's redaction of the queued text.
+        let redacted = redact::redact(item.str("text"), &[]);
         plan.push(Planned { item, channel: r.0, thread_ts: r.1, text, redacted });
     }
     for r in &refused {
@@ -358,37 +322,42 @@ fn plan_flush(ready: &Ready, argv: &Argv) -> Result<Next, Fail> {
     all.extend(parts.iter().map(String::as_str));
     let expected = gate::safety_code(&all);
     if code.as_deref() != Some(expected.as_str()) {
-        let clock = gate::clock_line(cfg, scope::now_ms() as i64, None).map_err(|_| Fail::HandBack)?;
+        let clock = gate::clock_line(cfg, scope::now_ms() as i64, None);
         return Ok(Next::Gate { provided: code, expected, lines, clock });
     }
     Ok(Next::Send(Box::new(Batch { scope, plan, token: send_tok, cookie: send_ck })))
 }
 
+/// ts/cli.ts OUTBOX_MAYBE_POSTED.
+const MAYBE_POSTED: &str = " — it may have been posted: read the thread before you flush it again";
+
 /// Past the gate: each reply posted, then recorded (or its failure).
 fn send_batch(ready: &Ready, batch: Batch) -> ! {
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     let Batch { scope, plan, token, cookie } = batch;
     let mut failed = 0;
     for p in plan {
-        out::commit_write("chat.postMessage");
         let post = Post { channel: &p.channel, text: &p.text, thread_ts: Some(&p.thread_ts), broadcast: false, metadata: None };
+        // A failure Slack did not name may have come after the post.
+        let mut unsure = true;
         let sent = match send::post_message(&api, &token, post, cookie.as_deref()) {
             Ok(ts) => {
                 // The ts is what matters: a permalink that cannot be had is "".
                 let link = send::get_permalink(&api, &token, &p.channel, &js::to_string(Some(&ts)), cookie.as_deref()).unwrap_or_else(|_| Value::String(String::new()));
                 record_sent(&scope, &p, &ts, &link).map(|to| (ts, link, to))
             }
-            Err(api::Fail::HandBack) => out::hand_back(),
-            Err(e) => Err(Fail::Error(e.message())),
+            Err(e) => {
+                unsure = !crate::pinlog::write_rejected(&e);
+                Err(Fail::Error(e.message()))
+            }
         };
         match sent {
             Ok((ts, link, to)) => {
                 let shown = if js::truthy(Some(&link)) { js::to_string(Some(&link)) } else { js::to_string(Some(&ts)) };
                 out::out(&format!("✓ {shown}  ({to})"));
             }
-            Err(Fail::HandBack) => out::hand_back(),
             Err(Fail::Error(m) | Fail::Restricted(m)) => {
-                let why = gate::friendly_slack_error(&m);
+                let why = format!("{}{}", gate::friendly_slack_error(&m), if unsure { MAYBE_POSTED } else { "" });
                 if let Err(Fail::Error(m) | Fail::Restricted(m)) = record_failure(&p.item, &why) {
                     // Thrown from the catch: the handler's error.
                     out::err(&m);
@@ -421,8 +390,8 @@ fn record_sent(scope: &Scope, p: &Planned, ts: &Value, link: &Value) -> Result<S
     let to = settings::join(&settings::join(&scope.dir, "sent"), &name);
     scope::atomic_write(&to, &yaml_file(&o))?;
     std::fs::remove_file(&item.file).map_err(|e| scope::fs_error(&e, "unlink", &item.file))?;
-    if let Some(Js::Str(r)) = item.entry.get("in_reply_to").filter(|v| inbox::truthy(Some(v))) {
-        inbox::mark_done(scope, r)?;
+    if let Some(r) = item.entry.get("in_reply_to").filter(|v| inbox::truthy(Some(v))) {
+        inbox::mark_done_ref(scope, r)?;
     }
     Ok(to)
 }
@@ -435,9 +404,9 @@ fn record_failure(item: &Listed, error: &str) -> Result<(), Fail> {
         None | Some(Js::Null) => Js::Num(1.0),
         Some(Js::Num(n)) => Js::Num(n + 1.0),
         Some(Js::Bool(b)) => Js::Num(if *b { 2.0 } else { 1.0 }),
-        // A string is concatenated with the 1.
-        Some(Js::Str(s)) => Js::Str(format!("{s}1")),
-        Some(_) => return Err(Fail::HandBack),
+        // A string is concatenated with the 1; so is a list or an object,
+        // as `String(x)` writes it.
+        Some(v) => Js::Str(format!("{}1", v.js_string())),
     };
     o.set("attempts".into(), attempts);
     o.set("error".into(), Js::Str(error.to_string()));

@@ -4,8 +4,9 @@ name: Release
 # every platform, install-tested, and only then tagged and published:
 #
 #   plan     which version would this commit release? (nothing is written)
-#   build    Rust `slack` for six platforms + the JavaScript, packed as npm
+#   build    Rust `slack` for six platforms + the SDK, packed as npm
 #            packages and installed with bun and npm on Linux, macOS, Windows
+#   packed   the library entries, locale packs and updater are in the package
 #   release  git tag + GitHub release
 #   publish  npm: the platform builds, then slack-hub, then slack-term
 #   verify   install from npm on every OS and run it
@@ -99,16 +100,35 @@ jobs:
       parity-timeout-minutes: 75
       smoke: slack --version
       smoke-extra: |
-        [native] slack --version => (rust, release)
-        [native] slack --help => slack <command>
+        slack --version => (rust, release)
+        slack --help => slack <command>
         slack-hub watch --help => slack watch <target>
-        [native] slack search --help => slack search <query>
-        [native] slack news --help => slack news
-        [native] slack auth ls => No workspaces configured
-        [native] slack sent => No sent messages match
+        slack search --help => slack search <query>
+        slack news --help => slack news
+        slack auth ls => No workspaces configured
+        slack sent => No sent messages match
+
+  # The package as it was packed, before anything is tagged: ./client and
+  # ./worker import, updates.mjs and locales/ are in it.
+  packed:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-dist
+          path: npm-dist
+      - run: node scripts/test-packed.mjs npm-dist/main
 
   release:
-    needs: [plan, build]
+    needs: [plan, build, packed]
     if: needs.plan.outputs.version != '' && !inputs.rehearse
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -183,7 +203,10 @@ jobs:
           if npm view "slack-term@$VERSION" version >/dev/null 2>&1; then echo "slack-term@$VERSION already published"; exit 0; fi
           cp npm/slack-term-README.md README.md
           npm pkg set version="$VERSION" name=slack-term description="DEPRECATED: renamed to slack-hub — npm i -g slack-hub. $(node -p "require('./package.json').description")"
-          npm pkg delete bin.slack-hub publishConfig.bin.slack-hub
+          # slack-hub ships only the native binary now; the mirror is still the
+          # JavaScript CLI: its command, its files and the one dependency it runs on.
+          npm pkg set bin.slack=./ts/cli.ts "files[]=ts/" dependencies.yargs="$(node -p "require('./package.json').devDependencies.yargs")"
+          npm pkg delete rustify devDependencies.yargs
           npm publish --access public
 
   verify:
@@ -192,6 +215,6 @@ jobs:
     with:
       smoke: slack --version
       smoke-extra: |
-        [native] slack --version => (rust, release)
+        slack --version => (rust, release)
         slack --help => slack <command>
         slack-hub watch --help => slack watch <target>

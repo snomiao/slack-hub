@@ -10,8 +10,9 @@
 // makes them `<now-N>`. The relay (`/ws`, `/stream`) and RTM are the mock's
 // scripted WebSocket and SSE endpoints; those connections are compared apart
 // from the Web API calls (`sockets`).
-import { AUTH, USERS, WIN, withoutCheck, all, exits, handedBack, has, parity, type Case, type InlineFixtures, type Outcome, type Route } from "./runner.ts";
-import { expect } from "../harness.ts";
+import { AUTH, ROOT, USERS, WIN, withoutCheck, all, exits, has, native, parity, type Case, type InlineFixtures, type NativeCase, type Outcome } from "./runner.ts";
+import { describe, expect, test } from "../harness.ts";
+import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { VERSION } from "../../sdk/version.ts";
@@ -31,6 +32,10 @@ const AGENT_STATUS: Case[] = [
   { name: "agent status: processing", args: ["agent", "status", ROOT_TS, "processing"], env: BOT, fixtures: OK, check: all(exits(0), calls("agents.sessions.setStatus")) },
   { name: "agent status: --title renames the session", args: ["agent", "status", ROOT_TS, "active", "--title", "Working on it — 作業中"], env: BOT, fixtures: OK, check: calls("agents.sessions.setStatus", "agents.sessions.rename") },
   { name: "agent status: no bot token", args: ["agent", "status", ROOT_TS, "closed"], fixtures: OK, check: all(exits(1), has("stderr", "Agent commands require a bot token (xoxb)"), noRequests) },
+  // Given twice, yargs makes an option an array: title.trim is not a
+  // function; the env name, `A,B`, is not one.
+  { name: "agent status: --title given twice", args: ["agent", "status", ROOT_TS, "active", "--title", "a", "--title", "b"], env: BOT, fixtures: OK, check: all(exits(1), has("stderr", "title.trim is not a function"), noRequests) },
+  { name: "agent status: --bot-token-env given twice", args: ["agent", "status", ROOT_TS, "active", "--bot-token-env", "A", "--bot-token-env", "B"], env: BOT, fixtures: OK, check: all(exits(1), has("stderr", "--bot-token-env must name an environment variable"), noRequests) },
   { name: "agent status: a user token in SLACK_BOT_TOKEN", args: ["agent", "status", ROOT_TS, "closed"], env: { SLACK_BOT_TOKEN: "xoxp-user" }, fixtures: OK, check: exits(1) },
   { name: "agent status: --bot-token-env", args: ["agent", "status", ROOT_TS, "suspended", "--bot-token-env", "MY_AGENT_BOT"], env: { MY_AGENT_BOT: "xoxb-fake-agent" }, fixtures: OK, check: exits(0) },
   { name: "agent status: --bot-token-env holding a user token", args: ["agent", "status", ROOT_TS, "active", "--bot-token-env", "MY_AGENT_BOT"], env: { ...BOT, MY_AGENT_BOT: "xoxc-x" }, fixtures: OK, check: exits(1) },
@@ -54,6 +59,8 @@ const AGENT_STATUS: Case[] = [
 
 const RUN = ["agent", "run", ROOT_TS];
 const AGENT_RUN: Case[] = [
+  { name: "agent run: --every given twice", args: [...RUN, "--every", "1", "--every", "2", "--", "true"], env: BOT, fixtures: OK, check: all(exits(1), has("stderr", "--every must be greater than 0"), noRequests) },
+  { name: "agent run: --title given twice", args: [...RUN, "--title", "a", "--title", "b", "--", "true"], env: BOT, fixtures: OK, check: all(exits(1), has("stderr", "title.trim is not a function"), noRequests) },
   { name: "agent run: the command's exit code", args: [...RUN, "--", "sh", "-c", "echo out; echo err >&2; exit 3"], env: BOT, fixtures: OK, check: all(exits(3), has("stdout", "out\n"), calls("agents.sessions.setStatus", "agents.sessions.setStatus")) },
   { name: "agent run: --close, --title", args: [...RUN, "--close", "--title", "build", "--", "true"], env: BOT, fixtures: OK, check: all(exits(0), calls("agents.sessions.setStatus", "agents.sessions.rename", "agents.sessions.setStatus")) },
   { name: "agent run: the command's own -- and options", args: [...RUN, "--", "sh", "-c", "echo \"$@\"", "x", "--", "--help", "-1"], env: BOT, fixtures: OK, check: has("stdout", "-- --help -1") },
@@ -385,6 +392,13 @@ const STREAM_CASES: Case[] = [
     }),
   },
   {
+    name: "stream --threads-file: a byte order mark, as some editors write",
+    args: STREAM("--once", "--state", "s.json", "--threads-file", "threads.txt"), env: BOT_ENV, nowTs: CLOCK,
+    files: { "work/threads.txt": `\uFEFFD00000001:${at(90 * 86400)}\r\n` },
+    fixtures: { ...STREAM_BASE, ...byChannel({}), "conversations.replies": { ok: true, messages: [] } },
+    check: (o) => expect(o.stderr).not.toContain("--threads-file"),
+  },
+  {
     name: "stream --threads-file: invalid rows identify the line before polling",
     args: STREAM("--once", "--threads-file", "threads.txt"), env: BOT_ENV, nowTs: CLOCK,
     fixtures: STREAM_BASE,
@@ -463,6 +477,43 @@ const STREAM_CASES: Case[] = [
     },
     check: all(exits(0), has("stderr", "slack stream: delivered C00000001:")),
   },
+  // --grep is `new RegExp(grep, "i" or "")`, as JavaScriptCore reads and
+  // runs it: its errors, Annex B, and -i's case folding past ASCII.
+  ...([
+    ["a**", "nothing to repeat"],
+    ["(", "missing )"],
+    ["[z-a]", "range out of order in character class"],
+    ["x{2,1}", "numbers out of order in {} quantifier"],
+    ["(?<n>x)(?<n>y)", "duplicate group specifier name"],
+    ["(?<=a)+", "invalid quantifier"],
+    ["\\k<n>(?<m>x)", "invalid \\k<> named backreference"],
+    ["(?i-i:a)", "invalid regular expression modifier"],
+  ] as const).map(([grep, why]): Case => ({ name: `stream: a --grep JavaScriptCore refuses: ${grep}`, args: ["stream", "-e", grep], nowTs: CLOCK, check: all(exits(1), has("stderr", `slack stream: Invalid regular expression: ${why}\n`), noRequests) })),
+  ...([
+    ["-i past ASCII: German", ["-e", "ärger", "-i"]],
+    ["-i past ASCII: Japanese", ["-e", "デプロイ", "-i"]],
+    ["-i past ASCII: Greek, a final sigma among them", ["-e", "σίσυφος", "-i"]],
+    ["-i: the Turkish dotted and dotless i fold to nothing ASCII", ["-e", "istanbul|ıi", "-i"]],
+    ["-i: a capital dotted I matches itself", ["-e", "İSTANBUL", "-i"]],
+    ["-i: \\u and \\x escapes", ["-e", "\\u00e4rger|\\x44EPLOY \\u03a3", "-i"]],
+    ["-i: a class of escapes and ranges", ["-e", "[\\u0391-\\u03a9]{7}|[ä-ö]rger", "-i"]],
+    ["\\u{…} without the u flag is u repeated", ["-e", "^\\u{3}$"]],
+    ["\\u{…} with -i", ["-e", "^\\u{3}$", "-i"]],
+    ["(?i:…) modifiers, a backreference and Annex B's \\k", ["-e", "(?i:ärger) (m)\\1|\\k"]],
+    ["the long s and the Kelvin sign are not s and k", ["-e", "^stream k$", "-i"]],
+  ] as const).map(([what, grep]): Case => ({
+    name: `stream --once ${what}`,
+    args: ["stream", ...grep, ...ONCE_SINCE, "--json"], env: BOT_ENV, nowTs: CLOCK,
+    fixtures: {
+      ...STREAM_BASE,
+      ...byChannel({ C00000001: ["ÄRGER mit dem DEPLOY Σ", "本番デプロイ完了", "ΣΊΣΥΦΟΣ", "İstanbul", "İSTANBUL", "uuu", "ÄrGeR mm", "k", "ſtream K", "\\k"].map((text, i) => msg(at(600, 100 + i), "U00000001", text)) }),
+    },
+  })),
+  { name: "stream: -e given twice is one pattern, a,b", args: ["stream", "-e", "deploy", "-e", "nothing", ...ONCE_SINCE], env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES }, nowTs: CLOCK, check: exits(2) },
+  { name: "stream: --interval given twice", args: STREAM("--interval", "1s", "--interval", "2s"), nowTs: CLOCK, check: all(exits(1), has("stderr", "slack stream: s.match is not a function."), noRequests) },
+  { name: "stream: a state file JSON.parse refuses", args: STREAM("--once", "--state", "st/s.json"), env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES }, files: { "work/st/s.json": "{not json" }, nowTs: CLOCK, check: all(exits(3), has("stderr", "slack stream: fatal: state file st/s.json is unreadable (JSON Parse error: Expected '}'); move it aside to start fresh")) },
+  { name: "stream: a state file that is empty", args: STREAM("--once", "--state", "st/s.json"), env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES }, files: { "work/st/s.json": "" }, nowTs: CLOCK, check: exits(3) },
+  { name: "stream: a state file with fields of other shapes", args: STREAM(...ONCE_SINCE, "--state", "st/s.json"), env: BOT_ENV, fixtures: { ...STREAM_BASE, ...MESSAGES }, files: { "work/st/s.json": JSON.stringify({ version: 1, identity: "U00000009", channels: {}, "10": "first", relay: null }) }, nowTs: CLOCK, check: exits(0) },
   {
     name: "stream (polling) until SIGTERM: the warning, the matches, the state saved",
     args: STREAM("-i", "--since", "1h", "--interval", "10m", "--thread-scan", "1h"), env: BOT_ENV, nowTs: CLOCK, fixtures: { ...STREAM_BASE, ...MESSAGES },
@@ -580,6 +631,23 @@ const RELAY_CASES: Case[] = [
     stop: { signal: "SIGTERM", when: "relay protocol", after: 500 },
     check: has("stderr", `slack stream: the relay speaks relay protocol 3, this slack-hub ${VERSION} speaks 1 — update this one: slack upgrade\n`),
   },
+  // The poll waits for a message to settle (now − 5 s); a bell's is printed
+  // whatever its time, so a ts past what toISOString writes in four digits
+  // (or past what a Date holds) reaches humanLine here.
+  {
+    name: "stream over the relay: a message from past the year 9999",
+    args: RELAYED, env: RELAY_ENV, nowTs: CLOCK,
+    fixtures: { ...STREAM_BASE, ...MESSAGES, ...BELL_MSG("300000000000.000100", "deploy far ahead"), ws: { __ws: { steps: [{ wait: 300 }, { send: HELLO }, { send: bell(6, { channel: "C00000001", ts: "300000000000.000100" }) }, { until: "ack" }] } } },
+    stop: { signal: "SIGTERM", when: "deploy far ahead", after: 1000 },
+    check: has("stdout", "+011476-"),
+  },
+  {
+    name: "stream over the relay: a message past what a Date holds",
+    args: RELAYED, env: RELAY_ENV, nowTs: CLOCK,
+    fixtures: { ...STREAM_BASE, ...MESSAGES, ...BELL_MSG("99999999999999.000100", "deploy out of range"), ws: { __ws: { steps: [{ wait: 300 }, { send: HELLO }, { send: bell(6, { channel: "C00000001", ts: "99999999999999.000100" }) }] } } },
+    stop: { signal: "SIGTERM", when: "(Invalid Date) — retrying", after: 500 },
+    check: has("stderr", "slack stream: relay bell for C00000001 failed (Invalid Date) — retrying"),
+  },
   {
     name: "stream over the relay: a hello with a gap polls again",
     args: [...RELAYED, "--since", "1h"], env: RELAY_ENV, nowTs: CLOCK,
@@ -646,6 +714,9 @@ const WATCH_CASES: Case[] = [
     fixtures: WATCH_BASE, nowTs: CLOCK,
     check: all(exits(2), has("stderr", "slack stream: no matches in 1 channel(s)")),
   },
+  { name: "watch: a --filter JavaScriptCore refuses", args: ["watch", "D00000001", "--filter", "a**"], fixtures: WATCH_BASE, nowTs: CLOCK, check: all(exits(1), has("stderr", "Invalid regular expression: nothing to repeat\n"), noRequests) },
+  { name: "watch --once: \\u{…} without the u flag is u repeated", args: ["watch", "D00000001", "--filter", "\\u{2}", "--since", "1h", "--once"], fixtures: { ...WATCH_BASE, ...byChannel({ D00000001: [msg(at(500, 100), "U00000002", "uu")] }) }, nowTs: CLOCK, check: exits(0) },
+  { name: "watch: --since given twice", args: ["watch", "D00000001", "--since", "1m", "--since", "2m"], fixtures: WATCH_BASE, nowTs: CLOCK, check: all(exits(1), has("stderr", "s.match is not a function."), noRequests) },
   {
     name: "watch --once: existing DM by id",
     args: ["watch", "D00000001", "--filter", "deploy", "--since", "1h", "--once"],
@@ -754,19 +825,46 @@ const WATCH_CASES: Case[] = [
   },
 ];
 
-// ─────────────────────────────── handed back ───────────────────────────────
+// ─────────────────────────────── the binary's own words ───────────────────────────────
 
-const HANDED_BACK: Route[] = [
-  { name: "stream: a --grep whose error only JavaScriptCore words", args: ["stream", "-e", "a**"] },
-  { name: "stream: \\u{…} without the u flag", args: ["stream", "-e", "\\u{41}", "--once"] },
-  { name: "stream -i: a pattern that is not ASCII", args: ["stream", "-e", "ärger", "-i", "--once"] },
-  { name: "stream -i: a \\u escape", args: ["stream", "-e", "\\u0041", "-i", "--once"] },
-  { name: "stream: an interval past setTimeout's range", args: ["stream", "-e", "x", "--interval", "30d"] },
-  { name: "stream: an empty --state", args: ["stream", "-e", "x", "--state="] },
-  { name: "stream: a state file only JSON.parse words the error of", args: ["stream", "-e", "x", "--once", "--state", "st/s.json"], env: BOT_ENV, fixtures: AUTH, files: { "work/st/s.json": "{not json" }, requests: "some" },
-  { name: "watch: a --filter whose error only JavaScriptCore words", args: ["watch", "D00000001", "--filter", "a**"] },
-  { name: "watch: \\u{…} without the u flag", args: ["watch", "D00000001", "--filter", "\\u{41}", "--once"] },
-  { name: "tail: a negative --interval", args: ["tail", "#general", "--interval", "-1"] },
+// What the binary answers where the TypeScript's answer is bun's: a delay
+// setTimeout cannot take (bun warns with its pid, then waits 1 ms), and a
+// .slack-hub/ file bun's YAML reader words the error of.
+const NATIVE: NativeCase[] = [
+  {
+    name: "stream: an --interval past setTimeout's range is warned about, as bun does",
+    args: ["stream", "-e", "x", "--interval", "30d"], env: BOT_ENV, nowTs: CLOCK, fixtures: { ...STREAM_BASE, ...MESSAGES },
+    stop: { signal: "SIGTERM", when: "Timeout duration was set to 1.", after: 300 },
+    expect: (o) => {
+      expect(o.exit).toBe(0);
+      expect(o.stderr).toMatch(/\n\(node:\d+\) TimeoutOverflowWarning: \d+ does not fit into a 32-bit signed integer\.\nTimeout duration was set to 1\.\n\(Use `bun --trace-warnings \.\.\.` to show where the warning was created\)\n/);
+    },
+  },
+  {
+    name: "tail: a negative --interval is warned about once, as bun does",
+    args: [...TAIL, "--interval", "-1", "--exit-on-message"],
+    fixtures: { ...GENERAL, ...history(SEED, [], [], [msg("1700000000.000300", "U00000002", "hi")]) },
+    expect: (o) => {
+      expect(o.exit).toBe(0);
+      expect(o.stdout).toContain("@bob:  hi");
+      expect(o.stderr).toMatch(/^\(node:\d+\) TimeoutNegativeWarning: -1 is a negative number\.\nTimeout duration was set to 1\.\n\(Use `bun --trace-warnings \.\.\.` to show where the warning was created\)\n$/);
+    },
+  },
+  {
+    name: "stream --inbox: a settings.yml that cannot be read, delivery fails and the stream goes on",
+    args: STREAM(...ONCE_SINCE, "--inbox"), env: BOT_ENV, nowTs: CLOCK,
+    fixtures: { ...STREAM_BASE, ...byChannel({ C00000001: [msg(at(600, 300), "U00000001", "deploy now")] }) },
+    files: {
+      ".config/slack-hub/scopes": "{home}/work/.slack-hub\n{home}/lane/.slack-hub\n",
+      "work/.slack-hub/settings.yml": "subscriptions:\n  general: {channel: C00000001}\n",
+      "lane/.slack-hub/settings.yml": "auto_subscribe: [C00000001\n",
+    },
+    expect: (o) => {
+      expect(o.exit).toBe(0);
+      expect(o.stdout).toContain("@Alice: deploy now");
+      expect(o.stderr).toContain("slack stream: inbox delivery failed: ");
+    },
+  },
 ];
 
 // main's diagnostics hold here too: SLACK_HUB_TIMING's lines (the exit
@@ -803,4 +901,12 @@ const LOCKS_IN_A_FOLDER: Case[] = WIN ? [
 parity("parity: stream", [...STREAM_CASES.map(stateInCwd), ...LOCKS_IN_A_FOLDER]);
 parity("parity: stream over the relay", RELAY_CASES);
 parity("parity: watch", WATCH_CASES);
-handedBack("parity: long-running commands handed back to the JavaScript", HANDED_BACK);
+native("native: long-running commands where the TypeScript's answer is bun's", NATIVE);
+
+// The table -i is matched from (rs/src/icase.rs) is what this bun's RegExp says.
+describe("parity: tables recorded from bun (realtime)", () => {
+  test("rs/icase.gen.mjs --check", { timeout: 180_000 }, () => {
+    const r = spawnSync(process.execPath, [join(ROOT, "rs", "icase.gen.mjs"), "--check"], { encoding: "utf8" });
+    expect({ status: r.status, stderr: r.status === 0 ? "" : r.stderr }).toEqual({ status: 0, stderr: "" });
+  });
+});

@@ -297,8 +297,8 @@ fn drive_relative(b: &[u8]) -> bool {
     has_drive(b) && !(b.len() > 2 && is_sep(b[2]))
 }
 
-/// `path.win32.resolve(p)` where `process.cwd()` is `cwd`. `None` (only
-/// the JavaScript can answer) when that needs more than the working
+/// `path.win32.resolve(p)` where `process.cwd()` is `cwd`. `None` (not
+/// answered here: see profiles_write::resolve_path) when that needs more than the working
 /// directory, or when bun's answer is not shown to be this one: a
 /// drive-relative `p` (`D:x`, `D:`), a path in the device namespace
 /// (`\\?\`, `\\.\`), a working directory that is not absolute with a drive
@@ -490,7 +490,7 @@ mod tests {
         assert_eq!(resolve("\\\\srv\\shr\\proj", ""), Some("\\\\srv\\shr\\proj".into()));
     }
 
-    /// What only the JavaScript can resolve.
+    /// What needs more than the working directory.
     #[test]
     fn resolve_declines_what_needs_more_than_the_working_directory() {
         for p in ["D:x", "D:", "c:..\\x", "\\\\?\\C:\\x", "//./pipe/x"] {

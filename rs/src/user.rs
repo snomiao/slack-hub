@@ -1,7 +1,6 @@
 //! `slack user ls` and `slack user get` (group alias `usr`; `ls` also as
 //! `list`): the inline handlers of ts/cli.ts, as main.rs' NATIVE table
-//! dispatches them. The option values `ls_opts` does not answer go to the
-//! JavaScript. tests/parity/channels-users.test.ts holds the proof.
+//! dispatches them. tests/parity/channels-users.test.ts holds the proof.
 
 use crate::api::{Api, Fail};
 use crate::channel::{list_conversations, record};
@@ -9,7 +8,7 @@ use crate::cli;
 use crate::middleware::Ready;
 use crate::resolve::{self, elements, next_cursor};
 use crate::yargs::Argv;
-use crate::{js, out, tz};
+use crate::{js, tz};
 use serde_json::Value;
 
 #[derive(Debug, PartialEq)]
@@ -20,50 +19,44 @@ enum Format {
 }
 
 struct LsOpts {
-    limit: usize,
-    filter: Option<String>,
+    /// `argv.limit` as it is (see `cli::num`).
+    limit: Value,
+    /// `argv.filter`: a string, or the array of one given twice.
+    filter: Option<Value>,
     format: Format,
     external: bool,
 }
 
 /// `user ls`'s argv (`argv.limit`, `argv.filter`, `argv.json ? "jsonl" :
-/// argv.format`, `argv.external`); `None` hands back a value this port does
-/// not answer.
-fn ls_opts(argv: &Argv) -> Option<LsOpts> {
-    cli::workspace(argv)?;
-    let filter = match argv.get("filter") {
-        None => None,
-        Some(Value::String(f)) => Some(f.clone()),
-        Some(_) => return None,
-    };
-    let format = if cli::boolean(argv, "json")? {
+/// argv.format`, `argv.external`): the array of a --format given twice is
+/// neither "jsonl" nor "yaml", so text.
+fn ls_opts(argv: &Argv) -> LsOpts {
+    let format = if cli::flag(argv, "json") {
         Format::Jsonl
     } else {
-        match argv.str("format")? {
-            "text" => Format::Text,
-            "jsonl" => Format::Jsonl,
-            "yaml" => Format::Yaml,
-            _ => return None,
+        match argv.str("format") {
+            Some("jsonl") => Format::Jsonl,
+            Some("yaml") => Format::Yaml,
+            _ => Format::Text,
         }
     };
-    Some(LsOpts { limit: cli::count(argv, "limit")?, filter, format, external: cli::boolean(argv, "external")? })
+    LsOpts { limit: cli::num(argv, "limit"), filter: argv.get("filter").filter(|v| !v.is_null()).cloned(), format, external: cli::flag(argv, "external") }
 }
 
 /// `user get <user>`'s argv.
-fn get_opts(argv: &Argv) -> Option<String> {
-    cli::workspace(argv)?;
-    Some(argv.str("user")?.to_string())
+fn get_opts(argv: &Argv) -> String {
+    js::to_string(argv.get("user"))
 }
 
 /// The `user ls` handler.
 pub fn ls(ready: &Ready, argv: &Argv) -> ! {
-    let Some(o) = ls_opts(argv) else { out::hand_back() };
+    let o = ls_opts(argv);
     cli::serve(ready, |api, token, cookie| answer_ls(api, token, cookie, &o))
 }
 
 /// The `user get` handler.
 pub fn get(ready: &Ready, argv: &Argv) -> ! {
-    let Some(user) = get_opts(argv) else { out::hand_back() };
+    let user = get_opts(argv);
     cli::serve(ready, |api, token, cookie| answer_get(api, token, cookie, &user))
 }
 
@@ -103,16 +96,6 @@ pub fn list_conversation_members(api: &Api, token: &str, channel: &str, cookie: 
     }
 }
 
-/// A failure inside one of `--external`'s `try { … } catch {}`: skipped, as
-/// there, unless the JavaScript may have seen something else (a body this
-/// binary could not read).
-fn skip_or_hand_back(e: Fail) -> Result<(), Fail> {
-    match e {
-        Fail::HandBack => Err(Fail::HandBack),
-        _ => Ok(()),
-    }
-}
-
 /// `--external`: the members of the externally shared channels that
 /// users.list does not have, looked up one by one.
 fn external(api: &Api, token: &str, cookie: Option<&str>, all: &mut Vec<Value>) -> Result<(), Fail> {
@@ -122,35 +105,41 @@ fn external(api: &Api, token: &str, cookie: Option<&str>, all: &mut Vec<Value>) 
         .map(record)
         .filter(|c| js::get(Some(c), "is_ext_shared") == Some(&Value::Bool(true)) && js::truthy(js::get(Some(c), "name")))
         .collect();
-    let mut extra: Vec<String> = Vec::new();
+    // `new Set<string>()` of what conversations.members gives: a member id
+    // of another type (a number) is never among `known`'s strings, and is
+    // a member of its own (5 and "5" are two); users.info gets `String(id)`.
+    let mut extra: Vec<Value> = Vec::new();
     for c in &shared {
         let id = js::to_string(js::get(Some(c), "id"));
-        match list_conversation_members(api, token, &id, cookie) {
-            Ok(ids) => {
-                for id in ids {
-                    // A member id that is not a string would travel on as
-                    // another type.
-                    let Value::String(id) = id else { return Err(Fail::HandBack) };
-                    if !known.contains(&id) && !extra.contains(&id) {
-                        extra.push(id);
-                    }
+        if let Ok(ids) = list_conversation_members(api, token, &id, cookie) {
+            for id in ids {
+                let is_known = matches!(&id, Value::String(s) if known.contains(s));
+                if !is_known && !extra.iter().any(|e| same_value_zero(e, &id)) {
+                    extra.push(id);
                 }
             }
-            Err(e) => skip_or_hand_back(e)?,
         }
     }
     for id in &extra {
-        match api.get(token, "users.info", &[("user", id.as_str())], cookie) {
-            Ok(info) => {
-                let u = record(js::get(Some(&info), "user").unwrap_or(&Value::Null));
-                if js::truthy(js::get(Some(&u), "id")) {
-                    all.push(u);
-                }
+        let id = js::to_string(Some(id));
+        if let Ok(info) = api.get(token, "users.info", &[("user", id.as_str())], cookie) {
+            let u = record(js::get(Some(&info), "user").unwrap_or(&Value::Null));
+            if js::truthy(js::get(Some(&u), "id")) {
+                all.push(u);
             }
-            Err(e) => skip_or_hand_back(e)?,
         }
     }
     Ok(())
+}
+
+/// SameValueZero, as a Set compares its members: objects and arrays by
+/// identity (each one from JSON is its own), the rest by value.
+fn same_value_zero(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Object(_) | Value::Array(_), _) | (_, Value::Object(_) | Value::Array(_)) => false,
+        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
+        _ => a == b,
+    }
 }
 
 /// `String(v)` of a field, `fallback` for null and undefined (`v ?? x`).
@@ -178,19 +167,22 @@ fn other_names(display: String, real: String, handle: &str) -> Vec<String> {
 }
 
 /// The local zone, looked up once and only when a person has a `tz`
-/// (`Intl.DateTimeFormat().resolvedOptions().timeZone`).
+/// (`Intl.DateTimeFormat().resolvedOptions().timeZone`). Where rs/src/tz.rs
+/// cannot name it, UTC.
 struct LocalZone<'c> {
     cfg: &'c crate::config::Config,
     zone: Option<&'static str>,
 }
 
 impl LocalZone<'_> {
-    fn get(&mut self) -> Result<&'static str, Fail> {
-        if self.zone.is_none() {
-            self.zone = Some(tz::local_zone(self.cfg).map_err(|_| Fail::HandBack)?);
-        }
-        Ok(self.zone.unwrap_or_default())
+    fn get(&mut self) -> &'static str {
+        self.zone.get_or_insert_with(|| local_zone(self.cfg))
     }
+}
+
+/// The local zone's name as bun gives it.
+fn local_zone(cfg: &crate::config::Config) -> &'static str {
+    tz::local_zone(cfg)
 }
 
 /// ts/cli.ts's inline `yamlVal`, for `user ls --format yaml`.
@@ -209,8 +201,15 @@ fn yaml_val(v: &Value, indent: &str) -> String {
 fn answer_ls(api: &Api, token: &str, cookie: Option<&str>, o: &LsOpts) -> Result<Vec<String>, Fail> {
     // `argv.filter?.toLowerCase()` comes after users.list there; it has no
     // effect of its own, so an uncertain one declines before any request.
-    let filter = o.filter.as_deref().map(resolve::lower).transpose()?;
+    // The array of a --filter given twice has no such method.
+    let filter = match &o.filter {
+        Some(Value::String(f)) => Some(resolve::lower(f)?),
+        _ => None,
+    };
     let raw = list_users(api, token, cookie)?;
+    if o.filter.as_ref().is_some_and(|f| !f.is_string()) {
+        return Err(cli::not_a_function("argv.filter?.toLowerCase", "argv.filter?.toLowerCase()"));
+    }
     let mut all: Vec<Value> = raw.iter().map(record).collect();
     if o.external {
         external(api, token, cookie, &mut all)?;
@@ -226,7 +225,7 @@ fn answer_ls(api: &Api, token: &str, cookie: Option<&str>, o: &LsOpts) -> Result
             let fields = [js::get(us, "name"), js::get(profile, "real_name"), js::get(profile, "email")];
             let mut hit = false;
             for field in fields {
-                if resolve::lower_name(&text(field, ""))?.includes(f).ok_or(Fail::HandBack)? {
+                if resolve::lower_name(&text(field, ""))?.includes(f).unwrap_or(false) {
                     hit = true;
                     break;
                 }
@@ -237,7 +236,7 @@ fn answer_ls(api: &Api, token: &str, cookie: Option<&str>, o: &LsOpts) -> Result
         }
         members.push(u);
     }
-    members.truncate(o.limit);
+    cli::slice_to(&mut members, js::to_number(Some(&o.limit)));
     match o.format {
         Format::Jsonl => return Ok(members.iter().map(js::stringify).collect()),
         Format::Yaml => {
@@ -265,7 +264,7 @@ fn answer_ls(api: &Api, token: &str, cookie: Option<&str>, o: &LsOpts) -> Result
         let names = other_names(text_or_empty(js::get(profile, "display_name")), text_or_empty(js::get(profile, "real_name")), &handle);
         let email = text_or_empty(js::get(profile, "email"));
         let tz = text(js::get(us, "tz"), "");
-        let tz_part = if !tz.is_empty() && tz != local.get()? { tz } else { String::new() };
+        let tz_part = if !tz.is_empty() && tz != local.get() { tz } else { String::new() };
         let team = text(js::get(us, "team_id"), "");
         let kind = if js::get(us, "is_stranger") == Some(&Value::Bool(true)) || (!my_team.is_empty() && !team.is_empty() && team != my_team) {
             format!("external:{}", if team.is_empty() { "?" } else { &team })
@@ -307,7 +306,7 @@ fn answer_get(api: &Api, token: &str, cookie: Option<&str>, user: &str) -> Resul
             lines.push(format!("{label}{v}"));
         }
     }
-    if !tz.is_empty() && tz != tz::local_zone(api.cfg()).map_err(|_| Fail::HandBack)? {
+    if !tz.is_empty() && tz != local_zone(api.cfg()) {
         lines.push(format!("tz:    {tz}"));
     }
     Ok(lines)
@@ -319,20 +318,19 @@ mod tests {
     use crate::yargs::handler_argv;
 
     fn ls(a: &[&str]) -> Option<LsOpts> {
-        handler_argv(&[&["user", "ls"], a].concat()).and_then(|argv| ls_opts(&argv))
+        handler_argv(&[&["user", "ls"], a].concat()).map(|argv| ls_opts(&argv))
     }
 
     #[test]
     fn values() {
         let o = ls(&["-n", "3", "--filter=al", "--format", "yaml", "--external", "--workspace", "w"]).unwrap();
-        assert_eq!((o.limit, o.filter.as_deref(), &o.format, o.external), (3, Some("al"), &Format::Yaml, true));
+        assert_eq!((js::to_string(Some(&o.limit)), o.filter, &o.format, o.external), ("3".into(), Some(Value::from("al")), &Format::Yaml, true));
         assert_eq!(ls(&["--json", "--format", "yaml"]).unwrap().format, Format::Jsonl);
         assert_eq!(ls(&[]).unwrap().format, Format::Text);
         assert!(!ls(&["--external", "false"]).unwrap().external);
-        for bad in [&["-n", "-1"][..], &["--filter", "a", "--filter", "b"]] {
-            assert!(ls(bad).is_none(), "{bad:?}");
-        }
-        let get = |a: &[&str]| handler_argv(&[&["user", "get"], a].concat()).and_then(|argv| get_opts(&argv));
+        assert_eq!(js::to_string(Some(&ls(&["-n", "-1"]).unwrap().limit)), "-1");
+        assert_eq!(ls(&["--filter", "a", "--filter", "b"]).unwrap().filter, Some(serde_json::json!(["a", "b"])));
+        let get = |a: &[&str]| handler_argv(&[&["user", "get"], a].concat()).map(|argv| get_opts(&argv));
         assert_eq!(get(&["@alice"]).as_deref(), Some("@alice"));
     }
 

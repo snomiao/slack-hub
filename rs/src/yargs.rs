@@ -39,8 +39,11 @@
 //! twins, every default, `$0` (`"slack"`), and the named positionals. JSON has
 //! no `undefined`: a key yargs set to `undefined` (a number option given
 //! without a value and without a default) holds `null`; yargs never sets
-//! `null` itself here. An argv holding NaN or ±Infinity (`--count abc`) is
-//! never produced: the caller hands such a command line back.
+//! `null` itself here. JSON has no NaN or ±Infinity either: a number option
+//! `Number()` makes one of them (`--count abc`) holds the string `"NaN"`,
+//! `"Infinity"` or `"-Infinity"` (only a number option can, and its other
+//! values are numbers). A lone surrogate (from `-😀`, split by UTF-16 units
+//! as yargs-parser splits it) is U+FFFD, as bun writes it out.
 //!
 //! # What yargs does here that is easy to get wrong
 //!
@@ -72,15 +75,28 @@
 //!   global middleware runs a second time, after the handler (yargs applies it
 //!   again on the parent level).
 //! - yargs crashes with a TypeError while printing help when an unknown
-//!   option camel-cases to an Object.prototype member (`--to-string`); those
-//!   command lines are handed back.
+//!   option camel-cases to an Object.prototype member (`--to-string`):
+//!   [`Help::Crash`], and main() prints JavaScriptCore's message, as
+//!   ts/cli.ts's `main().catch` does.
 //! - Hidden options (only `todo ls` has one) show in a command's help when
 //!   `--undefined` is given (yargs loses `--show-hidden`'s name below the top
-//!   level); those command lines are handed back too.
+//!   level): a page of its own (`cli_table::HELP_HIDDEN`).
+//! - Objects nested in argv by dotted options (`--a.b 1`) inherit
+//!   Object.prototype: `--a.toString x` makes `a.toString` an array of the
+//!   native function and `"x"`.
+//!
+//! # Language and width
+//!
+//! Help and messages are printed through [`Text`] (yargs/text.rs): in the
+//! language yargs picks from the locale (y18n's strings for every locale
+//! yargs ships) and wrapped at the terminal's width, as yargs and cliui do.
 
-use crate::cli_table::{HELP, HELP_TEXTS, LEVELS};
+use crate::cli_table::{HELP, HELP_HIDDEN, LEVELS};
 use crate::js;
 use serde_json::{Map, Value};
+
+mod text;
+pub use text::{Arg, Col, Locale, Msg, Piece, Row, Text, Tr, HELP_CRASH};
 
 // ─────────────────────────────── the table ───────────────────────────────
 
@@ -162,6 +178,21 @@ enum V {
     Str(String),
     Arr(Vec<V>),
     Obj(Obj),
+    /// An Object.prototype member (`toString`, `constructor`, …) a nested
+    /// plain object inherits, where yargs-parser looks it up.
+    Fn(&'static str),
+}
+
+/// `String(Object.prototype[key])` as JavaScriptCore writes a native function.
+fn native_source(key: &str) -> String {
+    let name = if key == "constructor" { "Object" } else { key };
+    format!("function {name}() {{\n    [native code]\n}}")
+}
+
+/// The Object.prototype member `key` names, if any (`__proto__` is
+/// sanitized before any lookup).
+fn proto_member(key: &str) -> Option<&'static str> {
+    PROTO_KEYS.iter().copied().find(|k| *k == key && *k != "__proto__")
 }
 
 /// A plain object: keys in insertion order; [`Obj::keys`] lists them as
@@ -224,7 +255,7 @@ impl V {
             V::Bool(b) => *b,
             V::Num(n) => *n != 0.0 && !n.is_nan(),
             V::Str(s) => !s.is_empty(),
-            V::Arr(_) | V::Obj(_) => true,
+            V::Arr(_) | V::Obj(_) | V::Fn(_) => true,
         }
     }
     /// `String(v)` (and `'' + v`).
@@ -239,36 +270,33 @@ impl V {
                 e => e.to_js_string(),
             }).collect::<Vec<_>>().join(","),
             V::Obj(_) => "[object Object]".into(),
+            V::Fn(k) => native_source(k),
         }
     }
     /// `Number(v)`.
     fn to_js_number(&self) -> f64 {
         match self {
-            V::Undef | V::Obj(_) => f64::NAN,
+            V::Undef | V::Obj(_) | V::Fn(_) => f64::NAN,
             V::Bool(b) => f64::from(u8::from(*b)),
             V::Num(n) => *n,
             V::Str(s) => js::string_to_number(s),
             V::Arr(_) => js::string_to_number(&self.to_js_string()),
         }
     }
-    fn has_non_finite(&self) -> bool {
-        match self {
-            V::Num(n) => !n.is_finite(),
-            V::Arr(a) => a.iter().any(V::has_non_finite),
-            V::Obj(o) => o.0.iter().any(|(_, v)| v.has_non_finite()),
-            _ => false,
-        }
-    }
     /// The value as [`Argv`] holds it: `undefined` is `null`; integral
-    /// numbers are JSON integers.
+    /// numbers are JSON integers; what JSON has no number for (NaN,
+    /// ±Infinity) and an inherited function are their `String()`; a lone
+    /// surrogate is U+FFFD.
     fn to_json(&self) -> Value {
         match self {
             V::Undef => Value::Null,
             V::Bool(b) => Value::Bool(*b),
+            V::Num(n) if !n.is_finite() => Value::String(js::num_to_string(*n)),
             V::Num(n) => num_json(*n),
-            V::Str(s) => Value::String(s.clone()),
+            V::Str(s) => Value::String(lossy(s)),
             V::Arr(a) => Value::Array(a.iter().map(V::to_json).collect()),
             V::Obj(o) => Value::Object(obj_json(o)),
+            V::Fn(k) => Value::String(native_source(k)),
         }
     }
 }
@@ -284,7 +312,7 @@ fn num_json(n: f64) -> Value {
 fn obj_json(o: &Obj) -> Map<String, Value> {
     let mut m = Map::new();
     for k in o.keys() {
-        m.insert(k.clone(), o.get(&k).map_or(Value::Null, V::to_json));
+        m.insert(lossy(&k), o.get(&k).map_or(Value::Null, V::to_json));
     }
     m
 }
@@ -303,14 +331,17 @@ fn stringify(v: &V) -> String {
                 '\r' => out.push_str("\\r"),
                 '\t' => out.push_str("\\t"),
                 c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-                c => out.push(c),
+                c => match lone_surrogate(c) {
+                    Some(u) => out.push_str(&format!("\\u{u:04x}")),
+                    None => out.push(c),
+                },
             }
         }
         out.push('"');
     }
     fn write(out: &mut String, v: &V, in_array: bool) {
         match v {
-            V::Undef => out.push_str(if in_array { "null" } else { "undefined" }),
+            V::Undef | V::Fn(_) => out.push_str(if in_array { "null" } else { "undefined" }),
             V::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             V::Num(n) => out.push_str(&if n.is_finite() { js::num_to_string(*n) } else { "null".into() }),
             V::Str(s) => quote(out, s),
@@ -329,7 +360,7 @@ fn stringify(v: &V) -> String {
                 let mut first = true;
                 for k in o.keys() {
                     let e = o.get(&k).expect("listed key");
-                    if matches!(e, V::Undef) {
+                    if matches!(e, V::Undef | V::Fn(_)) {
                         continue;
                     }
                     if !first {
@@ -387,8 +418,30 @@ impl<T: Clone> OMap<T> {
 // ─────────────────────────────── string helpers ───────────────────────────────
 
 /// What `.` does not match in a JavaScript RegExp.
-fn line_terminator(c: char) -> bool {
-    matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
+fn line_terminator(c: u16) -> bool {
+    matches!(c, 0x0A | 0x0D | 0x2028 | 0x2029)
+}
+
+/// Where a lone surrogate (a JavaScript string's code unit that Rust's
+/// strings cannot hold: yargs-parser splits `-😀` into its two halves) is
+/// kept: the last 2048 code points of plane 16, U+10F800 for 0xD800 on.
+const LONE_BASE: u32 = 0x10_F800;
+
+fn lone_surrogate(c: char) -> Option<u32> {
+    (c as u32 >= LONE_BASE).then(|| c as u32 - LONE_BASE + 0xD800)
+}
+
+/// A JavaScript string (UTF-16 code units) as a Rust one: lone surrogates
+/// kept as [`lone_surrogate`]s.
+fn js_string(units: &[u16]) -> String {
+    char::decode_utf16(units.iter().copied())
+        .map(|r| r.unwrap_or_else(|e| char::from_u32(LONE_BASE + u32::from(e.unpaired_surrogate()) - 0xD800).expect("in range")))
+        .collect()
+}
+
+/// The string as it is written out (bun writes a lone surrogate as U+FFFD).
+fn lossy(s: &str) -> String {
+    s.chars().map(|c| if lone_surrogate(c).is_some() { '\u{FFFD}' } else { c }).collect()
 }
 
 /// Object.prototype members: a key that names one finds it where yargs looks
@@ -607,10 +660,6 @@ fn plus_one(orig: &V) -> V {
 
 // ─────────────────────────────── yargs-parser ───────────────────────────────
 
-/// A command line this port does not answer: handed back to the JavaScript.
-#[derive(Debug)]
-pub struct Unsupported;
-
 /// What yargs gives yargs-parser for one parse.
 struct ParserOpts {
     keys: Vec<String>,
@@ -718,12 +767,9 @@ fn combine_aliases(aliases: &OMap<Vec<String>>) -> OMap<Vec<String>> {
 }
 
 /// yargs-parser's parse, for the configuration yargs runs it with here.
-fn parse_args(args: &[String], o: &ParserOpts) -> Result<Detailed, Unsupported> {
-    // Option-like words with characters outside the BMP: JavaScript slices
-    // them by UTF-16 units. Not answered here.
-    if args.iter().any(|a| a.starts_with('-') && a.chars().any(|c| c as u32 > 0xFFFF)) {
-        return Err(Unsupported);
-    }
+///
+/// The words are read as JavaScript reads them, by UTF-16 code units.
+fn parse_args(args: &[String], o: &ParserOpts) -> Detailed {
     let combined = combine_aliases(&o.alias);
     let mut p = Parser {
         aliases: OMap::default(),
@@ -792,117 +838,124 @@ fn parse_args(args: &[String], o: &ParserOpts) -> Result<Detailed, Unsupported> 
 
     let mut not_flags: Vec<String> = Vec::new();
     let mut i = 0;
+    const DASH: u16 = b'-' as u16;
+    const EQ: u16 = b'=' as u16;
+    const DOT: u16 = b'.' as u16;
+    let alpha = |c: u16| c < 0x80 && (c as u8).is_ascii_alphabetic();
+    let word = |c: u16| c < 0x80 && ((c as u8).is_ascii_alphanumeric() || c == b'_' as u16);
     while i < args.len() {
         let arg = args[i].as_str();
-        let a: Vec<char> = arg.chars().collect();
-        let lead = a.iter().take_while(|c| **c == '-').count();
+        let a: Vec<u16> = arg.encode_utf16().collect();
+        let s = |from: usize, to: usize| js_string(&a[from.min(a.len())..to.min(a.len())]);
+        let upto_lt = |from: usize| a[from..].iter().position(|c| line_terminator(*c)).map_or(a.len(), |j| from + j);
+        let lead = a.iter().take_while(|c| **c == DASH).count();
         let next = args.get(i + 1).map(String::as_str);
-        if lead >= 3 && (a.len() == lead || a[lead] == '=') {
+        if lead >= 3 && (a.len() == lead || a[lead] == EQ) {
             // ---, ---=, ----: options without a name.
             p.push_positional(arg);
         } else if arg.starts_with("--") && eq_after(&a, 2, 3) {
             // --key=value
-            let (key, value): (String, String) = if a[2] != '=' {
-                let e = (2..a.len()).find(|&j| a[j] == '=').expect("checked");
-                (a[2..e].iter().collect(), a[e + 1..].iter().collect())
+            let (key, value) = if a[2] != EQ {
+                let e = (2..a.len()).find(|&j| a[j] == EQ).expect("checked");
+                (s(2, e), s(e + 1, a.len()))
             } else {
-                ("-".into(), a[3..].iter().collect())
+                ("-".to_string(), s(3, a.len()))
             };
             if p.check(&key, Flag::Array) {
-                i = p.eat_array(i, &key, args, Some(value))?;
+                i = p.eat_array(i, &key, args, Some(value));
             } else {
-                p.set_arg(&key, V::Str(value), true)?;
+                p.set_arg(&key, V::Str(value), true);
             }
         } else if arg.starts_with("--no-") && a.len() > 5 && !line_terminator(a[5]) {
-            let key: String = a[5..].iter().take_while(|c| !line_terminator(**c)).collect();
+            let key = s(5, upto_lt(5));
             let v = if p.check(&key, Flag::Array) { V::Arr(vec![V::Bool(false)]) } else { V::Bool(false) };
-            p.set_arg(&key, v, false)?;
+            p.set_arg(&key, v, false);
         } else if arg.starts_with("--") && a.len() > 2 && !line_terminator(a[2]) {
-            let key: String = a[2..].iter().take_while(|c| !line_terminator(**c)).collect();
+            let key = s(2, upto_lt(2));
             if p.check(&key, Flag::Array) {
-                i = p.eat_array(i, &key, args, None)?;
+                i = p.eat_array(i, &key, args, None);
             } else if (next.is_some_and(|n| !n.starts_with('-') || negative(n)) && !p.check(&key, Flag::Bool))
                 || matches!(next, Some("true" | "false"))
             {
                 // A value, or `true`/`false` for a boolean.
-                p.set_arg(&key, V::s(next.expect("checked")), false)?;
+                p.set_arg(&key, V::s(next.expect("checked")), false);
                 i += 1;
             } else {
                 let d = p.default_value(&key);
-                p.set_arg(&key, d, false)?;
+                p.set_arg(&key, d, false);
             }
-        } else if a.len() >= 4 && a[0] == '-' && !line_terminator(a[1]) && a[2] == '.' && eq_after(&a, 3, 4) {
+        } else if a.len() >= 4 && a[0] == DASH && !line_terminator(a[1]) && a[2] == DOT && eq_after(&a, 3, 4) {
             // -a.b=value
-            if a[1] != '=' {
-                let e = (1..a.len()).find(|&j| a[j] == '=').expect("checked");
-                let key: String = a[1..e].iter().collect();
-                p.set_arg(&key, V::Str(a[e + 1..].iter().collect()), false)?;
+            if a[1] != EQ {
+                let e = (1..a.len()).find(|&j| a[j] == EQ).expect("checked");
+                let key = s(1, e);
+                p.set_arg(&key, V::Str(s(e + 1, a.len())), false);
             }
-        } else if a.len() >= 4 && a[0] == '-' && !line_terminator(a[1]) && a[2] == '.' && !line_terminator(a[3]) && !negative(arg) {
+        } else if a.len() >= 4 && a[0] == DASH && !line_terminator(a[1]) && a[2] == DOT && !line_terminator(a[3]) && !negative(arg) {
             // -a.b value
-            let key: String = std::iter::once(a[1]).chain(a[2..].iter().copied().take_while(|c| !line_terminator(*c))).collect();
+            let key = s(1, upto_lt(2));
             if next.is_some_and(|n| !n.starts_with('-')) && !p.check(&key, Flag::Bool) {
-                p.set_arg(&key, V::s(next.expect("checked")), false)?;
+                p.set_arg(&key, V::s(next.expect("checked")), false);
                 i += 1;
             } else {
                 let d = p.default_value(&key);
-                p.set_arg(&key, d, false)?;
+                p.set_arg(&key, d, false);
             }
-        } else if a.len() >= 2 && a[0] == '-' && a[1] != '-' && !negative(arg) {
-            // -abc, -n10, -n=10
+        } else if a.len() >= 2 && a[0] == DASH && a[1] != DASH && !negative(arg) {
+            // -abc, -n10, -n=10 (`arg.slice(1, -1).split("")`: code units)
             let letters = &a[1..a.len() - 1];
             let mut broken = false;
             let mut j = 0;
             while j < letters.len() {
-                let rest: String = a[j + 2..].iter().collect();
-                let letter = letters[j].to_string();
-                if letters.get(j + 1) == Some(&'=') {
-                    let value: String = a[j + 3..].iter().collect();
+                let rest = s(j + 2, a.len());
+                let letter = js_string(&letters[j..j + 1]);
+                if letters.get(j + 1) == Some(&EQ) {
+                    let value = s(j + 3, a.len());
                     if p.check(&letter, Flag::Array) {
-                        i = p.eat_array(i, &letter, args, Some(value))?;
+                        i = p.eat_array(i, &letter, args, Some(value));
                     } else {
-                        p.set_arg(&letter, V::Str(value), false)?;
+                        p.set_arg(&letter, V::Str(value), false);
                     }
                     broken = true;
                     break;
                 }
                 if rest == "-" {
-                    p.set_arg(&letter, V::Str(rest), false)?;
+                    p.set_arg(&letter, V::Str(rest), false);
                     j += 1;
                     continue;
                 }
-                if letters[j].is_ascii_alphabetic() && short_number(&rest) && !p.check(&rest, Flag::Bool) {
-                    p.set_arg(&letter, V::Str(rest), false)?;
+                if alpha(letters[j]) && short_number(&rest) && !p.check(&rest, Flag::Bool) {
+                    p.set_arg(&letter, V::Str(rest), false);
                     broken = true;
                     break;
                 }
-                if letters.get(j + 1).is_some_and(|c| !(c.is_ascii_alphanumeric() || *c == '_')) {
-                    p.set_arg(&letter, V::Str(rest), false)?;
+                if letters.get(j + 1).is_some_and(|c| !word(*c)) {
+                    p.set_arg(&letter, V::Str(rest), false);
                     broken = true;
                     break;
                 }
                 let d = p.default_value(&letter);
-                p.set_arg(&letter, d, false)?;
+                p.set_arg(&letter, d, false);
                 j += 1;
             }
-            let key = a[a.len() - 1].to_string();
+            let key = js_string(&a[a.len() - 1..]);
             if !broken && key != "-" {
                 if p.check(&key, Flag::Array) {
-                    i = p.eat_array(i, &key, args, None)?;
+                    i = p.eat_array(i, &key, args, None);
                 } else if (next.is_some_and(|n| !option_like(n) || negative(n)) && !p.check(&key, Flag::Bool))
                     || matches!(next, Some("true" | "false"))
                 {
-                    p.set_arg(&key, V::s(next.expect("checked")), false)?;
+                    p.set_arg(&key, V::s(next.expect("checked")), false);
                     i += 1;
                 } else {
                     let d = p.default_value(&key);
-                    p.set_arg(&key, d, false)?;
+                    p.set_arg(&key, d, false);
                 }
             }
-        } else if a.len() == 2 && a[0] == '-' && a[1].is_ascii_digit() && p.check(&a[1].to_string(), Flag::Bool) {
-            let key = a[1].to_string();
+        } else if a.len() == 2 && a[0] == DASH && (b'0' as u16..=b'9' as u16).contains(&a[1]) && p.check(&s(1, 2), Flag::Bool) {
+            let key = s(1, 2);
             let d = p.default_value(&key);
-            p.set_arg(&key, d, false)?;
+            p.set_arg(&key, d, false);
         } else if arg == "--" {
             not_flags = args[i + 1..].to_vec();
             break;
@@ -918,12 +971,12 @@ fn parse_args(args: &[String], o: &ParserOpts) -> Result<Detailed, Unsupported> 
             continue;
         }
         let value = p.defaults.get(&key).cloned().expect("listed key");
-        p.set_key(&split(&key), value.clone())?;
+        p.set_key(&split(&key), value.clone());
         for x in p.aliases.get(&key).cloned().unwrap_or_default() {
             if p.has_key(&split(&x)) {
                 continue;
             }
-            p.set_key(&split(&x), value.clone())?;
+            p.set_key(&split(&x), value.clone());
         }
     }
     let rest: Vec<V> = not_flags.into_iter().map(V::Str).collect();
@@ -938,17 +991,17 @@ fn parse_args(args: &[String], o: &ParserOpts) -> Result<Detailed, Unsupported> 
     for k in p.argv.keys() {
         argv.set(&k, p.argv.get(&k).cloned().expect("listed key"));
     }
-    Ok(Detailed { argv, aliases: p.aliases, new_aliases: p.new_aliases })
+    Detailed { argv, aliases: p.aliases, new_aliases: p.new_aliases }
 }
 
 /// A `=` at some index ≥ `min` with no line terminator from `from` up to it
 /// (`/^--.+=/` with from 2, min 3).
-fn eq_after(a: &[char], from: usize, min: usize) -> bool {
+fn eq_after(a: &[u16], from: usize, min: usize) -> bool {
     for (j, c) in a.iter().enumerate().skip(from) {
         if line_terminator(*c) {
             return false;
         }
-        if *c == '=' && j >= min {
+        if *c == b'=' as u16 && j >= min {
             return true;
         }
     }
@@ -1056,28 +1109,27 @@ impl Parser {
         }
     }
 
-    fn set_arg(&mut self, key: &str, val: V, strip_quotes: bool) -> Result<(), Unsupported> {
+    fn set_arg(&mut self, key: &str, val: V, strip_quotes: bool) {
         if key.contains('-') {
             let alias = key.split('.').map(camel_case).collect::<Vec<_>>().join(".");
             self.add_new_alias(key, &alias);
         }
         let value = self.process_value(key, val, strip_quotes);
         let split_key = split(key);
-        self.set_key(&split_key, value.clone())?;
+        self.set_key(&split_key, value.clone());
         let own = self.aliases.get(key).cloned().unwrap_or_default();
         for x in &own {
-            self.set_key(&split(x), value.clone())?;
+            self.set_key(&split(x), value.clone());
         }
         if split_key.len() > 1 {
             for x in self.aliases.get(&split_key[0]).cloned().unwrap_or_default() {
                 let mut props = split(&x);
                 props.extend(split_key[1..].iter().cloned());
                 if !own.contains(&props.join(".")) {
-                    self.set_key(&props, value.clone())?;
+                    self.set_key(&props, value.clone());
                 }
             }
         }
-        Ok(())
     }
 
     /// hasKey(argv, keys)
@@ -1094,21 +1146,22 @@ impl Parser {
         o.has(&keys[keys.len() - 1])
     }
 
-    /// setKey(argv, keys, value)
-    fn set_key(&mut self, keys: &[String], value: V) -> Result<(), Unsupported> {
-        // Nested objects inherit Object.prototype; yargs-parser's lookups then
-        // find its members. Not answered here.
-        if keys.len() > 1 && keys[1..].iter().any(|k| PROTO_KEYS.contains(&k.as_str())) {
-            return Err(Unsupported);
-        }
+    /// setKey(argv, keys, value). argv itself has no prototype; the objects
+    /// nested in it inherit Object.prototype, whose members (`toString`, …)
+    /// yargs-parser then finds where it looks a key up.
+    fn set_key(&mut self, keys: &[String], value: V) {
         let sanitize = |k: &str| if k == "__proto__" { "___proto___".to_string() } else { k.to_string() };
         let last = sanitize(&keys[keys.len() - 1]);
         let is_type_array = self.check(&keys.join("."), Flag::Array);
         let last_is_bool = self.check(&last, Flag::Bool);
         let mut o: &mut Obj = &mut self.argv;
+        let mut nested = false;
         for k in &keys[..keys.len() - 1] {
             let k = sanitize(k);
-            if o.undefined(&k) {
+            let inherited = nested && !o.has(&k) && proto_member(&k).is_some();
+            if inherited {
+                o.set(&k, V::Fn(proto_member(&k).expect("checked")));
+            } else if o.undefined(&k) {
                 o.set(&k, V::Obj(Obj::default()));
             }
             let slot = o.get_mut(&k).expect("set above");
@@ -1128,9 +1181,13 @@ impl Parser {
                 },
                 _ => unreachable!("an object or an array"),
             };
+            nested = true;
         }
         let is_value_array = matches!(value, V::Arr(_));
-        let current = o.get(&last).cloned();
+        let current = match o.get(&last) {
+            None if nested => proto_member(&last).map(V::Fn),
+            v => v.cloned(),
+        };
         let new = if matches!(value, V::Num(n) if n == 1.0) {
             // `value === increment()`: yargs-parser's count marker is the number 1.
             plus_one(current.as_ref().unwrap_or(&V::Undef))
@@ -1154,11 +1211,10 @@ impl Parser {
             }
         };
         o.set(&last, new);
-        Ok(())
     }
 
     /// eatArray(i, key, args, argAfterEqualSign)
-    fn eat_array(&mut self, mut i: usize, key: &str, args: &[String], after_eq: Option<String>) -> Result<usize, Unsupported> {
+    fn eat_array(&mut self, mut i: usize, key: &str, args: &[String], after_eq: Option<String>) -> usize {
         let mut to_set: Vec<V> = Vec::new();
         let next: Option<String> = match &after_eq {
             Some(v) if !v.is_empty() => Some(v.clone()),
@@ -1187,35 +1243,43 @@ impl Parser {
                 to_set.push(self.process_value(key, V::s(n), false));
             }
         }
-        self.set_arg(key, V::Arr(to_set), false)?;
-        Ok(i)
+        self.set_arg(key, V::Arr(to_set), false);
+        i
     }
 }
 
 // ─────────────────────────────── yargs ───────────────────────────────
+
+/// The help yargs prints at a command level.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Help {
+    /// A page of the table (`cli_table::PAGES`), laid out by [`Text::help`].
+    Page(u16),
+    /// yargs throws a TypeError building it: main() prints [`HELP_CRASH`]
+    /// (ts/cli.ts `main().catch`), exit 1.
+    Crash,
+}
 
 /// A usage error, as ts/cli.ts's `.fail()` prints it: the message
 /// (`console.error(msg)`, `null` when yargs gives none), an empty line, and
 /// the help of the command level it happened in, then exit 1.
 #[derive(Debug)]
 pub struct Fail {
-    pub message: Option<String>,
-    pub help: &'static str,
+    pub message: Option<Msg>,
+    pub help: Help,
 }
 
 /// Where yargs stopped; see the module documentation.
 #[derive(Debug)]
 pub enum Outcome {
-    /// `--help`: this text on stdout, exit 0.
-    Help(&'static str),
+    /// `--help`: this help on stdout, exit 0.
+    Help(Help),
     /// `--version`: the version on stdout, exit 0.
     Version,
     /// A usage error found before the global middleware runs.
     Fail(Fail),
     /// The global middleware runs next, then [`Pending::validate`].
     Pending(Box<Pending>),
-    /// A command line yargs itself chokes on, or this port does not answer.
-    HandBack,
 }
 
 /// What [`Pending::validate`] found.
@@ -1227,7 +1291,8 @@ pub enum Validated {
     Fail(Fail),
     /// No command was named and nothing failed: yargs does nothing, exit 0.
     Nothing,
-    HandBack,
+    /// yargs throws while it validates (a TypeError): this message, exit 1.
+    Crash(&'static str),
 }
 
 /// A command handler about to run.
@@ -1260,11 +1325,8 @@ impl Argv {
     }
 }
 
-fn to_argv(o: &Obj) -> Result<Argv, Unsupported> {
-    if o.0.iter().any(|(_, v)| v.has_non_finite()) {
-        return Err(Unsupported);
-    }
-    Ok(Argv(obj_json(o)))
+fn to_argv(o: &Obj) -> Argv {
+    Argv(obj_json(o))
 }
 
 /// The global middleware is about to run; see the module documentation.
@@ -1279,14 +1341,13 @@ pub struct Pending {
     is_default: bool,
     /// No command was named: the top level validates itself.
     top: bool,
-    help: Option<&'static str>,
+    help: Help,
 }
 
 impl Pending {
     /// The argv the global middleware receives: positionals filled, `--`
-    /// arguments still apart under `"--"`, `_` all strings. `Err` for an argv
-    /// JSON cannot hold (NaN, ±Infinity).
-    pub fn argv(&self) -> Result<Argv, Unsupported> {
+    /// arguments still apart under `"--"`, `_` all strings.
+    pub fn argv(&self) -> Argv {
         to_argv(&self.argv)
     }
 
@@ -1296,21 +1357,13 @@ impl Pending {
         self.level.key
     }
 
-    /// The commands as typed (`["ch", "list"]`); a `$0` default adds none.
-    pub fn typed(&self) -> &[String] {
-        &self.typed
-    }
-
     /// yargs' validation (kRunValidation), then what it does just before
     /// the handler.
     pub fn validate(self) -> Validated {
         match self.finish() {
-            Finished::Run(argv) => match to_argv(&argv) {
-                Ok(argv) => Validated::Run(Run { argv }),
-                Err(Unsupported) => Validated::HandBack,
-            },
-            Finished::Fail(message, Some(help)) => Validated::Fail(Fail { message, help }),
-            Finished::Fail(_, None) | Finished::Crash => Validated::HandBack,
+            Finished::Run(argv) => Validated::Run(Run { argv: to_argv(&argv) }),
+            Finished::Fail(message, help) => Validated::Fail(Fail { message, help }),
+            Finished::Crash => Validated::Crash(CONFLICTS_CRASH),
             Finished::Nothing => Validated::Nothing,
         }
     }
@@ -1347,7 +1400,7 @@ impl Pending {
 
     /// The first failing check's message (`Some(None)`: the message `null`);
     /// `Err(None)`: yargs would crash.
-    fn check(&self) -> Result<(), Option<Option<String>>> {
+    fn check(&self) -> Result<(), Option<Option<Msg>>> {
         let level = self.level;
         let argv = &self.argv;
         let commands_len = self.typed.len();
@@ -1363,10 +1416,10 @@ impl Pending {
         if let Some(dc) = &level.demand_command {
             let count = (underscore.len() + dashdash) as f64 - commands_len as f64;
             if count < dc.min {
-                return Err(Some(demand_message(dc.min_msg, count, dc.min, "Not enough non-option arguments: got %s, need at least %s")));
+                return Err(Some(demand_message(dc.min_msg, count, dc.min, NOT_ENOUGH)));
             }
             if count > dc.max {
-                return Err(Some(demand_message(dc.max_msg, count, dc.max, "Too many non-option arguments: got %s, maximum of %s")));
+                return Err(Some(demand_message(dc.max_msg, count, dc.max, TOO_MANY)));
             }
         }
         // requiredArguments
@@ -1382,8 +1435,8 @@ impl Pending {
             }
             let names = missing.iter().map(|(k, _)| *k).collect::<Vec<_>>().join(", ");
             let custom = if custom.is_empty() { String::new() } else { format!("\n{}", custom.join("\n")) };
-            let what = if missing.len() == 1 { "Missing required argument" } else { "Missing required arguments" };
-            return Err(Some(Some(format!("{what}: {names}{custom}"))));
+            let piece = Piece::N("Missing required argument: %s", "Missing required arguments: %s", missing.len() as f64, vec![format!("{names}{custom}")]);
+            return Err(Some(Some(Msg(vec![piece]))));
         }
         // unknownArguments (.strict())
         let command_keys: Vec<&str> = level.commands.iter().flat_map(|c| std::iter::once(c.key).chain(c.aliases.iter().copied())).collect();
@@ -1413,9 +1466,9 @@ impl Pending {
             }
         }
         if !unknown.is_empty() {
-            let list = unknown.iter().map(|s| if js::trim(s).is_empty() { format!("\"{s}\"") } else { s.clone() }).collect::<Vec<_>>().join(", ");
-            let what = if unknown.len() == 1 { "Unknown argument" } else { "Unknown arguments" };
-            return Err(Some(Some(format!("{what}: {list}"))));
+            let list = unknown.iter().map(|s| if js::trim(s).is_empty() { format!("\"{s}\"") } else { lossy(s) }).collect::<Vec<_>>().join(", ");
+            let piece = Piece::N("Unknown argument: %s", "Unknown arguments: %s", unknown.len() as f64, vec![list]);
+            return Err(Some(Some(Msg(vec![piece]))));
         }
         // limitedChoices
         if !level.choices.is_empty() {
@@ -1446,14 +1499,15 @@ impl Pending {
                 }
             }
             if !invalid.is_empty() {
-                let mut msg = String::from("Invalid values:");
+                let mut msg = vec![Piece::S("Invalid values:", Vec::new())];
                 for (key, values) in &invalid {
                     let given = values.iter().map(stringify).collect::<Vec<_>>().join(", ");
                     let choices = level.choices.iter().find(|(k, _)| k == key).expect("found above").1;
                     let choices = choices.iter().map(|c| stringify(&V::s(c))).collect::<Vec<_>>().join(", ");
-                    msg.push_str(&format!("\n  Argument: {key}, Given: {given}, Choices: {choices}"));
+                    msg.push(Piece::Lit("\n  ".into()));
+                    msg.push(Piece::S("Argument: %s, Given: %s, Choices: %s", vec![key.clone(), given, choices]));
                 }
-                return Err(Some(Some(msg)));
+                return Err(Some(Some(Msg(msg))));
             }
         }
         // conflicting
@@ -1464,7 +1518,7 @@ impl Pending {
             let Some((_, others)) = level.conflicts.iter().find(|(k, _)| *k == key) else { continue };
             for other in others.iter() {
                 if !other.is_empty() && !argv.undefined(&key) && !argv.undefined(other) {
-                    return Err(Some(Some(format!("Arguments {key} and {other} are mutually exclusive"))));
+                    return Err(Some(Some(Msg(vec![Piece::S("Arguments %s and %s are mutually exclusive", vec![key.clone(), other.to_string()])]))));
                 }
             }
         }
@@ -1481,41 +1535,55 @@ impl Pending {
 
 enum Finished {
     Run(Obj),
-    Fail(Option<String>, Option<&'static str>),
+    Fail(Option<Msg>, Help),
     Nothing,
     Crash,
 }
 
-fn demand_message(custom: Option<&str>, count: f64, bound: f64, default: &str) -> Option<String> {
+const NOT_ENOUGH: &str = "Not enough non-option arguments: got %s, need at least %s";
+const TOO_MANY: &str = "Too many non-option arguments: got %s, maximum of %s";
+
+/// What JavaScriptCore says when yargs' conflicts check reaches a key that
+/// names an Object.prototype member (`conflicting[key].forEach(…)`). No
+/// command line gets there: `.strict()` refuses such a key first.
+const CONFLICTS_CRASH: &str = "conflicting[key].forEach is not a function. (In 'conflicting[key].forEach', 'conflicting[key].forEach' is undefined)";
+
+fn demand_message(custom: Option<&str>, count: f64, bound: f64, default: &'static str) -> Option<Msg> {
     match custom {
         Some("") => None,
         Some(m) => {
             let m = m.replace("$0", &js::num_to_string(count));
-            Some(m.replacen("$1", &js::num_to_string(bound), 1))
+            Some(Msg::lit(m.replacen("$1", &js::num_to_string(bound), 1)))
         }
-        None => Some(default.replacen("%s", &js::num_to_string(count), 1).replacen("%s", &js::num_to_string(bound), 1)),
+        None => Some(Msg(vec![Piece::N(default, default, count, vec![js::num_to_string(count), js::num_to_string(bound)])])),
     }
 }
 
-/// The help of a command path as typed (`"ch ls"`), if the table has it.
-pub fn help_text(typed: &[String]) -> Option<&'static str> {
+/// The help page of a command path as typed (`"ch ls"`), if the table has
+/// it; `hidden`: with the hidden options shown.
+pub fn help_page(typed: &[String], hidden: bool) -> Option<u16> {
     let key = typed.join(" ");
-    HELP.binary_search_by(|(k, _)| (*k).cmp(key.as_str())).ok().map(|i| HELP_TEXTS[HELP[i].1 as usize])
+    let find = |t: &[(&str, u16)]| t.binary_search_by(|(k, _)| (*k).cmp(key.as_str())).ok().map(|i| t[i].1);
+    if hidden {
+        if let Some(p) = find(HELP_HIDDEN) {
+            return Some(p);
+        }
+    }
+    find(HELP)
 }
 
-/// The help yargs would print here, unless printing it is not answered:
-/// hidden options to show, or a TypeError yargs throws while building it.
-fn help_for(level: &Level, typed: &[String], argv: &Obj, new_aliases: &OMap<bool>) -> Option<&'static str> {
+/// The help yargs prints here.
+fn help_for(level: &Level, typed: &[String], argv: &Obj, new_aliases: &OMap<bool>) -> Help {
+    // yargs throws a TypeError building help when an unknown option
+    // camel-cased to an Object.prototype member (its `options.alias[key]`).
+    if new_aliases.0.iter().any(|(k, _)| PROTO_KEYS.contains(&k.as_str())) {
+        return Help::Crash;
+    }
     // `argv[showHiddenOpt]` shows them; below the top level yargs has lost
     // that option's name, so it is `argv["undefined"]` there.
     let show_hidden = if level.key.is_empty() { "show-hidden" } else { "undefined" };
-    if !level.hidden.is_empty() && argv.get(show_hidden).is_some_and(V::truthy) {
-        return None;
-    }
-    if new_aliases.0.iter().any(|(k, _)| PROTO_KEYS.contains(&k.as_str())) {
-        return None;
-    }
-    help_text(typed)
+    let hidden = !level.hidden.is_empty() && argv.get(show_hidden).is_some_and(V::truthy);
+    Help::Page(help_page(typed, hidden).unwrap_or(0))
 }
 
 struct Ctx<'a> {
@@ -1534,8 +1602,8 @@ enum Step {
 pub fn parse(args: &[String]) -> Outcome {
     let mut ctx = Ctx { args, typed: Vec::new() };
     match run_level(&mut ctx, &LEVELS[0], 0) {
-        Ok(Step::Done(o)) => o,
-        Ok(Step::Parsed(d)) => {
+        Step::Done(o) => o,
+        Step::Parsed(d) => {
             // The top level with no command: the middleware, then validation.
             let help = help_for(&LEVELS[0], &[], &d.argv, &d.new_aliases);
             Outcome::Pending(Box::new(Pending {
@@ -1550,13 +1618,12 @@ pub fn parse(args: &[String]) -> Outcome {
                 help,
             }))
         }
-        Err(Unsupported) => Outcome::HandBack,
     }
 }
 
 /// kRunYargsParserAndExecuteCommands for one level.
-fn run_level(ctx: &mut Ctx, level: &'static Level, command_index: usize) -> Result<Step, Unsupported> {
-    let mut d = parse_args(ctx.args, &ParserOpts::of(level, true, false))?;
+fn run_level(ctx: &mut Ctx, level: &'static Level, command_index: usize) -> Step {
+    let mut d = parse_args(ctx.args, &ParserOpts::of(level, true, false));
     let mut help_set = false;
     let mut version_set = false;
     for key in d.argv.keys() {
@@ -1589,26 +1656,23 @@ fn run_level(ctx: &mut Ctx, level: &'static Level, command_index: usize) -> Resu
         return run_command(ctx, &level.commands[i], None, 0);
     }
     if help_set {
-        return Ok(Step::Done(match help_for(level, &ctx.typed, &d.argv, &d.new_aliases) {
-            Some(text) => Outcome::Help(text),
-            None => Outcome::HandBack,
-        }));
+        return Step::Done(Outcome::Help(help_for(level, &ctx.typed, &d.argv, &d.new_aliases)));
     }
     if version_set {
-        return Ok(Step::Done(Outcome::Version));
+        return Step::Done(Outcome::Version);
     }
-    Ok(Step::Parsed(d))
+    Step::Parsed(d)
 }
 
 /// runCommand: the command's level, then its positionals.
-fn run_command(ctx: &mut Ctx, command: &'static Command, typed: Option<String>, command_index: usize) -> Result<Step, Unsupported> {
+fn run_command(ctx: &mut Ctx, command: &'static Command, typed: Option<String>, command_index: usize) -> Step {
     let is_default = typed.is_none();
     if let Some(t) = typed {
         ctx.typed.push(t);
     }
     let level = &LEVELS[command.level];
-    let d = match run_level(ctx, level, command_index)? {
-        Step::Done(o) => return Ok(Step::Done(o)),
+    let d = match run_level(ctx, level, command_index) {
+        Step::Done(o) => return Step::Done(o),
         Step::Parsed(d) => d,
     };
     let Detailed { mut argv, aliases, new_aliases } = d;
@@ -1620,11 +1684,9 @@ fn run_command(ctx: &mut Ctx, command: &'static Command, typed: Option<String>, 
         _ => Vec::new(),
     };
     if rest.len() < command.demanded.len() {
-        let message = format!("Not enough non-option arguments: got {}, need at least {}", rest.len(), command.demanded.len());
-        return Ok(Step::Done(match help {
-            Some(help) => Outcome::Fail(Fail { message: Some(message), help }),
-            None => Outcome::HandBack,
-        }));
+        let (got, need) = (rest.len().to_string(), command.demanded.len().to_string());
+        let message = Msg(vec![Piece::N(NOT_ENOUGH, NOT_ENOUGH, rest.len() as f64, vec![got, need])]);
+        return Step::Done(Outcome::Fail(Fail { message: Some(message), help }));
     }
     let mut positional_map: Vec<(String, Vec<String>)> = Vec::new();
     for p in command.demanded.iter().chain(command.optional.iter()) {
@@ -1667,7 +1729,7 @@ fn run_command(ctx: &mut Ctx, command: &'static Command, typed: Option<String>, 
             list.extend(extra);
             o.alias.set(&k, list);
         }
-        let parsed = parse_args(&unparsed, &o)?;
+        let parsed = parse_args(&unparsed, &o);
         let mut keys_with_aliases = positional_keys.clone();
         for k in &positional_keys {
             keys_with_aliases.extend(parsed.aliases.get(k).cloned().unwrap_or_default());
@@ -1698,7 +1760,7 @@ fn run_command(ctx: &mut Ctx, command: &'static Command, typed: Option<String>, 
             }
         }
     }
-    Ok(Step::Done(Outcome::Pending(Box::new(Pending {
+    Step::Done(Outcome::Pending(Box::new(Pending {
         level,
         typed: ctx.typed.clone(),
         argv,
@@ -1708,90 +1770,7 @@ fn run_command(ctx: &mut Ctx, command: &'static Command, typed: Option<String>, 
         is_default,
         top: false,
         help,
-    }))))
-}
-
-// ─────────────────────────────── the environment ───────────────────────────────
-
-/// Whether yargs, in this environment, writes the text the table holds: in
-/// English (its locale guessed from LC_ALL, LC_MESSAGES, LANG, LANGUAGE)
-/// and wrapped at 80 columns (`YARGS_DISABLE_WRAP` unset; stdout not a
-/// terminal, or one at least 80 columns wide). `env` is `process.env` once
-/// ts/cli.ts has loaded its dotenv files.
-pub fn text_as_generated(env: impl Fn(&str) -> Option<String>) -> bool {
-    let truthy = |k: &str| env(k).filter(|v| !v.is_empty());
-    if truthy("YARGS_DISABLE_WRAP").is_some() {
-        return false;
-    }
-    let raw = truthy("LC_ALL").or_else(|| truthy("LC_MESSAGES")).or_else(|| truthy("LANG")).or_else(|| truthy("LANGUAGE")).unwrap_or_else(|| "en_US".into());
-    // `locale.replace(/[.:].*/, "")`: its `.` stops at a line break.
-    if raw.contains(line_terminator) {
-        return false;
-    }
-    let locale = raw.split(['.', ':']).next().unwrap_or("").to_string();
-    english(&locale) && wide_enough()
-}
-
-/// y18n's locale file for `locale` is English, or there is none (then the
-/// strings stay English).
-fn english(locale: &str) -> bool {
-    use crate::cli_table::YARGS_LOCALES;
-    if locale.contains(['/', '\\']) || locale.starts_with('.') {
-        return false;
-    }
-    // Matched without regard to case, as a case-insensitive file system
-    // (macOS, Windows) finds the file.
-    let found = |name: &str| YARGS_LOCALES.iter().find(|l| l.eq_ignore_ascii_case(name)).copied();
-    if let Some(l) = found(locale) {
-        return l == "en";
-    }
-    if let Some((lang, _)) = locale.split_once('_') {
-        if let Some(l) = found(lang) {
-            return l == "en";
-        }
-    }
-    true
-}
-
-/// `process.stdout.columns`: yargs wraps at the smaller of it and 80.
-fn wide_enough() -> bool {
-    use std::io::IsTerminal;
-    if !std::io::stdout().is_terminal() {
-        return true;
-    }
-    match terminal_columns() {
-        Some(0) => true,
-        Some(c) => c >= 80,
-        None => false,
-    }
-}
-
-#[cfg(unix)]
-fn terminal_columns() -> Option<u16> {
-    #[repr(C)]
-    struct WinSize {
-        row: u16,
-        col: u16,
-        xpixel: u16,
-        ypixel: u16,
-    }
-    extern "C" {
-        fn ioctl(fd: i32, request: std::ffi::c_ulong, ...) -> i32;
-    }
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
-    const TIOCGWINSZ: std::ffi::c_ulong = 0x4008_7468;
-    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "freebsd")))]
-    const TIOCGWINSZ: std::ffi::c_ulong = 0x5413;
-    let mut ws = WinSize { row: 0, col: 0, xpixel: 0, ypixel: 0 };
-    // SAFETY: TIOCGWINSZ writes one winsize into the struct it is given.
-    let r = unsafe { ioctl(1, TIOCGWINSZ, &mut ws as *mut WinSize) };
-    let _ = (ws.row, ws.xpixel, ws.ypixel);
-    (r == 0).then_some(ws.col)
-}
-
-#[cfg(not(unix))]
-fn terminal_columns() -> Option<u16> {
-    None
+    })))
 }
 
 /// The argv a command's handler gets for this command line, when the global

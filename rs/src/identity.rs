@@ -1,7 +1,7 @@
 //! `slack @<who> <command> …`: ts/identity.ts — splitWho, listIdentities,
 //! applyIdentity, inAgent and userSessionRefusal.
 
-use crate::config::{Config, Env, HandBack};
+use crate::config::{Config, Env};
 use crate::dotenv;
 use crate::settings::{self, Fail, Scope};
 use crate::yaml::Js;
@@ -96,23 +96,25 @@ pub fn list_identities(cfg: &Config) -> Result<Vec<(String, Identity)>, Fail> {
             let text = match settings::read_file(&settings::join(&s.dir, f)) {
                 Ok(Some(t)) => t,
                 Ok(None) | Err(Fail::Error(_)) => continue,
-                Err(Fail::HandBack) => return Err(Fail::HandBack),
             };
-            identities_from(&settings::parse(&text)?, &mut out);
+            // A file bun fails on is skipped (`catch { continue; }`).
+            let Ok(raw) = settings::parse(&text) else { continue };
+            identities_from(&raw, &mut out);
         }
     }
     Ok(out)
 }
 
-/// ts/identity.ts readEnvFile, after `~` is the home directory. `Ok(None)`:
-/// it cannot be read.
-fn read_env_file(cfg: &Config, path: &str) -> Result<Option<Vec<(String, String)>>, HandBack> {
+/// ts/identity.ts readEnvFile, after `~` is the home directory. `None`:
+/// it cannot be read. Read as `readFileSync(path, "utf8")` decodes (bytes
+/// that are not UTF-8 as U+FFFD).
+fn read_env_file(cfg: &Config, path: &str) -> Option<Vec<(String, String)>> {
     let expanded = match path.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", cfg.homedir().to_str().ok_or(HandBack)?),
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", cfg.homedir().to_string_lossy()),
         _ => path.to_string(),
     };
-    let Ok(bytes) = std::fs::read(&expanded) else { return Ok(None) };
-    let text = String::from_utf8(bytes).map_err(|_| HandBack)?;
+    let Ok(bytes) = std::fs::read(&expanded) else { return None };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
     let mut out: Vec<(String, String)> = Vec::new();
     for line in text.split('\n') {
         if let Some((k, v)) = dotenv::identity_line(line) {
@@ -122,12 +124,12 @@ fn read_env_file(cfg: &Config, path: &str) -> Result<Option<Vec<(String, String)
             }
         }
     }
-    Ok(Some(out))
+    Some(out)
 }
 
 /// ts/identity.ts applyIdentity: point the environment at identity `who`.
 /// Its kind, or the error (printed as `Error: …`, exit 2).
-pub fn apply_identity(cfg: &mut Config, who: &str, ids: &[(String, Identity)]) -> Result<Result<Kind, String>, HandBack> {
+pub fn apply_identity(cfg: &mut Config, who: &str, ids: &[(String, Identity)]) -> Result<Kind, String> {
     let mut env = cfg.env.clone();
     let r = apply_identity_to(cfg, &mut env, who, ids);
     cfg.env = env;
@@ -136,7 +138,7 @@ pub fn apply_identity(cfg: &mut Config, who: &str, ids: &[(String, Identity)]) -
 
 /// applyIdentity(who, env): the same, on `env` (a copy of `process.env`,
 /// `{ ...process.env }`) instead of the process's own.
-pub fn apply_identity_to(cfg: &Config, env: &mut Env, who: &str, ids: &[(String, Identity)]) -> Result<Result<Kind, String>, HandBack> {
+pub fn apply_identity_to(cfg: &Config, env: &mut Env, who: &str, ids: &[(String, Identity)]) -> Result<Kind, String> {
     let Some((_, id)) = ids.iter().find(|(n, _)| n == who) else {
         let mut names: Vec<&str> = ids.iter().map(|(n, _)| n.as_str()).collect();
         names.sort_unstable();
@@ -145,7 +147,7 @@ pub fn apply_identity_to(cfg: &Config, env: &mut Env, who: &str, ids: &[(String,
         } else {
             names.iter().map(|n| format!("@{n}")).collect::<Vec<_>>().join(", ")
         };
-        return Ok(Err(format!("unknown identity @{who}. Known: {known}")));
+        return Err(format!("unknown identity @{who}. Known: {known}"));
     };
     let env_file = id.env_file.as_deref().filter(|f| !f.is_empty());
     if let (Kind::User, Some(profile), None, None) = (id.kind, id.profile.as_deref().filter(|p| !p.is_empty()), id.env.as_deref(), env_file) {
@@ -153,25 +155,25 @@ pub fn apply_identity_to(cfg: &Config, env: &mut Env, who: &str, ids: &[(String,
         env.remove("SLACK_TOKEN");
         env.remove("SLACK_BOT_TOKEN");
         env.set("SLACK_HUB_IDENTITY", who);
-        return Ok(Ok(Kind::User));
+        return Ok(Kind::User);
     }
     let name = id.env.clone().unwrap_or_else(|| if id.kind == Kind::Bot { "SLACK_BOT_TOKEN" } else { "SLACK_TOKEN" }.into());
     let token = match env_file {
-        Some(file) => match read_env_file(cfg, file)? {
+        Some(file) => match read_env_file(cfg, file) {
             Some(vars) => vars.into_iter().find(|(k, _)| *k == name).map(|(_, v)| v),
-            None => return Ok(Err(format!("@{who}: cannot read {file}"))),
+            None => return Err(format!("@{who}: cannot read {file}")),
         },
         None => env.get(&name).map(str::to_string),
     };
     let Some(token) = token.filter(|t| !t.is_empty()) else {
         let where_ = env_file.map_or_else(|| " in the environment".to_string(), |f| format!(" in {f}"));
-        return Ok(Err(format!("@{who}: no {name}{where_}")));
+        return Err(format!("@{who}: no {name}{where_}"));
     };
     if id.kind == Kind::Bot && !token.starts_with("xoxb-") {
-        return Ok(Err(format!("@{who} is a bot, but {name} is not a bot token (xoxb-)")));
+        return Err(format!("@{who} is a bot, but {name} is not a bot token (xoxb-)"));
     }
     if id.kind == Kind::User && token.starts_with("xoxb-") {
-        return Ok(Err(format!("@{who} is a user, but {name} holds a bot token")));
+        return Err(format!("@{who} is a user, but {name} holds a bot token"));
     }
     if id.kind == Kind::Bot {
         env.set("SLACK_BOT_TOKEN", &token);
@@ -181,7 +183,7 @@ pub fn apply_identity_to(cfg: &Config, env: &mut Env, who: &str, ids: &[(String,
         env.remove("SLACK_BOT_TOKEN");
     }
     env.set("SLACK_HUB_IDENTITY", who);
-    Ok(Ok(id.kind))
+    Ok(id.kind)
 }
 
 /// ts/identity.ts inAgent: the first agent variable that is set (non-empty).

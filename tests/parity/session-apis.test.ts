@@ -5,21 +5,19 @@
 // cmdDrafts, cmdDraftGet, the drafts handlers, cmdLists and
 // cmdListsCreate/Add/Set/Share.
 //
-// Every case runs the binary with RUSTIFY_HANDBACK_TRACE set, so a hand-back
-// would print the trace line: an outcome equal to the TypeScript's is the
-// binary's own. Gates drop the quiet-hours clock (SLACK_QUIET_TZ=Invalid/Zone)
+// Gates drop the quiet-hours clock (SLACK_QUIET_TZ=Invalid/Zone)
 // except the cases about it, whose minute the runner normalises. A case that
 // passes the code reads it from the TypeScript's preview first.
 import { describe, expect } from "../harness.ts";
 import {
-  caseTest, ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, run, same, user,
-  type Case, type InlineFixtures, type Outcome, type Route,
+  caseTest, ENABLED, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, has, native, run, same, user,
+  type Case, type InlineFixtures, type Outcome,
 } from "./runner.ts";
 
 const QUIET = { SLACK_QUIET_TZ: "Invalid/Zone" };
 const SESSION = { SLACK_TOKEN: "xoxc-session", SLACK_COOKIE: "xoxd-c" };
 
-/** TypeScript and binary on one case; the binary must not hand back. */
+/** TypeScript and binary on one case. */
 function sessionParity(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED)(title, () => {
     for (const c of cases) {
@@ -27,7 +25,7 @@ function sessionParity(title: string, cases: Case[]): void {
         const tsOut = await run(TS_IMPL, c);
         c.check?.(tsOut);
         expect(tsOut.signal).toBeNull();
-        const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
+        const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT });
         dump(c.name, { ts: tsOut, rs: rsOut });
         same(rsOut, tsOut);
       });
@@ -58,7 +56,7 @@ function confirmed(title: string, cases: Case[]): void {
         const cc = q({ ...c, args: [...c.args, `--code=${code}`] });
         const tsOut = await run(TS_IMPL, cc);
         c.check?.(tsOut);
-        const rsOut = await run(RS_IMPL, cc, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
+        const rsOut = await run(RS_IMPL, cc, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT });
         dump(c.name, { ts: tsOut, rs: rsOut });
         same(rsOut, tsOut);
       });
@@ -161,6 +159,9 @@ const TODOS_GATE: Case[] = [
   // --due through schedule.rs's parsePostAt/fmtPostAt port: the gate's `Due:` line.
   { name: "todos add --due <unix>: the gate's due line", args: ["todos", "add", LINK1, "--due", "1800000000"], env: { ...SESSION, ...QUIET }, fixtures: WRITE, check: all(exits(1), has("stdout", "  Due:    ")) },
   { name: "todos add --due <ISO>: parsed as the JavaScript does", args: ["todos", "add", LINK1, "--due", "2026-11-01T18:00"], env: { ...SESSION, ...QUIET }, fixtures: WRITE, check: has("stdout", "  Due:    2026-11-01 18:00:00") },
+  // --due as `new Date(…)` reads it beyond ISO 8601 (rs/src/js_date.rs).
+  { name: "todos add --due Dec 25 2026 10:00 PM", args: ["todos", "add", LINK1, "--due", "Dec 25 2026 10:00 PM"], env: { ...SESSION, ...QUIET }, fixtures: WRITE, check: has("stdout", "  Due:    2026-12-25 22:00:00 GMT+9") },
+  { name: "todos add --due 12/25/2026", args: ["todos", "add", LINK1, "--due", "12/25/2026"], env: { ...SESSION, ...QUIET }, fixtures: WRITE, check: has("stdout", "  Due:    2026-12-25 00:00:00 GMT+9") },
   { name: "todos add --due <ISO with Z>", args: ["todos", "add", LINK1, "--due", "2026-11-01T09:00:00Z"], env: { ...SESSION, ...QUIET }, fixtures: WRITE, check: has("stdout", "  Due:    ") },
   { name: "todos edit --due <ISO>", args: ["todos", "edit", LINK1, "--due", "2026-11-01 18:00"], env: { ...SESSION, ...QUIET }, fixtures: HAVE(), check: has("stdout", "  Due:    ") },
   { name: "todos add: the preview", args: ["todos", "add", LINK1], env: SESSION, fixtures: WRITE, check: all(exits(1), has("stdout", "  Action: add as a to-do"), has("stderr", "Rerun with --code="), notWritten("saved.add")) },
@@ -319,6 +320,8 @@ const LISTS_READ: Case[] = [
   { name: "lists <url> --json -l 2", args: ["lists", `https://acme.slack.com/lists/${LIST_ID}`, "--json", "-l", "2"], env: SESSION, fixtures: LISTS },
   { name: "lists: paged up to the limit", args: ["lists", LIST_ID, "--limit", "3"], env: SESSION, fixtures: { ...LISTS, "lists.records.list": { __sequence: [{ ok: true, records: RECORDS.slice(0, 2), response_metadata: { next_cursor: "n1" } }, { ok: true, items: RECORDS.slice(2), response_metadata: { next_cursor: "n2" } }, { ok: true, records: [] }] } }, check: body("lists.records.list", "token=xoxc-session&list_id=F0000LIST1&limit=200") },
   { name: "lists: a negative limit", args: ["lists", LIST_ID, "--limit", "-1"], env: SESSION, fixtures: LISTS },
+  // Given twice: NaN, which reads every page and slices to nothing (rs/src/cli.rs number).
+  { name: "lists: a limit given twice", args: ["lists", LIST_ID, "-l", "1", "-l", "2"], env: SESSION, fixtures: LISTS },
   { name: "lists: not a list", args: ["lists", "https://acme.slack.com/archives/C1"], env: SESSION, fixtures: LISTS, check: all(exits(1), has("stderr", "Not a list ID or list URL: https://acme.slack.com/archives/C1\nExpected F…"), noRequests) },
   { name: "lists: the session refuses", args: ["lists", LIST_ID], fixtures: { "lists.records.list": { ok: false, error: "not_authed" } }, check: has("stderr", "lists.records.list requires a desktop app session token") },
   { name: "lists: missing_scope, friendly", args: ["lists", LIST_ID], env: SESSION, fixtures: { "lists.records.list": { ok: false, error: "missing_scope" } }, check: has("stderr", "Error: token lacks the the required scope (needed for lists.records.list)") },
@@ -383,6 +386,15 @@ const MORE: Case[] = [
 
 sessionParity("parity: todos ls", TODOS_LS);
 sessionParity("parity: todos write gates", TODOS_GATE);
+// A --due past what a Date holds: the TypeScript's fmtPostAt dies on Intl's
+// RangeError, under bun's uncaught-error report; the binary says it in one
+// line, before any write.
+native("native: todos --due past what a Date holds", [
+  {
+    name: "todos add --due 99999999999999", args: ["todos", "add", LINK1, "--due", "99999999999999"], env: { ...SESSION, ...QUIET }, fixtures: WRITE,
+    expect: (o) => expect({ stdout: o.stdout, stderr: o.stderr, exit: o.exit, writes: o.requests.filter((r) => r.method.startsWith("saved.") && r.method !== "saved.list").length }).toEqual({ stdout: "", stderr: "RangeError: date value is not finite in DateTimeFormat format()\n", exit: 1, writes: 0 }),
+  },
+]);
 sessionParity("parity: todos write gates with the clock", TODOS_CLOCK);
 confirmed("parity: todos writes", TODOS_WRITTEN);
 sessionParity("parity: drafts reads", DRAFTS_READ);
@@ -392,11 +404,23 @@ confirmed("parity: drafts written", DRAFTS_WRITTEN);
 sessionParity("parity: lists reads", LISTS_READ);
 sessionParity("parity: session APIs, more", MORE);
 sessionParity("parity: lists gates", LISTS_GATE);
+// The RegExp a mention id makes, as JavaScript builds it (here, one it cannot).
+sessionParity("parity: drafts, what JavaScript itself decides", [
+  { name: "drafts: a mention id the TypeScript makes a RegExp of", args: ["drafts"], env: SESSION, fixtures: { ...DRAFTS, "drafts.list": { ok: true, drafts: [{ id: "x", text: "hi <@U0000000(1>" }] } } },
+]);
 confirmed("parity: lists written", LISTS_WRITTEN);
 
-// What still goes to the JavaScript.
-const HANDED_BACK: Route[] = [
-  { name: "todos: two undated items with a ts that is no number", args: ["todos"], env: SESSION, fixtures: { "saved.list": saved([item(C1, "x"), item(C1, "1.0")]) }, requests: "some" },
-  { name: "drafts: a mention id the TypeScript makes a RegExp of", args: ["drafts"], env: SESSION, fixtures: { ...DRAFTS, "drafts.list": { ok: true, drafts: [{ id: "x", text: "hi <@U0000000(1>" }] } }, requests: "some" },
-];
-handedBack("parity: session APIs handed back", HANDED_BACK);
+
+// sortTodos with a ts that is no number: the comparator's NaN is 0 (equal)
+// to Array.prototype.sort, and both sorts are stable.
+sessionParity("parity: todos, a ts that is no number", [
+  { name: "todos: two undated items with a ts that is no number", args: ["todos", "--json"], env: SESSION, fixtures: { "saved.list": saved([item(C1, "x"), item(C1, "1.0")]) }, check: exits(0) },
+  { name: "todos: undated items around one with no number", args: ["todos", "--json"], env: SESSION, fixtures: { "saved.list": saved([item(C1, "2.0"), item(C1, "x"), item(C1, "3.0"), item(C1, "1.0", { date_due: 1800000000 })]) }, check: exits(0) },
+]);
+
+// The plain List writes: a cell set by --set, and a share with users.
+confirmed("parity: lists set and share, written", [
+  { name: "lists set: --set, written", args: ["lists", "set", LIST_ID, "Rec001", "--set", "Points=12", "--set", "状態=done"], env: BOT_ENV, fixtures: LISTS, check: all(exits(0), has("stdout", "✓ Updated row Rec001\n"), body("slackLists.items.update", '{"list_id":"F0000LIST1","cells":[{"row_id":"Rec001","column_id":"Col003","number":[12]},{"row_id":"Rec001","column_id":"Col002","select":["Opt2"]}]}')) },
+  { name: "lists share --user: written", args: ["lists", "share", LIST_URL, "--user", "U00000001", "--user", "U00000002"], env: BOT_ENV, fixtures: LISTS, check: all(exits(0), has("stdout", "✓ Granted write on F0000LIST1 to U00000001, U00000002\n"), body("slackLists.access.set", '{"list_id":"F0000LIST1","access_level":"write","user_ids":["U00000001","U00000002"]}')) },
+  { name: "lists share --user --level owner: written", args: ["lists", "share", LIST_ID, "--user", "U00000001", "--level", "owner"], env: BOT_ENV, fixtures: LISTS, check: all(exits(0), body("slackLists.access.set", '"access_level":"owner","user_ids":["U00000001"]')) },
+]);

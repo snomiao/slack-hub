@@ -3,22 +3,19 @@
 //! and the workspace lockfiles (ts/profiles.ts), and the `.slack-hub/` scope
 //! (ts/scope.ts).
 //!
-//! Some states make the JavaScript fail with its runtime's own words (a
-//! profiles.json that is not JSON, a lockfile that is a directory) or depend on
-//! what this port does not read (bunfig.toml, a .env form bun's parser has not
-//! been shown to read like rs/src/dotenv.rs). For those, `Config::load`
-//! returns `HandBack`: the invocation goes to the JavaScript, which is exact
-//! by definition. settings.yml is rs/src/settings.rs's.
+//! A state the TypeScript fails on (a profiles.json that is not JSON, once a
+//! profile is asked for; a lockfile that is a directory) ends the command with the message its
+//! runtime gives, exit 1. What only bun reads (bunfig.toml, BUN_OPTIONS) is
+//! not read here: it configures bun, which does not run. settings.yml is
+//! rs/src/settings.rs's.
 
 use crate::dotenv::{self, cli_line as env_line};
 use crate::js;
+use crate::project_env::{self, ProjectEnv};
 use serde_json::{Map, Value};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-
-/// The invocation has to be answered by the JavaScript.
-#[derive(Debug, PartialEq)]
-pub struct HandBack;
 
 /// `process.env`: the environment, then the dotenv files' values for keys it
 /// did not have. A clone is `{ ...process.env }`.
@@ -28,6 +25,11 @@ pub struct Env {
 }
 
 impl Env {
+    /// Whether both hold the same variables.
+    pub fn equals(&self, other: &Env) -> bool {
+        self.vars == other.vars
+    }
+
     fn from_process() -> Env {
         Env {
             vars: std::env::vars_os()
@@ -50,9 +52,11 @@ impl Env {
         self.get(key).filter(|v| !v.is_empty())
     }
 
-    /// `key in process.env`: inherited Object.prototype members count as present.
+    /// `key in process.env`: inherited Object.prototype members count as
+    /// present, and so does `TZ` under bun, set or not: ts/cli.ts's dotenv
+    /// files never set it.
     fn has(&self, key: &str) -> bool {
-        PROTO_KEYS.contains(&key) || self.vars.iter().any(|(k, _)| Env::same(k, key))
+        PROTO_KEYS.contains(&key) || key == "TZ" || self.vars.iter().any(|(k, _)| Env::same(k, key))
     }
 
     /// `process.env[key] = value`.
@@ -81,13 +85,6 @@ const PROTO_KEYS: &[&str] = &[
     "toString", "valueOf", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__",
 ];
 
-/// Proxy and certificate settings. bun's fetch and Rust's HTTP client do not
-/// read them the same way (or at all, when only a dotenv file sets them).
-const NET_VARS: &[&str] = &[
-    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
-    "NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED", "NODE_USE_SYSTEM_CA", "SSL_CERT_FILE", "SSL_CERT_DIR",
-];
-
 /// One profile of profiles.json, as far as reading a token needs it.
 #[derive(Clone)]
 pub struct Profile {
@@ -95,6 +92,15 @@ pub struct Profile {
     pub cookie: Option<String>,
     identity: Option<String>,
     team_id: Option<Value>,
+}
+
+/// profiles.json, as far as reading a token needs it.
+#[derive(Default)]
+struct Profiles {
+    /// Profiles in the order `Object.keys` lists them.
+    list: Vec<(String, Profile)>,
+    /// `users`: identity → shared cookie.
+    users: Map<String, Value>,
 }
 
 pub struct Config {
@@ -109,10 +115,12 @@ pub struct Config {
     dotenv_source: Vec<(String, String)>,
     /// ts/cli.ts globalDotenvValue: every value a global dotenv file holds.
     global_dotenv_values: Vec<(String, String, String)>,
-    /// Profiles in the order `Object.keys` lists them.
-    profiles: Vec<(String, Profile)>,
-    /// profiles.json's `users`: identity → shared cookie.
-    users: Map<String, Value>,
+    /// Where the working directory's .env files would send requests: kept
+    /// apart, never in `env`.
+    project: ProjectEnv,
+    /// profiles.json, read when something first asks for a profile: a file
+    /// that cannot be used stops only the commands that need it.
+    profiles: OnceCell<Result<Profiles, String>>,
     warned: Cell<bool>,
     /// ts/profiles.ts tokenSource(): where resolveToken's last answer came
     /// from, by name: (name, from the environment, profiles it won over).
@@ -121,24 +129,62 @@ pub struct Config {
     auth_source: RefCell<Option<String>>,
     token_note_shown: Cell<bool>,
     cookie_memo: RefCell<Option<Option<String>>>,
+    /// A lockfile the cookie lookup could not read: the TypeScript reads it
+    /// later, in the handler, so the command ends there (`prepare_cli_token`).
+    unread_lockfile: RefCell<Option<String>>,
 }
 
-fn read_text(path: &Path) -> Result<String, HandBack> {
-    std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|_| HandBack)
+fn read_text(path: &Path) -> Option<String> {
+    std::fs::read(path).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// `readFileSync(path, "utf8")`, or the message node's error has.
+fn read_or_message(path: &Path) -> Result<String, String> {
+    std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| read_error(path, &e))
+}
+
+/// The message of the error `readFileSync` throws for `e`.
+pub fn read_error(path: &Path, e: &std::io::Error) -> String {
+    if path.is_dir() {
+        return "EISDIR: illegal operation on a directory, read".into();
+    }
+    match e.kind() {
+        std::io::ErrorKind::PermissionDenied => format!("EACCES: permission denied, open '{}'", path.display()),
+        std::io::ErrorKind::NotFound => format!("ENOENT: no such file or directory, open '{}'", path.display()),
+        _ => format!("EIO: i/o error, read '{}'", path.display()),
+    }
+}
+
+/// An error the TypeScript throws out of main(): its message, exit 1.
+fn fatal(message: &str) -> ! {
+    crate::out::err(message);
+    crate::out::exit(1)
+}
+
+/// libuv's uv_os_homedir without HOME: the user's record in the system.
+#[cfg(unix)]
+fn system_home() -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    // SAFETY: getpwuid's record is read at once, before any other call
+    // that could reuse it; this runs once, at start, on the main thread.
+    unsafe {
+        let pw = libc::getpwuid(libc::getuid());
+        if pw.is_null() || (*pw).pw_dir.is_null() {
+            return None;
+        }
+        let dir = std::ffi::CStr::from_ptr((*pw).pw_dir).to_bytes();
+        (!dir.is_empty()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(dir)))
+    }
+}
+
+#[cfg(not(unix))]
+fn system_home() -> Option<PathBuf> {
+    std::env::home_dir().filter(|h| !h.as_os_str().is_empty())
 }
 
 /// `existsSync`: follows symlinks; a broken one does not exist.
 fn exists(path: &Path) -> bool {
     path.exists()
-}
-
-/// `fs.readFileSync` would throw on this existing path (a directory, no access).
-fn unreadable(path: &Path) -> bool {
-    exists(path) && std::fs::File::open(path).and_then(|f| f.metadata()).map_or(true, |m| !m.is_file())
-}
-
-fn proto_key(name: &str) -> bool {
-    PROTO_KEYS.contains(&name)
 }
 
 /// ts/profiles.ts readEnvFile: every read error is "no values"; a key seen
@@ -147,7 +193,7 @@ fn read_env_file(path: &Path) -> Vec<(String, String)> {
     if !exists(path) {
         return Vec::new();
     }
-    let Ok(text) = read_text(path) else { return Vec::new() };
+    let Some(text) = read_text(path) else { return Vec::new() };
     let mut out: Vec<(String, String)> = Vec::new();
     for raw in text.split('\n') {
         if let Some((k, v)) = env_line(raw) {
@@ -164,6 +210,12 @@ fn first_value(vars: &[(String, String)], keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|key| vars.iter().find(|(k, v)| k == key && !v.is_empty()).map(|(_, v)| v.clone()))
 }
 
+/// Whether `path` is one of `paths`, however either is spelled.
+fn same_path(paths: &[PathBuf], path: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    paths.iter().any(|p| p == path || matches!((real(p), real(path)), (Some(a), Some(b)) if a == b))
+}
+
 /// ts/brand.ts preferExisting.
 fn prefer_existing(path: PathBuf, legacy: PathBuf) -> PathBuf {
     if !exists(&path) && exists(&legacy) { legacy } else { path }
@@ -175,46 +227,36 @@ fn path_text(p: &Path) -> String {
 }
 
 impl Config {
-    /// `load`, then `check_workspace`.
-    #[allow(dead_code)] // For handlers on their way to main.rs' NATIVE table.
-    pub fn load_for(workspace: Option<&str>) -> Result<Config, HandBack> {
-        let cfg = Config::load()?;
-        cfg.check_workspace(workspace)?;
-        Ok(cfg)
-    }
-
-    /// For commands that name a workspace without the middleware resolving it
-    /// (auth, relay): a `-w` the profile lookup cannot answer as the
-    /// JavaScript does is handed back.
-    pub fn check_workspace(&self, workspace: Option<&str>) -> Result<(), HandBack> {
-        if let Some(w) = workspace {
-            self.lookup(w)?;
-        }
-        Ok(())
-    }
-
     /// ts/cli.ts main() before yargs: the environment bun gives the script,
-    /// then loadDotenvFiles. `HandBack` for what only the JavaScript can answer.
-    pub fn load() -> Result<Config, HandBack> {
+    /// then loadDotenvFiles.
+    pub fn load() -> Config {
         let mut start_env = Env::from_process();
-        // Options bun reads before the script: they can change what runs.
-        if start_env.get("BUN_OPTIONS").is_some() {
-            return Err(HandBack);
-        }
-        let homedir = if cfg!(windows) { start_env.truthy("USERPROFILE") } else { start_env.truthy("HOME") }.map(PathBuf::from).ok_or(HandBack)?;
-        let cwd = std::env::current_dir().map_err(|_| HandBack)?;
-        if exists(&cwd.join("bunfig.toml")) {
-            return Err(HandBack);
-        }
-        let from_bun = {
-            let shell = &start_env;
-            dotenv::bun_env(&cwd, &|k| shell.get(k).map(str::to_string))?
+        // os.homedir(): HOME (USERPROFILE on Windows), else the system's
+        // record of the user.
+        let homedir = if cfg!(windows) { start_env.truthy("USERPROFILE") } else { start_env.truthy("HOME") }
+            .map(PathBuf::from)
+            .or_else(system_home)
+            .unwrap_or_else(|| PathBuf::from("/"));
+        let cwd = match std::env::current_dir() {
+            Ok(cwd) => cwd,
+            Err(e) => fatal(&format!("ENOENT: no such file or directory, uv_cwd ({e})")),
         };
-        start_env.vars.extend(from_bun);
-        let mut env = Env { vars: start_env.vars.clone() };
         // ts/cli.ts loadDotenvFiles: the global files, then the project's; the
         // first value of a key wins, and the process's own value beats them all.
         let global = [homedir.join(".slack-cli").join(".env.local"), homedir.join(".config").join("slack-cli").join(".env")];
+        let mut project = ProjectEnv::default();
+        for v in dotenv::bun_env_by_file(&cwd, &start_env.vars) {
+            let path = cwd.join(v.file);
+            let own = same_path(&global, &path);
+            if project_env::routes(&v.key) && !own {
+                project.add(&path, &v.key, v.literal.then_some(&v.value));
+            } else if project_env::programs(&v.key) && !own {
+                project.add_program(&path, &v.key);
+            } else if v.literal || own || !project_env::labels(&v.key) {
+                start_env.vars.push((v.key, v.value));
+            }
+        }
+        let mut env = Env { vars: start_env.vars.clone() };
         let dotenvs = [global[0].clone(), global[1].clone(), cwd.join(".slack-cli").join(".env.local"), cwd.join(".env.local"), cwd.join(".env")];
         let mut dotenv_source = Vec::new();
         let mut global_dotenv_values = Vec::new();
@@ -222,55 +264,43 @@ impl Config {
             if !exists(path) {
                 continue;
             }
-            let text = read_text(path)?;
+            let text = read_or_message(path).unwrap_or_else(|m| fatal(&m));
             for raw in text.split('\n') {
                 if let Some((k, v)) = env_line(raw) {
                     if global.contains(path) {
                         global_dotenv_values.push((k.to_string(), path_text(path), v.to_string()));
                     }
-                    if !env.has(k) {
+                    if project_env::routes(k) && !same_path(&global, path) {
+                        if !env.has(k) && !project.has(k) {
+                            project.add(path, k, Some(v));
+                        }
+                    } else if project_env::programs(k) && !same_path(&global, path) {
+                        if !env.has(k) && !project.has_program(k) {
+                            project.add_program(path, k);
+                        }
+                    } else if !env.has(k) {
                         env.vars.push((k.to_string(), v.to_string()));
                         dotenv_source.push((k.to_string(), path_text(path)));
                     }
                 }
             }
         }
-        if NET_VARS.iter().any(|k| env.get(k).is_some()) {
-            return Err(HandBack);
-        }
-        // Where ICU takes its time zone data from (bun's own ICU and Apple's
-        // alike), in place of the data rs/src/tz.rs was compared with.
-        if env.get("ICU_TIMEZONE_FILES_DIR").is_some() {
-            return Err(HandBack);
-        }
-        let mut cfg = Config {
+        Config {
             start_env,
             env,
             cwd,
             homedir,
             dotenv_source,
             global_dotenv_values,
-            profiles: Vec::new(),
-            users: Map::new(),
+            project,
+            profiles: OnceCell::new(),
             warned: Cell::new(false),
             token_source: RefCell::new(None),
             auth_source: RefCell::new(None),
             token_note_shown: Cell::new(false),
             cookie_memo: RefCell::new(None),
-        };
-        cfg.load_profiles()?;
-        for lock in [cfg.local_lockfile(), cfg.global_lockfile()] {
-            if unreadable(&lock) {
-                return Err(HandBack);
-            }
+            unread_lockfile: RefCell::new(None),
         }
-        let cache = cfg.home().join(".config").join("slack-cli").join("cache.json");
-        if exists(&cache) {
-            if let Ok(text) = read_text(&cache) {
-                serde_json::from_str::<Value>(&text).map_err(|_| HandBack)?;
-            }
-        }
-        Ok(cfg)
     }
 
     /// A configuration with exactly these environment variables and nothing
@@ -286,13 +316,14 @@ impl Config {
             homedir: nowhere,
             dotenv_source: Vec::new(),
             global_dotenv_values: Vec::new(),
-            profiles: Vec::new(),
-            users: Map::new(),
+            project: ProjectEnv::default(),
+            profiles: OnceCell::new(),
             warned: Cell::new(false),
             token_source: RefCell::new(None),
             auth_source: RefCell::new(None),
             token_note_shown: Cell::new(false),
             cookie_memo: RefCell::new(None),
+            unread_lockfile: RefCell::new(None),
         }
     }
 
@@ -335,72 +366,115 @@ impl Config {
         self.home().join(".slack-cli").join("workspace")
     }
 
-    /// profiles.json, accepted only in the shape the TypeScript reads without
-    /// tripping over it.
-    fn load_profiles(&mut self) -> Result<(), HandBack> {
-        let path = self.profiles_path();
-        if !exists(&path) {
-            return Ok(());
+    /// The environment for a request to the Slack API that carries these
+    /// credentials (ts/projectEnv.ts): `env`, and what a .env file of the
+    /// working directory says about routes when it holds them all itself.
+    pub fn api_env(&self, credentials: &[&str]) -> Env {
+        self.project.env_for(&self.env, credentials, |k| k != "SLACK_RELAY_URL")
+    }
+
+    /// `api_env` for the relay, whose credential is its own token.
+    pub fn relay_env(&self, token: &str) -> Env {
+        self.project.env_for(&self.env, &[token], |k| k != "SLACK_API_BASE")
+    }
+
+    /// Before `ay` is started: says, once, that a name for it in a .env file of
+    /// the working directory was left out.
+    pub fn programs_ignored(&self) {
+        self.project.programs_ignored();
+    }
+
+    /// The environment of a process this one starts: `process.env`, marked
+    /// (update_check::mark_vars) with what in it is not the user's own.
+    pub fn child_vars(&self) -> Vec<(OsString, OsString)> {
+        let mut vars: Vec<(OsString, OsString)> = self.env.vars().filter(|(k, _)| *k != "UPDATES_ENV").map(|(k, v)| (k.into(), v.into())).collect();
+        if let Some((name, value)) = crate::update_check::mark_vars(vars.iter().cloned()) {
+            vars.push((name.into(), value.into()));
         }
-        let text = read_text(&path)?;
-        let store: Value = serde_json::from_str(&text).map_err(|_| HandBack)?;
-        let Value::Object(top) = store else { return Err(HandBack) };
-        let Some(Value::Object(profiles)) = top.get("profiles") else { return Err(HandBack) };
-        for name in js::key_order(profiles) {
-            let Value::Object(p) = &profiles[name.as_str()] else { return Err(HandBack) };
-            let Some(Value::String(token)) = p.get("token") else { return Err(HandBack) };
-            let string_or_absent = |k: &str| -> Result<Option<String>, HandBack> {
-                match p.get(k) {
-                    None => Ok(None),
-                    Some(Value::String(s)) => Ok(Some(s.clone())),
-                    Some(_) => Err(HandBack),
+        vars
+    }
+
+    /// profiles.json as ts/profiles.ts load() reads it, once; `Err` is the
+    /// message it throws. A token is `String(token)`, a cookie or identity
+    /// that is not a string is none.
+    fn read_profiles(&self) -> Result<&Profiles, String> {
+        self.profiles
+            .get_or_init(|| {
+                let path = self.profiles_path();
+                if !exists(&path) {
+                    return Ok(Profiles::default());
                 }
-            };
-            let profile = Profile {
-                token: token.clone(),
-                cookie: string_or_absent("cookie")?,
-                identity: string_or_absent("identity")?,
-                team_id: p.get("teamId").cloned(),
-            };
-            self.profiles.push((name.clone(), profile));
-        }
-        match top.get("users") {
-            None | Some(Value::Null) => {}
-            Some(Value::Object(users)) => {
-                for v in users.values() {
-                    if let Value::Object(u) = v {
-                        if !matches!(u.get("cookie"), None | Some(Value::String(_))) {
-                            return Err(HandBack);
+                let store = crate::profiles_write::parse_store(&path, &read_or_message(&path)?)?;
+                let string = |p: &Value, k: &str| match p.get(k) {
+                    Some(Value::String(s)) => Some(s.clone()),
+                    _ => None,
+                };
+                let mut out = Profiles::default();
+                if let Some(Value::Object(m)) = store.get("profiles") {
+                    for name in js::key_order(m) {
+                        let p = &m[name.as_str()];
+                        let token = match p.get("token") {
+                            Some(Value::String(s)) => s.clone(),
+                            Some(v) => js::to_string(Some(v)),
+                            None => "undefined".into(),
+                        };
+                        out.list.push((name.clone(), Profile { token, cookie: string(p, "cookie"), identity: string(p, "identity"), team_id: p.get("teamId").cloned() }));
+                    }
+                }
+                if let Some(Value::Object(users)) = store.get("users") {
+                    out.users = users.clone();
+                    for v in out.users.values_mut() {
+                        if let Value::Object(u) = v {
+                            if !matches!(u.get("cookie"), None | Some(Value::String(_))) {
+                                u.remove("cookie");
+                            }
                         }
                     }
                 }
-                self.users = users.clone();
-            }
-            Some(_) => return Err(HandBack),
-        }
-        Ok(())
+                Ok(out)
+            })
+            .as_ref()
+            .map_err(Clone::clone)
     }
 
-    /// `profiles[name]`. A name that only an inherited member answers to would
-    /// make the TypeScript use `undefined` as the token.
-    fn lookup(&self, name: &str) -> Result<Option<&Profile>, HandBack> {
-        match self.profiles.iter().find(|(n, _)| n == name) {
-            Some((_, p)) => Ok(Some(p)),
-            None if proto_key(name) => Err(HandBack),
-            None => Ok(None),
-        }
+    /// `load()` where its error ends the command.
+    fn profiles(&self) -> &Profiles {
+        self.read_profiles().unwrap_or_else(|m| fatal(&m))
+    }
+
+    /// `profiles[name]`. A name only an inherited member answers to (`constructor`)
+    /// is no profile here.
+    fn lookup(&self, name: &str) -> Option<&Profile> {
+        self.profiles().list.iter().find(|(n, _)| n == name).map(|(_, p)| p)
     }
 
     fn names(&self) -> String {
-        self.profiles.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")
+        self.profiles().list.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")
     }
 
-    /// ts/profiles.ts readLockfile.
+    /// ts/profiles.ts readLockfile. One that cannot be read (a directory)
+    /// ends the command with readFileSync's message, as there.
     fn read_lockfile(&self, path: &Path) -> Option<String> {
         if !exists(path) {
             return None;
         }
-        let text = read_text(path).ok()?;
+        let text = read_or_message(path).unwrap_or_else(|m| fatal(&m));
+        let t = js::trim(&text);
+        (!t.is_empty()).then(|| t.to_string())
+    }
+
+    /// `read_lockfile` for the cookie lookup: an error is kept for later.
+    fn read_lockfile_later(&self, path: &Path) -> Option<String> {
+        if !exists(path) {
+            return None;
+        }
+        let text = match read_or_message(path) {
+            Ok(t) => t,
+            Err(m) => {
+                self.unread_lockfile.borrow_mut().get_or_insert(m);
+                return None;
+            }
+        };
         let t = js::trim(&text);
         (!t.is_empty()).then(|| t.to_string())
     }
@@ -429,19 +503,25 @@ impl Config {
     }
 
     /// ts/profiles.ts resolveToken. `Err` is the error's message.
-    pub fn resolve_token(&self, workspace: Option<&str>) -> Result<Result<String, String>, HandBack> {
-        let not_found = |w: &str| format!("Workspace \"{w}\" not found. Available: {}", if self.profiles.is_empty() { "(none)".into() } else { self.names() });
+    pub fn resolve_token(&self, workspace: Option<&str>) -> Result<String, String> {
+        self.read_profiles()?;
+        let not_found = |w: &str| format!("Workspace \"{w}\" not found. Available: {}", if self.profiles().list.is_empty() { "(none)".into() } else { self.names() });
         // srcd(): the answer, with where it came from.
         let src = |t: String, name: String, env: bool, shadowed: bool| -> String {
             *self.token_source.borrow_mut() = Some((name, env, shadowed));
             t
         };
-        let has_profiles = !self.profiles.is_empty();
+        let has_profiles = !self.profiles().list.is_empty();
         if let Some(w) = workspace.filter(|w| !w.is_empty()) {
-            return Ok(self.lookup(w)?.map(|p| src(p.token.clone(), format!("profile \"{w}\" (--workspace)"), false, false)).ok_or_else(|| not_found(w)));
+            // profiles["constructor"] is a function: its `token` is undefined,
+            // which the middleware then calls startsWith on.
+            if PROTO_KEYS.contains(&w) && self.profiles().list.iter().all(|(n, _)| n != w) {
+                return Err("undefined is not an object (evaluating 'active.startsWith')".into());
+            }
+            return self.lookup(w).map(|p| src(p.token.clone(), format!("profile \"{w}\" (--workspace)"), false, false)).ok_or_else(|| not_found(w));
         }
         if let Some(t) = self.env.truthy("SLACK_TOKEN") {
-            return Ok(Ok(src(t.to_string(), "SLACK_TOKEN".into(), true, has_profiles)));
+            return Ok(src(t.to_string(), "SLACK_TOKEN".into(), true, has_profiles));
         }
         let bot = self.env.get("SLACK_BOT_TOKEN");
         let legacy_xoxp = self.env.get("SLACK_MCP_XOXP_TOKEN");
@@ -449,7 +529,7 @@ impl Config {
         if let Some(t) = legacy.filter(|t| !t.is_empty()) {
             if !has_profiles {
                 let name = if bot.is_some_and(|b| !b.is_empty()) { "SLACK_BOT_TOKEN" } else { "SLACK_MCP_XOXP_TOKEN" };
-                return Ok(Ok(src(t.to_string(), name.into(), true, false)));
+                return Ok(src(t.to_string(), name.into(), true, false));
             }
         }
         let legacy_user = [bot, legacy_xoxp].into_iter().flatten().find(|t| !t.is_empty() && !t.starts_with("xoxb-"));
@@ -464,30 +544,30 @@ impl Config {
             }
         }
         if let Some(t) = self.walk_dir_env(&["SLACK_TOKEN"]) {
-            return Ok(Ok(src(t, "SLACK_TOKEN (from an env file above the current directory)".into(), true, has_profiles)));
+            return Ok(src(t, "SLACK_TOKEN (from an env file above the current directory)".into(), true, has_profiles));
         }
         if let Some(sel) = self.env.truthy("SLACK_WORKSPACE") {
-            return Ok(self.lookup(sel)?.map(|p| src(p.token.clone(), format!("profile \"{sel}\" (SLACK_WORKSPACE)"), false, false)).ok_or_else(|| not_found(sel)));
+            return self.lookup(sel).map(|p| src(p.token.clone(), format!("profile \"{sel}\" (SLACK_WORKSPACE)"), false, false)).ok_or_else(|| not_found(sel));
         }
         if let Some(local) = self.read_lockfile(&self.local_lockfile()) {
-            return Ok(self
-                .lookup(&local)?
+            return self
+                .lookup(&local)
                 .map(|p| src(p.token.clone(), format!("profile \"{local}\" (.slack-cli/workspace)"), false, false))
-                .ok_or_else(|| format!("Workspace \"{local}\" (from .slack-cli/workspace) not found in profiles.")));
+                .ok_or_else(|| format!("Workspace \"{local}\" (from .slack-cli/workspace) not found in profiles."));
         }
         if let Some(global) = self.read_lockfile(&self.global_lockfile()) {
-            return Ok(self
-                .lookup(&global)?
+            return self
+                .lookup(&global)
                 .map(|p| src(p.token.clone(), format!("profile \"{global}\" (~/.slack-cli/workspace)"), false, false))
-                .ok_or_else(|| format!("Workspace \"{global}\" (from ~/.slack-cli/workspace) not found in profiles.")));
+                .ok_or_else(|| format!("Workspace \"{global}\" (from ~/.slack-cli/workspace) not found in profiles."));
         }
         if has_profiles {
-            return Ok(Err(format!(
+            return Err(format!(
                 "Workspace not selected ({} available).\n  Select locally:  slack auth use <name>          (writes .slack-cli/workspace)\n  Select globally: slack auth use -g <name>       (writes ~/.slack-cli/workspace)",
                 self.names()
-            )));
+            ));
         }
-        Ok(Err("No Slack token found.\n  Run one of:\n    slack auth login          — interactive wizard (desktop / browser / token / new app)\n    slack auth login chrome   — import workspaces from Chrome (all platforms)\n    slack auth cookie         — attach the xoxd cookie from Chrome (macOS/Windows)\n    slack auth firefox        — attach the xoxd cookie from Firefox (all platforms)\n    slack auth token --token xoxp-...   — paste an existing token\n  Or set SLACK_TOKEN=xoxp-... in .slack-hub/.env.local".into()))
+        Err("No Slack token found.\n  Run one of:\n    slack auth login          — interactive wizard (desktop / browser / token / new app)\n    slack auth login chrome   — import workspaces from Chrome (all platforms)\n    slack auth cookie         — attach the xoxd cookie from Chrome (macOS/Windows)\n    slack auth firefox        — attach the xoxd cookie from Firefox (all platforms)\n    slack auth token --token xoxp-...   — paste an existing token\n  Or set SLACK_TOKEN=xoxp-... in .slack-hub/.env.local".into())
     }
 
     /// ts/cli.ts main()'s `tok(argv)`, which a handler calls for the user
@@ -496,7 +576,7 @@ impl Config {
     /// note when an environment token wins over profiles.json. An identity
     /// (`slack @who`) put the token there on purpose: it is named as such.
     pub fn prepare_cli_token(&self, workspace: Option<&str>) {
-        if !matches!(self.resolve_token(workspace), Ok(Ok(_))) {
+        if self.resolve_token(workspace).is_err() {
             return;
         }
         let Some((name, is_env, shadowed)) = self.token_source.borrow().clone() else { return };
@@ -512,6 +592,9 @@ impl Config {
             crate::out::err(&format!("note: using {label}{cookie}, which overrides profiles.json ({}); unset it or pass --workspace <name> to use a profile", self.names()));
         }
         *self.auth_source.borrow_mut() = Some(label);
+        if let Some(m) = self.unread_lockfile.borrow_mut().take() {
+            fatal(&m);
+        }
     }
 
     /// ts/slack.ts authSourceHint: after an auth failure, which credential
@@ -535,12 +618,12 @@ impl Config {
         if name.is_empty() {
             return None;
         }
-        let (_, p) = self.profiles.iter().find(|(n, _)| n == name)?;
+        let (_, p) = self.profiles().list.iter().find(|(n, _)| n == name)?;
         if let Some(c) = p.cookie.as_ref().filter(|c| !c.is_empty()) {
             return Some(c.clone());
         }
         let identity = p.identity.as_ref().filter(|i| !i.is_empty())?;
-        match self.users.get(identity.as_str()) {
+        match self.profiles().users.get(identity.as_str()) {
             Some(Value::Object(u)) => u.get("cookie").and_then(Value::as_str).map(str::to_string),
             _ => None,
         }
@@ -557,7 +640,7 @@ impl Config {
         if let Some(c) = self.env.truthy("SLACK_MCP_XOXD_COOKIE") {
             return Some(c.to_string());
         }
-        if self.env.truthy("SLACK_MCP_XOXP_TOKEN").is_some() && self.profiles.is_empty() {
+        if self.env.truthy("SLACK_MCP_XOXP_TOKEN").is_some() && self.profiles().list.is_empty() {
             return self.env.get("SLACK_MCP_XOXD_COOKIE").map(str::to_string);
         }
         if let Some(c) = self.walk_dir_env(&["SLACK_COOKIE"]) {
@@ -566,10 +649,10 @@ impl Config {
         if let Some(sel) = self.env.truthy("SLACK_WORKSPACE") {
             return self.cookie_for(sel);
         }
-        if let Some(local) = self.read_lockfile(&self.local_lockfile()) {
+        if let Some(local) = self.read_lockfile_later(&self.local_lockfile()) {
             return self.cookie_for(&local);
         }
-        if let Some(global) = self.read_lockfile(&self.global_lockfile()) {
+        if let Some(global) = self.read_lockfile_later(&self.global_lockfile()) {
             return self.cookie_for(&global);
         }
         None
@@ -586,7 +669,8 @@ impl Config {
     /// the bot-token profile in use.
     pub fn user_token_profile(&self, current_token: &str) -> Option<(String, Profile)> {
         let listed: Vec<(String, Profile)> = self
-            .profiles
+            .profiles()
+            .list
             .iter()
             .map(|(n, p)| {
                 let mut p = p.clone();

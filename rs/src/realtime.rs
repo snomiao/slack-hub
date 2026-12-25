@@ -51,6 +51,38 @@ pub fn timer_ms(ms: f64) -> f64 {
     }
 }
 
+/// What bun prints when `setTimeout` is given a delay it cannot use (it
+/// waits 1 ms then, `timer_ms`), in its words: an overflow every time, a
+/// negative delay or NaN once per process, and after the first warning the
+/// hint to trace it. Called where the TypeScript passes a delay the user
+/// chose (`tail --interval`, `stream --interval` and `--reconcile`).
+pub fn warn_timer(ms: f64) {
+    use std::sync::atomic::AtomicBool;
+    static ANY: AtomicBool = AtomicBool::new(false);
+    static NEGATIVE: AtomicBool = AtomicBool::new(false);
+    static NAN: AtomicBool = AtomicBool::new(false);
+    let what = if ms.is_nan() {
+        if NAN.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        "TimeoutNaNWarning: NaN is not a number.".to_string()
+    } else if ms > 2_147_483_647.0 {
+        format!("TimeoutOverflowWarning: {} does not fit into a 32-bit signed integer.", crate::js::num_to_string(ms))
+    } else if ms < 0.0 {
+        if NEGATIVE.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        format!("TimeoutNegativeWarning: {} is a negative number.", crate::js::num_to_string(ms))
+    } else {
+        return;
+    };
+    let mut text = format!("({}:{}) {what}\nTimeout duration was set to 1.", "node", std::process::id());
+    if !ANY.swap(true, Ordering::SeqCst) {
+        text.push_str("\n(Use `bun --trace-warnings ...` to show where the warning was created)");
+    }
+    crate::out::err_plain(&text);
+}
+
 // ─────────────────────────────── the bell ───────────────────────────────
 
 /// How many times the bell has rung.
@@ -114,6 +146,39 @@ static PIPE_W: AtomicI32 = AtomicI32::new(-1);
 /// What each caught signal runs, on the helper thread.
 static ACTION: Mutex<Option<fn(i32)>> = Mutex::new(None);
 
+/// Whether a caught signal is left to the command to act on (`catch` without
+/// an action): a request it waits on is then given up on (`stopping`).
+static LEFT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// When the first signal left to the command came.
+static FIRST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// How long after a signal an answer on its way is still waited for.
+const GRACE: Duration = Duration::from_secs(2);
+/// A second signal sooner than this is the same one: a terminal sends Ctrl+C
+/// to the whole group, and a launcher may pass its own on.
+const AGAIN: Duration = Duration::from_millis(1000);
+
+/// Whether signals are caught and left to the command.
+pub fn interruptible() -> bool {
+    LEFT.load(Ordering::SeqCst)
+}
+
+/// Whether the command was asked to stop and its grace is over.
+pub fn stopping() -> bool {
+    FIRST.lock().unwrap_or_else(|p| p.into_inner()).is_some_and(|at| at.elapsed() >= GRACE)
+}
+
+/// A signal nothing else acts on, on the helper thread: the first is the
+/// command's, which stops where it can; a second ends the process there and
+/// then, whatever the main thread is busy with.
+fn left(sig: i32) {
+    let mut first = FIRST.lock().unwrap_or_else(|p| p.into_inner());
+    match *first {
+        None => *first = Some(std::time::Instant::now()),
+        Some(at) if at.elapsed() >= AGAIN => std::process::exit(128 + sig),
+        Some(_) => {}
+    }
+}
+
 /// The signal caught first, if one was.
 pub fn stopped() -> Option<i32> {
     match CAUGHT.load(Ordering::SeqCst) {
@@ -140,7 +205,8 @@ extern "C" fn on_signal(sig: libc::c_int) {
 /// once (`tail`'s `process.exit(0)`) does it there.
 #[cfg(unix)]
 pub fn catch(sigs: &[i32], action: Option<fn(i32)>) {
-    *ACTION.lock().unwrap_or_else(|p| p.into_inner()) = action;
+    *ACTION.lock().unwrap_or_else(|p| p.into_inner()) = Some(action.unwrap_or(left));
+    LEFT.store(action.is_none(), Ordering::SeqCst);
     if PIPE_W.load(Ordering::SeqCst) < 0 {
         let mut fds = [0 as libc::c_int; 2];
         // SAFETY: pipe(2) fills the two descriptors.
@@ -240,7 +306,8 @@ unsafe extern "system" fn on_console(event: u32) -> win32::Bool {
 /// at once (`tail`'s `process.exit(0)`) does it there.
 #[cfg(windows)]
 pub fn catch(sigs: &[i32], action: Option<fn(i32)>) {
-    *ACTION.lock().unwrap_or_else(|p| p.into_inner()) = action;
+    *ACTION.lock().unwrap_or_else(|p| p.into_inner()) = Some(action.unwrap_or(left));
+    LEFT.store(action.is_none(), Ordering::SeqCst);
     for &s in sigs {
         CAUGHT_SIGS.fetch_or(bit(s), Ordering::SeqCst);
     }

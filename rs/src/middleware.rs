@@ -12,7 +12,7 @@
 //!    listIdentities and userSessionRefusal.
 //!
 //! Either step returns a `Stop` — the exit the TypeScript makes, with its
-//! exact message, or a hand-back — or what the handler needs (`Ready`).
+//! exact message — or what the handler needs (`Ready`).
 //!
 //! main.rs runs them for every command line, in ts/cli.ts' order: `prelude`,
 //! yargs.rs' parse of `Prelude::rest`, `run` with the argv yargs gives the
@@ -20,11 +20,10 @@
 //! `Native::Handler` gets the `Ready`).
 //!
 //! The middleware's "No profiles configured" branch (an interactive login)
-//! cannot be reached: nothing it calls throws a message starting so. Should it
-//! ever be, the invocation is handed back.
+//! cannot be reached: nothing it calls throws a message starting so.
 
 use crate::bot_intent::{self, Flags, Intent};
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::identity::{self, Identity, Kind, SessionCheck};
 use crate::settings::{self, Fail, Settings};
 use crate::{js, out};
@@ -33,17 +32,14 @@ use serde_json::Value;
 /// Why a command does not reach its handler.
 #[derive(Debug, PartialEq)]
 pub enum Stop {
-    /// Only the JavaScript can answer: hand the invocation back unchanged.
-    HandBack,
     /// `console.error(message); process.exit(code)`.
     Exit { code: i32, message: String },
 }
 
 impl Stop {
-    /// Make the exit (or hand back).
+    /// Make the exit.
     pub fn finish(self) -> ! {
         match self {
-            Stop::HandBack => out::hand_back(),
             Stop::Exit { code, message } => {
                 out::err(&message);
                 out::exit(code)
@@ -52,17 +48,11 @@ impl Stop {
     }
 }
 
-impl From<HandBack> for Stop {
-    fn from(_: HandBack) -> Stop {
-        Stop::HandBack
-    }
-}
 
 /// A thrown Error, as main()'s catch and the yargs fail handler print it: exit 1.
 impl From<Fail> for Stop {
     fn from(f: Fail) -> Stop {
         match f {
-            Fail::HandBack => Stop::HandBack,
             Fail::Error(message) => Stop::Exit { code: 1, message },
         }
     }
@@ -136,7 +126,7 @@ pub fn ask_positional_flags(args: &[String]) -> Result<(Vec<String>, Vec<String>
 
 /// ts/cli.ts main() up to yargs: the dotenv files, then `@who`.
 pub fn prelude(args: &[String]) -> Result<Prelude, Stop> {
-    let mut cfg = Config::load()?;
+    let mut cfg = Config::load();
     // enableReadCache() is always on here (rs/src/api.rs); the exit line of
     // SLACK_HUB_TIMING=1 counts from now on, @who's errors included.
     crate::out::set_timing(crate::attribution::hub_env(&cfg, "TIMING") == Some("1"));
@@ -159,7 +149,7 @@ pub fn prelude(args: &[String]) -> Result<Prelude, Stop> {
     let mut kind = None;
     if let Some(w) = &who {
         let ids = identity::list_identities(&cfg)?;
-        match identity::apply_identity(&mut cfg, w, &ids)? {
+        match identity::apply_identity(&mut cfg, w, &ids) {
             Ok(k) => kind = Some(k),
             Err(e) => return Err(Stop::Exit { code: 2, message: format!("Error: {e}") }),
         }
@@ -207,11 +197,7 @@ impl Ready {
 
 /// `String(v)` for what `argv._` holds.
 fn word(v: &Value) -> Result<String, Stop> {
-    match v {
-        Value::String(s) => Ok(s.clone()),
-        Value::Number(n) => Ok(n.as_f64().map(js::num_to_string).ok_or(Stop::HandBack)?),
-        _ => Err(Stop::HandBack),
-    }
+    Ok(js::to_string(Some(v)))
 }
 
 /// The commands the middleware lets through without a token.
@@ -223,7 +209,7 @@ const NO_TOKEN: &[&str] = &["", "auth", "login", "agent", "sent", "relay", "jobs
 /// `argv._` as typed, aliases unfolded: what the TypeScript looks at.
 pub fn run(pre: Prelude, argv: &mut Value) -> Result<Ready, Stop> {
     let Prelude { cfg, who, kind, ask_choices, .. } = pre;
-    let obj = argv.as_object_mut().ok_or(Stop::HandBack)?;
+    let obj = argv.as_object_mut().expect("yargs' argv is an object");
     let path = obj.get("_").and_then(Value::as_array).map(|a| a.iter().map(word).collect::<Result<Vec<_>, _>>()).transpose()?.unwrap_or_default();
     let cmd = path.first().cloned().unwrap_or_default();
     if kind == Some(Kind::Bot) && obj.contains_key("as-bot") {
@@ -238,21 +224,23 @@ pub fn run(pre: Prelude, argv: &mut Value) -> Result<Ready, Stop> {
     let workspace = match obj.get("workspace") {
         None => None,
         Some(Value::String(w)) => Some(w.clone()),
-        Some(_) => return Err(Stop::HandBack),
+        // `-w` given twice: an array, which profiles[w] reads as String(w).
+        Some(v) => Some(js::to_string(Some(v))),
     };
     let flags = Flags { ls: is_true("ls"), pending: is_true("pending"), push: is_true("push"), as_bot: is_true("as-bot"), has_as_bot: obj.contains_key("as-bot") };
     let as_user = is_true("as-user");
-    let cookie = cfg.resolve_cookie(workspace.as_deref());
     let bot = cfg.resolve_bot_token();
     if NO_TOKEN.contains(&cmd.as_str()) {
-        return Ok(Ready { cfg, who, kind, workspace, token: None, bot_token: bot, cookie, identities: None, ask_choices });
+        // No profile is asked for: a profiles.json that cannot be read is
+        // no reason to stop these.
+        return Ok(Ready { cfg, who, kind, workspace, token: None, bot_token: bot, cookie: None, identities: None, ask_choices });
     }
     // A throw here reaches yargs' fail handler: the message, exit 1.
-    let active = match cfg.resolve_token(workspace.as_deref())? {
+    let active = match cfg.resolve_token(workspace.as_deref()) {
         Ok(t) => t,
-        Err(m) if m.starts_with("No profiles configured") => return Err(Stop::HandBack),
         Err(message) => return Err(Stop::Exit { code: 1, message }),
     };
+    let cookie = cfg.resolve_cookie(workspace.as_deref());
     let source = bot.as_deref().map(|b| cfg.bot_token_source(b));
     let globals = cfg.global_dotenvs();
     let intent = Intent {
@@ -284,23 +272,4 @@ pub fn run(pre: Prelude, argv: &mut Value) -> Result<Ready, Stop> {
         return Err(Stop::Exit { code: 2, message });
     }
     Ok(Ready { cfg, who, kind, workspace, token: Some(active), bot_token: bot, cookie, identities: Some(ids), ask_choices })
-}
-
-/// For a handler written before yargs.rs (main.rs' `Native::Legacy`), which
-/// parses its arguments itself: main()'s steps before it, with the argv its
-/// parse gives (`_` and, when given, `workspace`). Exits or hands back
-/// itself. A handler in main.rs' NATIVE table as `Native::Handler` is given
-/// its `Ready` instead.
-#[allow(dead_code)]
-pub fn ready(args: &[String], path: &[&str], workspace: Option<&str>) -> Ready {
-    let go = || -> Result<Ready, Stop> {
-        let pre = prelude(args)?;
-        let mut argv = serde_json::json!({ "_": path });
-        if let Some(w) = workspace {
-            argv["workspace"] = Value::String(w.to_string());
-            argv["w"] = Value::String(w.to_string());
-        }
-        run(pre, &mut argv)
-    };
-    go().unwrap_or_else(|s| s.finish())
 }

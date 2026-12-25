@@ -6,7 +6,7 @@
 //! Errors from here reach yargs' `.fail` in the TypeScript: their message as
 //! it is (no friendlySlackError), exit 1.
 
-use crate::api::{Api, Fail};
+use crate::api::Api;
 use crate::config::Config;
 use crate::gate::{self, SelfId};
 use crate::middleware::Ready;
@@ -15,25 +15,9 @@ use crate::yargs::Argv;
 use crate::{cli, js, msgfmt, newlines, out, resolve, target};
 use serde_json::Value;
 
-/// A string option read as `if (argv[key]) args.x = argv[key]`: `Ok(None)`
-/// when falsy, `Err` (hand back) for a truthy value that is not a string.
-pub fn truthy_str(argv: &Argv, key: &str) -> Result<Option<String>, Stop> {
-    match argv.get(key) {
-        Some(Value::String(s)) if !s.is_empty() => Ok(Some(s.clone())),
-        v if js::truthy(v) => Err(Stop::HandBack),
-        _ => Ok(None),
-    }
-}
-
-/// `--code` as the handlers keep it (only when truthy): a string, or the
-/// array yargs makes of a repeated option, which never equals a code.
-pub fn code_of(argv: &Argv) -> Result<Option<Code>, Stop> {
-    match argv.get("code") {
-        Some(Value::String(c)) if !c.is_empty() => Ok(Some(Code { text: c.clone(), matchable: true })),
-        Some(v @ Value::Array(_)) => Ok(Some(Code { text: js::to_string(Some(v)), matchable: false })),
-        v if js::truthy(v) => Err(Stop::HandBack),
-        _ => Ok(None),
-    }
+/// `--code` as the handlers keep it (`send::truthy_code`).
+pub fn code_of(argv: &Argv) -> Option<Code> {
+    crate::send::truthy_code(argv)
 }
 
 /// Does `--code` confirm `expected`?
@@ -44,7 +28,6 @@ pub fn confirms(code: Option<&Code>, expected: &str) -> bool {
 /// A thrown error, as yargs' `.fail` reports it: its message, exit 1.
 pub fn thrown(e: Stop) -> ! {
     match e {
-        Stop::HandBack => out::hand_back(),
         Stop::Error(m) => cli::fail(&m),
     }
 }
@@ -74,11 +57,11 @@ pub fn as_bot_target(api: &Api, ready: &Ready, target_s: &str, known_channel_id:
     if !r.starts_with('@') {
         return Ok((bot, None));
     }
-    let Some(user_token) = ready.token.as_deref() else { return Err(Stop::HandBack) };
+    let user_token = crate::send::token_of(ready);
+    let user_token = user_token.as_str();
     let dm = resolve::resolve_user_id(api, user_token, &r, ready.cookie.as_deref()).and_then(|u| resolve::open_dm(api, &bot, &u, None));
     match dm {
         Ok(c) => Ok((bot, Some(c))),
-        Err(Fail::HandBack) => Err(Stop::HandBack),
         Err(e) => {
             out::err(&format!(
                 "Error: could not resolve {} to the bot's DM.\n  {}\n  Tip: pass the message permalink, or --channel-id <D…>, to skip the lookup.",
@@ -91,12 +74,9 @@ pub fn as_bot_target(api: &Api, ready: &Ready, target_s: &str, known_channel_id:
 }
 
 /// selfIdentity: authScopes for the acting token; `None` when it fails.
-pub fn self_identity(api: &Api, token: &str, cookie: Option<&str>) -> Result<Option<SelfId>, Stop> {
-    match api.auth_scopes(token, cookie) {
-        Ok(a) => Ok(Some(SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team).ok_or(Stop::HandBack)?)),
-        Err(Fail::HandBack) => Err(Stop::HandBack),
-        Err(_) => Ok(None),
-    }
+pub fn self_identity(api: &Api, token: &str, cookie: Option<&str>) -> Option<SelfId> {
+    let a = api.auth_scopes(token, cookie).ok()?;
+    SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team)
 }
 
 /// The message at `ts`, as cmdEdit/cmdDelete find it: conversations.replies
@@ -104,7 +84,7 @@ pub fn self_identity(api: &Api, token: &str, cookie: Option<&str>) -> Result<Opt
 /// `ts`; `None` when it is not there.
 pub fn original(api: &Api, token: &str, channel: &str, ts: &str, cookie: Option<&str>) -> Result<Option<Value>, Stop> {
     let mut resp = api.get(token, "conversations.replies", &[("channel", channel), ("ts", ts), ("limit", "1")], cookie)?;
-    newlines::repair_messages(&mut resp).map_err(|_| Stop::HandBack)?;
+    newlines::repair_messages(&mut resp)?;
     Ok(js::array(js::get(Some(&resp), "messages")).iter().find(|m| js::to_string(js::get(Some(m), "ts")) == ts).cloned())
 }
 
@@ -141,7 +121,7 @@ fn cmd_delete(api: &Api, cfg: &Config, token: &str, a: &Args) -> Result<(), Stop
         out::exit(1)
     };
     let original_text = gate::string(Some(&original), "text").unwrap_or("").to_string();
-    let me = self_identity(api, token, cookie)?;
+    let me = self_identity(api, token, cookie);
     let code = gate::safety_code(&[&channel_id, &ts, &original_text, me.as_ref().map_or("", |s| s.user_id.as_str())]);
     if !confirms(a.code.as_ref(), &code) {
         let dest = gate::dest_label(api, token, &channel_id, &r, cookie);
@@ -149,10 +129,9 @@ fn cmd_delete(api: &Api, cfg: &Config, token: &str, a: &Args) -> Result<(), Stop
         lines.push(format!("  → {dest} at {}", msgfmt::slack_ts_to_iso(&ts)));
         lines.extend(original_text.split('\n').map(|l| format!("  {l}")));
         lines.push("---------------------------------------------".into());
-        let clock = gate::clock_line(cfg, crate::quiet::now_ms(), None)?;
+        let clock = gate::clock_line(cfg, crate::quiet::now_ms(), None);
         gate::require_code(a.code.as_ref().map(|c| c.text.as_str()), &code, &lines, clock.as_deref());
     }
-    out::commit_write("chat.delete");
     api.post(token, "chat.delete", &serde_json::json!({ "channel": channel_id, "ts": ts }), cookie)?;
     out::out(&format!("✓ Deleted (ts: {ts})"));
     Ok(())
@@ -160,13 +139,10 @@ fn cmd_delete(api: &Api, cfg: &Config, token: &str, a: &Args) -> Result<(), Stop
 
 /// The `delete` handler.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    let Some(target_s) = argv.str("target").map(str::to_string) else { out::hand_back() };
-    let (code, channel_id) = match (code_of(argv), truthy_str(argv, "channel-id")) {
-        (Ok(c), Ok(ch)) => (c, ch),
-        _ => out::hand_back(),
-    };
+    let target_s = crate::send::arg_str(argv, "target").unwrap_or_default();
+    let (code, channel_id) = (crate::send::truthy_code(argv), crate::send::arg_truthy(argv, "channel-id"));
     let cfg = &ready.cfg;
-    let Ok(api) = Api::new(cfg) else { out::hand_back() };
+    let api = Api::open(cfg);
     let mut a = Args { target: target_s, code, channel_id, cookie: None, as_bot: false };
     let token = if js::truthy(argv.get("as-bot")) {
         let (bot, dm) = as_bot_target(&api, ready, &a.target, a.channel_id.as_deref()).unwrap_or_else(|e| thrown(e));
@@ -176,7 +152,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
         a.as_bot = true;
         bot
     } else {
-        let Some(t) = ready.token.clone() else { out::hand_back() };
+        let t = crate::send::token_of(ready);
         ready.tok();
         a.cookie = ready.cookie.clone().filter(|c| !c.is_empty());
         t

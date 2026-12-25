@@ -21,11 +21,12 @@ import { relayNotice, relaySubscriber, relayTransport, UPDATE_CLI } from "./rela
 import { acquirePushLock, askPushMessage, askPushTag, laneAgent, liveAgents, notifyAgent } from "./askPush.ts";
 import { DEFAULT_DIR, initRelay, initReport, relayHealth } from "./relayInit.ts";
 import { agentCommands } from "./agent.ts";
+import { addProjectProgram, addProjectRoute, apiInit, GLOBAL_DOTENVS, isGlobalDotenv, isProgram, isRoute, keepRoutesApart, relayFetch, relayUrlFor } from "./projectEnv.ts";
 import { hubEnv, namedDir, renameNotice } from "./brand.ts";
 import pkgJson from "../package.json" with { type: "json" };
 // The update check and `slack upgrade` (README "Updates"). The file sits at the
 // package root because the native binary starts it there too.
-import { isUpgrade, onStart, packageRoot, upgrade, versionAt } from "../updates.mjs";
+import { isUpgrade, markEnv, onStart, packageRoot, upgrade, versionAt } from "../updates.mjs";
 
 import {
   ASK_KEYCAPS,
@@ -101,6 +102,7 @@ import {
   reactionRemove,
   reactionsGet,
   filesInfo,
+  publicCookie,
   filesList,
   listRecords,
   slackListsAccessSet,
@@ -180,7 +182,6 @@ const dotenvSource = new Map<string, string>();
 // global SLACK_BOT_TOKEN as a plain env var; matching it back to its global
 // file keeps that inherited copy from reading as an explicit export.
 const globalDotenvValue = new Map<string, { path: string; val: string }[]>();
-const GLOBAL_DOTENVS = [join(homedir(), ".slack-cli", ".env.local"), join(homedir(), ".config/slack-cli", ".env")];
 
 function loadDotenv(path: string): void {
   if (!existsSync(path)) return;
@@ -198,7 +199,11 @@ function loadDotenv(path: string): void {
     if (GLOBAL_DOTENVS.includes(path)) {
       globalDotenvValue.set(key, [...(globalDotenvValue.get(key) ?? []), { path, val }]);
     }
-    if (!(key in process.env)) {
+    if (isRoute(key) && !isGlobalDotenv(path)) {
+      addProjectRoute(path, key, val);
+    } else if (isProgram(key) && !isGlobalDotenv(path)) {
+      addProjectProgram(path, key);
+    } else if (!(key in process.env)) {
       process.env[key] = val;
       dotenvSource.set(key, path);
     }
@@ -1913,8 +1918,14 @@ function pinlogWriteRejected(e: unknown): boolean {
   const raw = e instanceof Error ? e.message : String(e);
   const m = raw.match(/Slack error on \S+: (\w+)/);
   if (e instanceof RateLimitError) return true;
+  // An answer that is not Slack's (a gateway's error page) says nothing about the write.
+  if (raw.includes(": the answer (HTTP ")) return false;
   return !!m && !["internal_error", "fatal_error", "request_timeout", "service_unavailable"].includes(m[1]!);
 }
+
+/** Said of a queued reply whose post failed without Slack refusing it: the
+ *  next flush would send it again. */
+const OUTBOX_MAYBE_POSTED = " — it may have been posted: read the thread before you flush it again";
 
 /** The quiet-hours line as a warning, or null outside them. The confirm gate
  *  already prints the clock; this repeats it on the CONFIRMED run too, because
@@ -4565,10 +4576,10 @@ async function askPushWatch(run: (only?: Set<string>) => Promise<unknown>, since
       busy = false;
     }
   };
-  const relayUrl = process.env.SLACK_RELAY_URL;
   const relayToken = process.env.SLACK_RELAY_TOKEN;
+  const relayUrl = relayUrlFor(relayToken);
   if (relayUrl && relayToken) {
-    const subscribe = relaySubscriber(relayUrl, relayToken, undefined, { transport: relayTransport(process.env.SLACK_RELAY_TRANSPORT) });
+    const subscribe = relaySubscriber(relayUrl, relayToken, undefined, { fetch: relayFetch(relayToken), transport: relayTransport(process.env.SLACK_RELAY_TRANSPORT) });
     void (async () => {
       for (let attempt = 0; ; attempt++) {
         try {
@@ -5935,6 +5946,9 @@ async function cmdDownload(token: string, cookie: string | undefined, ref: strin
       `Expected F… or https://<ws>.slack.com/files/<UID>/<FID>/<name>`,
     );
   }
+  // Both requests carry the same credentials, so what a working directory's
+  // .env may decide (projectEnv.ts) is settled before the first.
+  cookie = publicCookie(token, cookie);
   const info = asRecord((await filesInfo(token, fileId, cookie)) as Json);
   const f = asRecord(info.file);
   const name = typeof f.name === "string" ? f.name : typeof f.title === "string" ? f.title : fileId;
@@ -5944,7 +5958,7 @@ async function cmdDownload(token: string, cookie: string | undefined, ref: strin
 
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   if (cookie) headers.Cookie = `d=${cookie}`;
-  const res = await fetchOrSay("the download", url, { headers });
+  const res = await fetchOrSay("the download", url, { headers, ...apiInit(url, token, cookie) });
   if (!res.ok) throw new Error(`Download failed: HTTP ${res.status} ${res.statusText}`);
   const buf = Buffer.from(await res.arrayBuffer());
 
@@ -5981,6 +5995,8 @@ function versionBanner(): string {
 // --- dispatch ---
 
 async function main(): Promise<void> {
+  // Where a saved token is sent is not for the working directory to say.
+  await keepRoutesApart();
   // At most once a day, a check for a newer slack-hub in the background; at
   // level auto it also installs it, into a global install the user can write
   // to. A notice, if any, goes to stderr at exit. `slack upgrade` checks the
@@ -5989,6 +6005,8 @@ async function main(): Promise<void> {
   // Before any output: Bun drops console writes that meet a full pipe (see stdout.ts).
   installSyncConsole();
   loadDotenvFiles();
+  // What those files added is not what may steer an update: said to the processes started from here.
+  markEnv();
   const notice = renameNotice(pkgJson.name, process.env, { modulePath: fileURLToPath(import.meta.url), entryPath: process.argv[1] ?? "" });
   if (notice) console.error(notice);
 
@@ -7349,8 +7367,9 @@ async function main(): Promise<void> {
                 const to = recordOutboxSent(scope, p.item, { ts, permalink: link, channel: p.channel, thread_ts: p.threadTs });
                 console.log(`✓ ${link || ts}  (${to})`);
               } catch (e: unknown) {
-                recordFailure(p.item, friendlySlackError(e));
-                console.error(`✗ ${p.item.file}: ${friendlySlackError(e)}`);
+                const why = friendlySlackError(e) + (pinlogWriteRejected(e) ? "" : OUTBOX_MAYBE_POSTED);
+                recordFailure(p.item, why);
+                console.error(`✗ ${p.item.file}: ${why}`);
                 failed++;
               }
             }
@@ -8968,7 +8987,9 @@ async function main(): Promise<void> {
             .option("url", { type: "string", describe: "Relay URL (default: $SLACK_RELAY_URL)" })
             .option("token", { type: "string", describe: "Relay token (default: $SLACK_RELAY_TOKEN)" }),
           async (argv) => {
-            const r = await relayHealth(argv.url ?? process.env.SLACK_RELAY_URL, argv.token ?? process.env.SLACK_RELAY_TOKEN);
+            const relayToken = argv.token ?? process.env.SLACK_RELAY_TOKEN;
+            const relayUrl = relayUrlFor(relayToken);
+            const r = await relayHealth(argv.url ?? relayUrl, relayToken, relayFetch(relayToken) as typeof fetch);
             (r.code === 0 ? console.log : console.error)(r.out);
             if (r.note) console.error(r.note);
             process.exit(r.code);
@@ -9004,11 +9025,11 @@ async function main(): Promise<void> {
           .update(JSON.stringify([me.url, me.userId, channel, threadTs, grep.source]))
           .digest("hex").slice(0, 16);
         const stateHome = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state");
-        const url = process.env.SLACK_RELAY_URL;
         const relayToken = process.env.SLACK_RELAY_TOKEN;
+        const url = relayUrlFor(relayToken);
         const relay = url && relayToken ? {
           url, subscribe: relaySubscriber(url, relayToken, undefined, {
-            transport: relayTransport(process.env.SLACK_RELAY_TRANSPORT),
+            fetch: relayFetch(relayToken), transport: relayTransport(process.env.SLACK_RELAY_TRANSPORT),
           }), reconcileMs: 300_000,
         } : undefined;
         const ac = new AbortController();
@@ -9143,10 +9164,10 @@ async function main(): Promise<void> {
         console.error(`slack stream: as ${asUser ? "user" : "bot"} @${me.user} (${me.userId}); state ${statePath}`);
         // The relay rings for what the Slack app's bot can see, so it only
         // stands in for polling when streaming as that bot.
-        const relayUrl = process.env.SLACK_RELAY_URL;
         const relayToken = process.env.SLACK_RELAY_TOKEN;
+        const relayUrl = argv.relay ? relayUrlFor(relayToken) : process.env.SLACK_RELAY_URL;
         const relay = argv.relay && !asUser && !argv.once && relayUrl && relayToken
-          ? { url: relayUrl, subscribe: relaySubscriber(relayUrl, relayToken, undefined, { transport: relayTransport(process.env.SLACK_RELAY_TRANSPORT) }), reconcileMs }
+          ? { url: relayUrl, subscribe: relaySubscriber(relayUrl, relayToken, undefined, { fetch: relayFetch(relayToken), transport: relayTransport(process.env.SLACK_RELAY_TRANSPORT) }), reconcileMs }
           : undefined;
         if (argv.relay && asUser && relayUrl) console.error("slack stream: relay not used with --as-user (it only sees the bot's channels)");
         const pollReason = !argv.relay ? "--no-relay"
