@@ -191,7 +191,7 @@ describe.skipIf(!UNIX)("a version that runs as the native program alone (update-
     const { bin, log } = fakeManagers(b);
     const env = cleanEnv(b, from.url, extra, bin);
     return {
-      root, file: stateFileOf(b, root),
+      root, bin, file: stateFileOf(b, root),
       run: (...args: string[]) => runCommand(BUN, [join(root, "ts", "cli.ts"), ...args], env, b),
       onTty: (...args: string[]) => onATerminal(BUN, [join(root, "ts", "cli.ts"), ...args], env, b),
       installs: () => (existsSync(log) ? readFileSync(log, "utf8") : ""),
@@ -266,9 +266,53 @@ describe.skipIf(!UNIX)("a version that runs as the native program alone (update-
   test("slack upgrade --check says what it needs", { timeout: 40_000 }, async () => {
     const it = installed(native);
     const r = await it.run("upgrade", "--check");
-    expect(r.stdout).toContain(`slack-hub ${LATEST} is available`);
+    // Nothing else: the command for `latest` would install what does not start.
+    expect(r.stdout).toBe(`slack-hub ${LATEST} is available (this is ${VERSION}).\n`);
     expect(r.stderr).toBe(`slack-hub upgrade: ${LATEST} needs the native program, which is missing here. ${HOW}\n`);
     expect(r.status).toBe(0);
+    expect(readState(it.file).command).toBe(`it needs the native program, which is missing here. ${HOW}`);
+  });
+
+  test.skipIf(!HAVE_PTY)("the notice after slack upgrade --check says it too, and only once", { timeout: 60_000 }, async () => {
+    const it = installed(native);
+    await it.run("upgrade", "--check");
+    const { stdout } = await it.onTty("--version");
+    expect(stdout).toContain(`slack-hub ${LATEST} is available (this is ${VERSION}). Update: it needs the native program, which is missing here. ${HOW}\n`);
+    expect(stdout).not.toContain("@latest");
+    // Asked again, it is the same version: the notice has been shown.
+    await it.run("upgrade", "--check");
+    expect((await it.onTty("--version")).stdout).not.toContain("is available");
+  });
+
+  test("an install of another version that fails leaves no command for it", { timeout: 40_000 }, async () => {
+    // `latest` is native only, 9.0.0 still has JavaScript commands.
+    const mixed = await startRegistry((version) => ({ rustify: { mode: version === "9.0.0" ? "hybrid" : "native" } }));
+    try {
+      const it = installed(mixed);
+      writeFileSync(join(it.bin, "bun"), "#!/bin/sh\nexit 1\n");
+      const r = await it.run("upgrade", "--to", "9.0.0");
+      expect(r.stderr).toBe("Running: bun add -g slack-hub@9.0.0\n");
+      expect(r.status).toBe(1);
+      expect(readState(it.file).command ?? "").not.toContain("@latest");
+    } finally {
+      await mixed.close();
+    }
+  });
+
+  test("where the state cannot be written, the check that starts is still the guarded one", { timeout: 40_000 }, async () => {
+    const own = await startRegistry({ rustify: { mode: "native" } });
+    try {
+      const it = installed(own);
+      mkdirSync(it.file, { recursive: true });
+      expect((await it.run("--version")).status).toBe(0);
+      expect(await until(() => own.seen.includes(`/slack-hub/${VERSION}`))).toBe(true);
+      // Time for an install, or for a second check, were there one.
+      await new Promise((r) => setTimeout(r, 2000));
+      expect(own.seen).toEqual(["/slack-hub/latest", `/slack-hub/${VERSION}`]);
+      expect(it.installs()).toBe("");
+    } finally {
+      await own.close();
+    }
   });
 
   test("where there is no build for the system, that is what it says", { timeout: 40_000 }, async () => {

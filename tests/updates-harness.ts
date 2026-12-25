@@ -32,8 +32,8 @@ export const PLATFORM = `${process.platform}-${process.arch}`;
 
 /** `/slack-hub/latest` answers LATEST, `/slack-hub/<v>` answers v (not
  *  deprecated), anything else 404. Each is a version with JavaScript
- *  commands, or as `manifest` says. */
-export async function startRegistry(manifest: object = { rustify: { mode: "hybrid" } }): Promise<Registry> {
+ *  commands, or as `manifest` says (for each version, when a function). */
+export async function startRegistry(manifest: object | ((version: string) => object) = { rustify: { mode: "hybrid" } }): Promise<Registry> {
   const seen: string[] = [];
   const server = createServer((req, res) => {
     seen.push(req.url ?? "");
@@ -46,7 +46,8 @@ export async function startRegistry(manifest: object = { rustify: { mode: "hybri
       return;
     }
     const v = decodeURIComponent(m[1]!);
-    res.end(JSON.stringify({ name: "slack-hub", version: /^\d/.test(v) ? v : LATEST, ...manifest }));
+    const version = /^\d/.test(v) ? v : LATEST;
+    res.end(JSON.stringify({ name: "slack-hub", version, ...(typeof manifest === "function" ? manifest(version) : manifest) }));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;

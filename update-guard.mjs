@@ -12,7 +12,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  check, childEnv, compareVersions, due, findGlobalInstall, installCommand, installedCopy, level, onStart, packageRoot, parseVersion,
+  check, childEnv, compareVersions, due, findGlobalInstall, installCommand, installedCopy, level, noticeFor, packageRoot, parseVersion,
   readState, spawnCheck, stateFile, upgrade, versionAt, writeState,
 } from "./updates.mjs";
 
@@ -61,6 +61,20 @@ function howToGetIt(install, pkg, current, manifest) {
   return `To get it, turn optional dependencies on and run: ${install.manager === "npm" ? `${command} --include=optional` : command}`;
 }
 
+/** Whether `manifest` is of a version newer than `current` that this copy could not run. */
+const outOfReach = (manifest, current) => manifest !== null && !hasJavaScript(manifest) && compareVersions(manifest.version, current) > 0;
+
+/**
+ * Puts how to get the native program where updates.mjs's `check` has just
+ * recorded the install command: the notice ends with it. Said once for each
+ * version, not once a day; `before` is the state before that check.
+ */
+function recordHow(file, before, state, how) {
+  state.command = `it needs the native program, which is missing here. ${how}`;
+  if (before.latest === state.latest && before.command === state.command && before.notified === before.checked) state.notified = state.checked;
+  writeState(file, state);
+}
+
 /** updates.mjs `check`, which leaves out a version this copy could not run. */
 export async function guardedCheck(options) {
   const { pkg, tool, current, root, env = process.env } = options;
@@ -71,30 +85,40 @@ export async function guardedCheck(options) {
   const before = readState(file);
   const runs = manifest !== null && hasJavaScript(manifest);
   const state = await check({ ...options, auto: options.auto && runs, fetchImpl: answering(manifest) });
-  if (manifest === null || runs || compareVersions(manifest.version, current) <= 0) return state;
-  // The notice ends with `command`. Said once for each version, not once a day.
-  state.command = `it needs the native program, which is missing here. ${howToGetIt(install, pkg, current, manifest)}`;
-  if (before.latest === state.latest && before.command === state.command && before.notified === before.checked) state.notified = state.checked;
-  writeState(file, state);
+  if (outOfReach(manifest, current)) recordHow(file, before, state, howToGetIt(install, pkg, current, manifest));
   return state;
 }
 
-/** updates.mjs `onStart`, whose check is the guarded one. */
+/**
+ * updates.mjs `onStart`, whose check is the guarded one. It does not call
+ * onStart, which starts updates.mjs's own check whenever it finds one due,
+ * also where the state could not be written or read.
+ */
 export function guardedOnStart(options) {
   const { pkg, tool, from, level: fallback } = options;
   try {
     const lvl = level(tool, fallback);
     const root = packageRoot(from, pkg);
     const current = lvl !== "off" && installedCopy(root) ? versionAt(root) : null;
+    if (!current) return;
     const file = stateFile(tool, process.env, process.platform, root);
     const state = readState(file);
-    if (current && due(state)) {
-      // onStart then finds that a check has started, and starts none.
+    if (due(state)) {
       writeState(file, { ...state, attempted: String(Date.now()) });
       spawnCheck({ runtime: process.execPath, script: path.join(root, "update-guard.mjs"), pkg, tool, current, root, auto: lvl === "auto" });
     }
+    if (!process.stderr.isTTY) return;
+    // From the state as it is at the end of the run, as onStart does.
+    process.once("exit", () => {
+      try {
+        const now = readState(file);
+        const text = now.notified === now.checked ? null : noticeFor({ tool, current, state: now });
+        if (!text) return;
+        process.stderr.write(`${text}\n`);
+        writeState(file, { ...now, notified: now.checked });
+      } catch {}
+    });
   } catch {}
-  onStart(options);
 }
 
 /**
@@ -113,10 +137,15 @@ export async function guardedUpgrade(options) {
   const say = (text) => process.stderr.write(`${tool} upgrade: ${text}\n`);
   const manifest = await manifestOf(pkg, to, env);
   if (checkOnly || (manifest && to === "latest" && compareVersions(manifest.version, current) <= 0)) {
-    const code = await upgrade({ ...options, fetchImpl: answering(manifest) });
-    if (manifest?.rustify?.mode === "native" && compareVersions(manifest.version, current) > 0) {
-      say(`${manifest.version} needs the native program, which is missing here. ${howToGetIt(install, pkg, current, manifest)}`);
-    }
+    if (!outOfReach(manifest, current)) return upgrade({ ...options, fetchImpl: answering(manifest) });
+    const file = stateFile(tool, env, process.platform, root);
+    const before = readState(file);
+    // Without its last line, the command that would install this version.
+    const out = { write: (text) => text.startsWith("Update: ") || process.stdout.write(text) };
+    const code = await upgrade({ ...options, out, fetchImpl: answering(manifest) });
+    const how = howToGetIt(install, pkg, current, manifest);
+    recordHow(file, before, readState(file), how);
+    say(`${manifest.version} needs the native program, which is missing here. ${how}`);
     return code;
   }
   if (!manifest) {
@@ -131,7 +160,10 @@ export async function guardedUpgrade(options) {
     return 1;
   }
   if (manifest.rustify?.mode === "native") say(`${version} needs the native program, which is missing here: slack will not start without it.`);
-  return upgrade({ ...options, args: ["--to", version] });
+  // upgrade also records `latest` and the command for it. One this copy could
+  // not run is left out: the background check records that one.
+  const latest = to === "latest" ? manifest : await manifestOf(pkg, "latest", env);
+  return upgrade({ ...options, args: ["--to", version], fetchImpl: answering(outOfReach(latest, current) ? null : latest) });
 }
 
 // Run only as `<runtime> update-guard.mjs check …` (spawnCheck), never when bundled into another file.
