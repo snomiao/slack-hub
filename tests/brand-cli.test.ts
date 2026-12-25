@@ -22,7 +22,7 @@ function packageAt(root: string, name = "slack-term"): void {
     else symlinkSync(join(ROOT, "ts", file), join(root, "ts", file));
   }
   // The update check ts/cli.ts imports, at the package root as published.
-  copyFileSync(join(ROOT, "updates.mjs"), join(root, "updates.mjs"));
+  for (const file of ["updates.mjs", "update-guard.mjs"]) copyFileSync(join(ROOT, file), join(root, file));
   symlinkSync(join(ROOT, "node_modules"), join(root, "node_modules"), "dir");
 }
 

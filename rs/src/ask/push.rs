@@ -17,6 +17,16 @@ use crate::sentlog::{mark_ask_delivered, mark_ask_pushed, pid_alive};
 use crate::{js, msgfmt, settings, tz};
 use serde_json::Value;
 use std::ffi::OsStr;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+/// This program's file, as it was when first asked for. `--watch` asks as it
+/// starts: an update replaces the file under it, and Linux then names a path
+/// that is gone, where this one leads to what took its place.
+pub fn own_program() -> Option<&'static PathBuf> {
+    static EXE: OnceLock<Option<PathBuf>> = OnceLock::new();
+    EXE.get_or_init(|| std::env::current_exe().ok()).as_ref()
+}
 
 /// PUSH_MAX: ay rejects messages over 1024 chars.
 const PUSH_MAX: usize = 850;
@@ -367,9 +377,9 @@ fn push_each(cfg: &Config, items: &mut [Item], self_args: &[String], problems: &
             if let Some(after) = r.delivered_cursor.as_deref().filter(|a| !a.is_empty()) {
                 args.push(format!("--after={after}"));
             }
-            let status = match std::env::current_exe() {
-                Ok(exe) => spawn_sync(cfg, exe.as_os_str(), &args, 120_000, true).status,
-                Err(_) => None,
+            let status = match own_program() {
+                Some(exe) => spawn_sync(cfg, exe.as_os_str(), &args, 120_000, true).status,
+                None => None,
             };
             collected = status == Some(0);
             if !collected {

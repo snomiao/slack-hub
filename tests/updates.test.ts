@@ -9,8 +9,8 @@ import { basename, dirname, join } from "node:path";
 import { readState, writeState } from "../updates.mjs";
 import { afterAll, beforeAll, describe, expect, test } from "./harness.ts";
 import {
-  BUN, HAVE_PTY, LATEST, ROOT, VERSION, bunGlobalInstall, checkedState, cleanEnv, fakeManagers, noticeText, onATerminal,
-  runCommand, startRegistry, stateFileOf, stateFilesIn, tempBase, until, type Registry,
+  BUN, HAVE_PTY, LATEST, PLATFORM, ROOT, VERSION, bunGlobalInstall, checkedState, cleanEnv, fakeManagers, noticeText, onATerminal,
+  platformPackage, runCommand, startRegistry, stateFileOf, stateFilesIn, tempBase, until, type Registry,
 } from "./updates-harness.ts";
 
 const CHECKOUT_ENTRY = join(ROOT, "ts", "cli.ts");
@@ -55,14 +55,14 @@ describe.skipIf(!UNIX)("slack upgrade (ts/cli.ts)", () => {
     const root = bunGlobalInstall(b);
     const { bin, log, seen } = fakeManagers(b);
     const r = await runCommand(BUN, [join(root, "ts", "cli.ts"), "upgrade"], cleanEnv(b, registry.url, { SLACK_TOKEN: "from-the-shell" }, bin), b);
-    expect(r.stderr).toContain("Running: bun add -g slack-hub@latest");
+    expect(r.stderr).toContain(`Running: bun add -g slack-hub@${LATEST}`);
     expect(r.status).toBe(0);
     expect(readState(stateFileOf(b, root)).installed).toBe(LATEST);
     // The install runs in the state's directory, without the Slack token.
     expect(readFileSync(seen, "utf8")).toBe(`${dirname(stateFileOf(b, root))} SLACK_TOKEN=unset\n`);
     // A background check would install as well, at the same time.
     await new Promise((r) => setTimeout(r, 2000));
-    expect(readFileSync(log, "utf8")).toBe("bun add -g slack-hub@latest\n");
+    expect(readFileSync(log, "utf8")).toBe(`bun add -g slack-hub@${LATEST}\n`);
   });
 
   test("waits for a background install that holds the install lock", { timeout: 60_000 }, async () => {
@@ -77,9 +77,9 @@ describe.skipIf(!UNIX)("slack upgrade (ts/cli.ts)", () => {
       if (text.includes("waiting for it")) rmSync(lock, { force: true });
     });
     expect(r.stderr).toContain("slack-hub upgrade: an update is being installed in the background; waiting for it");
-    expect(r.stderr).toContain("Running: bun add -g slack-hub@latest");
+    expect(r.stderr).toContain(`Running: bun add -g slack-hub@${LATEST}`);
     expect(r.status).toBe(0);
-    expect(readFileSync(log, "utf8")).toBe("bun add -g slack-hub@latest\n");
+    expect(readFileSync(log, "utf8")).toBe(`bun add -g slack-hub@${LATEST}\n`);
     expect(existsSync(lock)).toBe(false);
   });
 
@@ -168,6 +168,135 @@ describe.skipIf(!UNIX)("the background check (ts/cli.ts)", () => {
       expect(existsSync(log)).toBe(false);
     });
   }
+});
+
+// What follows 2.6.x has no JavaScript commands (its manifest says rustify.mode
+// "native"): where the native program is missing, slack would stop working.
+describe.skipIf(!UNIX)("a version that runs as the native program alone (update-guard.mjs)", () => {
+  let native: Registry;
+  let silent: Registry;
+  beforeAll(async () => {
+    native = await startRegistry({ rustify: { mode: "native" }, optionalDependencies: { [`slack-hub-${PLATFORM}`]: "x" } });
+    silent = await startRegistry({ version: undefined });
+  });
+  afterAll(async () => {
+    await native.close();
+    await silent.close();
+  });
+  const HOW = `To get it, turn optional dependencies on and run: bun add -g slack-hub@${VERSION}`;
+  /** A bun global install, its package managers, and a run of its ts/cli.ts. */
+  const installed = (from: Registry, extra: Record<string, string> = {}) => {
+    const b = fresh();
+    const root = bunGlobalInstall(b);
+    const { bin, log } = fakeManagers(b);
+    const env = cleanEnv(b, from.url, extra, bin);
+    return {
+      root, file: stateFileOf(b, root),
+      run: (...args: string[]) => runCommand(BUN, [join(root, "ts", "cli.ts"), ...args], env, b),
+      onTty: (...args: string[]) => onATerminal(BUN, [join(root, "ts", "cli.ts"), ...args], env, b),
+      installs: () => (existsSync(log) ? readFileSync(log, "utf8") : ""),
+    };
+  };
+
+  for (const updates of ["auto", "notify"]) {
+    test(`the background check leaves it out where there is no native program (${updates}), and says so once`, { timeout: 60_000 }, async () => {
+      const it = installed(native, { SLACK_HUB_UPDATES: updates });
+      const checkedAgain = async (): Promise<void> => {
+        const before = readState(it.file);
+        writeState(it.file, { ...before, attempted: "1" });
+        await it.run("--version");
+        expect(await until(() => { const s = readState(it.file); return s.checked !== before.checked && s.command !== "bun add -g slack-hub@latest"; })).toBe(true);
+      };
+      await checkedAgain();
+      const state = readState(it.file);
+      expect(state.latest).toBe(LATEST);
+      expect(state.command).toBe(`it needs the native program, which is missing here, so it was not installed. ${HOW}`);
+      if (HAVE_PTY) {
+        expect((await it.onTty("--version")).stdout).toContain(`slack-hub ${LATEST} is available (this is ${VERSION}). Update: ${state.command}\n`);
+        // The next day's check finds the same version: nothing more is said.
+        await checkedAgain();
+        expect((await it.onTty("--version")).stdout).not.toContain("is available");
+      }
+      expect(it.installs()).toBe("");
+    });
+  }
+
+  test("a program that does not start is as good as none", { timeout: 40_000 }, async () => {
+    const it = installed(native);
+    platformPackage(it.root, 1);
+    expect((await it.run("upgrade")).status).toBe(1);
+    expect(it.installs()).toBe("");
+  });
+
+  test("with the native program, the background check installs it", { timeout: 40_000 }, async () => {
+    const it = installed(native);
+    platformPackage(it.root);
+    await it.run("--version");
+    expect(await until(() => readState(it.file).installed === LATEST)).toBe(true);
+    expect(it.installs()).toBe(`bun add -g slack-hub@${LATEST}\n`);
+  });
+
+  test("with the native program, slack upgrade installs it", { timeout: 40_000 }, async () => {
+    const it = installed(native);
+    platformPackage(it.root);
+    expect((await it.run("upgrade")).status).toBe(0);
+    expect(it.installs()).toBe("bun add -g slack-hub@latest\n");
+  });
+
+  for (const args of [[], ["--to", "latest"], ["--to", "next"]]) {
+    test(`${["slack upgrade", ...args].join(" ")} refuses it without the native program`, { timeout: 40_000 }, async () => {
+      const it = installed(native);
+      const r = await it.run("upgrade", ...args);
+      expect(r.stderr).toBe(
+        `slack-hub upgrade: ${LATEST} needs the native program, which is missing here, so it was not installed; this stays ${VERSION}.\n` +
+        `slack-hub upgrade: ${HOW}\nslack-hub upgrade: To install it all the same: slack upgrade --to ${LATEST}\n`);
+      expect(r.status).toBe(1);
+      expect(it.installs()).toBe("");
+    });
+  }
+
+  test("slack upgrade --to that very version installs it, with a warning", { timeout: 40_000 }, async () => {
+    const it = installed(native);
+    const r = await it.run("upgrade", "--to", LATEST);
+    expect(r.stderr).toContain("slack will not start without it");
+    expect(r.status).toBe(0);
+    expect(it.installs()).toBe(`bun add -g slack-hub@${LATEST}\n`);
+  });
+
+  test("slack upgrade --check says what it needs", { timeout: 40_000 }, async () => {
+    const it = installed(native);
+    const r = await it.run("upgrade", "--check");
+    expect(r.stdout).toContain(`slack-hub ${LATEST} is available`);
+    expect(r.stderr).toBe(`slack-hub upgrade: ${LATEST} needs the native program, which is missing here. ${HOW}\n`);
+    expect(r.status).toBe(0);
+  });
+
+  test("where there is no build for the system, that is what it says", { timeout: 40_000 }, async () => {
+    const bare = await startRegistry({ rustify: { mode: "native" } });
+    try {
+      expect((await installed(bare).run("upgrade")).stderr).toContain(`There is none for ${PLATFORM}.`);
+    } finally {
+      await bare.close();
+    }
+  });
+
+  test("a manifest that cannot be read, or does not say, installs nothing", { timeout: 60_000 }, async () => {
+    const it = installed(silent);
+    const r = await it.run("upgrade");
+    expect(r.stderr).toContain("could not read what the registry says of slack-hub@latest, so nothing was installed");
+    expect(r.status).toBe(1);
+    const unsaid = await startRegistry({});
+    try {
+      const other = installed(unsaid);
+      await other.run("--version");
+      expect(await until(() => readState(other.file).command?.startsWith("it needs") === true)).toBe(true);
+      expect((await other.run("upgrade")).status).toBe(1);
+      expect(other.installs()).toBe("");
+    } finally {
+      await unsaid.close();
+    }
+    expect(it.installs()).toBe("");
+  });
 });
 
 describe.skipIf(!HAVE_PTY)("the notice (ts/cli.ts, on a terminal)", () => {

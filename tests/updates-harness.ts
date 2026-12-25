@@ -27,9 +27,13 @@ export const tempBase = (): string => realpathSync(mkdtempSync(join(tmpdir(), "s
 
 export type Registry = { url: string; seen: string[]; close: () => Promise<void> };
 
+/** The platform package's name after `slack-hub-`, on this machine. */
+export const PLATFORM = `${process.platform}-${process.arch}`;
+
 /** `/slack-hub/latest` answers LATEST, `/slack-hub/<v>` answers v (not
- *  deprecated), anything else 404. */
-export async function startRegistry(): Promise<Registry> {
+ *  deprecated), anything else 404. Each is a version with JavaScript
+ *  commands, or as `manifest` says. */
+export async function startRegistry(manifest: object = { rustify: { mode: "hybrid" } }): Promise<Registry> {
   const seen: string[] = [];
   const server = createServer((req, res) => {
     seen.push(req.url ?? "");
@@ -42,7 +46,7 @@ export async function startRegistry(): Promise<Registry> {
       return;
     }
     const v = decodeURIComponent(m[1]!);
-    res.end(JSON.stringify({ name: "slack-hub", version: v === "latest" ? LATEST : v }));
+    res.end(JSON.stringify({ name: "slack-hub", version: /^\d/.test(v) ? v : LATEST, ...manifest }));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
@@ -97,14 +101,14 @@ export function stateFilesIn(base: string): string[] {
 }
 
 /** slack-hub where `bun add -g` puts it, under `base`/home/.bun: its
- *  package.json and updates.mjs, and with `entry`, ts/cli.ts copied so that
+ *  package.json, updates.mjs and update-guard.mjs, and with `entry`, ts/cli.ts copied so that
  *  its own module URL is the installed package's (the other modules and
  *  node_modules are the checkout's). */
 export function bunGlobalInstall(base: string, entry = true): string {
   const root = join(base, "home", ".bun", "install", "global", "node_modules", "slack-hub");
   mkdirSync(root, { recursive: true });
   copyFileSync(join(ROOT, "package.json"), join(root, "package.json"));
-  copyFileSync(join(ROOT, "updates.mjs"), join(root, "updates.mjs"));
+  for (const file of ["updates.mjs", "update-guard.mjs"]) copyFileSync(join(ROOT, file), join(root, file));
   if (entry) {
     mkdirSync(join(root, "ts"));
     for (const file of readdirSync(join(ROOT, "ts"))) {
@@ -114,6 +118,16 @@ export function bunGlobalInstall(base: string, entry = true): string {
     symlinkSync(join(ROOT, "node_modules"), join(root, "node_modules"), "dir");
   }
   return root;
+}
+
+/** The platform package beside bunGlobalInstall's `root`, with a program that
+ *  only ends with `status`: 0 for one that works. */
+export function platformPackage(root: string, status = 0): void {
+  const dir = join(dirname(root), `slack-hub-${PLATFORM}`);
+  mkdirSync(join(dir, "bin"), { recursive: true });
+  writeFileSync(join(dir, "package.json"), "{}");
+  writeFileSync(join(dir, "bin", "slack"), `#!/bin/sh\nexit ${status}\n`);
+  chmodSync(join(dir, "bin", "slack"), 0o755);
 }
 
 /** A directory of package managers (bun, npm, pnpm) that only append how

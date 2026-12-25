@@ -112,6 +112,13 @@ slack upgrade --check       # only report whether there is a newer version
 slack upgrade --to 2.3.0    # a version or a dist-tag
 ```
 
+Later versions run as the native program alone, without the JavaScript this one
+falls back to. Where the native program is missing (optional dependencies
+turned off, or a system there is no build for), such a version would not start,
+so it is not installed: the notice and `slack upgrade` say how to get the
+native program, and this version keeps working. `slack upgrade --to <version>`
+with that very version installs it all the same.
+
 To change this, set one of these in the environment (not in a `.env` file):
 
 - `SLACK_HUB_UPDATES=notify`: check and tell, but never install.
