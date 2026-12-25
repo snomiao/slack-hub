@@ -98,7 +98,39 @@ fn errno_name(e: &std::io::Error) -> String {
         .map_or_else(|| e.to_string(), |(_, name)| (*name).to_string())
 }
 
+/// ts/stdout.ts writeAll: every byte, waiting while the other end of a
+/// non-blocking pipe (or terminal) is full, and going on from what it took.
+#[cfg(unix)]
+fn write_through(fd: i32, mut bytes: &[u8]) -> std::io::Result<()> {
+    while !bytes.is_empty() {
+        // SAFETY: writing from a valid buffer of that length.
+        let n = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
+        if n > 0 {
+            bytes = &bytes[n as usize..];
+            continue;
+        }
+        if n == 0 {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        let e = std::io::Error::last_os_error();
+        match e.kind() {
+            std::io::ErrorKind::Interrupted => {}
+            std::io::ErrorKind::WouldBlock => {
+                let mut p = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
+                // SAFETY: one pollfd, valid for the call. Its answer does not
+                // matter: the write says what is wrong.
+                unsafe { libc::poll(&mut p, 1, 50) };
+            }
+            _ => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 fn write_all(fd: i32, bytes: &[u8]) {
+    #[cfg(unix)]
+    let result = write_through(fd, bytes);
+    #[cfg(not(unix))]
     let result = if fd == 1 {
         let mut o = std::io::stdout().lock();
         o.write_all(bytes).and_then(|()| o.flush())

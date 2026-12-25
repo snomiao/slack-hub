@@ -16,13 +16,14 @@
 //! as one byte (latin1), and one past it makes fetch throw before sending
 //! (fetchOrSay's "no answer").
 
-use crate::config::Config;
+use crate::config::{Config, Env};
 use crate::{js, out};
 use reqwest::blocking::Response;
 use reqwest::header::HeaderMap;
 use serde_json::Value;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 pub enum Fail {
@@ -216,6 +217,15 @@ pub fn origin_of(url: &str) -> String {
 /// ts/slack.ts fetchOrSay's error: `what` got no answer at all.
 fn no_answer(what: &str, url: &str) -> Fail {
     Fail::Error(format!("Slack request failed on {what}: no answer from {}", origin_of(url)))
+}
+
+/// Fails when the proxy asked for cannot be used: going direct instead would
+/// pass it over.
+fn proxied(net: &Net, what: &str, url: &str) -> Result<(), Fail> {
+    match crate::netenv::proxy_problem(&net.env, url) {
+        Some(why) => Err(Fail::Error(format!("Slack request failed on {what}: {why}"))),
+        None => Ok(()),
+    }
 }
 
 /// ts/slack.ts jsonOrSay, where the JavaScript then reads `.ok` of the value:
@@ -425,10 +435,14 @@ fn status_text(res: &Response) -> String {
 /// A bare fetchOrSay(`what`, url), with `body` whether the caller reads the
 /// answer's body: no answer is that error; a body that cannot be read whole
 /// is said as jsonOrSay says it ("was cut off").
-fn raw(what: &str, url: &str, req: reqwest::blocking::RequestBuilder, body: bool) -> Result<Raw, Fail> {
+fn raw(what: &str, url: &str, net: &Net, make: impl Fn() -> reqwest::blocking::RequestBuilder, body: bool) -> Result<Raw, Fail> {
     let res = match Answer::local(url) {
         Some(local) => local.map_err(|()| no_answer(what, url))?,
-        None => Answer::from_response(req.send().map_err(|_| no_answer(what, url))?, body),
+        None => {
+            proxied(net, what, url)?;
+            // Only the download (the one that reads the body) is a GET.
+            net.exchange(make, body, body).map_err(|()| no_answer(what, url))?
+        }
     };
     let status = res.status;
     let encoding = header_value(&res, "content-encoding");
@@ -459,9 +473,92 @@ pub fn query_string(params: &[(&str, &str)]) -> String {
     params.iter().map(|(k, v)| format!("{}={}", enc(k), enc(v))).collect::<Vec<_>>().join("&")
 }
 
+/// How requests with some credentials go out: the API's base and the client
+/// (proxy, certificates) of the environment they may use (project_env.rs).
+struct Net {
+    env: Env,
+    client: reqwest::blocking::Client,
+    /// Whether it had an answer yet: later requests may reuse a connection
+    /// the server is about to close.
+    answered: Cell<bool>,
+}
+
+impl Net {
+    fn new(env: Env, idle: Duration) -> Result<Net, Fail> {
+        // fetch's limit of 20 redirects; it follows them as fetch does (see
+        // `raw`).
+        let client = crate::netenv::client(&env, idle, 20).map_err(|e| Fail::Error(format!("slack: cannot start the HTTP client: {e}")))?;
+        Ok(Net { env, client, answered: Cell::new(false) })
+    }
+
+    fn base(&self) -> String {
+        base_of(&self.env)
+    }
+
+    /// Sends what `make` builds and reads the answer (its body when `read`).
+    ///
+    /// `again` is for a request that only reads: when the connection was
+    /// dropped before an answer, one that was kept alive most likely, it is
+    /// asked once more, as fetch does. One that changes something is never
+    /// sent twice: the first may have arrived. Nor is any request whose
+    /// connection stayed silent.
+    fn exchange(&self, make: impl Fn() -> reqwest::blocking::RequestBuilder, read: bool, again: bool) -> Result<Answer, ()> {
+        let mut again = again && self.answered.get();
+        loop {
+            match transact(make(), read) {
+                Ok(a) => {
+                    self.answered.set(true);
+                    return Ok(a);
+                }
+                Err(dropped) => {
+                    if !(again && dropped) {
+                        return Err(());
+                    }
+                    again = false;
+                }
+            }
+        }
+    }
+}
+
+/// One request and its answer; `Err(true)` when the connection was made and
+/// then dropped without one. A command that catches signals itself
+/// (realtime.rs) does not wait on it once it was asked to stop.
+fn transact(req: reqwest::blocking::RequestBuilder, read: bool) -> Result<Answer, bool> {
+    let go = move || {
+        let _timers = crate::netenv::timers();
+        req.send().map(|r| Answer::from_response(r, read)).map_err(|e| !e.is_connect() && !e.is_timeout() && !e.is_builder())
+    };
+    if !crate::realtime::interruptible() {
+        return go();
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(go());
+    });
+    loop {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(r) => return r,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !crate::realtime::stopping() => {}
+            Err(_) => return Err(false),
+        }
+    }
+}
+
+fn base_of(env: &Env) -> String {
+    let b = env.get("SLACK_API_BASE").unwrap_or("https://slack.com/api");
+    b.strip_suffix('/').unwrap_or(b).to_string()
+}
+
 pub struct Api<'a> {
     cfg: &'a Config,
-    client: reqwest::blocking::Client,
+    /// One for each set of credentials' environment, made when first used.
+    nets: RefCell<Vec<Rc<Net>>>,
+    /// The one the last request went through: an upload's or a download's
+    /// URL comes from its answer.
+    last: RefCell<Option<Rc<Net>>>,
+    /// How long a silent connection is waited on.
+    idle: Duration,
     /// SLACK_RATELIMIT_WAIT_SEC, read when ts/slack.ts is imported: before the
     /// dotenv files are loaded, so only the process's own environment counts.
     wait_budget: f64,
@@ -508,21 +605,13 @@ fn bare(method: &str) -> &str {
 
 impl<'a> Api<'a> {
     pub fn new(cfg: &'a Config) -> Result<Api<'a>, Fail> {
-        // bun's fetch sets no time limit; reqwest's blocking client would
-        // give up after 30 s, where the JavaScript is still waiting. A base
-        // URL that is not http(s) (or no URL at all) makes every request fail
-        // with fetchOrSay's text. It follows redirects as fetch does (see
-        // `redirects`).
-        // Proxies and certificates as bun's fetch reads them (netenv), and
-        // fetch's limit of 20 redirects.
-        let client = crate::netenv::client_builder(&cfg.env)
-            .timeout(None)
-            .redirect(reqwest::redirect::Policy::limited(20))
-            .build()
-            .map_err(|e| Fail::Error(format!("slack: cannot start the HTTP client: {e}")))?;
+        // bun's fetch sets no time limit but gives up on a silent connection
+        // (netenv::IDLE). A base URL that is not http(s) (or no URL at all)
+        // makes every request fail with fetchOrSay's text. Proxies and
+        // certificates are read as bun's fetch reads them (netenv).
         let v = cfg.start_env.get("SLACK_RATELIMIT_WAIT_SEC").map_or(f64::NAN, js::string_to_number);
         let wait_budget = if v.is_finite() && v >= 0.0 { v } else { 120.0 };
-        Ok(Api { cfg, client, wait_budget })
+        Ok(Api { cfg, nets: RefCell::new(Vec::new()), last: RefCell::new(None), idle: crate::netenv::IDLE, wait_budget })
     }
 
     /// `new`, or the command ends with its error: its message, exit 1 (an
@@ -544,38 +633,61 @@ impl<'a> Api<'a> {
         self.cfg
     }
 
-    fn base(&self) -> String {
-        let b = self.cfg.env.get("SLACK_API_BASE").unwrap_or("https://slack.com/api");
-        b.strip_suffix('/').unwrap_or(b).to_string()
+    /// The way out for a request that carries `credentials`.
+    fn net(&self, credentials: &[&str]) -> Result<Rc<Net>, Fail> {
+        let env = self.cfg.api_env(credentials);
+        let known = self.nets.borrow().iter().find(|n| n.env.equals(&env)).cloned();
+        let net = match known {
+            Some(n) => n,
+            None => {
+                let n = Rc::new(Net::new(env, self.idle)?);
+                self.nets.borrow_mut().push(n.clone());
+                n
+            }
+        };
+        *self.last.borrow_mut() = Some(net.clone());
+        Ok(net)
+    }
+
+    /// The way out of the request that named this URL.
+    fn last_net(&self) -> Result<Rc<Net>, Fail> {
+        let last = self.last.borrow().clone();
+        last.map_or_else(|| self.net(&[]), Ok)
     }
 
     /// The request as `fetch` sends it from callOnce, callSessionOnce and
     /// authScopes: the Authorization header, and the Cookie header when
     /// `cookie` is not empty. `what` names the request in fetchOrSay's error.
     fn send(&self, token: &str, method: &str, what: &str, how: &How, cookie: Option<&str>) -> Result<Answer, Fail> {
-        let url = format!("{}/{method}", self.base());
+        let cookie = cookie.filter(|c| !c.is_empty());
+        let net = self.net(&[token, cookie.unwrap_or_default()])?;
+        let url = format!("{}/{method}", net.base());
         if let Some(local) = Answer::local(&url) {
             return local.map_err(|()| no_answer(what, &url));
         }
-        let mut req = match how {
-            How::Get => self.client.get(&url),
-            How::Post { content_type, body, deadline } => {
-                let req = self.client.post(&url).header("Content-Type", *content_type).body(body.clone());
-                match deadline {
-                    // The signal fired already (a rate-limit wait used it up): fetch rejects at once.
-                    Some(d) => match d.checked_duration_since(std::time::Instant::now()).filter(|left| !left.is_zero()) {
-                        Some(left) => req.timeout(left),
-                        None => return Err(no_answer(what, &url)),
-                    },
-                    None => req,
-                }
-            }
-        };
-        req = req.header("Authorization", header(&format!("Bearer {token}")).ok_or_else(|| no_answer(what, &url))?);
-        if let Some(c) = cookie.filter(|c| !c.is_empty()) {
-            req = req.header("Cookie", header(&format!("d={c}")).ok_or_else(|| no_answer(what, &url))?);
+        proxied(&net, what, &url)?;
+        let authorization = header(&format!("Bearer {token}")).ok_or_else(|| no_answer(what, &url))?;
+        let cookie = cookie.map(|c| header(&format!("d={c}")).ok_or_else(|| no_answer(what, &url))).transpose()?;
+        let mut left = None;
+        if let How::Post { deadline: Some(d), .. } = how {
+            // The signal fired already (a rate-limit wait used it up): fetch rejects at once.
+            left = Some(d.checked_duration_since(std::time::Instant::now()).filter(|left| !left.is_zero()).ok_or_else(|| no_answer(what, &url))?);
         }
-        Ok(Answer::from_response(req.send().map_err(|_| no_answer(what, &url))?, true))
+        let make = || {
+            let mut req = match how {
+                How::Get => net.client.get(&url),
+                How::Post { content_type, body, .. } => net.client.post(&url).header("Content-Type", *content_type).body(body.clone()),
+            };
+            if let Some(left) = left {
+                req = req.timeout(left);
+            }
+            req = req.header("Authorization", authorization.clone());
+            if let Some(c) = &cookie {
+                req = req.header("Cookie", c.clone());
+            }
+            req
+        };
+        net.exchange(make, true, matches!(how, How::Get)).map_err(|()| no_answer(what, &url))
     }
 
     /// `cookie ?? resolveCookie()` for a desktop token, and no cookie for any
@@ -684,7 +796,8 @@ impl<'a> Api<'a> {
     /// desktop token goes out with, the method and the query.
     fn read_key(&self, token: &str, method: &str, query: &str, cookie: Option<&str>) -> String {
         let cookie = self.public_cookie(token, cookie);
-        js::stringify(&serde_json::json!([self.base(), token, cookie, method, query]))
+        let base = base_of(&self.cfg.api_env(&[token, cookie.as_deref().unwrap_or_default()]));
+        js::stringify(&serde_json::json!([base, token, cookie, method, query]))
     }
 
     /// ts/slack.ts `get`: the params as a query string; auth.test,
@@ -814,18 +927,21 @@ impl<'a> Api<'a> {
     /// download"): no rate-limit wait, no JSON; the body read whole. A header
     /// value fetch would refuse is its "no answer", as in `send`.
     pub fn raw_get(&self, what: &str, url: &str, headers: &[(&str, &str)]) -> Result<Raw, Fail> {
-        let mut req = self.client.get(url);
-        for &(k, v) in headers {
-            req = req.header(k, header(v).ok_or_else(|| no_answer(what, url))?);
-        }
-        raw(what, url, req, true)
+        let net = self.last_net()?;
+        let headers = headers.iter().map(|&(k, v)| Ok((k, header(v).ok_or_else(|| no_answer(what, url))?))).collect::<Result<Vec<_>, Fail>>()?;
+        let make = || headers.iter().fold(net.client.get(url), |req, (k, v)| req.header(*k, v.clone()));
+        raw(what, url, &net, make, true)
     }
 
     /// `fetchOrSay(what, url, { method: "POST", headers: { "Content-Type": … },
     /// body })` (the upload slot, `what` "the upload"): no Authorization, no
     /// rate-limit wait, no JSON, and the answer's body left unread.
     pub fn raw_post(&self, what: &str, url: &str, content_type: &str, body: Vec<u8>) -> Result<Raw, Fail> {
-        raw(what, url, self.client.post(url).header("Content-Type", content_type).body(body), false)
+        // The idle time runs while the body goes out, so a large one gets the
+        // time a slow line (10 kB/s) needs for it.
+        let idle = self.idle + Duration::from_secs(body.len() as u64 / 10_000);
+        let net = Net::new(self.last_net()?.env.clone(), idle)?;
+        raw(what, url, &net, || net.client.post(url).header("Content-Type", content_type).body(body.clone()), false)
     }
 
     /// ts/todo.ts withRateLimitRetry: back off and retry a 429 three times.
@@ -1165,5 +1281,89 @@ mod tests {
         // A POST answered with a 302 goes on as a GET, without its body.
         let last = seen.last().unwrap();
         assert_eq!((last.line.as_str(), last.body.as_slice()), ("GET /final HTTP/1.1", &b""[..]));
+    }
+
+    /// A server on a free port that answers the first request of the first
+    /// connection, then drops or stays silent; how many requests it saw.
+    fn unreliable(silent: bool) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            let mut kept = Vec::new();
+            for (n, stream) in listener.incoming().flatten().enumerate() {
+                let mut out = stream.try_clone().unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut first = n == 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    let mut len = 0;
+                    loop {
+                        let mut h = String::new();
+                        reader.read_line(&mut h).unwrap();
+                        if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                            len = v.trim().parse().unwrap();
+                        }
+                        if h.trim_end().is_empty() {
+                            break;
+                        }
+                    }
+                    reader.read_exact(&mut vec![0; len]).unwrap();
+                    log.lock().unwrap().push(line.split(' ').next().unwrap().to_string());
+                    if !first && (silent || n == 0) {
+                        break;
+                    }
+                    first = false;
+                    out.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 11\r\n\r\n{\"ok\":true}").unwrap();
+                }
+                if silent {
+                    kept.push(out);
+                }
+            }
+        });
+        (base, seen)
+    }
+
+    #[test]
+    fn a_dropped_read_is_repeated_once_and_a_write_never() {
+        for (post, want) in [(false, vec!["GET", "GET", "GET"]), (true, vec!["GET", "POST"])] {
+            let (base, seen) = unreliable(false);
+            let cfg = config(&base);
+            let api = Api::new(&cfg).ok().unwrap();
+            api.get("xoxp-t", "a", &[], None).ok().unwrap();
+            let r = if post { api.post("xoxp-t", "b", &json!({}), None) } else { api.get("xoxp-t", "b", &[], None) };
+            assert_eq!(r.is_ok(), !post);
+            assert_eq!(*seen.lock().unwrap(), want);
+        }
+    }
+
+    #[test]
+    fn a_silent_connection_is_given_up_on_and_nothing_is_repeated() {
+        for post in [false, true] {
+            let (base, seen) = unreliable(true);
+            let cfg = config(&base);
+            let mut api = Api::new(&cfg).ok().unwrap();
+            api.idle = Duration::from_millis(400);
+            api.get("xoxp-t", "a", &[], None).ok().unwrap();
+            let at = Instant::now();
+            let r = if post { api.post("xoxp-t", "b", &json!({}), None) } else { api.get("xoxp-t", "b", &[], None) };
+            assert_eq!(message(r), format!("Slack request failed on b{}: no answer from {base}", if post { "" } else { "?" }));
+            assert!(at.elapsed() < Duration::from_secs(60));
+            assert_eq!(seen.lock().unwrap().len(), 2);
+        }
+    }
+
+    #[test]
+    fn a_proxy_that_cannot_be_used_stops_the_request() {
+        let (base, seen) = server(|_| (200, vec![], r#"{"ok":true}"#));
+        let cfg = Config::for_tests(&[("SLACK_API_BASE", &base), ("HTTP_PROXY", "http://u:p#w@127.0.0.1:9")]);
+        let api = Api::new(&cfg).ok().unwrap();
+        let m = message(api.get("xoxp-t", "auth.test", &[], None));
+        assert!(m.contains("the proxy in HTTP_PROXY") && !m.contains("p#w"), "{m}");
+        assert!(seen.lock().unwrap().is_empty());
     }
 }

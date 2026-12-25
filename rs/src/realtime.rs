@@ -146,6 +146,39 @@ static PIPE_W: AtomicI32 = AtomicI32::new(-1);
 /// What each caught signal runs, on the helper thread.
 static ACTION: Mutex<Option<fn(i32)>> = Mutex::new(None);
 
+/// Whether a caught signal is left to the command to act on (`catch` without
+/// an action): a request it waits on is then given up on (`stopping`).
+static LEFT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// When the first signal left to the command came.
+static FIRST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// How long after a signal an answer on its way is still waited for.
+const GRACE: Duration = Duration::from_secs(2);
+/// A second signal sooner than this is the same one: a terminal sends Ctrl+C
+/// to the whole group, and a launcher may pass its own on.
+const AGAIN: Duration = Duration::from_millis(1000);
+
+/// Whether signals are caught and left to the command.
+pub fn interruptible() -> bool {
+    LEFT.load(Ordering::SeqCst)
+}
+
+/// Whether the command was asked to stop and its grace is over.
+pub fn stopping() -> bool {
+    FIRST.lock().unwrap_or_else(|p| p.into_inner()).is_some_and(|at| at.elapsed() >= GRACE)
+}
+
+/// A signal nothing else acts on, on the helper thread: the first is the
+/// command's, which stops where it can; a second ends the process there and
+/// then, whatever the main thread is busy with.
+fn left(sig: i32) {
+    let mut first = FIRST.lock().unwrap_or_else(|p| p.into_inner());
+    match *first {
+        None => *first = Some(std::time::Instant::now()),
+        Some(at) if at.elapsed() >= AGAIN => std::process::exit(128 + sig),
+        Some(_) => {}
+    }
+}
+
 /// The signal caught first, if one was.
 pub fn stopped() -> Option<i32> {
     match CAUGHT.load(Ordering::SeqCst) {
@@ -172,7 +205,8 @@ extern "C" fn on_signal(sig: libc::c_int) {
 /// once (`tail`'s `process.exit(0)`) does it there.
 #[cfg(unix)]
 pub fn catch(sigs: &[i32], action: Option<fn(i32)>) {
-    *ACTION.lock().unwrap_or_else(|p| p.into_inner()) = action;
+    *ACTION.lock().unwrap_or_else(|p| p.into_inner()) = Some(action.unwrap_or(left));
+    LEFT.store(action.is_none(), Ordering::SeqCst);
     if PIPE_W.load(Ordering::SeqCst) < 0 {
         let mut fds = [0 as libc::c_int; 2];
         // SAFETY: pipe(2) fills the two descriptors.
@@ -272,7 +306,8 @@ unsafe extern "system" fn on_console(event: u32) -> win32::Bool {
 /// at once (`tail`'s `process.exit(0)`) does it there.
 #[cfg(windows)]
 pub fn catch(sigs: &[i32], action: Option<fn(i32)>) {
-    *ACTION.lock().unwrap_or_else(|p| p.into_inner()) = action;
+    *ACTION.lock().unwrap_or_else(|p| p.into_inner()) = Some(action.unwrap_or(left));
+    LEFT.store(action.is_none(), Ordering::SeqCst);
     for &s in sigs {
         CAUGHT_SIGS.fetch_or(bit(s), Ordering::SeqCst);
     }

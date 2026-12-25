@@ -392,6 +392,13 @@ const STREAM_CASES: Case[] = [
     }),
   },
   {
+    name: "stream --threads-file: a byte order mark, as some editors write",
+    args: STREAM("--once", "--state", "s.json", "--threads-file", "threads.txt"), env: BOT_ENV, nowTs: CLOCK,
+    files: { "work/threads.txt": `\uFEFFD00000001:${at(90 * 86400)}\r\n` },
+    fixtures: { ...STREAM_BASE, ...byChannel({}), "conversations.replies": { ok: true, messages: [] } },
+    check: (o) => expect(o.stderr).not.toContain("--threads-file"),
+  },
+  {
     name: "stream --threads-file: invalid rows identify the line before polling",
     args: STREAM("--once", "--threads-file", "threads.txt"), env: BOT_ENV, nowTs: CLOCK,
     fixtures: STREAM_BASE,

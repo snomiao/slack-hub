@@ -330,7 +330,13 @@ impl<'a> Parser<'a> {
 /// as bun 1.4 reads them. `start` is the environment bun started with. A file
 /// that is not a regular one (a directory, a socket) is skipped; one bun
 /// cannot read is reported as bun reports it, and skipped.
+#[cfg(test)]
 pub fn bun_env(cwd: &Path, start: &[(String, String)]) -> Vec<(String, String)> {
+    bun_env_by_file(cwd, start).into_iter().map(|(k, v, _)| (k, v)).collect()
+}
+
+/// `bun_env`, each variable with the name of the file it came from.
+pub fn bun_env_by_file(cwd: &Path, start: &[(String, String)]) -> Vec<(String, String, &'static str)> {
     let mut map = Map { entries: Vec::new(), index: HashMap::new() };
     for (k, v) in start {
         if !k.is_empty() {
@@ -338,6 +344,8 @@ pub fn bun_env(cwd: &Path, start: &[(String, String)]) -> Vec<(String, String)> 
         }
     }
     let first = map.entries.len();
+    // Up to which entry each file added: (the count after it, its name).
+    let mut added: Vec<(usize, &'static str)> = Vec::new();
     let node_env = start.iter().find(|(k, _)| k == "NODE_ENV").map(|(_, v)| v.as_str());
     for name in bun_files(node_env) {
         let path = cwd.join(name);
@@ -356,10 +364,16 @@ pub fn bun_env(cwd: &Path, start: &[(String, String)]) -> Vec<(String, String)> 
                 crate::out::err(&format!("{name_of} error loading {name} file"));
             }
         }
+        added.push((map.entries.len(), name));
     }
-    map.entries[first..]
+    map.entries
         .iter()
-        .map(|(k, v)| (String::from_utf8_lossy(k).into_owned(), String::from_utf8_lossy(v).into_owned()))
+        .enumerate()
+        .skip(first)
+        .map(|(i, (k, v))| {
+            let file = added.iter().find(|(count, _)| i < *count).map_or(".env", |(_, name)| *name);
+            (String::from_utf8_lossy(k).into_owned(), String::from_utf8_lossy(v).into_owned(), file)
+        })
         .collect()
 }
 

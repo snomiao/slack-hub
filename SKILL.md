@@ -455,6 +455,11 @@ echo 'SLACK_MCP_XOXP_TOKEN=xoxp-...' >> ~/.config/slack-cli/.env
 echo 'SLACK_MCP_XOXP_TOKEN=xoxp-...' >> .env
 ```
 
+An API base, relay address, proxy or certificate setting in a working-directory
+`.env` counts only for a token from that same file (`slack: ignored …` on stderr
+otherwise). For a saved token, set it in the environment or in
+`~/.config/slack-cli/.env`.
+
 Verify:
 
 ```sh

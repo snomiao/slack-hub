@@ -400,7 +400,7 @@ fn push_each(cfg: &Config, items: &mut [Item], self_args: &[String], problems: &
             if let Some(after) = r.delivered_cursor.as_deref().filter(|a| !a.is_empty()) {
                 args.push(format!("--after={after}"));
             }
-            let status = match std::env::current_exe() {
+            let status = match crate::package::exe() {
                 Ok(exe) => spawn_sync(cfg, exe.as_os_str(), &args, 120_000, true).status,
                 Err(_) => None,
             };

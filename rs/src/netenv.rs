@@ -12,10 +12,16 @@
 //! - `NODE_TLS_REJECT_UNAUTHORIZED=0` accepts any certificate;
 //!   `NODE_EXTRA_CA_CERTS` names a PEM file of more roots. The system's own
 //!   roots (`SSL_CERT_FILE`, `SSL_CERT_DIR`, the platform store) are the TLS
-//!   verifier's.
+//!   verifier's; where there are none, the bundled ones are used.
+//!
+//! A proxy variable that cannot be read as an http(s) URL stops the request
+//! (`proxy_problem`): it never goes direct instead.
 
 use crate::config::Env;
+use rustls::pki_types::{pem::PemObject, CertificateDer};
 use std::net::IpAddr;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 fn emptyish(v: &str) -> bool {
     v.is_empty() || v == "\"\"" || v == "''"
@@ -151,24 +157,138 @@ pub fn proxy_for(env: &Env, url: &reqwest::Url) -> Option<String> {
     Some(if proxy.contains("://") { proxy.to_string() } else { format!("http://{proxy}") })
 }
 
-/// A client builder with the proxy and certificate settings of `env`: every
-/// HTTP client of this binary starts from it.
-pub fn client_builder(env: &Env) -> reqwest::blocking::ClientBuilder {
-    let mut b = reqwest::blocking::Client::builder().no_proxy();
-    let owned = env.clone();
-    if scheme_proxy(env, true).or_else(|| scheme_proxy(env, false)).or_else(|| all_proxy(env)).is_some() {
-        b = b.proxy(reqwest::Proxy::custom(move |url| proxy_for(&owned, url).and_then(|p| reqwest::Url::parse(&p).ok())));
+/// How long a connection may be silent before the request is given up on, as
+/// bun's fetch does (it ends such a request after five to six minutes).
+pub const IDLE: Duration = Duration::from_secs(300);
+
+/// The variable whose value `proxy_for` would use for `url`.
+fn proxy_variable(env: &Env, is_http: bool) -> &'static str {
+    let names: [&'static str; 2] = if is_http { ["http_proxy", "HTTP_PROXY"] } else { ["https_proxy", "HTTPS_PROXY"] };
+    if scheme_proxy(env, is_http).is_none() {
+        return if env.get("all_proxy").is_some_and(|p| !p.is_empty()) { "all_proxy" } else { "ALL_PROXY" };
     }
-    if env.get("NODE_TLS_REJECT_UNAUTHORIZED") == Some("0") {
-        b = b.danger_accept_invalid_certs(true);
-    }
-    if let Some(path) = env.get("NODE_EXTRA_CA_CERTS").filter(|p| !p.is_empty()) {
-        // As node and bun, a file that cannot be read adds nothing.
-        if let Some(certs) = std::fs::read(path).ok().and_then(|pem| reqwest::Certificate::from_pem_bundle(&pem).ok()) {
-            b = b.tls_certs_merge(certs);
+    if env.get(names[0]).is_some_and(|p| !p.is_empty()) { names[0] } else { names[1] }
+}
+
+/// A proxy as a URL this program can go through (http or https), or none.
+fn proxy_url(proxy: &str) -> Option<reqwest::Url> {
+    reqwest::Url::parse(proxy).ok().filter(|u| matches!(u.scheme(), "http" | "https") && u.has_host())
+}
+
+/// Why no request may go to `url`: its proxy is not one that can be used. A
+/// proxy that was asked for is never passed over.
+pub fn proxy_problem(env: &Env, url: &str) -> Option<String> {
+    let url = reqwest::Url::parse(url).ok()?;
+    let proxy = proxy_for(env, &url)?;
+    proxy_url(&proxy).is_none().then(|| format!("the proxy in {} is not an http:// or https:// URL that can be read, and nothing was sent", proxy_variable(env, url.scheme() == "http")))
+}
+
+/// The certificates of NODE_EXTRA_CA_CERTS. As node and bun, a file that
+/// cannot be read adds nothing.
+fn extra_roots(env: &Env) -> Vec<CertificateDer<'static>> {
+    let Some(path) = env.get("NODE_EXTRA_CA_CERTS").filter(|p| !p.is_empty()) else { return Vec::new() };
+    let Ok(pem) = std::fs::read(path) else { return Vec::new() };
+    CertificateDer::pem_slice_iter(&pem).collect::<Result<_, _>>().unwrap_or_default()
+}
+
+/// Mozilla's roots, as bun carries them: used where the system has no store
+/// of its own (a minimal container image).
+fn bundled_roots() -> impl Iterator<Item = CertificateDer<'static>> {
+    webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().cloned()
+}
+
+fn any_certificate(env: &Env) -> bool {
+    env.get("NODE_TLS_REJECT_UNAUTHORIZED") == Some("0")
+}
+
+/// Held by whoever sends a request with `client` or reads its answer: the
+/// idle time is a tokio timer, also while a body is read, which reqwest's
+/// blocking half does on the caller's thread.
+pub fn timers() -> Option<tokio::runtime::EnterGuard<'static>> {
+    static RUNTIME: OnceLock<Option<tokio::runtime::Runtime>> = OnceLock::new();
+    let rt = RUNTIME.get_or_init(|| tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_time().build().ok());
+    rt.as_ref().map(|r| r.enter())
+}
+
+/// An HTTP client with the proxy and certificate settings of `env`, which
+/// gives up on a connection silent for `idle` and follows `redirects`: every
+/// HTTP client of this binary is made here.
+pub fn client(env: &Env, idle: Duration, redirects: usize) -> Result<reqwest::blocking::Client, reqwest::Error> {
+    let build = |bundled: bool| {
+        // The blocking builder has no read_timeout; the async one it is made
+        // from does.
+        let mut b = reqwest::Client::builder().no_proxy().read_timeout(idle).redirect(reqwest::redirect::Policy::limited(redirects));
+        if scheme_proxy(env, true).or_else(|| scheme_proxy(env, false)).or_else(|| all_proxy(env)).is_some() {
+            let owned = env.clone();
+            // `proxy_problem` said so before; a redirect that comes here with
+            // a proxy that cannot be used must still not go direct.
+            let nowhere = reqwest::Url::parse("http://unusable-proxy.invalid").ok();
+            b = b.proxy(reqwest::Proxy::custom(move |url| proxy_for(&owned, url).and_then(|p| proxy_url(&p).or_else(|| nowhere.clone()))));
         }
+        if any_certificate(env) {
+            b = b.danger_accept_invalid_certs(true);
+        }
+        let to_reqwest = |c: CertificateDer<'static>| reqwest::Certificate::from_der(&c).ok();
+        let extra = extra_roots(env).into_iter().filter_map(to_reqwest);
+        b = if bundled { b.tls_certs_only(bundled_roots().filter_map(to_reqwest).chain(extra)) } else { b.tls_certs_merge(extra) };
+        reqwest::blocking::ClientBuilder::from(b).timeout(None).build()
+    };
+    build(false).or_else(|_| build(true))
+}
+
+/// The same settings for a WebSocket (ws.rs).
+pub fn tls_config(env: &Env) -> Option<rustls::ClientConfig> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let builder = rustls::ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions().ok()?;
+    if any_certificate(env) {
+        return Some(builder.dangerous().with_custom_certificate_verifier(Arc::new(AnyCertificate(provider))).with_no_client_auth());
     }
-    b
+    if let Ok(v) = rustls_platform_verifier::Verifier::new_with_extra_roots(extra_roots(env), provider) {
+        return Some(builder.dangerous().with_custom_certificate_verifier(Arc::new(v)).with_no_client_auth());
+    }
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add_parsable_certificates(bundled_roots().chain(extra_roots(env)));
+    Some(builder.with_root_certificates(roots).with_no_client_auth())
+}
+
+/// NODE_TLS_REJECT_UNAUTHORIZED=0: any certificate will do, the handshake's
+/// signatures are still checked.
+#[derive(Debug)]
+struct AnyCertificate(Arc<rustls::crypto::CryptoProvider>);
+
+impl rustls::client::danger::ServerCertVerifier for AnyCertificate {
+    fn verify_server_cert(
+        &self,
+        _: &CertificateDer<'_>,
+        _: &[CertificateDer<'_>],
+        _: &rustls::pki_types::ServerName<'_>,
+        _: &[u8],
+        _: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
 }
 
 #[cfg(test)]
@@ -216,5 +336,25 @@ mod tests {
         assert!(!no_proxy_matches("example.com", "notexample.com", 443));
         assert_eq!(via(&[("HTTPS_PROXY", "http://p"), ("no_proxy", "slack.com")], "https://slack.com/api"), None);
         assert_eq!(via(&[("HTTPS_PROXY", "http://p"), ("NO_PROXY", "other")], "https://slack.com/api").as_deref(), Some("http://p"));
+    }
+
+    #[test]
+    fn a_proxy_that_cannot_be_used_is_named() {
+        let problem = |vars: &[(&str, &str)], url: &str| proxy_problem(&env(vars), url);
+        assert_eq!(problem(&[("HTTP_PROXY", "http://127.0.0.1:3128")], "http://x"), None);
+        assert_eq!(problem(&[("HTTP_PROXY", "http://u:p%23w@127.0.0.1:3128")], "http://x"), None);
+        for bad in ["http://u:p#w@127.0.0.1:3128", "not a url", "http://127.0.0.1:99999", "socks5://127.0.0.1:1080"] {
+            assert!(problem(&[("HTTP_PROXY", bad)], "http://x").is_some_and(|m| m.contains("HTTP_PROXY") && !m.contains(bad)), "{bad}");
+        }
+        assert!(problem(&[("https_proxy", "a b")], "https://x").is_some_and(|m| m.contains("https_proxy") || cfg!(windows)));
+        assert!(problem(&[("ALL_PROXY", "http://[")], "https://x").is_some_and(|m| m.contains("ALL_PROXY")));
+        assert_eq!(problem(&[("HTTP_PROXY", "a b"), ("NO_PROXY", "x")], "http://x"), None);
+        assert_eq!(problem(&[("HTTP_PROXY", "a b")], "https://x"), None);
+    }
+
+    #[test]
+    fn there_are_roots_without_a_system_store() {
+        assert!(bundled_roots().count() > 50);
+        assert!(tls_config(&env(&[])).is_some());
     }
 }

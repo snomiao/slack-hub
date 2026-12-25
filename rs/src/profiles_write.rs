@@ -337,26 +337,22 @@ fn resolve_as(cwd: &Path, p: &str, win: bool) -> Option<String> {
     Some(format!("/{}", parts.join("/")))
 }
 
-/// How JavaScriptCore's JSON.parse words what it cannot read, for the
-/// common cases.
-fn json_error(text: &str) -> String {
-    let t = text.trim_start_matches([' ', '\t', '\n', '\r']);
-    match t.chars().next() {
-        None => "JSON Parse error: Unexpected EOF".into(),
-        Some(c) if c.is_ascii_alphabetic() => {
-            let word: String = t.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
-            format!("JSON Parse error: Unexpected identifier \"{word}\"")
-        }
-        Some(c) => format!("JSON Parse error: Unrecognized token '{c}'"),
-    }
-}
-
 /// One entry of ts/profiles.ts listProfiles.
 pub struct Listed {
     pub name: String,
     /// The profile, with its effective cookie.
     pub profile: Map<String, Value>,
     pub current: bool,
+}
+
+/// ts/profiles.ts load(), given the file's text: `Err` is its error, which
+/// names the file.
+pub fn parse_store(path: &Path, text: &str) -> Result<Map<String, Value>, String> {
+    match crate::browser::js_json_parse(text, &|_| "\u{FFFD}".to_string()) {
+        None => Err(format!("{}: {}", path.display(), crate::relay::json_error(text))),
+        Some(Value::Object(m)) if matches!(m.get("profiles"), Some(Value::Object(_))) => Ok(m),
+        Some(_) => Err(format!("{} is not a profiles file: it must be a JSON object with a \"profiles\" object", path.display())),
+    }
 }
 
 /// profiles.json as `load()` returns it: the parsed file, or
@@ -375,12 +371,7 @@ impl Store {
     pub fn load(home: &Path) -> Store {
         let path = home.join(".config").join("slack-cli").join("profiles.json");
         let value = if exists(&path) {
-            let text = read_text(&path);
-            let Some(v) = crate::browser::js_json_parse(&text, &|_| "\u{FFFD}".to_string()) else { cli::fail(&json_error(&text)) };
-            match v {
-                Value::Object(m) if matches!(m.get("profiles"), Some(Value::Object(_))) => m,
-                _ => cli::fail(&format!("{} is not a profiles file: it must be a JSON object with a \"profiles\" object", path.display())),
-            }
+            parse_store(&path, &read_text(&path)).unwrap_or_else(|m| cli::fail(&m))
         } else {
             let mut m = Map::new();
             m.insert("profiles".into(), Value::Object(Map::new()));

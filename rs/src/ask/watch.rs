@@ -158,10 +158,10 @@ impl Watch<'_> {
 
 /// askPushWatch. Never returns.
 pub fn watch(c: &Ctx, tokens: &Tokens, ids: &[(String, Identity)], base: &PendingOpts, since: &str, minutes: f64) -> ! {
-    let env = &c.cfg.env;
+    let env = c.cfg.relay_env(c.cfg.env.get("SLACK_RELAY_TOKEN").unwrap_or_default());
     match (env.truthy("SLACK_RELAY_URL"), env.truthy("SLACK_RELAY_TOKEN")) {
         (Some(url), Some(token)) => {
-            let sub = Subscriber::new(url, token, relay::transport(env.get("SLACK_RELAY_TRANSPORT")));
+            let sub = Subscriber::new(env.clone(), url, token, relay::transport(env.get("SLACK_RELAY_TRANSPORT")));
             std::thread::spawn(move || subscribe_forever(sub));
         }
         _ => out::err("slack ask --watch: no SLACK_RELAY_URL / SLACK_RELAY_TOKEN — checking every interval only"),

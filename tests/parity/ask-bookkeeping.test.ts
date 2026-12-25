@@ -18,7 +18,7 @@
 // The binary runs with the real package as its root.
 import { describe, expect } from "../harness.ts";
 import { dirname, join } from "node:path";
-import { mkdirSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync } from "node:fs";
 import { rmSync } from "node:fs";
 import { ENABLED, WIN, withoutCheck, caseTest, modeIs, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, has, native, pkg, run, same, user, type Case, type InlineFixtures, type NativeCase, type Outcome } from "./runner.ts";
 import { VERSION } from "../../sdk/version.ts";
@@ -416,6 +416,30 @@ describe.skipIf(!ENABLED || SELF)("ask --pending --push: the collect is the bina
       }
     });
   }
+});
+
+/** A push pass while the package is upgraded: the program's file is another
+ *  one by the time the collect is started (\`ay send\`, just before it, puts it
+ *  there, as an automatic update under a running \`--watch\` does). Windows
+ *  keeps a running program's file in place. */
+describe.skipIf(!ENABLED || SELF || WIN)("ask --pending --push: upgraded under a running pass", () => {
+  const c = withFakes(PUSH[0]!);
+  caseTest({ ...c, name: "the collect is the program now installed" }, 90_000, async () => {
+    const root = pkg();
+    try {
+      const exe = join(root, "slack");
+      copyFileSync(RS_IMPL.cmd, exe);
+      chmodSync(exe, 0o755);
+      const upgrade = AY.replace("\n", `\ncase "$1" in send) cp '${RS_IMPL.cmd}' '${exe}.new' && mv -f '${exe}.new' '${exe}' ;; esac\n`);
+      const tsOut = await run(TS_IMPL, c);
+      const rsOut = await run({ cmd: exe, args: [] }, { ...c, files: { ...c.files, "bin/ay": upgrade } }, { SLACK_HUB_PACKAGE_ROOT: root });
+      expect(rsOut.stdout).toContain("collected ✅");
+      expect({ stdout: rsOut.stdout, exit: rsOut.exit }).toEqual({ stdout: tsOut.stdout, exit: tsOut.exit });
+      called("chat.update", 1)(rsOut);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 // ─────────────────────────────── --watch ───────────────────────────────

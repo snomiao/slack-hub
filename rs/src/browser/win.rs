@@ -203,7 +203,7 @@ pub fn extract_slack_xoxd(cfg: &Config, profile_dir: &str) -> Result<String, Str
         script.to_string_lossy().replace('\'', "''")
     );
     let mut command = std::process::Command::new("powershell");
-    command.args(["-NoProfile", "-Command", &launch]).env_clear().envs(cfg.env.vars());
+    command.args(["-NoProfile", "-Command", &launch]).env_clear().envs(cfg.child_vars());
     hide_window(&mut command);
     if let Err(e) = command.output() {
         return Err(format!("Failed to launch elevated helper: spawnSync powershell {}", errno_name(&e)));

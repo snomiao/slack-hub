@@ -229,16 +229,18 @@ pub fn run(pre: Prelude, argv: &mut Value) -> Result<Ready, Stop> {
     };
     let flags = Flags { ls: is_true("ls"), pending: is_true("pending"), push: is_true("push"), as_bot: is_true("as-bot"), has_as_bot: obj.contains_key("as-bot") };
     let as_user = is_true("as-user");
-    let cookie = cfg.resolve_cookie(workspace.as_deref());
     let bot = cfg.resolve_bot_token();
     if NO_TOKEN.contains(&cmd.as_str()) {
-        return Ok(Ready { cfg, who, kind, workspace, token: None, bot_token: bot, cookie, identities: None, ask_choices });
+        // No profile is asked for: a profiles.json that cannot be read is
+        // no reason to stop these.
+        return Ok(Ready { cfg, who, kind, workspace, token: None, bot_token: bot, cookie: None, identities: None, ask_choices });
     }
     // A throw here reaches yargs' fail handler: the message, exit 1.
     let active = match cfg.resolve_token(workspace.as_deref()) {
         Ok(t) => t,
         Err(message) => return Err(Stop::Exit { code: 1, message }),
     };
+    let cookie = cfg.resolve_cookie(workspace.as_deref());
     let source = bot.as_deref().map(|b| cfg.bot_token_source(b));
     let globals = cfg.global_dotenvs();
     let intent = Intent {

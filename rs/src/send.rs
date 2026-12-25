@@ -62,8 +62,12 @@ pub struct Opts {
 /// request as it is (`channel: ["C1", "C2"]`). Refused here, before anything
 /// is sent.
 pub fn given_twice(key: &str) -> ! {
-    out::err(&format!("Error: --{key} was given more than once"));
+    out::err(&given_twice_text(key));
     out::exit(1)
+}
+
+pub fn given_twice_text(key: &str) -> String {
+    format!("Error: --{key} was given more than once")
 }
 
 /// `argv[key]` where the TypeScript reads a string: `None` when undefined, a

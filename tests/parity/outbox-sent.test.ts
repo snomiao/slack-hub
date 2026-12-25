@@ -206,6 +206,12 @@ const FLUSH: Case[] = [
     check: all(exits(1), posts(4), has("stderr", "✗ <tmp>/home/work/.slack-hub/outbox/2-name.yml: Slack error on chat.postMessage: not_in_channel\n")),
   },
   {
+    name: "flush: a gateway answers instead of Slack: it may have been posted",
+    args: ["outbox", "flush", "--code", ONE_CODE], files: ONE_ITEM, env: QUIET,
+    fixtures: { ...FLUSH_FIX, "chat.postMessage": { __raw: "<html>", __status: 502 } },
+    check: all(exits(1), posts(1), has("stderr", "is not JSON — it may have been posted: read the thread before you flush it again\n"), (o) => expect(o.files[`${OUTBOX}/a.yml`]).toContain("may have been posted")),
+  },
+  {
     name: "flush: a friendly error, attempts counted up",
     args: ["outbox", "flush", "--code", flushCode(false, ["C00000001", "1700000000.000100", "x"], ["C00000001", "1700000000.000100", "y"])],
     files: { ...SCOPE_DIRS, [SETTINGS]: SUBS, ...queued("a", "to: board\ntext: x\nattempts: 1\nerror: old\n"), ...queued("b", "to: board\ntext: y\nattempts: \"2\"\n") },

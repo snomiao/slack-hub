@@ -285,7 +285,7 @@ pub fn exec_sh(cfg: &Config, command: &str) -> Option<String> {
 
 fn run(cfg: &Config, mut c: std::process::Command) -> Option<String> {
     use std::process::Stdio;
-    c.env_clear().envs(cfg.env.vars()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    c.env_clear().envs(cfg.child_vars()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let out = c.output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }

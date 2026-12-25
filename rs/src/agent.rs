@@ -20,6 +20,8 @@ const STATUS: &str = "agents.sessions.setStatus";
 const RENAME: &str = "agents.sessions.rename";
 /// agentPost's `AbortSignal.timeout(10_000)`.
 const LIMIT_MS: u64 = 10_000;
+/// `ENOEXEC`: a file that may be run but is no program (a script without `#!`).
+const ENOEXEC: i32 = 8;
 
 /// What ends the handler: a thrown error (its message, exit 1).
 enum Stop {
@@ -171,6 +173,7 @@ fn report(context: &str, e: &api::Fail) {
 mod child {
     //! The command, spawned as `spawn(cmd, args, { stdio: "inherit" })`
     //! spawns it, watched from a thread that rings the bell when it ends.
+    use crate::config::Config;
     use crate::realtime;
     use std::os::unix::process::ExitStatusExt;
     use std::sync::atomic::{AtomicI32, Ordering};
@@ -188,8 +191,11 @@ mod child {
     /// The running command's pid (0: none), for `pass_on`.
     static RUNNING: AtomicI32 = AtomicI32::new(0);
 
-    pub fn spawn(cmd: &[String]) -> Option<Child> {
-        let mut c = std::process::Command::new(&cmd[0]).args(&cmd[1..]).spawn().ok()?;
+    pub fn spawn(cfg: &Config, cmd: &[String]) -> std::io::Result<Child> {
+        // `process.env`: the .env files' values and the identity's token,
+        // not what this process was started with. A bare name is looked up
+        // in that PATH, as std does for an environment given.
+        let mut c = std::process::Command::new(&cmd[0]).args(&cmd[1..]).env_clear().envs(cfg.child_vars()).spawn()?;
         let pid = c.id() as i32;
         let done = Arc::new(Mutex::new(None));
         let d = done.clone();
@@ -201,7 +207,7 @@ mod child {
             *d.lock().unwrap_or_else(|p| p.into_inner()) = Some(code);
             realtime::ring();
         });
-        Some(Child { pid, done })
+        Ok(Child { pid, done })
     }
 
     impl Child {
@@ -242,6 +248,7 @@ mod child {
     //! spawns it, watched from a thread that rings the bell when it ends.
     //! Windows has no signals to send it: `child.kill(sig)` is libuv's
     //! TerminateProcess (exit code 1) for any of them, and so is `kill`.
+    use crate::config::Config;
     use crate::realtime::{self, win32};
     use std::os::windows::io::AsRawHandle;
     use std::path::{Path, PathBuf};
@@ -296,10 +303,10 @@ mod child {
         path.to_str()?.split(';').filter(|d| !d.is_empty()).find_map(|d| find(Path::new(d).join(bin)))
     }
 
-    pub fn spawn(cmd: &[String]) -> Option<Child> {
+    pub fn spawn(cfg: &Config, cmd: &[String]) -> std::io::Result<Child> {
         // std runs a .cmd or .bat through cmd.exe, its arguments escaped (or refused).
         let program = which(&cmd[0]).map_or_else(|| cmd[0].clone().into(), PathBuf::into_os_string);
-        let c = std::process::Command::new(program).args(&cmd[1..]).spawn().ok()?;
+        let c = std::process::Command::new(program).args(&cmd[1..]).env_clear().envs(cfg.child_vars()).spawn()?;
         let handle = c.as_raw_handle() as usize;
         let proc: Proc = Arc::new(Mutex::new(c));
         let done = Arc::new(Mutex::new(None));
@@ -319,7 +326,7 @@ mod child {
             *lock(&d) = Some(code);
             realtime::ring();
         });
-        Some(Child { proc, done })
+        Ok(Child { proc, done })
     }
 
     impl Child {
@@ -380,12 +387,16 @@ fn run_agent(api: &Api, token: &str, thread: &Value, command: &[String], every: 
     })();
     match started {
         Err(e) => report("could not start agent session", &e),
-        Ok(()) if realtime::stopped().is_none() => match child::spawn(command) {
-            None => {
+        Ok(()) if realtime::stopped().is_none() => match child::spawn(api.cfg(), command) {
+            // `spawn` throws there and then, before there is a child.
+            Err(e) if e.raw_os_error() == Some(ENOEXEC) => {
+                out::err(&format!("agent: could not start agent session: ENOEXEC: unknown error, posix_spawn '{}'", command[0]));
+            }
+            Err(_) => {
                 out::err("agent: could not start command");
                 code = 127;
             }
-            Some(c) => {
+            Ok(c) => {
                 c.adopt();
                 // A signal that came while it started found no child to pass it to.
                 if let Some(sig) = realtime::stopped() {

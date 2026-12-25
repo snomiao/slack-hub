@@ -120,6 +120,10 @@ project's lockfile decides. There, `slack upgrade` says how to update it
 instead. When a background install is under way, `slack upgrade` waits for it
 rather than installing beside it.
 
+A command that keeps running (`slack stream`, `slack watch`,
+`slack ask --pending --watch`, `slack tail`) stays the version it was started
+with. Restart it after an upgrade.
+
 The check and the install run in slack-hub's cache directory and get only the
 variables they need: where things are installed, npm, bun and pnpm settings,
 and proxies. Tokens such as `SLACK_TOKEN`, whether from your shell or from a
@@ -858,6 +862,12 @@ export SLACK_MCP_XOXP_TOKEN=xoxp-...
 ```
 
 Or place it in `~/.config/slack-cli/.env` or a local `.env` file.
+
+A `.env` file in the directory you run `slack` in does not decide where a saved
+token or cookie goes: an API base, relay address, proxy or certificate setting
+found there counts only for credentials from that same file. Otherwise it is
+left out, and one line on stderr says so. To use such a setting with a saved
+token, put it in your environment or in `~/.config/slack-cli/.env`.
 
 See [`SKILL.md`](SKILL.md) for a full token-acquisition walkthrough.
 

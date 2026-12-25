@@ -31,7 +31,7 @@ use std::sync::OnceLock;
 
 /// A compiled `--grep`.
 pub struct Grep {
-    re: Re,
+    program: Program,
     /// Match against the text's code units each replaced by its group's.
     canon: bool,
 }
@@ -41,8 +41,12 @@ impl Grep {
     /// JavaScriptCore throws (`Invalid regular expression: missing )`).
     pub fn new(source: &str, icase: bool) -> Result<Grep, String> {
         let (written, canon) = translate(source, icase).map_err(|m| format!("Invalid regular expression: {m}"))?;
-        let re = Re::new(&written, "").map_err(|m| format!("Invalid regular expression: {m}"))?;
-        Ok(Grep { re, canon })
+        let linear = as_linear(&written).and_then(|p| regex::Regex::new(&p).ok());
+        let program = match linear {
+            Some(re) => Program::Linear(re),
+            None => Program::Backtracking(Re::new(&written, "").map_err(|m| format!("Invalid regular expression: {m}"))?),
+        };
+        Ok(Grep { program, canon })
     }
 
     /// `re.test(text)`.
@@ -54,8 +58,69 @@ impl Grep {
                 *u = table[*u as usize];
             }
         }
-        self.re.exec(&units, 0).is_some()
+        match &self.program {
+            Program::Linear(re) => re.is_match(&units.iter().map(|&u| stand_in(u)).collect::<String>()),
+            Program::Backtracking(re) => re.exec(&units, 0).is_some(),
+        }
     }
+}
+
+/// What runs the pattern. Only whether it matches is asked, so a pattern
+/// without lookaround or backreferences (a regular language) goes to a
+/// matcher whose time is linear in the text: in the other one an ordinary
+/// `.*error.*fatal.*` takes the square or the cube of a long message's length.
+enum Program {
+    Linear(regex::Regex),
+    Backtracking(Re),
+}
+
+/// The character that stands for a UTF-16 code unit in the linear matcher's
+/// text: itself, or one of a private plane for half a surrogate pair.
+fn stand_in(u: u16) -> char {
+    char::from_u32(u32::from(u)).or_else(|| char::from_u32(0xF_0000 + u32::from(u) - 0xD800)).unwrap_or('\u{FFFD}')
+}
+
+/// A pattern as `Parser` writes it (letters and digits, `\uXXXX`, classes of
+/// them, the escapes `\d\s\w\b`, groups and quantifiers), in the syntax of the
+/// regex crate and for `stand_in`'s text; `None` when it looks around, refers
+/// back or can never match.
+fn as_linear(written: &str) -> Option<String> {
+    const SPACE: &str = r"\t\n\x0B\x0C\r\x20\x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}";
+    let mut out = String::with_capacity(written.len() * 2);
+    let mut rest = written;
+    while let Some(ch) = rest.chars().next() {
+        if rest.starts_with("(?") && !rest.starts_with("(?:") {
+            return None;
+        }
+        let mut len = ch.len_utf8();
+        match ch {
+            '\\' => {
+                let e = rest[1..].chars().next()?;
+                len = 2;
+                match e {
+                    'u' => {
+                        let unit = u16::from_str_radix(rest.get(2..6)?, 16).ok()?;
+                        out.push_str(&format!("\\x{{{:X}}}", u32::from(stand_in(unit))));
+                        len = 6;
+                    }
+                    'd' => out.push_str("[0-9]"),
+                    'D' => out.push_str("[^0-9]"),
+                    'w' => out.push_str("[0-9A-Za-z_]"),
+                    'W' => out.push_str("[^0-9A-Za-z_]"),
+                    's' => out.push_str(&format!("[{SPACE}]")),
+                    'S' => out.push_str(&format!("[^{SPACE}]")),
+                    'b' => out.push_str(r"(?-u:\b)"),
+                    _ => return None,
+                }
+            }
+            '.' => out.push_str(r"[^\n\r\x{2028}\x{2029}]"),
+            '^' if !out.ends_with('[') => out.push_str(r"\A"),
+            '$' => out.push_str(r"\z"),
+            c => out.push(c),
+        }
+        rest = &rest[len..];
+    }
+    Some(out)
 }
 
 /// Each code unit's group's smallest unit.
@@ -1077,6 +1142,42 @@ mod tests {
         ];
         for &(p, m) in errors {
             assert_eq!(t(p, "", "x"), Err(format!("Invalid regular expression: {m}")), "/{p}/");
+        }
+    }
+
+    /// The two matchers, on every pattern above that both can run.
+    #[test]
+    fn both_matchers_agree() {
+        let patterns = [
+            "a", "^a", "a$", "^$", "", "a|b", "a||b", "(a|b)+c", "(?:ab)*", "x{2,3}?y", "a{2,}", "[a-c]", "[^a-c]", "[^]", ".", "a.b", "a.*b.*c", "\\d+", "\\D", "\\s", "\\S+$", "\\w-\\w",
+            "[\\w.-]+@[\\w-]+", "[^\\s\\d]", "[\\D]", "\\bfoo\\b", "\\bé", "é\\b", "[é-ü]", "デ.ロ", "😀", "[😀]", "\\ud83d", "^.$", "^..$", "ß", "i", "[k-m]", "\\u2028", "a\\nb", "\\/x", "(?s:a.b)", "()", "(a*)*b", "(?:a|){2}",
+        ];
+        let texts = ["", "a", "b", "abc", "aabbcc", "a b", "a\nb", "a\u{2028}b", "xxy", "foo", "a foo b", "afoo", "éa", "é", "ü", "デプロイ", "😀", "x😀y", "ß SS", "I K", "\u{212a}", "a1-b2", "me@x-y", "\u{feff}", "\u{85}", "\u{180e}", "/x", "9", "_"];
+        let mut linear = 0;
+        for p in patterns {
+            for icase in [false, true] {
+                let g = Grep::new(p, icase).unwrap();
+                linear += usize::from(matches!(g.program, Program::Linear(_)));
+                let (written, canon) = translate(p, icase).unwrap();
+                let slow = Grep { program: Program::Backtracking(Re::new(&written, "").unwrap()), canon };
+                for s in texts {
+                    assert_eq!(g.test(s), slow.test(s), "/{p}/ icase {icase} on {s:?}");
+                }
+            }
+        }
+        // `[^…]` with half a surrogate pair inside is the only kind that looks ahead.
+        assert_eq!(linear, patterns.len() * 2);
+    }
+
+    /// Backtracking takes minutes for these: the square, the cube and more
+    /// of the text's length.
+    #[test]
+    fn ordinary_patterns_are_linear_in_the_text() {
+        let long = "error ".repeat(6_600);
+        for p in [".*error.*fatal.*", "(.*)error(.*)error(.*)fatal", "\\s+$x", "(a|e|r)*r.*z"] {
+            let at = std::time::Instant::now();
+            assert_eq!(t(p, "i", &long), Ok(false), "/{p}/");
+            assert!(at.elapsed() < std::time::Duration::from_secs(20), "/{p}/ took {:?}", at.elapsed());
         }
     }
 

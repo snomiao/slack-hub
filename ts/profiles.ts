@@ -65,7 +65,18 @@ function globalLockfilePath(): string {
 function load(): ProfileStore {
   const path = profilesPath();
   if (!existsSync(path)) return { profiles: {} };
-  return JSON.parse(readFileSync(path, "utf8")) as ProfileStore;
+  const text = readFileSync(path, "utf8");
+  let store: Partial<ProfileStore> | null;
+  try {
+    store = JSON.parse(text) as Partial<ProfileStore> | null;
+  } catch (e) {
+    throw new Error(`${path}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const plain = (v: unknown): boolean => typeof v === "object" && v !== null && !Array.isArray(v);
+  if (!plain(store) || !plain(store!.profiles)) {
+    throw new Error(`${path} is not a profiles file: it must be a JSON object with a "profiles" object`);
+  }
+  return store as ProfileStore;
 }
 
 function save(store: ProfileStore): void {

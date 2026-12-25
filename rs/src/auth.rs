@@ -72,6 +72,10 @@ fn token_option(argv: &Argv) -> Option<Token> {
     if twice(argv, "token") {
         return Some(Token::Twice);
     }
+    // `--no-token` is false, which is no more a token than "" is.
+    if argv.get("token") == Some(&Value::Bool(false)) {
+        return Some(Token::One(String::new()));
+    }
     string(argv, "token").map(Token::One)
 }
 
@@ -345,7 +349,7 @@ fn cmd_env(cfg: &Config, o: WorkspaceOpts) -> i32 {
 
 /// `auth tokens`: ts/auth.ts cmdAuthTokens.
 fn cmd_tokens(cfg: &Config, o: WorkspaceOpts) -> i32 {
-    let ws = o.workspace.as_deref();
+    let ws = o.workspace.as_deref().filter(|w| !w.is_empty());
     let format = |name: &str, value: &str| -> String {
         if value.contains(['\r', '\n']) {
             fail(&format!("Invalid newline in {name}."));
@@ -386,7 +390,7 @@ const PATHS_NOT_A_STRING: &str = "The \"paths[0]\" property must be of type stri
 
 /// `auth save --envfile f`: ts/auth.ts cmdAuthSave.
 fn cmd_save(cfg: &Config, o: SaveOpts) -> i32 {
-    let ws = o.workspace.as_deref();
+    let ws = o.workspace.as_deref().filter(|w| !w.is_empty());
     let profiles = listed(cfg);
     let selected = match ws {
         Some(w) => profiles.iter().find(|p| p.name == w),
