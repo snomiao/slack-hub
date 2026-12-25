@@ -80,8 +80,10 @@ pub fn push_message(p: &PushMessage) -> String {
     format!("{head} {}{tail}. Q: {q}", p.answer)
 }
 
-/// `hubEnv("AY") || "ay"`.
+/// `hubEnv("AY") || "ay"`. SLACK_HUB_AY never comes from a .env file of the
+/// working directory (project_env.rs).
 fn ay(cfg: &Config) -> String {
+    cfg.programs_ignored();
     hub_env(cfg, "AY").filter(|a| !a.is_empty()).unwrap_or("ay").to_string()
 }
 

@@ -21,7 +21,7 @@ import { relayNotice, relaySubscriber, relayTransport, UPDATE_CLI } from "./rela
 import { acquirePushLock, askPushMessage, askPushTag, laneAgent, liveAgents, notifyAgent } from "./askPush.ts";
 import { DEFAULT_DIR, initRelay, initReport, relayHealth } from "./relayInit.ts";
 import { agentCommands } from "./agent.ts";
-import { addProjectRoute, apiInit, GLOBAL_DOTENVS, isGlobalDotenv, isRoute, keepRoutesApart, relayFetch, relayUrlFor } from "./projectEnv.ts";
+import { addProjectProgram, addProjectRoute, apiInit, GLOBAL_DOTENVS, isGlobalDotenv, isProgram, isRoute, keepRoutesApart, relayFetch, relayUrlFor } from "./projectEnv.ts";
 import { hubEnv, namedDir, renameNotice } from "./brand.ts";
 import pkgJson from "../package.json" with { type: "json" };
 // The update check and `slack upgrade` (README "Updates"). The file sits at the
@@ -201,6 +201,8 @@ function loadDotenv(path: string): void {
     }
     if (isRoute(key) && !isGlobalDotenv(path)) {
       addProjectRoute(path, key, val);
+    } else if (isProgram(key) && !isGlobalDotenv(path)) {
+      addProjectProgram(path, key);
     } else if (!(key in process.env)) {
       process.env[key] = val;
       dotenvSource.set(key, path);

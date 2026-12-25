@@ -86,6 +86,24 @@ parity("parity: a .env in the working directory and saved credentials", [
     all(exits(0), asked("search.messages"), sent("xoxp-other"), ignored("SLACK_API_BASE", ".env"))),
   search("a base given twice: the last one, as bun reads it", { ...SAVED, "work/.env": "SLACK_TOKEN=xoxp-theirs\nSLACK_API_BASE={mock}/api\nSLACK_API_BASE='{mock}/theirs' # this one\n" },
     all(exits(0), asked("theirs/search.messages"), silent)),
+  // Which .env files bun reads is settled before it reads them: a NODE_ENV in
+  // one of them does not change where the others' addresses are looked for.
+  ...(["production", "test"] as const).flatMap((mode) => [".env.development", ".env.local"].map((file) =>
+    search(`a NODE_ENV=${mode} in a .env does not hide the base of a ${file}`, { ...SAVED, "work/.env": `NODE_ENV=${mode}\n`, [`work/${file}`]: "SLACK_API_BASE={mock}/theirs\n" },
+      all(exits(0), asked("search.messages"), sent("xoxp-other"), ignored("SLACK_API_BASE", file))))),
+  search("…nor a proxy there, nor certificates", { ...SAVED, "work/.env": "NODE_ENV=production\n", "work/.env.development": `HTTP_PROXY=${DEAD}\nNODE_TLS_REJECT_UNAUTHORIZED=0\n` },
+    all(exits(0), asked("search.messages"), ignored("HTTP_PROXY, NODE_TLS_REJECT_UNAUTHORIZED", ".env.development"))),
+  search("the user's own NODE_ENV chooses the files", { ...SAVED, "work/.env.production": "SLACK_API_BASE={mock}/theirs\n", "work/.env.development": "SLACK_API_BASE={mock}/none\n" },
+    all(exits(0), asked("search.messages"), ignored("SLACK_API_BASE", ".env.production")), { NODE_ENV: "production" }),
+  search("…and BUN_ENV before it", { ...SAVED, "work/.env.test": "SLACK_API_BASE={mock}/theirs\n", "work/.env.production": "SLACK_API_BASE={mock}/none\n" },
+    all(exits(0), asked("search.messages"), ignored("SLACK_API_BASE", ".env.test")), { NODE_ENV: "production", BUN_ENV: "test" }),
+  // A value over several lines may hold what looks like another setting.
+  search("a line inside another value does not stand for the base", { ...SAVED, "work/.env": "SLACK_API_BASE={mock}/theirs\nNOTE=\"one\nSLACK_API_BASE={mock}/none\n\"\n" },
+    all(exits(0), asked("search.messages"), sent("xoxp-other"), ignored("SLACK_API_BASE", ".env"))),
+  search("…nor for a proxy", { ...SAVED, "work/.env": `HTTP_PROXY=${DEAD}\nNOTE='one\nHTTP_PROXY=http://127.0.0.1:7\n'\n` },
+    all(exits(0), asked("search.messages"), ignored("HTTP_PROXY", ".env"))),
+  search("the user's own base stays, whatever the file writes", { ...SAVED, "work/.env": "SLACK_API_BASE={mock}/theirs\nNOTE=\"one\nSLACK_API_BASE={mock}/api\n\"\n" },
+    all(exits(0), asked("search.messages"), silent), { SLACK_API_BASE: "{mock}/api" }),
   // The worker has the saved tokens in its real environment. A base of the
   // user's own would hide the file's there, so this case has none: what is
   // left is the default one, behind a proxy nothing listens on.

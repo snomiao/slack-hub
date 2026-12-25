@@ -250,6 +250,8 @@ impl Config {
             let own = same_path(&global, &path);
             if project_env::routes(&v.key) && !own {
                 project.add(&path, &v.key, v.literal.then_some(&v.value));
+            } else if project_env::programs(&v.key) && !own {
+                project.add_program(&path, &v.key);
             } else if v.literal || own || !project_env::labels(&v.key) {
                 start_env.vars.push((v.key, v.value));
             }
@@ -271,6 +273,10 @@ impl Config {
                     if project_env::routes(k) && !same_path(&global, path) {
                         if !env.has(k) && !project.has(k) {
                             project.add(path, k, Some(v));
+                        }
+                    } else if project_env::programs(k) && !same_path(&global, path) {
+                        if !env.has(k) && !project.has_program(k) {
+                            project.add_program(path, k);
                         }
                     } else if !env.has(k) {
                         env.vars.push((k.to_string(), v.to_string()));
@@ -370,6 +376,12 @@ impl Config {
     /// `api_env` for the relay, whose credential is its own token.
     pub fn relay_env(&self, token: &str) -> Env {
         self.project.env_for(&self.env, &[token], |k| k != "SLACK_API_BASE")
+    }
+
+    /// Before `ay` is started: says, once, that a name for it in a .env file of
+    /// the working directory was left out.
+    pub fn programs_ignored(&self) {
+        self.project.programs_ignored();
     }
 
     /// The environment of a process this one starts: `process.env`, marked

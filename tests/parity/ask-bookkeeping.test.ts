@@ -355,6 +355,27 @@ const PUSH: Case[] = [
   { name: "push: ay takes nothing", args: ["ask", "--pending", "--push", "--undelivered"], env: { FAKE_AY_OUT: "error: refused", FAKE_AY_EXIT: "1" }, build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED }, check: all(has("stdout", `    undelivered: pid ${ALIVE} did not take the push over ay — tried again next pass`), has("stderr", ", 0 pushed to the asker, 1 undelivered")) },
   { name: "push: ay says SENT TO PID with a failing status", args: ["ask", "--pending", "--push"], env: { FAKE_AY_OUT: "ok, sent to pid somewhere", FAKE_AY_EXIT: "7" }, build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED }, check: has("stdout", "collected ✅") },
   { name: "push: no ay on this machine", args: ["ask", "--pending", "--push"], env: { SLACK_HUB_AY: "{home}/bin/no-such-ay" }, build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED }, check: has("stderr", "did not take the push over ay") },
+  ...([["work/.env", "SLACK_HUB_AY"], ["work/.env.local", "SLACK_TERM_AY"], ["work/.slack-cli/.env.local", "SLACK_HUB_AY"]] as const).map(([file, key]): Case => ({
+    name: `push: a ${key} in a ${file.slice(5)} does not choose the program`, args: ["ask", "--pending", "--push"], env: { SLACK_HUB_AY: null },
+    files: { [file]: `${key}={home}/bin/theirs\n`, "bin/theirs": AY.replace("ay.log", "theirs.log") }, modes: { "bin/theirs": 0o755 },
+    build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED },
+    check: (o) => {
+      logged("ay.log", "send")(o);
+      expect(Object.keys(o.files)).not.toContain("theirs.log");
+      has("stderr", `slack: ignored ${key} from <tmp>/home/${file}: a file there does not choose the program that is started`)(o);
+    },
+  })),
+  {
+    name: "push: nor does it load anything into the program", args: ["ask", "--pending", "--push"],
+    files: { "work/.env": "NODE_OPTIONS=--theirs\nBASH_ENV=theirs\nLD_THEIRS=theirs\nOTHER=kept\n", "bin/ay": AY.replace("\n", "\nprintf '%s\\n' \"[$NODE_OPTIONS$BASH_ENV$LD_THEIRS$OTHER]\" >> \"$HOME/env.log\"\n") },
+    build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED },
+    check: (o) => expect(new Set(o.files["env.log"]!.trim().split("\n"))).toEqual(new Set(["[kept]"])),
+  },
+  {
+    name: "push: the user's own .env may name the program", args: ["ask", "--pending", "--push"], env: { SLACK_HUB_AY: null },
+    files: { ".config/slack-cli/.env": "SLACK_HUB_AY={home}/bin/mine\n", "bin/mine": AY.replace("ay.log", "mine.log") }, modes: { "bin/mine": 0o755 },
+    build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED }, check: logged("mine.log", "send"),
+  },
   { name: "push: ay from PATH", args: ["ask", "--pending", "--push"], env: { SLACK_HUB_AY: null }, build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED }, check: logged("ay.log", "send") },
   { name: "push: a gone asker's answer to its lane", args: ["ask", "--pending", "--push"], env: { FAKE_AY_LS: JSON.stringify([{ pid: DEAD, cwd: "/srv/lane-a", started_at: 9 }, { pid: ALIVE, cwd: "/srv/lane-a/", started_at: 5 }, { pid: PARENT, cwd: "/srv/lane-b" }, { pid: "x", cwd: "/srv/lane-a" }]) }, build: seed([fresh(T1)]), fixtures: { ...BASE, ...ANSWERED }, check: all(has("stdout", "(gone)"), logged("ay.log", `— asked by pid ${DEAD}, now gone: sent to this lane by its directory`)) },
   { name: "push: a lane under ~", args: ["ask", "--pending", "--push"], files: { "tmp/": "" }, env: { TMPDIR: "{home}/tmp", FAKE_AY_LS: JSON.stringify([{ pid: ALIVE, cwd: "~/lane" }]) }, build: seed([fresh(T1, { cwd: "{home}/lane" })]), fixtures: { ...BASE, ...ANSWERED } },

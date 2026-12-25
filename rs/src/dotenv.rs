@@ -20,8 +20,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// The files bun loads from the working directory, highest precedence first.
-pub fn bun_files(node_env: Option<&str>) -> &'static [&'static str] {
-    match node_env {
+pub fn bun_files(mode: Option<&str>) -> &'static [&'static str] {
+    match mode {
         Some("production") => &[".env.production.local", ".env.local", ".env.production", ".env"],
         Some("test") => &[".env.test.local", ".env.test", ".env"],
         _ => &[".env.development.local", ".env.local", ".env.development", ".env"],
@@ -361,8 +361,8 @@ pub fn bun_env_by_file(cwd: &Path, start: &[(String, String)]) -> Vec<Added> {
     let first = map.entries.len();
     // Up to which entry each file added: (the count after it, its name).
     let mut added: Vec<(usize, &'static str)> = Vec::new();
-    let node_env = start.iter().find(|(k, _)| k == "NODE_ENV").map(|(_, v)| v.as_str());
-    for name in bun_files(node_env) {
+    let var = |name: &str| start.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+    for name in bun_files(var("BUN_ENV").or_else(|| var("NODE_ENV"))) {
         let path = cwd.join(name);
         match std::fs::metadata(&path) {
             Ok(m) if m.is_file() => {}

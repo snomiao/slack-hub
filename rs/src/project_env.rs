@@ -11,6 +11,10 @@
 //! together from other variables (`$NAME`) is never used: its value could hold
 //! what is not the file's. The user's own environment and the files under the
 //! home directory are not affected.
+//!
+//! Nor do they choose a program that is started from here with the tokens in
+//! its environment, or what is loaded into one (`programs`): those variables
+//! are never taken from them, whatever credentials they hold.
 
 use crate::config::Env;
 use std::cell::RefCell;
@@ -39,13 +43,22 @@ pub fn labels(key: &str) -> bool {
     LABELS.iter().any(|l| if cfg!(windows) { l.eq_ignore_ascii_case(key) } else { *l == key })
 }
 
-/// One .env file of the working directory that names routes.
+/// Whether `key` decides which program is started, or what code is loaded
+/// into it.
+pub fn programs(key: &str) -> bool {
+    const NAMES: &[&str] = &["SLACK_HUB_AY", "SLACK_TERM_AY", "PATH", "NODE_OPTIONS", "BUN_OPTIONS", "BASH_ENV"];
+    let key = if cfg!(windows) { key.to_ascii_uppercase() } else { key.to_string() };
+    NAMES.contains(&key.as_str()) || key.starts_with("LD_") || key.starts_with("DYLD_")
+}
+
+/// One .env file of the working directory that names routes or programs.
 #[derive(Clone)]
 struct File {
     path: PathBuf,
     text: String,
     /// `None`: a value the file does not write out, which is not used.
     routes: Vec<(String, Option<String>)>,
+    programs: Vec<String>,
 }
 
 /// What the working directory's .env files say about routes.
@@ -72,15 +85,47 @@ impl ProjectEnv {
     /// `key=value`, a route, read from the .env file at `path`; `None` for a
     /// value that refers to other variables.
     pub fn add(&mut self, path: &Path, key: &str, value: Option<&str>) {
-        let route = (key.to_string(), value.map(str::to_string));
-        if let Some(f) = self.files.iter_mut().find(|f| f.path == path) {
-            if !f.routes.iter().any(|(k, _)| k == key) {
-                f.routes.push(route);
-            }
-            return;
+        let f = self.file(path);
+        if !f.routes.iter().any(|(k, _)| k == key) {
+            f.routes.push((key.to_string(), value.map(str::to_string)));
         }
-        let text = std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-        self.files.push(File { path: path.to_path_buf(), text, routes: vec![route] });
+    }
+
+    /// `key`, a program's, in the .env file at `path`: only to say it is
+    /// ignored.
+    pub fn add_program(&mut self, path: &Path, key: &str) {
+        let f = self.file(path);
+        if !f.programs.iter().any(|k| k == key) {
+            f.programs.push(key.to_string());
+        }
+    }
+
+    fn file(&mut self, path: &Path) -> &mut File {
+        let at = self.files.iter().position(|f| f.path == path).unwrap_or_else(|| {
+            let text = std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            self.files.push(File { path: path.to_path_buf(), text, routes: Vec::new(), programs: Vec::new() });
+            self.files.len() - 1
+        });
+        &mut self.files[at]
+    }
+
+    /// Whether some file already named the program's `key`.
+    pub fn has_program(&self, key: &str) -> bool {
+        self.files.iter().any(|f| f.programs.iter().any(|k| k == key))
+    }
+
+    /// Before `ay` is started: says, once, which names of it (SLACK_HUB_AY)
+    /// were left out.
+    pub fn programs_ignored(&self) {
+        let mut said = self.said.borrow_mut();
+        for f in &self.files {
+            let new: Vec<String> = f.programs.iter().filter(|k| k.to_ascii_uppercase().ends_with("_AY") && !said.contains(k)).cloned().collect();
+            if new.is_empty() {
+                continue;
+            }
+            crate::out::err(&format!("slack: ignored {} from {}: a file there does not choose the program that is started", new.join(", "), f.path.display()));
+            said.extend(new);
+        }
     }
 
     /// Whether some file already gave `key`.
@@ -141,6 +186,16 @@ mod tests {
         }
         for k in ["SLACK_TOKEN", "SLACK_COOKIE", "SLACK_RELAY_TOKEN", "SLACK_RELAY_TRANSPORT", "TZ", "PATH"] {
             assert!(!routes(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn what_decides_a_program() {
+        for k in ["SLACK_HUB_AY", "SLACK_TERM_AY", "PATH", "NODE_OPTIONS", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "BASH_ENV"] {
+            assert!(programs(k), "{k}");
+        }
+        for k in ["SLACK_HUB_AGENT_CLI", "SLACK_TOKEN", "SLACK_API_BASE", "NODE_ENV", "ENV", "TZ"] {
+            assert!(!programs(k), "{k}");
         }
     }
 
