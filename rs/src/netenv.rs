@@ -161,13 +161,15 @@ pub fn proxy_for(env: &Env, url: &reqwest::Url) -> Option<String> {
 /// bun's fetch does (it ends such a request after five to six minutes).
 pub const IDLE: Duration = Duration::from_secs(300);
 
-/// The variable whose value `proxy_for` would use for `url`.
+/// The variable whose value `proxy_for` would use for `url`. On Windows the
+/// two spellings are one variable: its usual name.
 fn proxy_variable(env: &Env, is_http: bool) -> &'static str {
-    let names: [&'static str; 2] = if is_http { ["http_proxy", "HTTP_PROXY"] } else { ["https_proxy", "HTTPS_PROXY"] };
-    if scheme_proxy(env, is_http).is_none() {
-        return if env.get("all_proxy").is_some_and(|p| !p.is_empty()) { "all_proxy" } else { "ALL_PROXY" };
-    }
-    if env.get(names[0]).is_some_and(|p| !p.is_empty()) { names[0] } else { names[1] }
+    let [lower, upper] = match scheme_proxy(env, is_http) {
+        None => ["all_proxy", "ALL_PROXY"],
+        Some(_) if is_http => ["http_proxy", "HTTP_PROXY"],
+        Some(_) => ["https_proxy", "HTTPS_PROXY"],
+    };
+    if !cfg!(windows) && env.get(lower).is_some_and(|p| !p.is_empty()) { lower } else { upper }
 }
 
 /// A proxy as a URL this program can go through (http or https), or none.
