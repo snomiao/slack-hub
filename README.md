@@ -132,6 +132,14 @@ To change this, set one of these in the environment (not in a `.env` file):
 - `SLACK_HUB_UPDATES=auto`: the default.
 - `SLACK_HUB_NO_UPDATE_NOTIFIER=1` or `NO_UPDATE_NOTIFIER=1`: the same as `off`.
 
+A project's `.env` cannot start an install or steer one. `SLACK_HUB_UPDATES=auto`
+in it does not count, and nothing in it replaces your own `off` or `notify`; it
+may turn updates down where you have not chosen. What it sets of where an
+update comes from or goes (`npm_config_registry`, `BUN_INSTALL`, `PATH`, a proxy
+and the like) is not used. Where that cannot be told from a setting of your
+own, nothing is checked or installed from that directory, and `slack upgrade`
+names the file and the variable.
+
 Updates are off in CI (when `CI` is set), when `NODE_ENV=test`, and under
 `sudo`. A copy that is not a global install, such as a project's dependency, an
 `npx` or `bunx` run, or a checkout, is never updated and prints no notice: its
@@ -142,7 +150,8 @@ rather than installing beside it.
 The check and the install run in slack-hub's cache directory and get only the
 variables they need: where things are installed, npm, bun and pnpm settings,
 and proxies. Tokens such as `SLACK_TOKEN`, whether from your shell or from a
-project's `.env`, never reach them.
+project's `.env`, never reach them; an install also gets the variables your own
+`~/.npmrc` names, such as `${NPM_TOKEN}`.
 
 Each installed copy keeps its last check in its own
 `~/.cache/slack-hub/update-check-<id>.txt` (`%LOCALAPPDATA%\slack-hub\` on

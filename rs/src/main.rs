@@ -344,6 +344,7 @@ fn upgrade_args(args: &[String]) -> Option<&[String]> {
 
 fn main() {
     out::start_clock();
+    update_check::remember_environment();
     let args = std::env::args_os().skip(1).map(|a| a.into_string()).collect::<Result<Vec<String>, _>>();
     let updates = updates_config();
     // At most once a day a check in the background, before anything is

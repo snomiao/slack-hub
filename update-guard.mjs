@@ -2,7 +2,9 @@
 // the JavaScript this version falls back to. So a version whose registry
 // manifest says that (rustify.mode "native") is installed by this file, which
 // the JavaScript and the native binary (rs/src/update_check.rs) both go
-// through; updates.mjs stays rustify's template, and does the rest.
+// through; updates.mjs stays rustify's template, and does the rest. What
+// counts as the user's own setting is updates.mjs's to say (`updateEnv`,
+// `level`): everything here is read from, and started with, what it leaves.
 //
 // - Without the native program here, such a version is not installed.
 // - With it, it is first installed on trial into a directory of its own, and
@@ -17,11 +19,14 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  canUpdate, check, childEnv, compareVersions, due, findGlobalInstall, installCommand, installedCopy, level, noticeFor, packageRoot, parseVersion,
-  readState, spawnCheck, stateFile, upgrade, versionAt, writeState,
+  canUpdate, check, childEnv, compareVersions, due, findGlobalInstall, installCommand, installedCopy, level, onStart, packageRoot, parseVersion,
+  readState, spawnCheck, stateFile, updateEnv, upgrade, versionAt, writeState,
 } from "./updates.mjs";
 
 const KEY = `${process.platform === "android" ? "linux" : process.platform}-${process.arch}`;
+
+/** What a slack started only to see whether it starts gets: updates off, so that asking does not start a check of its own. */
+const quiet = (env) => ({ ...childEnv(env, { install: false }), SLACK_HUB_UPDATES: "off" });
 
 /** Whether the native program this copy was installed with is there and starts. */
 function hasNative(root, env) {
@@ -30,9 +35,7 @@ function hasNative(root, env) {
     const { name, rustify } = JSON.parse(readFileSync(path.join(own, "package.json"), "utf8"));
     const dir = path.dirname(createRequire(path.join(own, "package.json")).resolve(`${name}-${KEY}/package.json`));
     const file = path.join(dir, "bin", rustify.bins.slack + (process.platform === "win32" ? ".exe" : ""));
-    // Off, so that asking does not start a check of its own.
-    const quiet = { ...childEnv(env), SLACK_HUB_UPDATES: "off" };
-    return spawnSync(file, ["--version"], { stdio: "ignore", timeout: 10_000, windowsHide: true, env: quiet }).status === 0;
+    return spawnSync(file, ["--version"], { stdio: "ignore", timeout: 10_000, windowsHide: true, cwd: own, env: quiet(env) }).status === 0;
   } catch {
     return false;
   }
@@ -126,11 +129,11 @@ function commandOf({ manager, root }, env) {
   return dirs.map((dir) => path.join(dir, WINDOWS ? (manager === "bun" ? "slack.exe" : "slack.cmd") : "slack")).find((f) => existsSync(f));
 }
 
-/** What `slack --version` says, started as the user starts it; null when it does not start. */
-function slackSays(command, root, env) {
+/** What `slack --version` says, started in `cwd` as the user starts it; null when it does not start. */
+function slackSays(command, root, cwd, env) {
   if (!command) return hasNative(root, env) ? (versionAt(root) ?? "") : null;
   const r = spawnSync(WINDOWS ? `"${command}"` : command, ["--version"], {
-    encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000, windowsHide: true, shell: WINDOWS, env: { ...childEnv(env), SLACK_HUB_UPDATES: "off" },
+    encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000, windowsHide: true, shell: WINDOWS, cwd, env: quiet(env),
   });
   return r.status === 0 ? r.stdout : null;
 }
@@ -186,7 +189,7 @@ async function installNative({ install, pkg, to, file, env, stdio, begin }) {
     run(`${manager} add ${pkg}@${to} --ignore-scripts${TRIAL_FLAGS[manager]}`, trial, env, "ignore", 3);
     const tried = path.join(trial, "node_modules", pkg);
     version = versionAt(tried) ?? to;
-    if (existsSync(tried) && !nativeOnly(JSON.parse(readFileSync(path.join(tried, "package.json"), "utf8")))) return { version, hybrid: true };
+    if (versionAt(tried) !== null && !nativeOnly(JSON.parse(readFileSync(path.join(tried, "package.json"), "utf8")))) return { version, hybrid: true };
     if (!hasNative(tried, env)) return { version, why: `its native program for ${KEY} could not be fetched and started, so nothing was installed`, again: true };
     // pnpm changes nothing in place: it makes a new directory and switches to it at the end.
     const parts = manager === "pnpm" ? [] : partsOf(install, command);
@@ -196,7 +199,7 @@ async function installNative({ install, pkg, to, file, env, stdio, begin }) {
     const line = installCommand(manager, `${pkg}@${version}`);
     begin(version, line);
     const code = run(line, path.dirname(file), env, stdio, 5);
-    const says = slackSays(command, root, env);
+    const says = slackSays(command, root, path.dirname(file), env);
     if (says?.includes(version)) return { version };
     if (says !== null) return { version, why: `${manager} ended with ${code}, and slack is as it was`, again: code !== 0 };
     if (manager === "pnpm") run(`${installCommand(manager, `${pkg}@${had}`)} --offline`, path.dirname(file), env, "ignore", 1);
@@ -211,7 +214,7 @@ async function installNative({ install, pkg, to, file, env, stdio, begin }) {
         }
       } catch {}
     });
-    if (slackSays(command, root, env) !== null) return { version, why: `it did not start after the install, so ${had} was put back` };
+    if (slackSays(command, root, path.dirname(file), env) !== null) return { version, why: `it did not start after the install, so ${had} was put back` };
     keep = true;
     return { version, why: `it did not start after the install, and ${had} could not be put back; run: ${installCommand(manager, `${pkg}@${had}`)}` };
   } catch (e) {
@@ -234,7 +237,7 @@ async function installNative({ install, pkg, to, file, env, stdio, begin }) {
  * of a slack that runs meanwhile would name it, and it checks nothing.
  */
 async function nativeCheck(options, install, manifest) {
-  const { pkg, tool, current, root, env = process.env } = options;
+  const { pkg, tool, current, root, env } = options;
   const { version } = manifest;
   if (compareVersions(version, current) <= 0) return check({ ...options, auto: false, fetchImpl: answering(manifest) });
   const file = stateFile(tool, env, process.platform, root);
@@ -268,8 +271,7 @@ async function nativeCheck(options, install, manifest) {
 
 /** `slack upgrade` where the native program is there; `manifest` is what the registry says of `to`, or null. */
 async function nativeUpgrade(options, install, to, manifest, say) {
-  const { pkg, tool, current, root, args } = options;
-  const env = process.env;
+  const { pkg, tool, current, root, args, env } = options;
   const file = stateFile(tool, env, process.platform, root);
   if (args.includes("--check")) {
     const out = { write: (text) => process.stdout.write(text.startsWith("Update: ") ? `Update: ${UPGRADE}\n` : text) };
@@ -291,12 +293,14 @@ async function nativeUpgrade(options, install, to, manifest, say) {
       say("the background install is still running; try again in a few minutes.");
       return 1;
     }
-    if (manifest && versionAt(root) === manifest.version) {
-      rmSync(`${file}.install-lock`, { force: true });
-      say(`${manifest.version} is installed; it runs from the next start.`);
-      return 0;
-    }
   }
+  // A background install may have done it meanwhile, waited for or not.
+  if (manifest && versionAt(root) === manifest.version) {
+    rmSync(`${file}.install-lock`, { force: true });
+    say(`${manifest.version} is installed; it runs from the next start.`);
+    return 0;
+  }
+  say(`trying ${pkg}@${manifest?.version ?? to} in the cache directory first; this may take a few minutes…`);
   const begin = (_, line) => process.stderr.write(`Running: ${line}\n`);
   const { version, hybrid, why, again } = await installNative({ install, pkg, to: manifest?.version ?? to, file, env, stdio: "inherit", begin });
   if (hybrid) return upgrade(options);
@@ -314,8 +318,11 @@ async function nativeUpgrade(options, install, to, manifest, say) {
 // ─── the guarded check, start and upgrade ─────────────────────────────────
 
 /** updates.mjs `check`, which leaves out a version this copy could not run. */
-export async function guardedCheck(options) {
-  const { pkg, tool, current, root, env = process.env } = options;
+async function guardedCheck(given) {
+  const { env, blocked } = updateEnv();
+  if (blocked) return {};
+  const options = { ...given, env };
+  const { pkg, tool, current, root } = options;
   const install = findGlobalInstall(root, env);
   if (!install) return check(options);
   const manifest = await manifestOf(pkg, "latest", env);
@@ -329,44 +336,64 @@ export async function guardedCheck(options) {
 }
 
 /**
- * updates.mjs `onStart`, whose check is the guarded one. It does not call
- * onStart, which starts updates.mjs's own check whenever it finds one due,
- * also where the state could not be written or read.
+ * updates.mjs `onStart`, whose check is the guarded one: that is started
+ * here, so onStart finds none due. Where the state cannot be written or read
+ * it always would, and is not called; there is no notice then either.
  */
 export function guardedOnStart(options) {
   const { pkg, tool, from, level: fallback } = options;
   try {
     const lvl = level(tool, fallback);
+    const { env, blocked } = updateEnv();
     const root = packageRoot(from, pkg);
-    const current = lvl !== "off" && installedCopy(root) ? versionAt(root) : null;
-    if (!current) return;
-    const file = stateFile(tool, process.env, process.platform, root);
-    const state = readState(file);
-    if (due(state)) {
-      writeState(file, { ...state, attempted: String(Date.now()) });
-      spawnCheck({ runtime: process.execPath, script: path.join(root, "update-guard.mjs"), pkg, tool, current, root, auto: lvl === "auto" });
+    const current = lvl !== "off" && !blocked && installedCopy(root) ? versionAt(root) : null;
+    if (current) {
+      const file = stateFile(tool, env, process.platform, root);
+      const state = readState(file);
+      if (due(state)) {
+        writeState(file, { ...state, attempted: String(Date.now()) });
+        spawnCheck({ runtime: process.execPath, script: path.join(root, "update-guard.mjs"), pkg, tool, current, root, auto: lvl === "auto", env });
+        if (due(readState(file))) return { finish() {} };
+      }
     }
-    if (!process.stderr.isTTY) return;
-    // From the state as it is at the end of the run, as onStart does.
-    process.once("exit", () => {
-      try {
-        const now = readState(file);
-        const text = now.notified === now.checked ? null : noticeFor({ tool, current, state: now });
-        if (!text) return;
-        process.stderr.write(`${text}\n`);
-        writeState(file, { ...now, notified: now.checked });
-      } catch {}
-    });
-  } catch {}
+    return onStart(options);
+  } catch {
+    return { finish() {} };
+  }
+}
+
+/**
+ * `slack upgrade` from the JavaScript: this file, started as the native binary
+ * starts it, in the state directory and with what updates.mjs allows. This
+ * process may hold a file's values, which its own requests would follow.
+ */
+export async function guardedUpgrade(options) {
+  const { pkg, tool, current, root, args = [] } = options;
+  const { env, blocked } = updateEnv();
+  // Nothing is installed then, and updates.mjs says why.
+  if (blocked || !findGlobalInstall(root, env)) return upgrade(options);
+  let cwd;
+  try {
+    cwd = path.dirname(stateFile(tool, env, process.platform, root));
+    mkdirSync(cwd, { recursive: true });
+  } catch (e) {
+    process.stderr.write(`${tool} upgrade: no cache directory to work in (${e instanceof Error ? e.message : e}). Nothing was done.\n`);
+    return 1;
+  }
+  const copy = ["--package", pkg, "--tool", tool, "--current", current, "--root", root];
+  const script = path.join(root, "update-guard.mjs");
+  return spawnSync(process.execPath, [script, "upgrade", ...copy, ...args], { stdio: "inherit", windowsHide: true, cwd, env: childEnv(env) }).status ?? 1;
 }
 
 /**
  * updates.mjs `upgrade`, which refuses a version this copy could not run,
  * unless `--to` names that very version.
  */
-export async function guardedUpgrade(options) {
+async function upgradeHere(given) {
+  const { env, blocked } = updateEnv();
+  if (blocked) return upgrade(given);
+  const options = { ...given, env };
   const { pkg, tool, current, root } = options;
-  const env = process.env;
   const install = findGlobalInstall(root, env);
   const args = options.args.flatMap((a) => (a.startsWith("--to=") ? ["--to", a.slice(5)] : [a]));
   const checkOnly = args.includes("--check");
@@ -419,7 +446,7 @@ if (path.basename(self) === "update-guard.mjs" && process.argv[1] && path.basena
   const copy = { pkg: option("--package"), tool: option("--tool"), current: option("--current"), root: option("--root") };
   const done =
     // The user's own arguments come after --root.
-    action === "upgrade" ? guardedUpgrade({ ...copy, args: args.slice(args.indexOf("--root") + 2) }) :
+    action === "upgrade" ? upgradeHere({ ...copy, args: args.slice(args.indexOf("--root") + 2) }) :
     guardedCheck({ ...copy, auto: args.includes("--auto") }).then(() => 0);
   done.then((code) => process.exit(code), () => process.exit(1));
 }

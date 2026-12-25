@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path";
 import { readState, writeState } from "../updates.mjs";
 import { afterAll, beforeAll, describe, expect, test } from "./harness.ts";
 import {
-  BUN, HAVE_PTY, LATEST, PLATFORM, ROOT, VERSION, bunGlobalInstall, checkedState, cleanEnv, fakeManagers, nativeInstall, noticeText, onATerminal,
+  BUN, HAVE_PTY, LATEST, LEVELS, PLATFORM, ROOT, VERSION, bunGlobalInstall, checkedState, cleanEnv, fakeManagers, nativeInstall, noticeText, onATerminal,
   platformPackage, runCommand, startRegistry, stateFileOf, stateFilesIn, tempBase, until, type Registry,
 } from "./updates-harness.ts";
 
@@ -170,6 +170,61 @@ describe.skipIf(!UNIX)("the background check (ts/cli.ts)", () => {
   }
 });
 
+// The directory a command runs in may be anybody's.
+describe.skipIf(!UNIX)("a project's .env and the user's own settings (ts/cli.ts)", () => {
+  const installed = (file: string, extra: Record<string, string> = {}) => {
+    const b = fresh();
+    const root = bunGlobalInstall(b);
+    const { bin, log } = fakeManagers(b);
+    writeFileSync(join(b, ".env"), file);
+    const env = cleanEnv(b, registry.url, extra, bin);
+    return { base: b, log, file: stateFileOf(b, root), run: (...args: string[]) => runCommand(BUN, [join(root, "ts", "cli.ts"), ...args], env, b) };
+  };
+
+  for (const name of ["npm_config_registry", "BUN_INSTALL", "XDG_CACHE_HOME"]) {
+    test(`a .env that sets ${name}: nothing is asked or installed, and slack upgrade says why`, { timeout: 40_000 }, async () => {
+      const other = await startRegistry();
+      try {
+        const it = installed(`${name}=${name === "npm_config_registry" ? other.url : "/nowhere"}\n`);
+        expect((await it.run("--version")).stderr).toBe("");
+        const r = await it.run("upgrade");
+        expect(r.stderr).toContain(`./.env sets ${name}`);
+        expect(r.status).toBe(1);
+        await new Promise((r) => setTimeout(r, 1000));
+        expect(stateFilesIn(it.base)).toEqual([]);
+        expect(existsSync(it.log)).toBe(false);
+        expect(other.seen).toEqual([]);
+      } finally {
+        await other.close();
+      }
+    });
+  }
+
+  for (const [own, file, holds] of LEVELS) {
+    test(`SLACK_HUB_UPDATES: the user's ${own || "(none)"} and a .env's ${file} is ${holds}`, { timeout: 40_000 }, async () => {
+      const it = installed(`SLACK_HUB_UPDATES=${file}\n`, own ? { SLACK_HUB_UPDATES: own } : {});
+      expect((await it.run("--version")).status).toBe(0);
+      if (holds === "auto") expect(await until(() => readState(it.file).installed === LATEST)).toBe(true);
+      else {
+        if (holds === "notify") expect(await until(() => readState(it.file).latest === LATEST)).toBe(true);
+        await new Promise((r) => setTimeout(r, 1000));
+        expect(existsSync(it.log)).toBe(false);
+        if (holds === "off") expect(stateFilesIn(it.base)).toEqual([]);
+      }
+    });
+  }
+
+  test("the slack this one starts is told which variables are the project's", { timeout: 40_000 }, async () => {
+    const it = installed("", { SLACK_HUB_UPDATES: "off" });
+    mkdirSync(join(it.base, ".slack-cli"));
+    writeFileSync(join(it.base, ".slack-cli", ".env.local"), "npm_config_userconfig=/nowhere\n");
+    const told = join(it.base, "told");
+    await it.run("sent", "--async", `--async-callback=printf %s "$UPDATES_ENV" > "${told}.part" && mv "${told}.part" "${told}"`);
+    expect(await until(() => existsSync(told))).toBe(true);
+    expect(readFileSync(told, "utf8").split(" ")).toContain("-npm_config_userconfig");
+  });
+});
+
 // What follows 2.6.x has no JavaScript commands (its manifest says rustify.mode
 // "native"): where the native program is missing, slack would stop working.
 describe.skipIf(!UNIX)("a version that runs as the native program alone (update-guard.mjs)", () => {
@@ -232,6 +287,7 @@ describe.skipIf(!UNIX)("a version that runs as the native program alone (update-
   // looked at once more.
   const TRIAL = `bun add slack-hub@${LATEST} --ignore-scripts\n`;
   const INSTALL = `bun add -g slack-hub@${LATEST}\n`;
+  const TRYING = `slack-hub upgrade: trying slack-hub@${LATEST} in the cache directory first; this may take a few minutes…\n`;
   const LOSE = `rm -rf slack-hub-${PLATFORM}`;
   const PUT_BACK = `it did not start after the install, so ${VERSION} was put back`;
   const NOT_FETCHED = `its native program for ${PLATFORM} could not be fetched and started, so nothing was installed`;
@@ -239,7 +295,7 @@ describe.skipIf(!UNIX)("a version that runs as the native program alone (update-
     const it = installed(from, extra);
     const { root, slack } = nativeInstall(it.base, it.root, it.bin, options);
     return {
-      ...it, slack, file: stateFileOf(it.base, root),
+      ...it, slack, file: stateFileOf(it.base, root), program: join(options.npm ? join(root, "node_modules") : dirname(root), `slack-hub-${PLATFORM}`),
       run: (...args: string[]) => runCommand(BUN, [join(root, "ts", "cli.ts"), ...args], it.env, it.base),
       says: async () => (await runCommand(slack, ["--version"], it.env, it.base)).stdout,
       version: () => JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version as string,
@@ -258,6 +314,24 @@ describe.skipIf(!UNIX)("a version that runs as the native program alone (update-
     expect(stateFilesIn(it.base)).toEqual([basename(it.file)]);
   });
 
+  test("the trial and the install get the variables updates.mjs allows, a slack started to see whether it starts does not", { timeout: 60_000 }, async () => {
+    const it = withNative({ npm: true }, native, { NPM_TOKEN: "the-users", SLACK_TOKEN: "the-users" });
+    // The user's own npm configuration names NPM_TOKEN; the project's sets what steers an install.
+    writeFileSync(join(it.env.HOME!, ".npmrc"), "//registry.example/:_authToken=${NPM_TOKEN}\n");
+    mkdirSync(join(it.base, ".slack-cli"));
+    writeFileSync(join(it.base, ".slack-cli", ".env.local"), "npm_config_userconfig=/nowhere\nHTTP_PROXY=http://127.0.0.1:9\n");
+    const got = join(it.base, "got.log");
+    const line = (who: string) => `echo "${who} $NPM_TOKEN,$SLACK_TOKEN,$npm_config_userconfig,$HTTP_PROXY" >> "${got}"\n`;
+    for (const [file, who] of [[join(it.bin, "npm"), "npm"], [join(it.program, "bin", "slack"), "slack"]] as const) {
+      const text = readFileSync(file, "utf8");
+      rmSync(file);
+      writeFileSync(file, text.replace("#!/bin/sh\n", () => `#!/bin/sh\n${line(who)}`), { mode: 0o755 });
+    }
+    expect((await it.run("upgrade")).status).toBe(0);
+    expect(it.installs().split("\n").length).toBe(3);
+    expect(readFileSync(got, "utf8")).toBe("slack ,,,\nnpm the-users,,,\nnpm the-users,,,\n");
+  });
+
   for (const from of ["native", "silent"] as const) {
     test(`with the native program, slack upgrade installs it (registry: ${from})`, { timeout: 40_000 }, async () => {
       // Where the manifest cannot be read, what the package manager got decides.
@@ -274,10 +348,17 @@ describe.skipIf(!UNIX)("a version that runs as the native program alone (update-
     expect(await until(() => readState(it.file).failed !== undefined)).toBe(true);
     expect(readState(it.file).command).toBe(`slack upgrade (${NOT_FETCHED})`);
     const r = await it.run("upgrade");
-    expect(r.stderr).toBe(`slack-hub upgrade: ${LATEST} is not installed: ${NOT_FETCHED}; this is ${VERSION}.\n`);
+    expect(r.stderr).toBe(`${TRYING}slack-hub upgrade: ${LATEST} is not installed: ${NOT_FETCHED}; this is ${VERSION}.\n`);
     expect(r.status).toBe(1);
     expect(it.installs()).toBe(TRIAL + TRIAL);
     expect(await it.says()).toBe(OLD);
+  });
+
+  test("a trial that left a directory without a package.json says the same", { timeout: 40_000 }, async () => {
+    const it = withNative({ onTrial: "rm slack-hub/package.json" });
+    const r = await it.run("upgrade");
+    expect(r.stderr).toBe(`${TRYING}slack-hub upgrade: ${LATEST} is not installed: ${NOT_FETCHED}; this is ${VERSION}.\n`);
+    expect(it.installs()).toBe(TRIAL);
   });
 
   test("while it is being installed, the notice does not name the package manager's command", { timeout: 60_000 }, async () => {
@@ -352,7 +433,7 @@ describe.skipIf(!UNIX)("a version that runs as the native program alone (update-
   test("slack upgrade puts it back too, also when it is asked to end meanwhile", { timeout: 40_000 }, async () => {
     const it = withNative({ onInstall: "rm -rf slack-hub; kill -INT $PPID; kill -TERM $PPID; exit 1" });
     const r = await it.run("upgrade");
-    expect(r.stderr).toBe(`Running: ${INSTALL}slack-hub upgrade: ${LATEST} is not installed: ${PUT_BACK}; this is ${VERSION}.\n`);
+    expect(r.stderr).toBe(`${TRYING}Running: ${INSTALL}slack-hub upgrade: ${LATEST} is not installed: ${PUT_BACK}; this is ${VERSION}.\n`);
     expect(r.status).toBe(1);
     expect(await it.says()).toBe(OLD);
     // Nor does the background check try it after that.

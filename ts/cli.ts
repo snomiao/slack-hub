@@ -25,7 +25,7 @@ import { hubEnv, namedDir, renameNotice } from "./brand.ts";
 import pkgJson from "../package.json" with { type: "json" };
 // The update check and `slack upgrade` (README "Updates"). The file sits at the
 // package root because the native binary starts it there too.
-import { isUpgrade, packageRoot, versionAt } from "../updates.mjs";
+import { isUpgrade, markEnv, packageRoot, versionAt } from "../updates.mjs";
 import { guardedOnStart, guardedUpgrade } from "../update-guard.mjs";
 
 import {
@@ -6002,6 +6002,9 @@ async function main(): Promise<void> {
   // Before any output: Bun drops console writes that meet a full pipe (see stdout.ts).
   installSyncConsole();
   loadDotenvFiles();
+  // The slack this starts (a watcher's collecting, an --async job) inherits
+  // those files' values: which are not the user's own, for its update check.
+  markEnv();
   const notice = renameNotice(pkgJson.name, process.env, { modulePath: fileURLToPath(import.meta.url), entryPath: process.argv[1] ?? "" });
   if (notice) console.error(notice);
 

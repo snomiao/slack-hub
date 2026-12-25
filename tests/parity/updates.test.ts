@@ -10,7 +10,7 @@ import { basename, dirname } from "node:path";
 import { readState, writeState } from "../../updates.mjs";
 import { afterAll, beforeAll, describe, expect, test } from "../harness.ts";
 import {
-  HAVE_PTY, LATEST, PLATFORM, ROOT, VERSION, bunGlobalInstall, checkedState, cleanEnv, fakeManagers, nativeInstall, noticeText, onATerminal,
+  HAVE_PTY, LATEST, LEVELS, PLATFORM, ROOT, VERSION, bunGlobalInstall, checkedState, cleanEnv, fakeManagers, nativeInstall, noticeText, onATerminal,
   platformPackage, runCommand, startRegistry, stateFileOf, stateFilesIn, tempBase, until, type Registry,
 } from "../updates-harness.ts";
 import { ENABLED, RUST_BIN, SELF, all, exits, has, parity } from "./runner.ts";
@@ -138,6 +138,57 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
     // Not again the same day.
     await runCommand(RUST_BIN, ["--version"], env, b);
     expect(readState(file).attempted).toBe(attempted);
+  });
+
+  // tests/updates.test.ts has the same for ts/cli.ts. Bun reads the .env files
+  // of the working directory; the binary has to see what they set as well.
+  for (const name of ["npm_config_registry", "BUN_INSTALL", "XDG_CACHE_HOME"]) {
+    test(`a project's .env that sets ${name}: nothing is asked or installed, and slack upgrade says why`, { timeout: 30_000 }, async () => {
+      const b = fresh();
+      const root = bunGlobalInstall(b, false);
+      const { bin, log } = fakeManagers(b);
+      writeFileSync(`${b}/.env`, `${name}=/nowhere\n`);
+      const env = cleanEnv(b, registry.url, { SLACK_HUB_PACKAGE_ROOT: root }, bin);
+      expect((await runCommand(RUST_BIN, ["--version"], env, b)).stderr).toBe("");
+      const r = await runCommand(RUST_BIN, ["upgrade"], env, b);
+      expect(r.stderr).toContain(`./.env sets ${name}`);
+      expect(r.status).toBe(1);
+      await new Promise((r) => setTimeout(r, 1000));
+      expect(stateFilesIn(b)).toEqual([]);
+      expect(existsSync(log)).toBe(false);
+    });
+  }
+
+  for (const [own, file, holds] of LEVELS) {
+    test(`SLACK_HUB_UPDATES: the user's ${own || "(none)"} and a .env's ${file} is ${holds}`, { timeout: 40_000 }, async () => {
+      const b = fresh();
+      const root = bunGlobalInstall(b, false);
+      const { bin, log } = fakeManagers(b);
+      writeFileSync(`${b}/.env`, `SLACK_HUB_UPDATES=${file}\n`);
+      // As a bun that starts it in this directory hands it on.
+      const env = cleanEnv(b, registry.url, { SLACK_HUB_PACKAGE_ROOT: root, SLACK_HUB_UPDATES: own || file }, bin);
+      expect((await runCommand(RUST_BIN, ["--version"], env, b)).status).toBe(0);
+      const state = stateFileOf(b, root);
+      if (holds === "auto") expect(await until(() => readState(state).installed === LATEST)).toBe(true);
+      else {
+        if (holds === "notify") expect(await until(() => readState(state).latest === LATEST)).toBe(true);
+        await new Promise((r) => setTimeout(r, 1000));
+        expect(existsSync(log)).toBe(false);
+        if (holds === "off") expect(stateFilesIn(b)).toEqual([]);
+      }
+    });
+  }
+
+  test("the slack this one starts is told which variables are the project's", { timeout: 40_000 }, async () => {
+    const b = fresh();
+    mkdirSync(`${b}/.slack-cli`);
+    writeFileSync(`${b}/.slack-cli/.env.local`, "npm_config_userconfig=/nowhere\n");
+    const told = `${b}/told`;
+    const args = ["sent", "--async", `--async-callback=printf %s "$UPDATES_ENV" > "${told}.part" && mv "${told}.part" "${told}"`];
+    const r = await runCommand(RUST_BIN, args, cleanEnv(b, registry.url, { ...TRACE, SLACK_HUB_UPDATES: "off", SLACK_HUB_PACKAGE_ROOT: ROOT }), b);
+    expect(r.stderr).not.toContain(HANDED_BACK);
+    expect(await until(() => existsSync(told))).toBe(true);
+    expect(readFileSync(told, "utf8").split(" ")).toContain("-npm_config_userconfig");
   });
 
   for (const off of OFF) {

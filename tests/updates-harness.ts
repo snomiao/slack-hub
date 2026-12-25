@@ -90,6 +90,13 @@ export function cleanEnv(base: string, registry: string, extra: Record<string, s
 export const stateFileOf = (base: string, root: string): string =>
   stateFile("slack-hub", { XDG_CACHE_HOME: join(base, "cache"), LOCALAPPDATA: join(base, "cache") }, process.platform, root);
 
+/** SLACK_HUB_UPDATES: [the user's own ("" for none), the one a project's .env
+ *  sets, which holds]. slack-hub's default is auto. */
+export const LEVELS = [
+  ["off", "auto", "off"], ["notify", "auto", "notify"], ["auto", "auto", "auto"], ["auto", "notify", "auto"],
+  ["", "auto", "auto"], ["", "notify", "notify"], ["", "off", "off"],
+] as const;
+
 /** Every update state file under cleanEnv's cache, whichever copy it is for
  *  (and an install lock or a half-written file, which start the same way):
  *  none at all is what "no check started" looks like. */
