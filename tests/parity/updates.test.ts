@@ -53,13 +53,13 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
     const { bin, log, seen } = fakeManagers(b);
     const r = await runCommand(RUST_BIN, ["upgrade"], cleanEnv(b, registry.url, { ...TRACE, SLACK_HUB_PACKAGE_ROOT: root, SLACK_TOKEN: "from-the-shell" }, bin), b);
     expect(r.stderr).not.toContain(HANDED_BACK);
-    expect(r.stderr).toContain("Running: bun add -g slack-hub@latest");
+    expect(r.stderr).toContain(`Running: bun add -g slack-hub@${LATEST}`);
     expect(r.status).toBe(0);
     // The install runs in the state's directory, without the Slack token.
     expect(readFileSync(seen, "utf8")).toBe(`${dirname(stateFileOf(b, root))} SLACK_TOKEN=unset\n`);
     // No check in the background besides: it would install as well, at the same time.
     await new Promise((r) => setTimeout(r, 2000));
-    expect(readFileSync(log, "utf8")).toBe("bun add -g slack-hub@latest\n");
+    expect(readFileSync(log, "utf8")).toBe(`bun add -g slack-hub@${LATEST}\n`);
   });
 
   test("slack upgrade waits for a background install that holds the install lock", { timeout: 60_000 }, async () => {
@@ -76,9 +76,9 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
     });
     expect(r.stderr).not.toContain(HANDED_BACK);
     expect(r.stderr).toContain("slack-hub upgrade: an update is being installed in the background; waiting for it");
-    expect(r.stderr).toContain("Running: bun add -g slack-hub@latest");
+    expect(r.stderr).toContain(`Running: bun add -g slack-hub@${LATEST}`);
     expect(r.status).toBe(0);
-    expect(readFileSync(log, "utf8")).toBe("bun add -g slack-hub@latest\n");
+    expect(readFileSync(log, "utf8")).toBe(`bun add -g slack-hub@${LATEST}\n`);
     expect(existsSync(lock)).toBe(false);
   });
 

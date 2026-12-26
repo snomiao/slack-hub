@@ -1300,6 +1300,8 @@ export async function upgrade({
   fetchImpl = globalThis.fetch,
   lockWait = 5 * 60 * 1000,
   leftOut = null,
+  // slack-hub: the guard pins the install, while "latest" still gets both freshness checks.
+  pinnedVersion = null,
 }) {
   const say = (s) => out.write(`${s}\n`);
   const warn = (s) => err.write(`${s}\n`);
@@ -1319,7 +1321,8 @@ export async function upgrade({
       return 2;
     }
   }
-  if (!to || !SPEC.test(to) || !NAME.test(pkg)) {
+  const target = pinnedVersion ?? to;
+  if (!to || !SPEC.test(to) || !SPEC.test(target) || !NAME.test(pkg)) {
     warn(`${tool} upgrade: --to takes a version or a dist-tag, e.g. --to 1.2.3`);
     return 2;
   }
@@ -1339,7 +1342,7 @@ export async function upgrade({
   const state = await check({ pkg, tool, current, root, env, timeout: 15000, fetchImpl });
   const reached = set(state.checked) && state.checked === state.attempted;
   const install = findGlobalInstall(root, env);
-  const command = installCommand(install?.manager ?? "npm", `${pkg}@${to}`);
+  const command = installCommand(install?.manager ?? "npm", `${pkg}@${target}`);
   if (checkOnly) {
     if (!reached) {
       warn(`${tool} upgrade: could not reach the registry; this is ${current}.`);
@@ -1390,11 +1393,11 @@ export async function upgrade({
       return 0;
     }
     warn(`Running: ${command}`);
-    const r = runInstall(install, `${pkg}@${to}`, file, env, "inherit");
+    const r = runInstall(install, `${pkg}@${target}`, file, env, "inherit");
     if (r.status === 0) {
       // Installed: the notice of this run would only repeat it.
       const now = readState(file);
-      writeState(file, { ...now, installed: to === "latest" ? state.latest ?? "" : to, notified: now.checked ?? "" });
+      writeState(file, { ...now, installed: target === "latest" ? state.latest ?? "" : target, notified: now.checked ?? "" });
     } else if (leftOut) {
       warn(`${tool} upgrade: the install ran ${without(leftOut)}. If it needs that one, set it in your shell and run this from a directory without such a file.`);
     }

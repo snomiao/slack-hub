@@ -41,6 +41,9 @@ function hasNative(root, env) {
   }
 }
 
+// A partial version such as "2.6" would let the package manager resolve a range.
+const exactVersion = (version) => typeof version === "string" && version === version.trim() && parseVersion(version)?.core.length === 3;
+
 /** What the registry (the one updates.mjs asks) says of `pkg`@`to`; null when that cannot be read. */
 async function manifestOf(pkg, to, env) {
   try {
@@ -50,7 +53,7 @@ async function manifestOf(pkg, to, env) {
       headers: { accept: "application/json" },
     });
     const manifest = res.ok ? await res.json() : null;
-    return typeof manifest?.version === "string" && parseVersion(manifest.version) ? manifest : null;
+    return exactVersion(manifest?.version) ? manifest : null;
   } catch {
     return null;
   }
@@ -193,9 +196,13 @@ async function installNative({ install, pkg, to, file, env, stdio, begin }) {
     writeFileSync(path.join(trial, "package.json"), "{}");
     run(`${manager} add ${pkg}@${to} --ignore-scripts${TRIAL_FLAGS[manager]}`, trial, env, "ignore", 3);
     const tried = path.join(trial, "node_modules", pkg);
-    version = versionAt(tried) ?? to;
-    if (versionAt(tried) !== null && !nativeOnly(JSON.parse(readFileSync(path.join(tried, "package.json"), "utf8")))) return { version, hybrid: true };
-    if (!hasNative(tried, env)) return { version, why: `its native program for ${KEY} could not be fetched and started, so nothing was installed`, again: true };
+    const triedVersion = versionAt(tried);
+    const identified = exactVersion(triedVersion);
+    if (identified) {
+      version = triedVersion;
+      if (!nativeOnly(JSON.parse(readFileSync(path.join(tried, "package.json"), "utf8")))) return { version, hybrid: true, again: true };
+    }
+    if (!identified || !hasNative(tried, env)) return { version, why: `its native program for ${KEY} could not be fetched and started, so nothing was installed`, again: true };
     // pnpm changes nothing in place: it makes a new directory and switches to it at the end.
     const parts = manager === "pnpm" ? [] : partsOf(install, command);
     parts.forEach((part, i) => cpSync(part, path.join(kept, String(i)), { recursive: true, verbatimSymlinks: true }));
@@ -259,8 +266,8 @@ async function nativeCheck(options, install, manifest) {
     compareVersions(version, versionAt(root) ?? current) > 0 && canUpdate(install) && takeLock(file)
   ) {
     const begin = () => writeState(file, { ...readState(file), tried: version });
-    const { why: problem, again } = await installNative({ install, pkg, to: version, file, env, stdio: "ignore", begin });
-    const why = failure(problem, options.leftOut);
+    const { why: problem, again, hybrid } = await installNative({ install, pkg, to: version, file, env, stdio: "ignore", begin });
+    const why = failure(hybrid ? "the trial package differs from the native-only manifest, so nothing was installed" : problem, options.leftOut);
     // writeState leaves out what is undefined.
     Object.assign(result, why ? { failed: `${now} ${why}` } : { installed: version, failed: undefined });
     if (!again) result.tried = version;
@@ -275,6 +282,14 @@ async function nativeCheck(options, install, manifest) {
   return state;
 }
 
+// Keep the user's original arguments for the two "latest" freshness checks,
+// including the one under the install lock. Only the package manager gets the
+// exact version we inspected. A moving tag must never bypass the trial.
+function pinnedUpgrade(options, to, manifest) {
+  const fetchImpl = to === "latest" ? answering(manifest) : options.fetchImpl;
+  return upgrade({ ...options, pinnedVersion: manifest.version, fetchImpl });
+}
+
 /** `slack upgrade` where the native program is there; `manifest` is what the registry says of `to`, or null. */
 async function nativeUpgrade(options, install, to, manifest, say) {
   const { pkg, tool, current, root, args, env } = options;
@@ -285,7 +300,10 @@ async function nativeUpgrade(options, install, to, manifest, say) {
     writeState(file, { ...readState(file), command: UPGRADE });
     return code;
   }
-  if (!canUpdate(install)) return upgrade(options);
+  if (!canUpdate(install)) {
+    say(`${path.dirname(install.root)} is not writable by you. Run: ${installCommand(install.manager, `${pkg}@${manifest?.version ?? to}`)}`);
+    return 1;
+  }
   mkdirSync(path.dirname(file), { recursive: true });
   if (!takeLock(file)) {
     say("an update is being installed in the background; waiting for it…");
@@ -309,7 +327,7 @@ async function nativeUpgrade(options, install, to, manifest, say) {
   say(`trying ${pkg}@${manifest?.version ?? to} in the cache directory first; this may take a few minutes…`);
   const begin = (_, line) => process.stderr.write(`Running: ${line}\n`);
   const { version, hybrid, why, again } = await installNative({ install, pkg, to: manifest?.version ?? to, file, env, stdio: "inherit", begin });
-  if (hybrid) return upgrade(options);
+  if (hybrid) return pinnedUpgrade(options, to, { version });
   if (why) {
     // The background check does not try it once more.
     if (!again) writeState(file, { ...readState(file), tried: version });
@@ -385,13 +403,16 @@ async function upgradeHere(given) {
   const at = args.indexOf("--to");
   const to = at < 0 || checkOnly ? "latest" : (args[at + 1] ?? "");
   // What is no version or dist-tag is updates.mjs's to refuse.
-  if (!install || !/^[0-9A-Za-z][0-9A-Za-z.+-]*$/.test(to)) return upgrade(options);
+  if (!install || args.includes("--help") || args.includes("-h") || !/^[0-9A-Za-z][0-9A-Za-z.+-]*$/.test(to)) return upgrade(options);
   const say = (text) => process.stderr.write(`${tool} upgrade: ${text}\n`);
   const manifest = await manifestOf(pkg, to, env);
   if (hasNative(root, env)) {
     // Without a manifest the package manager may still reach a registry of its own.
-    const plain = manifest ? !nativeOnly(manifest) || (to === "latest" && compareVersions(manifest.version, current) <= 0) : checkOnly;
-    return plain ? upgrade(options) : nativeUpgrade({ ...options, args }, install, to, manifest, say);
+    if (checkOnly && !nativeOnly(manifest)) return upgrade({ ...options, fetchImpl: answering(manifest) });
+    if (manifest && (!nativeOnly(manifest) || (to === "latest" && compareVersions(manifest.version, current) <= 0))) {
+      return pinnedUpgrade(options, to, manifest);
+    }
+    return nativeUpgrade({ ...options, args }, install, to, manifest, say);
   }
   if (checkOnly || (manifest && to === "latest" && compareVersions(manifest.version, current) <= 0)) {
     if (!outOfReach(manifest, current)) return upgrade({ ...options, fetchImpl: answering(manifest) });
@@ -420,7 +441,7 @@ async function upgradeHere(given) {
   // upgrade also records `latest` and the command for it. One this copy could
   // not run is left out: the background check records that one.
   const latest = to === "latest" ? manifest : await manifestOf(pkg, "latest", env);
-  return upgrade({ ...options, args: ["--to", version], fetchImpl: answering(outOfReach(latest, current) ? null : latest) });
+  return upgrade({ ...options, pinnedVersion: version, fetchImpl: answering(outOfReach(latest, current) ? null : latest) });
 }
 
 // Run only as `<runtime> update-guard.mjs <check|upgrade> …`, as updates.mjs is, never when bundled into another file.

@@ -141,6 +141,8 @@ export function upgrade(options: {
   fetchImpl?: typeof fetch;
   /** How long to wait for a background install that holds the install lock (ms; 5 minutes). */
   lockWait?: number;
+  /** slack-hub installs exactly the version its guard inspected. */
+  pinnedVersion?: string;
   /** What the process that started this one left out (`updateEnv`). */
   leftOut?: string | null;
 }): Promise<number>;

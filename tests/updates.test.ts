@@ -326,6 +326,91 @@ describe.skipIf(!UNIX)("a version that runs as the native program alone (update-
   const OLD = `${VERSION} (rust, release)\n`;
   const NEW = `${LATEST} (rust, release)\n`;
 
+  for (const args of [["upgrade"], ["upgrade", "--to", "latest"], ["upgrade", "--to", "next"], ["--version"]]) {
+    test(`with a working native program, ${args.join(" ")} pins the inspected hybrid version`, { timeout: 40_000 }, async () => {
+      // Initially the requested tag is hybrid. Looking it up again would get a native-only version.
+      let moved = false;
+      const changing = await startRegistry((version) => {
+        if (version === LATEST && !moved) {
+          moved = true;
+          return { version: "9.8.0", rustify: { mode: "hybrid" } };
+        }
+        return { rustify: { mode: "native" } };
+      });
+      try {
+        const it = installed(changing);
+        platformPackage(it.root);
+        const r = await it.run(...args);
+        expect(r.status).toBe(0);
+        if (args[0] === "--version") expect(await until(() => readState(it.file).installed !== undefined)).toBe(true);
+        else expect(r.stderr).toBe("Running: bun add -g slack-hub@9.8.0\n");
+        expect(it.installs()).toBe("bun add -g slack-hub@9.8.0\n");
+        expect(readState(it.file).installed).toBe("9.8.0");
+        expect(changing.seen.filter((path) => path === "/slack-hub/latest")).toHaveLength(1);
+      } finally {
+        await changing.close();
+      }
+    });
+  }
+
+  const hybridTrial = `echo '{"version":"${LATEST}","rustify":{"mode":"hybrid"}}' > slack-hub/package.json`;
+  test("a trial that found a hybrid package pins that version for the real install", { timeout: 40_000 }, async () => {
+    const it = withNative({ onTrial: hybridTrial }, silent);
+    const r = await it.run("upgrade");
+    expect(r.status).toBe(0);
+    expect(it.installs()).toBe(TRIAL.replace(LATEST, "latest") + INSTALL);
+    expect(readState(it.file).installed).toBe(LATEST);
+  });
+
+  test("a background native trial that got a hybrid package does not record a successful install", { timeout: 40_000 }, async () => {
+    const it = withNative({ onTrial: hybridTrial });
+    await it.run("--version");
+    expect(await until(() => readState(it.file).checked !== undefined)).toBe(true);
+    expect(it.installs()).toBe(TRIAL);
+    expect(readState(it.file).installed).toBeUndefined();
+    expect(readState(it.file).failed).toContain("nothing was installed");
+    expect(await it.says()).toBe(OLD);
+  });
+
+  test("a partial version in the trial manifest cannot become a moving install target", { timeout: 40_000 }, async () => {
+    const it = withNative({ onTrial: hybridTrial.replace(LATEST, "9.9") }, silent);
+    expect((await it.run("upgrade")).status).toBe(1);
+    expect(it.installs()).toBe(TRIAL.replace(LATEST, "latest"));
+    expect(await it.says()).toBe(OLD);
+  });
+
+  test("a current hybrid latest is a no-op unless that version was requested explicitly", { timeout: 40_000 }, async () => {
+    const same = await startRegistry({ version: VERSION, rustify: { mode: "hybrid" } });
+    try {
+      const it = installed(same);
+      platformPackage(it.root);
+      expect((await it.run("upgrade")).stdout).toBe(`slack-hub ${VERSION} is the latest version.\n`);
+      expect(it.installs()).toBe("");
+      expect((await it.run("upgrade", "--to", VERSION)).status).toBe(0);
+      expect(it.installs()).toBe(`bun add -g slack-hub@${VERSION}\n`);
+    } finally {
+      await same.close();
+    }
+  });
+
+  test("a pinned hybrid latest still checks the version on disk after waiting for the lock", { timeout: 40_000 }, async () => {
+    const it = installed(registry);
+    platformPackage(it.root);
+    const lock = `${it.file}.install-lock`;
+    mkdirSync(dirname(lock), { recursive: true });
+    writeFileSync(lock, "");
+    const r = await runCommand(BUN, [join(it.root, "ts", "cli.ts"), "upgrade"], it.env, it.base, (text) => {
+      if (text.includes("waiting for it") && existsSync(lock)) {
+        writeFileSync(join(it.root, "package.json"), JSON.stringify({ version: "10.0.0" }));
+        rmSync(lock);
+      }
+    });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe("slack-hub 10.0.0 is installed; it runs from the next start.\n");
+    expect(it.installs()).toBe("");
+    expect(existsSync(lock)).toBe(false);
+  });
+
   test("with the native program, the background check installs it", { timeout: 40_000 }, async () => {
     const it = withNative();
     await it.run("--version");
