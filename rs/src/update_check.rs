@@ -222,7 +222,9 @@ pub fn upgrade(config: &Config, args: &[String]) -> i32 {
             .arg(root)
             .args(left_out_args(started()))
             .args(args);
-        if !child_setup(&mut cmd, config.tool, Some(root), true) {
+        // Check-only and help commands never need the user's npm credentials.
+        let install = !args.iter().any(|arg| matches!(arg.as_str(), "--check" | "--help" | "-h"));
+        if !child_setup(&mut cmd, config.tool, Some(root), install) {
             let _ = writeln!(
                 std::io::stderr(),
                 "{} upgrade: no cache directory to work in (is HOME an absolute path you can write to?). Nothing was done.",

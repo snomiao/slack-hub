@@ -10,7 +10,7 @@ import { basename, dirname } from "node:path";
 import { readState, writeState } from "../../updates.mjs";
 import { afterAll, beforeAll, describe, expect, test } from "../harness.ts";
 import {
-  HAVE_PTY, LATEST, LEVELS, PLATFORM, ROOT, VERSION, bunGlobalInstall, checkedState, cleanEnv, fakeManagers, nativeInstall, noticeText, onATerminal,
+  HAVE_PTY, LATEST, LEVELS, PLATFORM, ROOT, VERSION, bunGlobalInstall, checkedState, cleanEnv, fakeManagers, nativeInstall, noticeText, observeUpgradeAuth, onATerminal,
   platformPackage, projectNpmToken, runCommand, startRegistry, stateFileOf, stateFilesIn, tempBase, until, type Registry,
 } from "../updates-harness.ts";
 import { ENABLED, RUST_BIN, SELF, all, exits, has, parity } from "./runner.ts";
@@ -44,6 +44,21 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
     expect(r.stdout).toMatch(/^slack-hub 9\.9\.9 is available \(this is [^)]+\)\.\nUpdate it where it was installed \(a checkout\)\.\n$/);
     expect(r.status).toBe(0);
     expect(registry.seen).toContain("/slack-hub/latest");
+  });
+
+  test("the native check-only helper runs without npm sign-in settings", { timeout: 30_000 }, async () => {
+    const b = fresh();
+    const root = bunGlobalInstall(b, false);
+    const { bin, log } = fakeManagers(b);
+    const auth = observeUpgradeAuth(b, root);
+    const env = cleanEnv(b, registry.url, { ...TRACE, SLACK_HUB_PACKAGE_ROOT: root, NPM_TOKEN: "from-shell" }, bin);
+    const result = await runCommand(RUST_BIN, ["upgrade", "--check"], env, b);
+    expect(result.status).toBe(0);
+    expect(result.stderr).not.toContain(HANDED_BACK);
+    expect(auth()).toBe("absent");
+    expect(existsSync(log)).toBe(false);
+    expect((await runCommand(RUST_BIN, ["upgrade"], env, b)).status).toBe(0);
+    expect(auth()).toBe("present");
   });
 
   test("slack upgrade installs with the package manager that installed this copy", { timeout: 30_000 }, async () => {

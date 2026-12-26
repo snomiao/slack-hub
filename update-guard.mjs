@@ -385,7 +385,8 @@ export async function guardedUpgrade(options) {
   const copy = ["--package", pkg, "--tool", tool, "--current", current, "--root", root];
   if (leftOut) copy.push("--left-out", leftOut);
   const script = path.join(root, "update-guard.mjs");
-  return spawnSync(process.execPath, [script, "upgrade", ...copy, ...args], { stdio: "inherit", windowsHide: true, cwd, env: childEnv(env) }).status ?? 1;
+  const install = !args.some((arg) => ["--check", "--help", "-h"].includes(arg));
+  return spawnSync(process.execPath, [script, "upgrade", ...copy, ...args], { stdio: "inherit", windowsHide: true, cwd, env: childEnv(env, { install }) }).status ?? 1;
 }
 
 /**

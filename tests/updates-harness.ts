@@ -156,6 +156,18 @@ export function fakeManagers(base: string): { bin: string; log: string; seen: st
   return { bin, log, seen };
 }
 
+/** The copied guard records only whether it received a synthetic npm variable.
+ *  Observe the helper itself, even when it never runs a package manager. */
+export function observeUpgradeAuth(base: string, root: string): () => string {
+  writeFileSync(join(base, "home", ".npmrc"), "//registry.example/:_authToken=${NPM_TOKEN}\n");
+  const script = join(root, "update-guard.mjs");
+  const log = join(base, "upgrade-auth");
+  const probe = `if (process.argv[1]?.endsWith("update-guard.mjs") && process.argv[2] === "upgrade")
+    writeFileSync(${JSON.stringify(log)}, "NPM_TOKEN" in process.env ? "present" : "absent");\n`;
+  writeFileSync(script, probe + readFileSync(script, "utf8"));
+  return () => readFileSync(log, "utf8");
+}
+
 /** The user's npm sign-in variable also occurs in the project. The fake
  *  manager records a call only if it received neither value. */
 export function projectNpmToken(base: string, bin: string, failInstall = false): void {

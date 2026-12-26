@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path";
 import { readState, writeState } from "../updates.mjs";
 import { afterAll, beforeAll, describe, expect, test } from "./harness.ts";
 import {
-  BUN, HAVE_PTY, LATEST, LEVELS, PLATFORM, ROOT, VERSION, bunGlobalInstall, checkedState, cleanEnv, fakeManagers, nativeInstall, noticeText, onATerminal,
+  BUN, HAVE_PTY, LATEST, LEVELS, PLATFORM, ROOT, VERSION, bunGlobalInstall, checkedState, cleanEnv, fakeManagers, nativeInstall, noticeText, observeUpgradeAuth, onATerminal,
   platformPackage, projectNpmToken, runCommand, startRegistry, stateFileOf, stateFilesIn, tempBase, until, type Registry,
 } from "./updates-harness.ts";
 
@@ -252,6 +252,16 @@ describe.skipIf(!UNIX)("a version that runs as the native program alone (update-
       installs: () => (existsSync(log) ? readFileSync(log, "utf8") : ""),
     };
   };
+
+  test("the check-only helper runs without npm sign-in settings", { timeout: 30_000 }, async () => {
+    const it = installed(registry, { NPM_TOKEN: "from-shell" });
+    const auth = observeUpgradeAuth(it.base, it.root);
+    expect((await it.run("upgrade", "--check")).status).toBe(0);
+    expect(auth()).toBe("absent");
+    expect(it.installs()).toBe("");
+    expect((await it.run("upgrade")).status).toBe(0);
+    expect(auth()).toBe("present");
+  });
 
   for (const updates of ["auto", "notify"]) {
     test(`the background check leaves it out where there is no native program (${updates}), and says so once`, { timeout: 60_000 }, async () => {
