@@ -276,6 +276,28 @@ describe.skipIf(!UNIX)("a version that runs as the native program alone (update-
     });
   }
 
+  test("the daily check becoming due during startup cannot start a second, unguarded check", { timeout: 40_000 }, async () => {
+    const it = installed(native);
+    // The last attempt was a day ago less one millisecond on the first
+    // clock read. A second scheduler would find the check due.
+    writeState(it.file, { attempted: "1" });
+    const script = join(it.root, "start.mjs");
+    writeFileSync(script, `
+      import { guardedOnStart } from "./update-guard.mjs";
+      import { DAY } from "./updates.mjs";
+      let now = DAY;
+      Date.now = () => now++;
+      guardedOnStart({ pkg: "slack-hub", tool: "slack-hub", from: import.meta.url, level: "auto" });
+    `);
+    const r = await runCommand(BUN, [script], it.env, it.base);
+    expect(r.status).toBe(0);
+    expect(readState(it.file).attempted).toBe("1");
+    // The next invocation is due. It has to check through the guard.
+    await it.run("--version");
+    expect(await until(() => readState(it.file).command?.includes("needs the native program") === true)).toBe(true);
+    expect(it.installs()).toBe("");
+  });
+
   test("a program that does not start is as good as none", { timeout: 40_000 }, async () => {
     const it = installed(native);
     platformPackage(it.root, 1);

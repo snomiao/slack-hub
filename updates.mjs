@@ -1155,7 +1155,8 @@ function ownScript(root) {
  * exit, as the Rust half's `Updates::finish()` does. Calling it is optional,
  * and a second call does nothing.
  */
-export function onStart({ pkg, tool, from, level: fallback = "notify", interval = DAY, env = process.env }) {
+// slack-hub: let the guard choose the script so only this function schedules a check.
+export function onStart({ pkg, tool, from, level: fallback = "notify", interval = DAY, env = process.env, checkScript = "updates.mjs" }) {
   const none = { finish() {} };
   try {
     const lvl = level(tool, fallback, env);
@@ -1172,7 +1173,7 @@ export function onStart({ pkg, tool, from, level: fallback = "notify", interval 
     const state = readState(file);
     if (lvl !== "off" && due(state, Date.now(), interval)) {
       writeState(file, { ...state, attempted: String(Date.now()) });
-      spawnCheck({ runtime: process.execPath, script: path.join(root, "updates.mjs"), pkg, tool, current, root, auto: lvl === "auto", env });
+      spawnCheck({ runtime: process.execPath, script: path.join(root, checkScript), pkg, tool, current, root, auto: lvl === "auto", env });
     }
     if (!process.stderr.isTTY) return none;
     // Worked out when printed, from the state as it is then: the run may have

@@ -99,6 +99,8 @@ export function spawnCheck(options: {
  * after its startup output instead: the notice is shown then, once, and not again at exit.
  */
 export function onStart(options: {
+  /** slack-hub starts the guarded check through this script. */
+  checkScript?: string;
   pkg: string;
   tool: string;
   from: string | URL;

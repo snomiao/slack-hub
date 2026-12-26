@@ -2,7 +2,7 @@
 // the JavaScript this version falls back to. So a version whose registry
 // manifest says that (rustify.mode "native") is installed by this file, which
 // the JavaScript and the native binary (rs/src/update_check.rs) both go
-// through; updates.mjs stays rustify's template, and does the rest. What
+// through. The template's onStart takes a checkScript here. What
 // counts as the user's own setting is updates.mjs's to say (`updateEnv`,
 // `level`): everything here is read from, and started with, what it leaves.
 //
@@ -19,8 +19,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  canUpdate, check, childEnv, compareVersions, due, findGlobalInstall, installCommand, installedCopy, level, onStart, packageRoot, parseVersion,
-  readState, spawnCheck, stateFile, updateEnv, upgrade, versionAt, writeState,
+  canUpdate, check, childEnv, compareVersions, findGlobalInstall, installCommand, onStart, parseVersion,
+  readState, stateFile, updateEnv, upgrade, versionAt, writeState,
 } from "./updates.mjs";
 
 const KEY = `${process.platform === "android" ? "linux" : process.platform}-${process.arch}`;
@@ -335,31 +335,9 @@ async function guardedCheck(given) {
   return state;
 }
 
-/**
- * updates.mjs `onStart`, whose check is the guarded one: that is started
- * here, so onStart finds none due. Where the state cannot be written or read
- * it always would, and is not called; there is no notice then either.
- */
+/** Schedule exactly once. The day can turn between two calls to due(). */
 export function guardedOnStart(options) {
-  const { pkg, tool, from, level: fallback } = options;
-  try {
-    const lvl = level(tool, fallback);
-    const { env, blocked } = updateEnv();
-    const root = packageRoot(from, pkg);
-    const current = lvl !== "off" && !blocked && installedCopy(root) ? versionAt(root) : null;
-    if (current) {
-      const file = stateFile(tool, env, process.platform, root);
-      const state = readState(file);
-      if (due(state)) {
-        writeState(file, { ...state, attempted: String(Date.now()) });
-        spawnCheck({ runtime: process.execPath, script: path.join(root, "update-guard.mjs"), pkg, tool, current, root, auto: lvl === "auto", env });
-        if (due(readState(file))) return { finish() {} };
-      }
-    }
-    return onStart(options);
-  } catch {
-    return { finish() {} };
-  }
+  return onStart({ ...options, checkScript: "update-guard.mjs" });
 }
 
 /**
