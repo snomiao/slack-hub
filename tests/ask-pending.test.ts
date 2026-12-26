@@ -394,7 +394,10 @@ describe("ask --pending", { timeout: 90_000 }, () => {
       const env = stubAy();
       const ay = join(tmpHome, "bin", "ay");
       mkdirSync(join(root, "rustify"));
-      writeFileSync(join(root, "rustify", "slack"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\n`);
+      writeFileSync(join(root, "rustify", "slack"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\nprintf %s "$UPDATES_ENV" > "${log}.told"\n`);
+      // What the project sets is handed on, and named as not the user's own.
+      mkdirSync(join(tmpHome, "repo", ".slack-cli"), { recursive: true });
+      writeFileSync(join(tmpHome, "repo", ".slack-cli", ".env.local"), "npm_config_userconfig=/nowhere\n");
       chmodSync(join(root, "rustify", "slack"), 0o755);
       writeFileSync(ay, `${readFileSync(ay, "utf8")}mv "${entry}" "${entry}.gone"\n`);
       const m = await startMock({ inline: slackHas(PRESSED_NO) });
@@ -403,6 +406,7 @@ describe("ask --pending", { timeout: 90_000 }, () => {
         expect(existsSync(entry)).toBe(false);
         expect(r.stdout).toContain(`pushed to pid ${process.pid}, collected ✅`);
         expect(readFileSync(log, "utf8")).toBe(`ask --waitFor=${LINK} --timeout 0\n`);
+        expect(readFileSync(`${log}.told`, "utf8").split(" ")).toContain("-npm_config_userconfig");
       } finally {
         await m.stop();
       }
