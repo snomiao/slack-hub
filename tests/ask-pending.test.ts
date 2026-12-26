@@ -10,6 +10,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { bunGlobalInstall } from "./updates-harness.ts";
 import { startMock, type InlineFixtures } from "./mock.ts";
 import { askBuildText, askBuildResolvedText } from "../ts/ask.ts";
 
@@ -59,7 +60,7 @@ beforeEach(() => {
 afterAll(() => { rmSync(tmpHome, { recursive: true, force: true }); });
 
 type RunResult = { exitCode: number; stdout: string; stderr: string };
-function run(args: string[], baseUrl: string, env: Record<string, string> = {}): Promise<RunResult> {
+function run(args: string[], baseUrl: string, env: Record<string, string> = {}, entry = TS_ENTRY): Promise<RunResult> {
   const clean: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env as Record<string, string>)) {
     if (/^(SLACK_|CLAUDE|AI_AGENT|CODEX|AGENT_YES)/.test(k) || k === "HOME") continue;
@@ -70,7 +71,7 @@ function run(args: string[], baseUrl: string, env: Record<string, string> = {}):
     CLAUDE_CODE_SESSION_ID: SESSION, CLAUDE_PID: DEAD_PID, AI_AGENT: "claude-code_9-9-9_agent", ...env,
   };
   return new Promise((resolve, reject) => {
-    const child = spawn("bun", ["run", TS_ENTRY, ...args], { cwd: join(tmpHome, "repo"), env: full, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("bun", ["run", entry, ...args], { cwd: join(tmpHome, "repo"), env: full, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (d: Buffer) => { stdout += String(d); });
@@ -381,6 +382,34 @@ describe("ask --pending", { timeout: 90_000 }, () => {
       expect(first.stderr).toContain("1 ✅ already collected");
       const again = await pending(slackHas({ text: stamped }), ["--push"], stubAy());
       expect(again.stderr).toContain("checked 0 uncollected question(s)");
+    });
+
+    // A long --watch: the update comes while it runs. Here ay, which takes the
+    // push, stands in for it.
+    test("collects with the package's own command once an update has left out ts/cli.ts", async () => {
+      await askLogged(LIVE);
+      const root = bunGlobalInstall(tmpHome);
+      const entry = join(root, "ts", "cli.ts");
+      const log = join(tmpHome, "collect.log");
+      const env = stubAy();
+      const ay = join(tmpHome, "bin", "ay");
+      mkdirSync(join(root, "rustify"));
+      writeFileSync(join(root, "rustify", "slack"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\nprintf %s "$UPDATES_ENV" > "${log}.told"\n`);
+      // What the project sets is handed on, and named as not the user's own.
+      mkdirSync(join(tmpHome, "repo", ".slack-cli"), { recursive: true });
+      writeFileSync(join(tmpHome, "repo", ".slack-cli", ".env.local"), "npm_config_userconfig=/nowhere\n");
+      chmodSync(join(root, "rustify", "slack"), 0o755);
+      writeFileSync(ay, `${readFileSync(ay, "utf8")}mv "${entry}" "${entry}.gone"\n`);
+      const m = await startMock({ inline: slackHas(PRESSED_NO) });
+      try {
+        const r = await run(["ask", "--pending", "--push"], m.baseUrl, { ...env, SLACK_HUB_UPDATES: "off" }, entry);
+        expect(existsSync(entry)).toBe(false);
+        expect(r.stdout).toContain(`pushed to pid ${process.pid}, collected ✅`);
+        expect(readFileSync(log, "utf8")).toBe(`ask --waitFor=${LINK} --timeout 0\n`);
+        expect(readFileSync(`${log}.told`, "utf8").split(" ")).toContain("-npm_config_userconfig");
+      } finally {
+        await m.stop();
+      }
     });
 
     test("--watch needs --push", async () => {

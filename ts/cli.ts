@@ -25,7 +25,8 @@ import { hubEnv, namedDir, renameNotice } from "./brand.ts";
 import pkgJson from "../package.json" with { type: "json" };
 // The update check and `slack upgrade` (README "Updates"). The file sits at the
 // package root because the native binary starts it there too.
-import { isUpgrade, onStart, packageRoot, upgrade, versionAt } from "../updates.mjs";
+import { isUpgrade, markEnv, packageRoot, versionAt } from "../updates.mjs";
+import { guardedOnStart, guardedUpgrade } from "../update-guard.mjs";
 
 import {
   ASK_KEYCAPS,
@@ -4603,6 +4604,16 @@ async function askPushWatch(run: (only?: Set<string>) => Promise<unknown>, since
   }
 }
 
+/** This program, to start it again. A long `--watch` may outlive an update that
+ *  leaves out ts/cli.ts: then the command the package has in its place. */
+function selfCommand(): string[] {
+  const entry = process.argv.slice(1, 2);
+  const command = join(dirname(fileURLToPath(import.meta.url)), "..", "rustify", "slack");
+  if (existsSync(entry[0] ?? "") || !existsSync(command)) return [process.execPath, ...entry];
+  // On Windows it is always the launcher, a script no program starts by itself.
+  return process.platform === "win32" ? [process.execPath, command] : [command];
+}
+
 /** `--push`: tell each alive asker its answer over ay, then collect a decision
  *  (✅ in Slack, collected in the log) with the asker's own `--waitFor` line —
  *  the same code path, so the stamp and the bookkeeping cannot drift. A
@@ -4652,7 +4663,8 @@ function askPushAll(items: AskPendingItem[], selfArgs: string[], problems: strin
       } else {
         const after = r.delivered_cursor ? [`--after=${r.delivered_cursor}`] : [];
         const who = r.identity && r.identity !== hubEnv("IDENTITY") ? [`@${r.identity}`] : [];
-        const c = spawnSync(process.execPath, [...process.argv.slice(1, 2), ...who, ...selfArgs, "ask", `--waitFor=${it.link}`, "--timeout", "0", ...(r.as_bot ? ["--as-bot"] : []), ...after],
+        const [self, ...entry] = selfCommand();
+        const c = spawnSync(self!, [...entry, ...who, ...selfArgs, "ask", `--waitFor=${it.link}`, "--timeout", "0", ...(r.as_bot ? ["--as-bot"] : []), ...after],
           { encoding: "utf8", timeout: 120_000, stdio: ["ignore", "pipe", "pipe"] });
         collected = c.status === 0;
         if (!collected) problems.push(`${it.link}: pushed, but collecting it exited ${c.status ?? "on a signal"} — collect by hand: ${it.collect}`);
@@ -5984,11 +5996,15 @@ async function main(): Promise<void> {
   // At most once a day, a check for a newer slack-hub in the background; at
   // level auto it also installs it, into a global install the user can write
   // to. A notice, if any, goes to stderr at exit. `slack upgrade` checks the
-  // registry itself and must not race a background install.
-  if (!isUpgrade(hideBin(process.argv))) onStart({ pkg: "slack-hub", tool: "slack-hub", from: import.meta.url, level: "auto" });
+  // registry itself and must not race a background install. Both leave out a
+  // version that needs the native program where that is missing.
+  if (!isUpgrade(hideBin(process.argv))) guardedOnStart({ pkg: "slack-hub", tool: "slack-hub", from: import.meta.url, level: "auto" });
   // Before any output: Bun drops console writes that meet a full pipe (see stdout.ts).
   installSyncConsole();
   loadDotenvFiles();
+  // The slack this starts (a watcher's collecting, an --async job) inherits
+  // those files' values: which are not the user's own, for its update check.
+  markEnv();
   const notice = renameNotice(pkgJson.name, process.env, { modulePath: fileURLToPath(import.meta.url), entryPath: process.argv[1] ?? "" });
   if (notice) console.error(notice);
 
@@ -9239,7 +9255,7 @@ async function main(): Promise<void> {
         const args = [...(last(argv.check) === true ? ["--check"] : []), ...(to === undefined ? [] : ["--to", to])];
         const root = packageRoot(import.meta.url, "slack-hub");
         const current = (root ? versionAt(root) : null) ?? pkgJson.version;
-        process.exit(await upgrade({ pkg: "slack-hub", tool: "slack-hub", current, root, args }));
+        process.exit(await guardedUpgrade({ pkg: "slack-hub", tool: "slack-hub", current, root, args }));
       },
     )
     .command("login", false as unknown as string, (y2) => y2
