@@ -156,6 +156,16 @@ export function fakeManagers(base: string): { bin: string; log: string; seen: st
   return { bin, log, seen };
 }
 
+/** The user's npm sign-in variable also occurs in the project. The fake
+ *  manager records a call only if it received neither value. */
+export function projectNpmToken(base: string, bin: string, failInstall = false): void {
+  writeFileSync(join(base, "home", ".npmrc"), "//registry.example/:_authToken=${NPM_TOKEN}\n");
+  writeFileSync(join(base, ".env"), "NPM_TOKEN=from-file\n");
+  const bun = join(bin, "bun");
+  const script = readFileSync(bun, "utf8").replace("#!/bin/sh\n", '#!/bin/sh\n[ -z "${NPM_TOKEN+x}" ] || exit 2\n');
+  writeFileSync(bun, script + (failInstall ? "exit 1\n" : ""));
+}
+
 /** slack-hub (bunGlobalInstall's `root`) with its native program and the
  *  command `slack`, and a package manager in fakeManagers' `bin` that does
  *  install LATEST, which is the native program alone: into the directory it

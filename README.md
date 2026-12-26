@@ -147,11 +147,13 @@ project's lockfile decides. There, `slack upgrade` says how to update it
 instead. When a background install is under way, `slack upgrade` waits for it
 rather than installing beside it.
 
-The check and the install run in slack-hub's cache directory and get only the
-variables they need: where things are installed, npm, bun and pnpm settings,
-and proxies. Tokens such as `SLACK_TOKEN`, whether from your shell or from a
-project's `.env`, never reach them; an install also gets the variables your own
-`~/.npmrc` names, such as `${NPM_TOKEN}`.
+The check and the install run in slack-hub's cache directory with only the
+settings they need for the install location, package manager and proxies.
+An install also gets the variables your own `~/.npmrc` names. If it uses
+`${NPM_TOKEN}` only for sign-in and a project's `.env` also sets that name,
+the install continues without the token. If it fails, the message names the
+omitted variable. If your registry requires it, set it in your shell and
+run `slack upgrade` from a directory without that setting.
 
 Each installed copy keeps its last check in its own
 `~/.cache/slack-hub/update-check-<id>.txt` (`%LOCALAPPDATA%\slack-hub\` on

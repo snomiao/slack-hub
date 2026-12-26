@@ -91,6 +91,11 @@ function recordHow(file, before, state, text) {
 const WINDOWS = process.platform === "win32";
 const LOCK_STALE = 10 * 60 * 1000;
 const UPGRADE = "slack upgrade";
+
+// Like updates.mjs, explain a failed install when an npm sign-in variable
+// had to be omitted. The reason names the variable and never its value.
+const failure = (why, leftOut) => why && leftOut ? `${why}. The install ran without a variable that your npm configuration names, because ${leftOut}` : why;
+
 // The trial stays in its own directory, also where the user's settings make
 // every install global (npm's `global` and `location`, pnpm's `global`): it
 // would replace the slack that works, before a copy of it is kept.
@@ -254,7 +259,8 @@ async function nativeCheck(options, install, manifest) {
     compareVersions(version, versionAt(root) ?? current) > 0 && canUpdate(install) && takeLock(file)
   ) {
     const begin = () => writeState(file, { ...readState(file), tried: version });
-    const { why, again } = await installNative({ install, pkg, to: version, file, env, stdio: "ignore", begin });
+    const { why: problem, again } = await installNative({ install, pkg, to: version, file, env, stdio: "ignore", begin });
+    const why = failure(problem, options.leftOut);
     // writeState leaves out what is undefined.
     Object.assign(result, why ? { failed: `${now} ${why}` } : { installed: version, failed: undefined });
     if (!again) result.tried = version;
@@ -307,7 +313,7 @@ async function nativeUpgrade(options, install, to, manifest, say) {
   if (why) {
     // The background check does not try it once more.
     if (!again) writeState(file, { ...readState(file), tried: version });
-    say(`${version} is not installed: ${why}; this is ${versionAt(root) ?? current}.`);
+    say(`${version} is not installed: ${failure(why, options.leftOut)}; this is ${versionAt(root) ?? current}.`);
     return 1;
   }
   const now = readState(file);
@@ -319,9 +325,9 @@ async function nativeUpgrade(options, install, to, manifest, say) {
 
 /** updates.mjs `check`, which leaves out a version this copy could not run. */
 async function guardedCheck(given) {
-  const { env, blocked } = updateEnv();
+  const { env, blocked, leftOut } = updateEnv();
   if (blocked) return {};
-  const options = { ...given, env };
+  const options = { ...given, env, leftOut: leftOut ?? given.leftOut };
   const { pkg, tool, current, root } = options;
   const install = findGlobalInstall(root, env);
   if (!install) return check(options);
@@ -347,7 +353,7 @@ export function guardedOnStart(options) {
  */
 export async function guardedUpgrade(options) {
   const { pkg, tool, current, root, args = [] } = options;
-  const { env, blocked } = updateEnv();
+  const { env, blocked, leftOut } = updateEnv();
   // Nothing is installed then, and updates.mjs says why.
   if (blocked || !findGlobalInstall(root, env)) return upgrade(options);
   let cwd;
@@ -359,6 +365,7 @@ export async function guardedUpgrade(options) {
     return 1;
   }
   const copy = ["--package", pkg, "--tool", tool, "--current", current, "--root", root];
+  if (leftOut) copy.push("--left-out", leftOut);
   const script = path.join(root, "update-guard.mjs");
   return spawnSync(process.execPath, [script, "upgrade", ...copy, ...args], { stdio: "inherit", windowsHide: true, cwd, env: childEnv(env) }).status ?? 1;
 }
@@ -368,9 +375,9 @@ export async function guardedUpgrade(options) {
  * unless `--to` names that very version.
  */
 async function upgradeHere(given) {
-  const { env, blocked } = updateEnv();
+  const { env, blocked, leftOut } = updateEnv();
   if (blocked) return upgrade(given);
-  const options = { ...given, env };
+  const options = { ...given, env, leftOut: leftOut ?? given.leftOut };
   const { pkg, tool, current, root } = options;
   const install = findGlobalInstall(root, env);
   const args = options.args.flatMap((a) => (a.startsWith("--to=") ? ["--to", a.slice(5)] : [a]));
@@ -422,9 +429,12 @@ if (path.basename(self) === "update-guard.mjs" && process.argv[1] && path.basena
   const [action, ...args] = process.argv.slice(2);
   const option = (name) => args[args.indexOf(name) + 1];
   const copy = { pkg: option("--package"), tool: option("--tool"), current: option("--current"), root: option("--root") };
-  const done =
-    // The user's own arguments come after --root.
-    action === "upgrade" ? upgradeHere({ ...copy, args: args.slice(args.indexOf("--root") + 2) }) :
-    guardedCheck({ ...copy, auto: args.includes("--auto") }).then(() => 0);
+  // Both entry points append internal flags after the root and before any
+  // arguments the user gave to `upgrade`.
+  const rest = args.slice(args.indexOf("--root") + 2);
+  const auto = action === "check" && rest[0] === "--auto";
+  if (auto) rest.shift();
+  if (rest[0] === "--left-out") copy.leftOut = rest.splice(0, 2)[1];
+  const done = action === "upgrade" ? upgradeHere({ ...copy, args: rest }) : guardedCheck({ ...copy, auto }).then(() => 0);
   done.then((code) => process.exit(code), () => process.exit(1));
 }

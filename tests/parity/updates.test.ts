@@ -11,7 +11,7 @@ import { readState, writeState } from "../../updates.mjs";
 import { afterAll, beforeAll, describe, expect, test } from "../harness.ts";
 import {
   HAVE_PTY, LATEST, LEVELS, PLATFORM, ROOT, VERSION, bunGlobalInstall, checkedState, cleanEnv, fakeManagers, nativeInstall, noticeText, onATerminal,
-  platformPackage, runCommand, startRegistry, stateFileOf, stateFilesIn, tempBase, until, type Registry,
+  platformPackage, projectNpmToken, runCommand, startRegistry, stateFileOf, stateFilesIn, tempBase, until, type Registry,
 } from "../updates-harness.ts";
 import { ENABLED, RUST_BIN, SELF, all, exits, has, parity } from "./runner.ts";
 
@@ -103,6 +103,19 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
       }
     });
   }
+
+  test("the guarded upgrade gets the reason an npm sign-in variable was omitted", { timeout: 40_000 }, async () => {
+    const b = fresh();
+    const root = bunGlobalInstall(b, false);
+    const { bin, log } = fakeManagers(b);
+    const env = cleanEnv(b, registry.url, { NPM_TOKEN: "from-shell", SLACK_HUB_PACKAGE_ROOT: root }, bin);
+    projectNpmToken(b, bin, true);
+    const r = await runCommand(RUST_BIN, ["upgrade", "--to", LATEST], env, b);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("./.env sets NPM_TOKEN");
+    expect(r.stderr).not.toMatch(/from-shell|from-file/);
+    expect(readFileSync(log, "utf8")).toBe(`bun add -g slack-hub@${LATEST}\n`);
+  });
 
   for (const args of [["--help"], ["-h"], ["help"], ["--check", "--help"], ["--to", "1.2.3", "--help"]]) {
     test(`slack upgrade ${args.join(" ")}: the usage, from the table; nothing is asked or installed`, { timeout: 30_000 }, async () => {

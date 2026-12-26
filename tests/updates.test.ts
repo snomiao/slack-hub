@@ -10,7 +10,7 @@ import { readState, writeState } from "../updates.mjs";
 import { afterAll, beforeAll, describe, expect, test } from "./harness.ts";
 import {
   BUN, HAVE_PTY, LATEST, LEVELS, PLATFORM, ROOT, VERSION, bunGlobalInstall, checkedState, cleanEnv, fakeManagers, nativeInstall, noticeText, onATerminal,
-  platformPackage, runCommand, startRegistry, stateFileOf, stateFilesIn, tempBase, until, type Registry,
+  platformPackage, projectNpmToken, runCommand, startRegistry, stateFileOf, stateFilesIn, tempBase, until, type Registry,
 } from "./updates-harness.ts";
 
 const CHECKOUT_ENTRY = join(ROOT, "ts", "cli.ts");
@@ -353,6 +353,37 @@ describe.skipIf(!UNIX)("a version that runs as the native program alone (update-
     expect(it.installs().split("\n").length).toBe(3);
     expect(readFileSync(got, "utf8")).toBe("slack ,,,\nnpm the-users,,,\nnpm the-users,,,\n");
   });
+
+  test("a public native upgrade continues without an npm sign-in token also set by the project", { timeout: 40_000 }, async () => {
+    const it = withNative({}, native, { NPM_TOKEN: "from-shell" });
+    projectNpmToken(it.base, it.bin);
+    expect((await it.run("upgrade", "--check")).status).toBe(0);
+    expect(it.installs()).toBe("");
+    expect((await it.run("upgrade")).status).toBe(0);
+    expect(it.installs()).toBe(TRIAL + INSTALL);
+    expect(await it.says()).toBe(NEW);
+  });
+
+  for (const mode of ["native", "hybrid"] as const) {
+    test(`project and npm use the same token name: a failed ${mode} install explains what was left out`, { timeout: 40_000 }, async () => {
+      const env = { NPM_TOKEN: "from-shell" };
+      const it = mode === "native" ? withNative({ onTrial: LOSE }, native, env) : installed(registry, env);
+      projectNpmToken(it.base, it.bin, mode === "hybrid");
+      const r = await it.run("upgrade", "--to", LATEST);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("without a variable that your npm configuration names, because ./.env sets NPM_TOKEN");
+      expect(r.stderr).not.toMatch(/from-shell|from-file/);
+      expect(it.installs()).toBe(mode === "native" ? TRIAL : INSTALL);
+      writeState(it.file, { attempted: "1" });
+      await it.run("--version");
+      expect(await until(() => readState(it.file).failed !== undefined)).toBe(true);
+      const state = readState(it.file);
+      expect(state.failed).toContain("./.env sets NPM_TOKEN");
+      expect(state.failed).not.toMatch(/from-shell|from-file/);
+      if (mode === "native") expect(state.command).toContain("./.env sets NPM_TOKEN");
+      expect(it.installs()).toBe((mode === "native" ? TRIAL : INSTALL).repeat(2));
+    });
+  }
 
   for (const from of ["native", "silent"] as const) {
     test(`with the native program, slack upgrade installs it (registry: ${from})`, { timeout: 40_000 }, async () => {
