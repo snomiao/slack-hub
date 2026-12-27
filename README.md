@@ -116,9 +116,9 @@ alone. It also checks `slack --version` after installation. If that fails, it
 tries to restore the previous version offline. After a rollback you can retry
 manually with `slack upgrade`.
 
-Restart `slack stream`, `slack watch`, `slack ask --pending --watch`,
-`slack tail` and any services that run them after an upgrade. Running commands
-keep using the version they started with.
+After an upgrade, restart any running `slack stream`, `slack watch`,
+`slack ask --pending --push --watch` or `slack tail` processes and the
+services that run them. Running commands keep using the version they started with.
 
 Set your update preference in your shell or service configuration.
 
