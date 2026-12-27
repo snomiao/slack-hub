@@ -83,9 +83,9 @@ npm install -g slack-hub
 cargo install --path rs
 ```
 
-A binary built this way answers every command as the npm package's does. It
-has no package beside it, so it reads the language packs built into it, and
-`slack upgrade` tells you how to update it.
+The standalone binary uses its built-in language packs. To update it,
+check out the revision you want and run `cargo install --path rs` again.
+`slack upgrade` requires the updater scripts shipped with the npm package.
 
 ## Updates
 
