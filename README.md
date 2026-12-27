@@ -53,10 +53,15 @@ may be a better fit.
 
 ### npm (recommended)
 
-One package. Installing it gives you the native `slack` binary for your platform
-(Linux, macOS and Windows, x64 and arm64); no JavaScript runtime is needed to
-run it. node or bun is used only by `slack upgrade` and the background update
-check (see [Updates](#updates)), which run the package's `updates.mjs`.
+Installing `slack-hub` gives you the native `slack` binary on Linux, macOS and
+Windows on x64 and arm64. Enable optional dependencies so your package manager
+installs the platform package. The binary uses Node.js or Bun for
+[`slack upgrade` and background checks](#updates), which run
+`update-guard.mjs` and `updates.mjs`.
+
+If the platform package is unavailable on your system, stay on the last
+hybrid release with `npm install -g slack-hub@2.6.2` and set
+`SLACK_HUB_UPDATES=notify` in your shell. Its JavaScript fallback needs Bun.
 
 `slack --version` prints the package version and the build source, for
 example `2.1.0 (rust, release)`. A Git checkout includes its short commit ID
@@ -96,9 +101,8 @@ slack-hub 2.4.0 is installed; it runs from the next start (this is 2.3.0).
 (SLACK_HUB_UPDATES=off turns these notices off.)
 ```
 
-Where it cannot install, for example into an npm prefix owned by root, the
-notice gives the command instead:
-`slack-hub 2.4.0 is available (this is 2.3.0). Update: npm install -g slack-hub@latest`.
+If the package manager cannot write to the install directory, the notice
+suggests running `slack upgrade` with an account that can.
 
 ```sh
 slack upgrade               # install the latest version now, with the manager that installed slack-hub
@@ -106,12 +110,30 @@ slack upgrade --check       # only report whether there is a newer version
 slack upgrade --to 2.3.0    # a version or a dist-tag
 ```
 
-To change this, set one of these in the environment (not in a `.env` file):
+Before installing a native-only release, the updater tries its binary in
+slack-hub's cache directory. If that fails, it leaves the current installation
+alone. It also checks `slack --version` after installation. If that fails, it
+tries to restore the previous version offline. After a rollback you can retry
+manually with `slack upgrade`.
+
+Restart `slack stream`, `slack watch`, `slack ask --pending --watch`,
+`slack tail` and any services that run them after an upgrade. Running commands
+keep using the version they started with.
+
+Set your update preference in your shell or service configuration.
 
 - `SLACK_HUB_UPDATES=notify`: check and tell, but never install.
 - `SLACK_HUB_UPDATES=off`: no checks and no notices. `slack upgrade` still works.
 - `SLACK_HUB_UPDATES=auto`: the default.
 - `SLACK_HUB_NO_UPDATE_NOTIFIER=1` or `NO_UPDATE_NOTIFIER=1`: the same as `off`.
+
+A project's `.env` cannot start an install or steer one. `SLACK_HUB_UPDATES=auto`
+in it does not count, and nothing in it replaces your own `off` or `notify`; it
+may turn updates down where you have not chosen. What it sets of where an
+update comes from or goes (`npm_config_registry`, `BUN_INSTALL`, `PATH`, a proxy
+and the like) is not used. Where that cannot be told from a setting of your
+own, nothing is checked or installed from that directory, and `slack upgrade`
+names the file and the variable.
 
 Updates are off in CI (when `CI` is set), when `NODE_ENV=test`, and under
 `sudo`. A copy that is not a global install, such as a project's dependency, an
@@ -120,14 +142,13 @@ project's lockfile decides. There, `slack upgrade` says how to update it
 instead. When a background install is under way, `slack upgrade` waits for it
 rather than installing beside it.
 
-A command that keeps running (`slack stream`, `slack watch`,
-`slack ask --pending --watch`, `slack tail`) stays the version it was started
-with. Restart it after an upgrade.
-
-The check and the install run in slack-hub's cache directory and get only the
-variables they need: where things are installed, npm, bun and pnpm settings,
-and proxies. Tokens such as `SLACK_TOKEN`, whether from your shell or from a
-project's `.env`, never reach them.
+The check and the install run in slack-hub's cache directory with only the
+settings they need for the install location, package manager and proxies.
+An install also gets the variables your own `~/.npmrc` names. If it uses
+`${NPM_TOKEN}` only for sign-in and a project's `.env` also sets that name,
+the install continues without the token. If it fails, the message names the
+omitted variable. If your registry requires it, set it in your shell and
+run `slack upgrade` from a directory without that setting.
 
 Each installed copy keeps its last check in its own
 `~/.cache/slack-hub/update-check-<id>.txt` (`%LOCALAPPDATA%\slack-hub\` on

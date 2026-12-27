@@ -1,5 +1,5 @@
 //! Where the npm package this binary was installed with lives: the files it
-//! reads at run time (package.json's `version`, `locales/`, `updates.mjs`)
+//! reads at run time (package.json's `version`, `locales/` and the updater scripts)
 //! ship there beside it.
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;

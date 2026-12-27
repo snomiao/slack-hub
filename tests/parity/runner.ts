@@ -775,12 +775,12 @@ export function parity(title: string, cases: Case[]): void {
 }
 
 /** A package root as npm installs one: the package.json, the locale packs
- *  and the update script the binary reads from it, and no TypeScript. */
+ *  and the two update scripts the binary reads from it, and no TypeScript. */
 export const pkg = (): string => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "slack-parity-pkg-")));
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "slack-hub" }));
   cpSync(join(ROOT, "locales"), join(root, "locales"), { recursive: true });
-  cpSync(join(ROOT, "updates.mjs"), join(root, "updates.mjs"));
+  for (const file of ["updates.mjs", "update-guard.mjs"]) cpSync(join(ROOT, file), join(root, file));
   return root;
 };
 

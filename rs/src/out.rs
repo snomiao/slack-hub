@@ -220,4 +220,3 @@ pub fn exit(code: i32) -> ! {
     crate::readline::restore_terminal();
     std::process::exit(code)
 }
-

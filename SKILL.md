@@ -39,7 +39,10 @@ npm install -g slack-hub
 A global install updates itself in the background, at most once a day, and
 the new version runs from the next command on. `slack upgrade` updates it at
 once, `slack upgrade --check` only reports, and `SLACK_HUB_UPDATES=notify` (or
-`off`) stops the automatic installs. See README "Updates".
+`off`) stops the automatic installs. A project's `.env` cannot start
+or steer one. The updater tests each new native binary before installation
+and tries to restore the previous version if the new command fails to start.
+Restart running watchers after an upgrade. See README "Updates".
 
 From source:
 

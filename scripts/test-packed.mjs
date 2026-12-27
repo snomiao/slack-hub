@@ -44,8 +44,11 @@ try {
   writeFileSync(join(consumer, "package.json"), JSON.stringify({ private: true, type: "module" }));
 
   // What the binary reads from its package.
-  assert(existsSync(join(installed, "updates.mjs")), "updates.mjs is missing");
-  assert.equal(readFileSync(join(installed, "updates.mjs"), "utf8"), readFileSync(join(root, "updates.mjs"), "utf8"));
+  for (const file of ["updates.mjs", "update-guard.mjs"]) {
+    assert(existsSync(join(installed, file)), `${file} is missing`);
+    assert.equal(readFileSync(join(installed, file), "utf8"), readFileSync(join(root, file), "utf8"));
+  }
+  assert(!existsSync(join(installed, "ts", "cli.ts")), "the native package still contains the TypeScript CLI");
   const locales = readdirSync(join(root, "locales"));
   assert(locales.length > 0, "the repository has no locales/");
   assert.deepEqual(existsSync(join(installed, "locales")) ? readdirSync(join(installed, "locales")).sort() : [], locales.sort());
@@ -70,7 +73,7 @@ try {
 } finally { worker.close(); }
 `);
   run(process.execPath, ["check.mjs"], consumer);
-  console.log(`packed ${packed.name}@${packed.version}: ./client and ./worker import, updates.mjs and locales/ are there`);
+  console.log(`packed ${packed.name}@${packed.version}: ./client and ./worker import, both updater scripts and locales/ are present`);
 } finally {
   rmSync(temporary, { recursive: true, force: true });
 }

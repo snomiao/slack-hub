@@ -1197,4 +1197,3 @@ mod tests {
         assert!(icase::GROUP.iter().all(|&(u, l)| l < u));
     }
 }
-
