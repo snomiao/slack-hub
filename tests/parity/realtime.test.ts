@@ -802,14 +802,28 @@ const WATCH_CASES: Case[] = [
             { wait: 300 },
             { send: HELLO },
             { send: bell(6, { channel: "C00000001", ts: LATER(90), thread_ts: "1700000000.999999" }) },
+            // Both clients batch acknowledgements for 100 ms. Wait for the
+            // unrelated bell's acknowledgement before sending the matching
+            // reply so the result is independent of the runner's timing.
+            { until: '{"type":"ack","seq":6}' },
             { send: bell(7, { channel: "C00000001", ts: LATER(100), thread_ts: WATCH_ROOT }) },
-            { until: "ack" },
+            { until: '{"type":"ack","seq":7}' },
           ],
         },
       },
     },
     stop: { signal: "SIGTERM", when: "reply via relay", after: 1500 },
-    check: all(exits(0), has("stderr", "slack stream: relay connected (websocket) — polling every 300s as a safety net"), has("stdout", '"text":"reply via relay"'), (o) => expect(o.sockets[0]?.received).toEqual(['{"type":"ack","seq":7}'])),
+    check: all(
+      exits(0),
+      has("stderr", "slack stream: relay connected (websocket) — polling every 300s as a safety net"),
+      has("stdout", '"text":"reply via relay"'),
+      (o) => {
+        const threads = o.requests.filter((r) => r.method === "conversations.replies").map((r) => r.params.ts);
+        expect(threads).toContain(WATCH_ROOT);
+        expect(threads).not.toContain("1700000000.999999");
+        expect(o.sockets[0]?.received).toEqual(['{"type":"ack","seq":6}', '{"type":"ack","seq":7}']);
+      },
+    ),
   },
   {
     name: "watch over the relay's WebSocket: DM watch with --as-user still connects relay",
