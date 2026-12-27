@@ -341,11 +341,14 @@ const q = (s: string | null) => (s === null ? "NULL" : `'${s.replaceAll("'", "''
 type Row = { kind?: string; channel?: string; target?: string | null; ts?: string; permalink?: string | null; text?: string; sent_at?: number; pid?: number; agent_pid?: number | null; cwd?: string; git_branch?: string | null; cli?: string | null; session_id?: string | null; as_bot?: number; identity?: string | null };
 /** A working directory as process.cwd() records it: with `\` on Windows. */
 const cwdAsRecorded = (p: string): string => (WIN ? p.replaceAll("/", "\\") : p);
+// The runner masks each child's own PID in SQLite snapshots. Its parent
+// stays alive across both invocations, so neither child can reuse this ID.
+const SEEDED_PID = process.pid;
 const row = (r: Row): string =>
   `INSERT INTO sent (kind, channel, target, ts, permalink, text, sent_at, pid, agent_pid, host, cwd, git_branch, cli, session_id, as_bot, identity) VALUES (` +
   [q(r.kind ?? "send"), q(r.channel ?? "C00000001"), q(r.target === undefined ? "#general" : r.target), q(r.ts ?? "1700000000.000100"),
     q(r.permalink === undefined ? "https://acme.slack.com/archives/C00000001/p1700000000000100" : r.permalink), q(r.text ?? "hello"),
-    String(r.sent_at ?? 1767229200000), String(r.pid ?? 4242), r.agent_pid == null ? "NULL" : String(r.agent_pid), "'host-1'", q(cwdAsRecorded(r.cwd ?? "{home}/work")),
+    String(r.sent_at ?? 1767229200000), String(r.pid ?? SEEDED_PID), r.agent_pid == null ? "NULL" : String(r.agent_pid), "'host-1'", q(cwdAsRecorded(r.cwd ?? "{home}/work")),
     q(r.git_branch === undefined ? "main" : r.git_branch), q(r.cli === undefined ? "claude-code" : r.cli), q(r.session_id === undefined ? "sess-1234" : r.session_id),
     String(r.as_bot ?? 0), q(r.identity ?? null)].join(", ") + ");\n";
 const LOG = SCHEMA + [
@@ -360,7 +363,7 @@ const LOG = SCHEMA + [
 const SEEDED = { [DB]: LOG };
 
 const SENT: Case[] = [
-  { name: "sent: everything, newest first", args: ["sent"], sqlite: SEEDED, check: all(exits(0), has("stdout", "2026-01-01 10:00  send  #general  https://acme.slack.com/archives/C00000001/p1700000000000100\n    hello\n    claude-code  session=sess-1234  pid=4242  branch=main  cwd=<tmp>/home/work\n"), noRequests) },
+  { name: "sent: everything, newest first", args: ["sent"], sqlite: SEEDED, check: all(exits(0), has("stdout", `2026-01-01 10:00  send  #general  https://acme.slack.com/archives/C00000001/p1700000000000100\n    hello\n    claude-code  session=sess-1234  pid=${SEEDED_PID}  branch=main  cwd=<tmp>/home/work\n`), noRequests) },
   { name: "sent: --json", args: ["sent", "--json"], sqlite: SEEDED, check: has("stdout", '"kind":"ask"') },
   { name: "sent: a query, case-insensitive", args: ["sent", "SHIP"], sqlite: SEEDED, check: has("stdout", "Ship it?") },
   { name: "sent: a query with LIKE's own characters", args: ["sent", "100%_done \\"], sqlite: SEEDED, check: has("stdout", "100%_done") },
