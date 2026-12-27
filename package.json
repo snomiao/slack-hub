@@ -57,6 +57,7 @@
     "sdk/",
     "worker/src/",
     "updates.mjs",
+    "update-guard.mjs",
     "README.md",
     "SKILL.md",
     "LICENSE"

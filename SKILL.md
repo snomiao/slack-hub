@@ -39,7 +39,10 @@ npm install -g slack-hub
 A global install updates itself in the background, at most once a day, and
 the new version runs from the next command on. `slack upgrade` updates it at
 once, `slack upgrade --check` only reports, and `SLACK_HUB_UPDATES=notify` (or
-`off`) stops the automatic installs. See README "Updates".
+`off`) stops the automatic installs. A project's `.env` cannot start
+or steer one. A version that needs the native program is
+not installed where that is missing, and one that does not start after the
+install is taken back. See README "Updates".
 
 Rust (native binary):
 

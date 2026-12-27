@@ -512,6 +512,7 @@ pub fn cmd_ask_pending(c: &Ctx, tokens: &Tokens, ids: &[(String, Identity)], opt
 /// now and every `--interval` minutes (2 mid-round, after a pass a 429 cut
 /// short), printing only what each pushed. Never returns.
 pub fn watch(c: &Ctx, tokens: &Tokens, ids: &[(String, Identity)], base: &PendingOpts, since: &str, minutes: f64) -> ! {
+    super::push::own_program();
     out::err("slack ask --watch: no SLACK_RELAY_URL / SLACK_RELAY_TOKEN — checking every interval only");
     // A round: full passes until every question has been looked at once.
     let mut round: Vec<String> = Vec::new();

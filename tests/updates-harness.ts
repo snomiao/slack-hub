@@ -4,7 +4,7 @@
 // managers that only write down how they were called, and an environment
 // with nothing of this machine's in it. Nothing is installed anywhere.
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -27,9 +27,13 @@ export const tempBase = (): string => realpathSync(mkdtempSync(join(tmpdir(), "s
 
 export type Registry = { url: string; seen: string[]; close: () => Promise<void> };
 
+/** The platform package's name after `slack-hub-`, on this machine. */
+export const PLATFORM = `${process.platform}-${process.arch}`;
+
 /** `/slack-hub/latest` answers LATEST, `/slack-hub/<v>` answers v (not
- *  deprecated), anything else 404. */
-export async function startRegistry(): Promise<Registry> {
+ *  deprecated), anything else 404. Each is a version with JavaScript
+ *  commands, or as `manifest` says (for each version, when a function). */
+export async function startRegistry(manifest: object | ((version: string) => object) = { rustify: { mode: "hybrid" } }): Promise<Registry> {
   const seen: string[] = [];
   const server = createServer((req, res) => {
     seen.push(req.url ?? "");
@@ -42,7 +46,8 @@ export async function startRegistry(): Promise<Registry> {
       return;
     }
     const v = decodeURIComponent(m[1]!);
-    res.end(JSON.stringify({ name: "slack-hub", version: v === "latest" ? LATEST : v }));
+    const version = /^\d/.test(v) ? v : LATEST;
+    res.end(JSON.stringify({ name: "slack-hub", version, ...(typeof manifest === "function" ? manifest(version) : manifest) }));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
@@ -85,6 +90,13 @@ export function cleanEnv(base: string, registry: string, extra: Record<string, s
 export const stateFileOf = (base: string, root: string): string =>
   stateFile("slack-hub", { XDG_CACHE_HOME: join(base, "cache"), LOCALAPPDATA: join(base, "cache") }, process.platform, root);
 
+/** SLACK_HUB_UPDATES: [the user's own ("" for none), the one a project's .env
+ *  sets, which holds]. slack-hub's default is auto. */
+export const LEVELS = [
+  ["off", "auto", "off"], ["notify", "auto", "notify"], ["auto", "auto", "auto"], ["auto", "notify", "auto"],
+  ["", "auto", "auto"], ["", "notify", "notify"], ["", "off", "off"],
+] as const;
+
 /** Every update state file under cleanEnv's cache, whichever copy it is for
  *  (and an install lock or a half-written file, which start the same way):
  *  none at all is what "no check started" looks like. */
@@ -97,14 +109,14 @@ export function stateFilesIn(base: string): string[] {
 }
 
 /** slack-hub where `bun add -g` puts it, under `base`/home/.bun: its
- *  package.json and updates.mjs, and with `entry`, ts/cli.ts copied so that
+ *  package.json, updates.mjs and update-guard.mjs, and with `entry`, ts/cli.ts copied so that
  *  its own module URL is the installed package's (the other modules and
  *  node_modules are the checkout's). */
 export function bunGlobalInstall(base: string, entry = true): string {
   const root = join(base, "home", ".bun", "install", "global", "node_modules", "slack-hub");
   mkdirSync(root, { recursive: true });
   copyFileSync(join(ROOT, "package.json"), join(root, "package.json"));
-  copyFileSync(join(ROOT, "updates.mjs"), join(root, "updates.mjs"));
+  for (const file of ["updates.mjs", "update-guard.mjs"]) copyFileSync(join(ROOT, file), join(root, file));
   if (entry) {
     mkdirSync(join(root, "ts"));
     for (const file of readdirSync(join(ROOT, "ts"))) {
@@ -114,6 +126,16 @@ export function bunGlobalInstall(base: string, entry = true): string {
     symlinkSync(join(ROOT, "node_modules"), join(root, "node_modules"), "dir");
   }
   return root;
+}
+
+/** The platform package beside bunGlobalInstall's `root`, with a program that
+ *  only ends with `status`: 0 for one that works. */
+export function platformPackage(root: string, status = 0): void {
+  const dir = join(dirname(root), `slack-hub-${PLATFORM}`);
+  mkdirSync(join(dir, "bin"), { recursive: true });
+  writeFileSync(join(dir, "package.json"), "{}");
+  writeFileSync(join(dir, "bin", "slack"), `#!/bin/sh\nexit ${status}\n`);
+  chmodSync(join(dir, "bin", "slack"), 0o755);
 }
 
 /** A directory of package managers (bun, npm, pnpm) that only append how
@@ -132,6 +154,79 @@ export function fakeManagers(base: string): { bin: string; log: string; seen: st
   writeFileSync(join(bin, "node"), `#!/bin/sh\nexec "${BUN}" "$@"\n`);
   chmodSync(join(bin, "node"), 0o755);
   return { bin, log, seen };
+}
+
+/** The copied guard records only whether it received a synthetic npm variable.
+ *  Observe the helper itself, even when it never runs a package manager. */
+export function observeUpgradeAuth(base: string, root: string): () => string {
+  writeFileSync(join(base, "home", ".npmrc"), "//registry.example/:_authToken=${NPM_TOKEN}\n");
+  const script = join(root, "update-guard.mjs");
+  const log = join(base, "upgrade-auth");
+  const probe = `if (process.argv[1]?.endsWith("update-guard.mjs") && process.argv[2] === "upgrade")
+    writeFileSync(${JSON.stringify(log)}, "NPM_TOKEN" in process.env ? "present" : "absent");\n`;
+  writeFileSync(script, probe + readFileSync(script, "utf8"));
+  return () => readFileSync(log, "utf8");
+}
+
+/** The user's npm sign-in variable also occurs in the project. The fake
+ *  manager records a call only if it received neither value. */
+export function projectNpmToken(base: string, bin: string, failInstall = false): void {
+  writeFileSync(join(base, "home", ".npmrc"), "//registry.example/:_authToken=${NPM_TOKEN}\n");
+  writeFileSync(join(base, ".env"), "NPM_TOKEN=from-file\n");
+  const bun = join(bin, "bun");
+  const script = readFileSync(bun, "utf8").replace("#!/bin/sh\n", '#!/bin/sh\n[ -z "${NPM_TOKEN+x}" ] || exit 2\n');
+  writeFileSync(bun, script + (failInstall ? "exit 1\n" : ""));
+}
+
+/** slack-hub (bunGlobalInstall's `root`) with its native program and the
+ *  command `slack`, and a package manager in fakeManagers' `bin` that does
+ *  install LATEST, which is the native program alone: into the directory it
+ *  runs in, or with -g over `root`. `onTrial` and `onInstall` are shell lines
+ *  it ends with, in the node_modules it installed into. With `npm`, `root` is
+ *  moved to npm's layout first; returns where it is then, and the command. */
+export function nativeInstall(base: string, root: string, bin: string, { onTrial = "", onInstall = "", npm = false } = {}): { root: string; slack: string } {
+  const prefix = join(base, "npm-prefix");
+  if (npm) {
+    mkdirSync(join(prefix, "lib", "node_modules"), { recursive: true });
+    renameSync(root, join(prefix, "lib", "node_modules", "slack-hub"));
+    root = join(prefix, "lib", "node_modules", "slack-hub");
+  }
+  const program = (version: string): string => `#!/bin/sh\necho '${version} (rust, release)'\n`;
+  platformPackage(root);
+  writeFileSync(join(dirname(root), `slack-hub-${PLATFORM}`, "bin", "slack"), program(VERSION));
+  // As the packer writes it.
+  writeFileSync(join(root, "package.json"), JSON.stringify({ ...pkgJson, optionalDependencies: { [`slack-hub-${PLATFORM}`]: VERSION } }));
+  // The command a package manager links: here it starts the program at once.
+  mkdirSync(join(root, "rustify"));
+  writeFileSync(join(root, "rustify", "slack"), `#!/bin/sh\nexec "${dirname(root)}/slack-hub-${PLATFORM}/bin/slack" "$@"\n`);
+  chmodSync(join(root, "rustify", "slack"), 0o755);
+  const slack = join(npm ? prefix : join(base, "home", ".bun"), "bin", "slack");
+  mkdirSync(dirname(slack), { recursive: true });
+  symlinkSync(join(root, "rustify", "slack"), slack);
+  // npm keeps the platform package inside the package.
+  if (npm) {
+    rmSync(join(root, "node_modules"));
+    mkdirSync(join(root, "node_modules"));
+    symlinkSync(join(ROOT, "node_modules", "yargs"), join(root, "node_modules", "yargs"), "dir");
+    renameSync(join(dirname(root), `slack-hub-${PLATFORM}`), join(root, "node_modules", `slack-hub-${PLATFORM}`));
+    writeFileSync(join(root, "rustify", "slack"), `#!/bin/sh\nexec "${root}/node_modules/slack-hub-${PLATFORM}/bin/slack" "$@"\n`);
+  }
+  const manager = join(bin, npm ? "npm" : "bun");
+  const manifest = JSON.stringify({ name: "slack-hub", version: LATEST, rustify: { mode: "native", bins: { slack: "slack" } } });
+  writeFileSync(manager, readFileSync(manager, "utf8") + `case "$*" in *" -g "*) to="${dirname(root)}" ;; *) to="$PWD/node_modules" ;; esac
+rm -rf "$to/slack-hub" "$to/slack-hub-${PLATFORM}"
+mkdir -p "$to/slack-hub/rustify" "$to/slack-hub-${PLATFORM}/bin"
+cd "$to"
+echo '${manifest}' > slack-hub/package.json
+echo '{}' > slack-hub-${PLATFORM}/package.json
+printf '${program(LATEST).replaceAll("\n", "\\n").replaceAll("'", "'\\''")}' > slack-hub-${PLATFORM}/bin/slack
+printf '#!/bin/sh\\nexec "%s/slack-hub-${PLATFORM}/bin/slack" "$@"\\n' "$to" > slack-hub/rustify/slack
+chmod +x slack-hub-${PLATFORM}/bin/slack slack-hub/rustify/slack
+case "$*" in *" -g "*) :; ${onInstall}
+;; *) :; ${onTrial}
+;; esac
+`);
+  return { root, slack };
 }
 
 export type Ran = { status: number | null; stdout: string; stderr: string };

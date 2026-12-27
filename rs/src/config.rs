@@ -174,6 +174,20 @@ fn path_text(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// ts/cli.ts markEnv(), for the slack that is started with `env`: which of its
+/// variables are not the user's own, for its update check. Those from `loaded`
+/// on came from dotenv files; what this process was started with is
+/// update_check.rs's to say.
+fn mark_loaded(env: &mut Env, loaded: usize) {
+    let mut words: Vec<String> = crate::update_check::mark().map(|(_, words)| words).into_iter().collect();
+    words.extend(env.vars[loaded..].iter().filter(|(k, _)| !k.contains(char::is_whitespace)).map(|(k, _)| format!("-{k}")));
+    if words.is_empty() {
+        env.remove("UPDATES_ENV");
+    } else {
+        env.set("UPDATES_ENV", &words.join(" "));
+    }
+}
+
 impl Config {
     /// `load`, then `check_workspace`.
     #[allow(dead_code)] // For handlers on their way to main.rs' NATIVE table.
@@ -210,6 +224,7 @@ impl Config {
             let shell = &start_env;
             dotenv::bun_env(&cwd, &|k| shell.get(k).map(str::to_string))?
         };
+        let given = start_env.vars.len();
         start_env.vars.extend(from_bun);
         let mut env = Env { vars: start_env.vars.clone() };
         // ts/cli.ts loadDotenvFiles: the global files, then the project's; the
@@ -235,6 +250,7 @@ impl Config {
                 }
             }
         }
+        mark_loaded(&mut env, given);
         if NET_VARS.iter().any(|k| env.get(k).is_some()) {
             return Err(HandBack);
         }
