@@ -2,31 +2,18 @@
 // artifact), which is what npm will serve: the library entries import and
 // work, and what the binary reads beside them is there.
 //
-//   node scripts/test-packed.mjs <npm-dist>/main [--waiting-is-a-warning]
-//
-// A native package ships its `files` list from snomiao/rustify#119 on. A
-// packer without it packs the launcher alone (`files` is `rustify`), which
-// must never be published. That fails here, and stops the release
-// (release.yml); a pull request says it is waiting instead
-// (--waiting-is-a-warning).
+//   node scripts/test-packed.mjs <npm-dist>/main
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
-const [dir, ...flags] = process.argv.slice(2);
-if (!dir) throw new Error("usage: test-packed.mjs <npm-dist>/main [--waiting-is-a-warning]");
+const dir = process.argv[2];
+if (!dir) throw new Error("usage: test-packed.mjs <npm-dist>/main");
 const root = resolve(import.meta.dirname, "..");
 const wanted = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const packed = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
-
-if (Array.isArray(packed.files) && packed.files.length === 1 && packed.files[0] === "rustify") {
-  const what = "the packer ships the launcher alone: no ./client, ./worker, locales/ or updates.mjs. Waiting for snomiao/rustify#119 on releases/v1";
-  const warn = flags.includes("--waiting-is-a-warning");
-  console.log(`::${warn ? "warning" : "error"} title=packed package::${what}`);
-  process.exit(warn ? 0 : 1);
-}
 
 const temporary = mkdtempSync(join(tmpdir(), "slack-hub-packed-"));
 const run = (command, args, cwd) => {
