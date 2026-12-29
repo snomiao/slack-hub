@@ -1,0 +1,55 @@
+# Re-run jobs that GitHub never started.
+#
+# macOS arm64 hosted runners are sometimes short: a queued job then ends
+# "cancelled" with the annotation "The job was not acquired by Runner of type
+# hosted even after multiple attempts", and the release that needs it is
+# skipped. Nothing in the code failed, so re-running the failed jobs is the fix.
+# This does it automatically, a few times, and only for that cause.
+name: rerun-unacquired
+
+on:
+  workflow_run:
+    workflows: [Release, Build]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Re-run the jobs no runner picked up
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          MAX_ATTEMPTS: "4"
+        run: |
+          set -euo pipefail
+          if [ "$ATTEMPT" -ge "$MAX_ATTEMPTS" ]; then
+            echo "attempt $ATTEMPT of run $RUN_ID: giving up after $MAX_ATTEMPTS attempts"; exit 0
+          fi
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --paginate \
+            -q '.jobs[] | select(.conclusion == "cancelled" or .conclusion == "failure") | .id')
+          [ -z "$jobs" ] && { echo "no failed jobs"; exit 0; }
+          unacquired=0; other=0
+          for id in $jobs; do
+            if gh api "repos/$REPO/check-runs/$id/annotations" -q '.[].message' \
+                | grep -q 'was not acquired by Runner'; then
+              unacquired=$((unacquired + 1))
+            else
+              other=$((other + 1))
+            fi
+          done
+          echo "run $RUN_ID attempt $ATTEMPT: $unacquired job(s) never got a runner, $other failed for other reasons"
+          if [ "$other" -gt 0 ] || [ "$unacquired" -eq 0 ]; then
+            echo "not a runner shortage only: leaving it for a person"; exit 0
+          fi
+          gh run rerun "$RUN_ID" --failed --repo "$REPO"
+          echo "re-ran the failed jobs of run $RUN_ID"
