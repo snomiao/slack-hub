@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test, expect } from "./harness.ts";
 import { stripSelfMention, isSlackFileUrl, audioFiles, slackTranscript, voiceText, wakeTarget, parseWake, wakeNote, sharedText, splitOutbox, liveliest, laneIdentity, actsHere, threadHostOf, redactSecrets, hasSecret, landedInInput, agentIdentity, mentionsUser, mentionGate, readBotToken, markDelivered, isInstruction, parseRoute, matchAgent, agentLabel, forwardText, splitForSlack, RELAY_MARK, FORWARD_PREFIX, type Agent } from "../ts/relay.ts";
-import { threadOriginOf, originRoute } from "../ts/relay.ts";
+import { boundSuccessor, threadOriginOf, originRoute } from "../ts/relay.ts";
 
 const SELF = "U00000001";
 const OTHER = "U00000002";
@@ -374,5 +374,42 @@ describe("lane wake (no running agent takes a message)", () => {
     expect(wakeNote({ ok: true, action: "resumed", lane: "acme", pid: 77, note: "session s1" })).toBe("▶ resumed lane acme (pid 77, session s1)");
     expect(wakeNote({ ok: true, action: "started", lane: "acme", pid: 78 })).toBe("▶ started a fresh lane acme (pid 78)");
     expect(wakeNote({ ok: true, action: "running", lane: "acme", pid: 79 })).toBeUndefined();
+  });
+});
+
+describe("thread checkout survives a process replacement", () => {
+  const cwd = "/workspace/project/tree/main";
+  const bound = { pid: 10, cwd };
+  const successor: Agent = { pid: 20, cwd, cli: "codex", status: "active" };
+  const fallback: Agent = { pid: 30, cwd: "/workspace/relay/tree/main", cli: "codex", status: "active" };
+  test("selects the unique successor instead of another checkout", () => {
+    expect(boundSuccessor(bound, [fallback, successor])).toEqual(successor);
+  });
+  test("keeps the original binding while it is alive", () => {
+    const original = { ...successor, pid: 10 };
+    expect(boundSuccessor(bound, [successor, original])).toEqual(original);
+  });
+  test("a reused pid in another checkout cannot claim the thread", () => {
+    const reused = { ...fallback, pid: bound.pid };
+    expect(boundSuccessor(bound, [reused])).toBeUndefined();
+    expect(boundSuccessor(bound, [reused, successor])).toEqual(successor);
+  });
+  test("only live candidates count, including idle agents and those awaiting input", () => {
+    const stale = ["stopped", "exited"].map((status) => ({ ...successor, pid: bound.pid, status }));
+    expect(boundSuccessor(bound, stale)).toBeUndefined();
+    for (const status of ["idle", "needs_input"]) {
+      const live = { ...successor, status };
+      expect(boundSuccessor(bound, [...stale, live])).toEqual(live);
+    }
+  });
+  test("a legacy binding without a checkout can only match its pid", () => {
+    expect(boundSuccessor({ pid: 10 }, [successor])).toBeUndefined();
+    expect(boundSuccessor({ pid: 20 }, [successor])).toEqual(successor);
+  });
+  test("missing or ambiguous successors wake the original checkout", () => {
+    for (const agents of [[fallback], [successor, { ...successor, pid: 21 }]]) {
+      expect(boundSuccessor(bound, agents)).toBeUndefined();
+      expect(wakeTarget({ boundCwd: bound.cwd, defaultAgent: "relay" })).toBe(cwd);
+    }
   });
 });

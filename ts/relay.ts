@@ -287,6 +287,16 @@ export function matchAgent(route: string, agents: Agent[], defaultPid?: number):
   return { candidates: [] };
 }
 
+/** Preserve a thread's checkout when its original process has exited. */
+export function boundSuccessor(bound: { pid: number; cwd?: string }, agents: Agent[]): Agent | undefined {
+  const candidates = agents.filter((a) =>
+    (a.status === "active" || a.status === "idle" || a.status === "needs_input") &&
+    (bound.cwd ? a.cwd === bound.cwd : a.pid === bound.pid));
+  const original = candidates.find((a) => a.pid === bound.pid);
+  if (original) return original;
+  return candidates.length === 1 ? candidates[0] : undefined;
+}
+
 /** What `lane wake` should bring up when no running agent takes a message: the exited
  *  agent's checkout for a bound thread, else the route, else the default. A pid names
  *  no checkout, and "repo/branch" would read as owner/repo, so neither is a target. */
@@ -756,8 +766,8 @@ export async function main(argv: string[]): Promise<void> {
       log(`skip ts=${m.ts}: ${routeHost ? `routed to ${routeHost}` : threadHost ? `thread belongs to ${threadHost}` : `home is ${home}`}`);
       return;
     }
-    const boundAlive = bound && agents.find((a) => a.pid === bound.pid);
-    const fromOrigin = route ? undefined : originRoute({ origin, host, explicit: bound?.explicit, boundCwd: boundAlive ? boundAlive.cwd : undefined });
+    const boundAgent = bound && boundSuccessor(bound, agents);
+    const fromOrigin = route ? undefined : originRoute({ origin, host, explicit: bound?.explicit, boundCwd: bound?.cwd || boundAgent?.cwd });
     let agent: Agent | undefined;
     if (route) {
       const r = matchAgent(route, agents, defaultAgent()?.pid);
@@ -771,18 +781,18 @@ export async function main(argv: string[]): Promise<void> {
       }
     } else if (fromOrigin) {
       agent = matchAgent(fromOrigin, agents).agent;
-    } else if (bound && agents.some((a) => a.pid === bound.pid)) {
-      agent = agents.find((a) => a.pid === bound.pid);
+    } else if (boundAgent || bound?.cwd) {
+      agent = boundAgent;
     } else if (cfg.defaultAgent) {
-      // An unbound thread, or one whose agent exited: its successor is the default.
+      // Threads without a recoverable checkout use the default.
       agent = defaultAgent();
     }
     if (!agent) {
       // No running agent takes it: wake the lane (resume its newest session, or start one),
       // then deliver as usual — the outbox and envelope are keyed by the new pid.
-      const boundGone = bound && !agents.some((a) => a.pid === bound.pid);
+      const wakeCwd = !route && !fromOrigin ? bound?.cwd : undefined;
       const target = cfg.wake === false ? undefined
-        : wakeTarget({ boundCwd: !route && !fromOrigin && boundGone ? bound.cwd : undefined, route: route ?? (fromOrigin ? origin!.repo : undefined), defaultAgent: cfg.defaultAgent });
+        : wakeTarget({ boundCwd: wakeCwd, route: route ?? (fromOrigin ? origin!.repo : undefined), defaultAgent: cfg.defaultAgent });
       if (!target) {
         markDelivered(st.delivered, m.ts); save();
         await post(`agent ${bound?.pid ?? cfg.defaultAgent ?? "?"} is not running — address one with \`@name …\``, threadTs);
@@ -801,7 +811,9 @@ export async function main(argv: string[]): Promise<void> {
       for (let i = 0; i < 5 && !agent; i++) {
         if (i) await new Promise((r) => setTimeout(r, 2000));
         agents = await listAgents().catch((e: unknown) => { log("ay ls failed", String(e)); return agents; });
-        agent = agents.find((a) => a.pid === w.pid);
+        agent = wakeCwd
+          ? boundSuccessor({ pid: w.pid, cwd: wakeCwd }, agents.filter((a) => a.pid === w.pid))
+          : agents.find((a) => a.pid === w.pid);
       }
       if (!agent) {
         markDelivered(st.delivered, m.ts); save();
