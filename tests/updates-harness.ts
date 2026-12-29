@@ -195,7 +195,9 @@ export function nativeInstall(base: string, root: string, bin: string, { onTrial
   platformPackage(root);
   writeFileSync(join(dirname(root), `slack-hub-${PLATFORM}`, "bin", "slack"), program(VERSION));
   // As the packer writes it.
-  const commands = Object.fromEntries(Object.keys(pkgJson.rustify.bins).map((name) => [name, `rustify/${name}`]));
+  // Read loosely: the deprecated slack-term mirror deletes `rustify` before it typechecks.
+  const { rustify } = pkgJson as { rustify?: { bins?: Record<string, unknown> } };
+  const commands = Object.fromEntries(Object.keys(rustify?.bins ?? { slack: 0 }).map((name) => [name, `rustify/${name}`]));
   writeFileSync(join(root, "package.json"), JSON.stringify({ ...pkgJson, bin: commands, optionalDependencies: { [`slack-hub-${PLATFORM}`]: VERSION } }));
   // The command a package manager links: here it starts the program at once.
   mkdirSync(join(root, "rustify"));
