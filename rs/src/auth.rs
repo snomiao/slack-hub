@@ -127,6 +127,16 @@ struct NameOpts {
     global: bool,
 }
 
+/// `auth readonly <name> [--off]`.
+struct ReadonlyOpts {
+    name: String,
+    off: bool,
+}
+
+fn readonly_opts(argv: &Argv) -> ReadonlyOpts {
+    ReadonlyOpts { name: string(argv, "name").unwrap_or_default(), off: flag(argv, "off") }
+}
+
 fn name_opts(argv: &Argv) -> NameOpts {
     NameOpts { name: string(argv, "name").unwrap_or_default(), global: flag(argv, "g") }
 }
@@ -164,6 +174,11 @@ pub fn ls(ready: &Ready, argv: &Argv) -> ! {
 
 pub fn use_(ready: &Ready, argv: &Argv) -> ! {
     serve(|| cmd_use(&ready.cfg, name_opts(argv)))
+}
+
+/// `auth readonly <name> [--off]`.
+pub fn readonly(ready: &Ready, argv: &Argv) -> ! {
+    serve(|| cmd_readonly(&ready.cfg, readonly_opts(argv)))
 }
 
 /// `auth logout` (`rm`, `remove`).
@@ -376,7 +391,8 @@ fn cmd_ls(cfg: &Config, _: WorkspaceOpts) -> i32 {
     for Listed { name, profile, current } in &profiles {
         let url = js::coalesce(profile.get("url"), None).map(|u| js::to_string(Some(u))).unwrap_or_default();
         let user = if js::truthy(profile.get("user")) { format!("  ({})", field(profile, "user")) } else { String::new() };
-        out::out(&format!("{}{name}  {}{user}  {url}", if *current { "* " } else { "  " }, field(profile, "team")));
+        let readonly = if pw::is_readonly(profile) { "  [read-only]" } else { "" };
+        out::out(&format!("{}{name}  {}{user}  {url}{readonly}", if *current { "* " } else { "  " }, field(profile, "team")));
     }
     0
 }
@@ -425,6 +441,17 @@ fn cmd_use(cfg: &Config, o: NameOpts) -> i32 {
     let lockfile = if o.global { global_lockfile(cfg) } else { local_lockfile(cfg) };
     pw::write_lockfile(&lockfile, &o.name);
     out::out(&format!("Switched to workspace \"{}\" {}", o.name, if o.global { "globally" } else { "locally" }));
+    0
+}
+
+/// `auth readonly <name> [--off]`: ts/profiles.ts setReadonly.
+fn cmd_readonly(cfg: &Config, o: ReadonlyOpts) -> i32 {
+    Store::load(&cfg.home()).set_readonly(&o.name, !o.off);
+    out::out(&if o.off {
+        format!("Workspace \"{}\" is writable again", o.name)
+    } else {
+        format!("Workspace \"{}\" is now read-only (clear with: slack auth readonly {} --off)", o.name, o.name)
+    });
     0
 }
 

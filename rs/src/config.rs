@@ -85,6 +85,8 @@ pub struct Profile {
     pub cookie: Option<String>,
     identity: Option<String>,
     team_id: Option<Value>,
+    /// ts/profiles.ts isReadonlyProfile: `readonly` present and not null or false.
+    pub readonly: bool,
 }
 
 pub struct Config {
@@ -105,8 +107,9 @@ pub struct Config {
     users: Map<String, Value>,
     warned: Cell<bool>,
     /// ts/profiles.ts tokenSource(): where resolveToken's last answer came
-    /// from, by name: (name, from the environment, profiles it won over).
-    token_source: RefCell<Option<(String, bool, bool)>>,
+    /// from, by name: (name, from the environment, profiles it won over, the
+    /// profile's own name when it is one).
+    token_source: RefCell<Option<(String, bool, bool, Option<String>)>>,
     /// ts/slack.ts authSourceLabel: set by the handler's `tok(argv)`.
     auth_source: RefCell<Option<String>>,
     token_note_shown: Cell<bool>,
@@ -231,6 +234,20 @@ fn path_text(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// ts/cli.ts markEnv(), for the slack that is started with `env`: which of its
+/// variables are not the user's own, for its update check. Those from `loaded`
+/// on came from dotenv files; what this process was started with is
+/// update_check.rs's to say.
+fn mark_loaded(env: &mut Env, loaded: usize) {
+    let mut words: Vec<String> = crate::update_check::mark().map(|(_, words)| words).into_iter().collect();
+    words.extend(env.vars[loaded..].iter().filter(|(k, _)| !k.contains(char::is_whitespace)).map(|(k, _)| format!("-{k}")));
+    if words.is_empty() {
+        env.remove("UPDATES_ENV");
+    } else {
+        env.set("UPDATES_ENV", &words.join(" "));
+    }
+}
+
 impl Config {
     /// ts/cli.ts main() before yargs: the environment bun gives the script,
     /// then loadDotenvFiles.
@@ -247,6 +264,7 @@ impl Config {
             Err(e) => fatal(&format!("ENOENT: no such file or directory, uv_cwd ({e})")),
         };
         let from_bun = dotenv::bun_env(&cwd, &start_env.vars);
+        let given = start_env.vars.len();
         start_env.vars.extend(from_bun);
         let mut env = Env { vars: start_env.vars.clone() };
         // ts/cli.ts loadDotenvFiles: the global files, then the project's; the
@@ -272,6 +290,7 @@ impl Config {
                 }
             }
         }
+        mark_loaded(&mut env, given);
         let mut cfg = Config {
             start_env,
             env,
@@ -388,7 +407,8 @@ impl Config {
                 Some(v) => js::to_string(Some(v)),
                 None => "undefined".into(),
             };
-            let profile = Profile { token, cookie: string(p, "cookie"), identity: string(p, "identity"), team_id: p.get("teamId").cloned() };
+            let readonly = !matches!(p.get("readonly"), None | Some(Value::Null) | Some(Value::Bool(false)));
+            let profile = Profile { token, cookie: string(p, "cookie"), identity: string(p, "identity"), team_id: p.get("teamId").cloned(), readonly };
             self.profiles.push((name, profile));
         }
         if let Value::Object(top) = &store {
@@ -466,12 +486,34 @@ impl Config {
         first_value(&read_env_file(&global), keys)
     }
 
+    /// ts/profiles.ts readonlyProfileFor: the read-only profile the token
+    /// resolveToken would pick belongs to — the selected profile itself, or
+    /// for a token from the environment a read-only profile holding that same
+    /// token. Prints nothing; no token is `None`.
+    pub fn readonly_profile_for(&self, workspace: Option<&str>) -> Option<String> {
+        let token = self.resolve_token_with(workspace, true).ok()?;
+        let own = self.token_source.borrow().as_ref().and_then(|s| s.3.clone());
+        match own {
+            Some(name) => self.lookup(&name).filter(|p| p.readonly).map(|_| name),
+            None => self.profiles.iter().find(|(_, p)| p.readonly && p.token == token).map(|(n, _)| n.clone()),
+        }
+    }
+
     /// ts/profiles.ts resolveToken. `Err` is the error's message.
     pub fn resolve_token(&self, workspace: Option<&str>) -> Result<String, String> {
+        self.resolve_token_with(workspace, false)
+    }
+
+    /// resolveToken(workspace, { quiet }): `quiet` leaves out the legacy-variable warning.
+    fn resolve_token_with(&self, workspace: Option<&str>, quiet: bool) -> Result<String, String> {
         let not_found = |w: &str| format!("Workspace \"{w}\" not found. Available: {}", if self.profiles.is_empty() { "(none)".into() } else { self.names() });
         // srcd(): the answer, with where it came from.
         let src = |t: String, name: String, env: bool, shadowed: bool| -> String {
-            *self.token_source.borrow_mut() = Some((name, env, shadowed));
+            *self.token_source.borrow_mut() = Some((name, env, shadowed, None));
+            t
+        };
+        let profile_src = |t: String, name: String, profile: &str| -> String {
+            *self.token_source.borrow_mut() = Some((name, false, false, Some(profile.to_string())));
             t
         };
         let has_profiles = !self.profiles.is_empty();
@@ -481,7 +523,7 @@ impl Config {
             if PROTO_KEYS.contains(&w) && self.profiles.iter().all(|(n, _)| n != w) {
                 return Err("undefined is not an object (evaluating 'active.startsWith')".into());
             }
-            return self.lookup(w).map(|p| src(p.token.clone(), format!("profile \"{w}\" (--workspace)"), false, false)).ok_or_else(|| not_found(w));
+            return self.lookup(w).map(|p| profile_src(p.token.clone(), format!("profile \"{w}\" (--workspace)"), w)).ok_or_else(|| not_found(w));
         }
         if let Some(t) = self.env.truthy("SLACK_TOKEN") {
             return Ok(src(t.to_string(), "SLACK_TOKEN".into(), true, has_profiles));
@@ -497,7 +539,7 @@ impl Config {
         }
         let legacy_user = [bot, legacy_xoxp].into_iter().flatten().find(|t| !t.is_empty() && !t.starts_with("xoxb-"));
         if let Some(lu) = legacy_user {
-            if has_profiles {
+            if has_profiles && !quiet {
                 let env_file = self.walk_dir_env(&["SLACK_BOT_TOKEN", "SLACK_MCP_XOXP_TOKEN"]);
                 if env_file.as_deref() != Some(lu) && !self.warned.replace(true) {
                     crate::out::err(
@@ -510,18 +552,18 @@ impl Config {
             return Ok(src(t, "SLACK_TOKEN (from an env file above the current directory)".into(), true, has_profiles));
         }
         if let Some(sel) = self.env.truthy("SLACK_WORKSPACE") {
-            return self.lookup(sel).map(|p| src(p.token.clone(), format!("profile \"{sel}\" (SLACK_WORKSPACE)"), false, false)).ok_or_else(|| not_found(sel));
+            return self.lookup(sel).map(|p| profile_src(p.token.clone(), format!("profile \"{sel}\" (SLACK_WORKSPACE)"), sel)).ok_or_else(|| not_found(sel));
         }
         if let Some(local) = self.read_lockfile(&self.local_lockfile()) {
             return self
                 .lookup(&local)
-                .map(|p| src(p.token.clone(), format!("profile \"{local}\" (.slack-cli/workspace)"), false, false))
+                .map(|p| profile_src(p.token.clone(), format!("profile \"{local}\" (.slack-cli/workspace)"), &local))
                 .ok_or_else(|| format!("Workspace \"{local}\" (from .slack-cli/workspace) not found in profiles."));
         }
         if let Some(global) = self.read_lockfile(&self.global_lockfile()) {
             return self
                 .lookup(&global)
-                .map(|p| src(p.token.clone(), format!("profile \"{global}\" (~/.slack-cli/workspace)"), false, false))
+                .map(|p| profile_src(p.token.clone(), format!("profile \"{global}\" (~/.slack-cli/workspace)"), &global))
                 .ok_or_else(|| format!("Workspace \"{global}\" (from ~/.slack-cli/workspace) not found in profiles."));
         }
         if has_profiles {
@@ -542,7 +584,7 @@ impl Config {
         if self.resolve_token(workspace).is_err() {
             return;
         }
-        let Some((name, is_env, shadowed)) = self.token_source.borrow().clone() else { return };
+        let Some((name, is_env, shadowed, _)) = self.token_source.borrow().clone() else { return };
         let identity = self.env.get("SLACK_HUB_IDENTITY").filter(|i| !i.is_empty());
         let file = is_env.then(|| self.dotenv_source.iter().find(|(k, _)| k == "SLACK_TOKEN").map(|(_, p)| p.as_str())).flatten();
         let label = match (identity.filter(|_| is_env), file) {

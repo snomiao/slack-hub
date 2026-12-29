@@ -351,6 +351,11 @@ fn json_error(text: &str) -> String {
     }
 }
 
+/// ts/profiles.ts isReadonlyProfile: `readonly` present and not null or false.
+pub fn is_readonly(profile: &Map<String, Value>) -> bool {
+    !matches!(profile.get("readonly"), None | Some(Value::Null) | Some(Value::Bool(false)))
+}
+
 /// One entry of ts/profiles.ts listProfiles.
 pub struct Listed {
     pub name: String,
@@ -555,6 +560,31 @@ impl Store {
         }
         self.set_user(identity, entry);
         Ok(())
+    }
+
+    /// ts/profiles.ts setReadonly: `readonly: true` (on) or no `readonly` at
+    /// all (off), every other field as it was; written atomically (a temp
+    /// file renamed over), mode 0600. Only a profile of the file's own
+    /// (`Object.hasOwn`) is one; a profile that is not an object cannot
+    /// carry the flag.
+    pub fn set_readonly(&mut self, name: &str, on: bool) {
+        match self.profiles_mut().get_mut(name) {
+            None => cli::fail(&format!("Profile not found: {name}")),
+            Some(Value::Object(p)) => {
+                if on {
+                    p.insert("readonly".into(), Value::Bool(true));
+                } else {
+                    p.shift_remove("readonly");
+                }
+            }
+            Some(Value::Null) => cli::fail(&format!("null is not an object (evaluating '{}')", if on { "profile.readonly = true" } else { "delete profile.readonly" })),
+            Some(_) if on => cli::fail("Attempted to assign to readonly property."),
+            Some(_) => {}
+        }
+        let text = format!("{}\n", js::stringify_pretty(&Value::Object(self.value.clone())));
+        if let Err(crate::scope::Fail::Error(m) | crate::scope::Fail::Restricted(m)) = crate::scope::atomic_write(&self.path.to_string_lossy(), &text) {
+            cli::fail(&m)
+        }
     }
 
     /// `delete store.profiles[name]`; the other names keep their order (an

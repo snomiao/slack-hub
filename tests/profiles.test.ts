@@ -481,7 +481,7 @@ describe("token source (names only, never values)", () => {
     addProfile("acme", fakeProfile);
     useProfile("acme", true);
     resolveToken();
-    expect(tokenSource()).toEqual({ kind: "profile", name: 'profile "acme" (~/.slack-cli/workspace)', shadowed: [] });
+    expect(tokenSource()).toEqual({ kind: "profile", name: 'profile "acme" (~/.slack-cli/workspace)', shadowed: [], profile: "acme" });
     resolveToken("acme");
     expect(tokenSource()!.name).toBe('profile "acme" (--workspace)');
   });

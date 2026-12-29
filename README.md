@@ -106,12 +106,33 @@ slack upgrade --check       # only report whether there is a newer version
 slack upgrade --to 2.3.0    # a version or a dist-tag
 ```
 
+Later versions run as the native program alone, without the JavaScript this one
+falls back to. Where the native program is missing (optional dependencies
+turned off, or a system there is no build for), such a version would not start,
+so it is not installed: the notice and `slack upgrade` say how to get the
+native program, and this version keeps working. `slack upgrade --to <version>`
+with that very version installs it all the same.
+
+Where the native program is there, slack-hub first tries such a version in its
+cache directory, and installs it only when its native program could be fetched
+and starts. If `slack` does not start after the install, the version before is
+put back from a copy, without the registry. The background check tries each
+version once; the notice says what happened, and `slack upgrade` tries again.
+
 To change this, set one of these in the environment (not in a `.env` file):
 
 - `SLACK_HUB_UPDATES=notify`: check and tell, but never install.
 - `SLACK_HUB_UPDATES=off`: no checks and no notices. `slack upgrade` still works.
 - `SLACK_HUB_UPDATES=auto`: the default.
 - `SLACK_HUB_NO_UPDATE_NOTIFIER=1` or `NO_UPDATE_NOTIFIER=1`: the same as `off`.
+
+A project's `.env` cannot start an install or steer one. `SLACK_HUB_UPDATES=auto`
+in it does not count, and nothing in it replaces your own `off` or `notify`; it
+may turn updates down where you have not chosen. What it sets of where an
+update comes from or goes (`npm_config_registry`, `BUN_INSTALL`, `PATH`, a proxy
+and the like) is not used. Where that cannot be told from a setting of your
+own, nothing is checked or installed from that directory, and `slack upgrade`
+names the file and the variable.
 
 Updates are off in CI (when `CI` is set), when `NODE_ENV=test`, and under
 `sudo`. A copy that is not a global install, such as a project's dependency, an
@@ -120,10 +141,13 @@ project's lockfile decides. There, `slack upgrade` says how to update it
 instead. When a background install is under way, `slack upgrade` waits for it
 rather than installing beside it.
 
-The check and the install run in slack-hub's cache directory and get only the
-variables they need: where things are installed, npm, bun and pnpm settings,
-and proxies. Tokens such as `SLACK_TOKEN`, whether from your shell or from a
-project's `.env`, never reach them.
+The check and the install run in slack-hub's cache directory with only the
+settings they need for the install location, package manager and proxies.
+An install also gets the variables your own `~/.npmrc` names. If it uses
+`${NPM_TOKEN}` only for sign-in and a project's `.env` also sets that name,
+the install continues without the token. If it fails, the message names the
+omitted variable. If your registry requires it, set it in your shell and
+run `slack upgrade` from a directory without that setting.
 
 Each installed copy keeps its last check in its own
 `~/.cache/slack-hub/update-check-<id>.txt` (`%LOCALAPPDATA%\slack-hub\` on
@@ -860,6 +884,41 @@ export SLACK_MCP_XOXP_TOKEN=xoxp-...
 Or place it in `~/.config/slack-cli/.env` or a local `.env` file.
 
 See [`SKILL.md`](SKILL.md) for a full token-acquisition walkthrough.
+
+### Read-only workspaces
+
+Mark a workspace read-only and every command that would write to it refuses,
+before any request leaves the machine:
+
+```sh
+slack auth readonly acme          # sets "readonly": true on the profile
+slack auth ls                     #   acme  Acme  (alice)  https://acme.slack.com/  [read-only]
+slack -w acme send "#general" hi
+# Error: workspace "acme" is read-only (profiles.json "readonly": true); refusing send.   (exit 1)
+slack auth readonly acme --off    # writes allowed again
+```
+
+The flag lives in `~/.config/slack-cli/profiles.json` (`"readonly": true` on the
+profile; `auth readonly` rewrites the file atomically, mode 0600, other fields
+untouched). It applies to the profile the command resolves, however it is
+selected: `-w`, `SLACK_WORKSPACE`, `slack auth use` (local or global), or an
+environment token (`SLACK_TOKEN`, an env file) equal to that profile's token.
+It also covers `--as-bot`, `@who` identities and `--async` (refused at once, not queued).
+
+- **Reads keep working**: `read`, `thread`, `search`, `news`, `channel ls/get`,
+  `user ls/get`, `download`, `tail`, `stream`, `auth ls`, `ask --ls`, `ask --pending`…
+- **Write commands are refused up front**: `send`, `reply`, `edit`, `tick`,
+  `delete`, `react` (and `--remove`), `upload`, `schedule send/rm`, `channel
+  create/invite/rename`, `drafts new/edit/delete`, `lists create/add/set/share`,
+  `pinlog new/set/note/pin`, `todo set/flag`, `todo doctor --fix`, `todos
+  add/done/edit/rm`, `outbox flush`, `inbox nudge --eyes`, `ask`, `ask --pending
+  --push`, `poll`, `agent run/status`.
+- **Underneath, the HTTP layer only lets read methods out** (an allow-list:
+  `conversations.history`, `users.info`, `search.messages`, …). Any other Web API
+  method, including one a future command adds, is refused the same way, so a new
+  write path is blocked by default.
+
+There is no command-line override. To write, clear the flag explicitly.
 
 ### Ubuntu desktop session
 

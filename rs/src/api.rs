@@ -553,6 +553,8 @@ impl<'a> Api<'a> {
     /// authScopes: the Authorization header, and the Cookie header when
     /// `cookie` is not empty. `what` names the request in fetchOrSay's error.
     fn send(&self, token: &str, method: &str, what: &str, how: &How, cookie: Option<&str>) -> Result<Answer, Fail> {
+        // A read-only workspace: only readonly::READ_METHODS go out.
+        crate::readonly::guard_method(method);
         let url = format!("{}/{method}", self.base());
         if let Some(local) = Answer::local(&url) {
             return local.map_err(|()| no_answer(what, &url));
@@ -825,6 +827,7 @@ impl<'a> Api<'a> {
     /// body })` (the upload slot, `what` "the upload"): no Authorization, no
     /// rate-limit wait, no JSON, and the answer's body left unread.
     pub fn raw_post(&self, what: &str, url: &str, content_type: &str, body: Vec<u8>) -> Result<Raw, Fail> {
+        crate::readonly::guard_write(what);
         raw(what, url, self.client.post(url).header("Content-Type", content_type).body(body), false)
     }
 
@@ -1105,6 +1108,60 @@ mod tests {
         assert_eq!(seen.len(), 3);
         assert_eq!(seen[0].line, "GET /api/auth.test HTTP/1.1");
         assert_eq!(seen[0].header("content-type"), None);
+    }
+
+    /// The child half of `a_readonly_workspace_sends_only_reads`: armed for
+    /// a read-only workspace, a read goes out, then the request named in
+    /// `SLACK_HUB_TEST_READONLY` must end the process before it is sent.
+    /// Without that variable (any ordinary `cargo test`) it does nothing.
+    #[test]
+    fn readonly_child() {
+        let Ok(spec) = std::env::var("SLACK_HUB_TEST_READONLY") else { return };
+        let (base, how, method) = {
+            let mut parts = spec.splitn(3, ' ');
+            (parts.next().unwrap().to_string(), parts.next().unwrap().to_string(), parts.next().unwrap().to_string())
+        };
+        let cfg = config(&base);
+        let api = Api::new(&cfg).ok().unwrap();
+        crate::readonly::arm("acme");
+        api.get("xoxp-t", "users.info", &[("user", "U00000001")], None).ok().unwrap();
+        let _ = match how.as_str() {
+            "get" => api.get("xoxp-t", &method, &[], None).map(|_| ()),
+            "post" => api.post("xoxp-t", &method, &json!({ "channel": "C00000001" }), None).map(|_| ()),
+            _ => api.raw_post(&method, &format!("{base}/api/upload-slot"), "application/octet-stream", vec![1]).map(|_| ()),
+        };
+        panic!("{how} {method} was not refused");
+    }
+
+    /// readonly.rs at the HTTP layer, in a process of its own (a refusal
+    /// exits): on a read-only workspace only READ_METHODS go out. A method
+    /// nobody classified (one Slack may add later) is refused like a known
+    /// write, whichever way it is sent, and nothing reaches the server.
+    #[test]
+    fn a_readonly_workspace_sends_only_reads() {
+        for (how, method, named) in [
+            ("post", "brandNew.thing.write", "brandNew.thing.write"),
+            ("get", "brandNew.thing.read?x=1", "brandNew.thing.read"),
+            ("post", "chat.postMessage", "chat.postMessage"),
+            ("post", "chat.update", "chat.update"),
+            ("post", "reactions.add", "reactions.add"),
+            ("post", "files.completeUploadExternal", "files.completeUploadExternal"),
+            ("post", "slackLists.items.create", "slackLists.items.create"),
+            ("post", "agents.sessions.setStatus", "agents.sessions.setStatus"),
+            ("raw", "the upload", "the upload"),
+        ] {
+            let (base, seen) = server(|_| (200, vec![], r#"{"ok":true}"#));
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "api::tests::readonly_child", "--nocapture", "--test-threads=1"])
+                .env("SLACK_HUB_TEST_READONLY", format!("{base} {how} {method}"))
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(1), "{how} {method}: {stderr}");
+            assert!(stderr.contains(&crate::readonly::message("acme", named)), "{how} {method}: {stderr}");
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.iter().map(|r| r.line.as_str()).collect::<Vec<_>>(), ["GET /api/users.info?user=U00000001 HTTP/1.1"], "{how} {method}");
+        }
     }
 
     #[test]

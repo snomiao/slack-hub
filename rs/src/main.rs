@@ -101,6 +101,7 @@ mod react;
 mod read;
 mod readback;
 mod readline;
+mod readonly;
 mod realtime;
 mod relay;
 mod redact;
@@ -190,6 +191,7 @@ const NATIVE: &[(&str, Handler)] = &[
     ("auth save", auth::save),
     ("auth ls", auth::ls),
     ("auth use", auth::use_),
+    ("auth readonly", auth::readonly),
     ("auth logout", auth::logout),
     ("auth login $0", auth::login),
     ("auth login chrome", auth_import::login_chrome),
@@ -314,6 +316,7 @@ fn upgrade_args(args: &[String]) -> Option<&[String]> {
 
 fn main() {
     out::start_clock();
+    update_check::remember_environment();
     // An argument that is not Unicode reaches the script with U+FFFD in place
     // of what cannot be read, as bun decodes it.
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
@@ -340,7 +343,16 @@ fn main() {
     // `--async` (any command): queued for the worker, before yargs.
     match jobs::async_command_args(&pre.who_rest) {
         Err(message) => cli::fail(&message),
-        Ok(q) if q.enabled => jobs::queue(&pre.cfg, pre.who.as_deref(), q),
+        Ok(q) if q.enabled => {
+            // A write on a read-only workspace is refused now, not queued to fail later.
+            let raw = readonly::raw_command(&q.args);
+            if let Some(name) = pre.cfg.readonly_profile_for(raw.workspace.as_deref()) {
+                if readonly::refuses_command(&raw.path, &raw.flags, raw.eyes, raw.fix) {
+                    cli::fail(&readonly::message(&name, &format!("{} --async", raw.path.first().map_or("", String::as_str))));
+                }
+            }
+            jobs::queue(&pre.cfg, pre.who.as_deref(), q)
+        }
         Ok(_) => {}
     }
     // yargs' own text, in the language and at the width yargs writes it.
@@ -488,5 +500,76 @@ mod tests {
         for (path, _) in NATIVE {
             assert!(cli_table::LEVELS.iter().any(|l| l.key == *path), "NATIVE `{path}` is not in the table");
         }
+    }
+
+    /// Commands that write to Slack: on a read-only workspace each is refused
+    /// by name before any API call (readonly.rs `refuses_command`).
+    const SLACK_WRITES: &[&str] = &[
+        "send", "reply", "edit", "tick", "delete", "react", "upload", "ask", "poll",
+        "schedule send", "schedule rm",
+        "channel invite", "channel create", "channel rename",
+        "todos add", "todos done", "todos edit", "todos rm",
+        "drafts new", "drafts edit", "drafts delete",
+        "lists create", "lists add", "lists set", "lists share",
+        "outbox flush",
+        "pinlog new", "pinlog set", "pinlog note", "pinlog pin",
+        "todo set", "todo flag",
+        "agent status", "agent run",
+    ];
+
+    /// Commands that only read Slack, or write nothing but this machine's
+    /// files (profiles.json, the outbox, aliases, …). `inbox nudge` and
+    /// `todo doctor` write only with `--eyes` / `--fix` (below); `_post-worker`
+    /// runs each queued job as a process of its own, which is checked again.
+    const NO_SLACK_WRITE: &[&str] = &[
+        "search", "news", "read", "doctor", "thread", "dump", "channel ls", "channel get",
+        "files ls", "download", "user ls", "user get", "schedule ls",
+        "auth $0", "auth token", "auth env", "auth tokens", "auth save", "auth ls", "auth use", "auth readonly", "auth logout",
+        "auth login $0", "auth login chrome", "auth login firefox", "auth app", "auth cookie", "auth firefox", "login",
+        "relay init", "relay health", "init",
+        "alias ls", "alias set", "alias unset", "alias who", "alias import",
+        "inbox ls", "inbox nudge", "inbox listen", "done",
+        "todos ls", "drafts ls", "drafts get", "lists $0",
+        "outbox add", "outbox ls", "sent", "jobs", "_post-worker",
+        "pinlog get", "pinlog ls", "todo ls", "todo doctor", "mytodo ls",
+        "tail", "stream", "watch", "upgrade",
+    ];
+
+    /// A level key as `argv._` spells the command (`"auth $0"` is `auth`).
+    fn command_path(key: &str) -> Vec<String> {
+        key.split(' ').filter(|w| *w != "$0").map(str::to_string).collect()
+    }
+
+    /// Every command this binary answers is classified, and on a read-only
+    /// workspace exactly the Slack writes among them are refused before any
+    /// API call. A new command fails here until someone says which it is;
+    /// the HTTP layer refuses an unlisted method regardless
+    /// (api.rs `a_readonly_workspace_sends_only_reads`).
+    #[test]
+    fn a_readonly_workspace_refuses_every_write_command() {
+        let none = bot_intent::Flags { ls: false, pending: false, push: false, as_bot: false, has_as_bot: false };
+        for (key, _) in NATIVE {
+            let write = SLACK_WRITES.contains(key);
+            assert!(write != NO_SLACK_WRITE.contains(key), "NATIVE `{key}` must be in exactly one of SLACK_WRITES and NO_SLACK_WRITE");
+            assert_eq!(readonly::refuses_command(&command_path(key), &none, false, false), write, "`{key}`");
+            // --as-bot (the bot token) is no way around it.
+            let as_bot = bot_intent::Flags { as_bot: true, has_as_bot: true, ..none };
+            assert_eq!(readonly::refuses_command(&command_path(key), &as_bot, false, false), write, "`{key} --as-bot`");
+        }
+        for key in SLACK_WRITES.iter().chain(NO_SLACK_WRITE) {
+            assert!(NATIVE.iter().any(|(k, _)| k == key), "`{key}` is no NATIVE command");
+        }
+        // The aliases yargs keeps in `argv._`.
+        for alias in [&["ch", "invite"][..], &["channels", "create"], &["channel", "new"], &["channel", "mv"], &["todos", "complete"], &["todos", "remove"], &["todos", "delete"], &["drafts", "save"], &["drafts", "update"], &["drafts", "rm"], &["vote"]] {
+            let path: Vec<String> = alias.iter().map(|w| w.to_string()).collect();
+            assert!(readonly::refuses_command(&path, &none, false, false), "{alias:?}");
+        }
+        // The modes that write.
+        assert!(readonly::refuses_command(&command_path("inbox nudge"), &none, true, false));
+        assert!(readonly::refuses_command(&command_path("todo doctor"), &none, false, true));
+        let push = bot_intent::Flags { pending: true, push: true, ..none };
+        assert!(readonly::refuses_command(&command_path("ask"), &push, false, false));
+        let pending = bot_intent::Flags { pending: true, ..none };
+        assert!(!readonly::refuses_command(&command_path("ask"), &pending, false, false));
     }
 }

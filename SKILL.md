@@ -39,7 +39,10 @@ npm install -g slack-hub
 A global install updates itself in the background, at most once a day, and
 the new version runs from the next command on. `slack upgrade` updates it at
 once, `slack upgrade --check` only reports, and `SLACK_HUB_UPDATES=notify` (or
-`off`) stops the automatic installs. See README "Updates".
+`off`) stops the automatic installs. A project's `.env` cannot start
+or steer one. A version that needs the native program is
+not installed where that is missing, and one that does not start after the
+install is taken back. See README "Updates".
 
 From source:
 
@@ -478,4 +481,5 @@ slack news --limit 1
 
 - Treat `xoxp-...` like a password. Do not commit `.env` containing a real token — ensure it's gitignored.
 - Revoke unused tokens from the app's **OAuth & Permissions** page.
+- **Read-only workspaces.** A profile with `"readonly": true` (shown as `[read-only]` in `slack auth ls`) refuses every write — send, reply, edit, delete, react, upload, schedule, channel/drafts/lists/pinlog/todo writes, ask/poll, `--async` — with `Error: workspace "<name>" is read-only …; refusing <command>.` (exit 1) before any API call; reads keep working. Don't try to route around it (another token, `--as-bot`, `@who`): tell the user. Only they should clear it, with `slack auth readonly <name> --off`.
 - The `send` command's two-step confirm-hash flow is intentional — don't try to bypass it by auto-computing the hash; let the user (or Claude) see the preview first.

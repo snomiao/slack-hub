@@ -942,47 +942,47 @@ pub static LEVELS: &[Level] = &[
         hidden: &[],
         commands: &[
             Command { key: "agent", aliases: &[], level: 2, demanded: &[], optional: &[] },
-            Command { key: "read", aliases: &["msgs"], level: 77, demanded: &[], optional: &[Positional { names: &["target"], variadic: false }] },
-            Command { key: "thread", aliases: &[], level: 91, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["ts"], variadic: false }], optional: &[] },
-            Command { key: "channel", aliases: &["channels", "ch"], level: 28, demanded: &[], optional: &[] },
-            Command { key: "user", aliases: &["usr"], level: 106, demanded: &[], optional: &[] },
-            Command { key: "news", aliases: &[], level: 63, demanded: &[], optional: &[] },
-            Command { key: "search", aliases: &[], level: 86, demanded: &[Positional { names: &["query"], variadic: false }], optional: &[] },
-            Command { key: "send", aliases: &[], level: 87, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["message"], variadic: false }], optional: &[] },
-            Command { key: "jobs", aliases: &[], level: 53, demanded: &[], optional: &[Positional { names: &["jobId"], variadic: false }] },
+            Command { key: "read", aliases: &["msgs"], level: 78, demanded: &[], optional: &[Positional { names: &["target"], variadic: false }] },
+            Command { key: "thread", aliases: &[], level: 92, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["ts"], variadic: false }], optional: &[] },
+            Command { key: "channel", aliases: &["channels", "ch"], level: 29, demanded: &[], optional: &[] },
+            Command { key: "user", aliases: &["usr"], level: 107, demanded: &[], optional: &[] },
+            Command { key: "news", aliases: &[], level: 64, demanded: &[], optional: &[] },
+            Command { key: "search", aliases: &[], level: 87, demanded: &[Positional { names: &["query"], variadic: false }], optional: &[] },
+            Command { key: "send", aliases: &[], level: 88, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["message"], variadic: false }], optional: &[] },
+            Command { key: "jobs", aliases: &[], level: 54, demanded: &[], optional: &[Positional { names: &["jobId"], variadic: false }] },
             Command { key: "_post-worker", aliases: &[], level: 1, demanded: &[Positional { names: &["jobFile"], variadic: false }], optional: &[] },
-            Command { key: "init", aliases: &[], level: 52, demanded: &[], optional: &[Positional { names: &["dir"], variadic: false }] },
+            Command { key: "init", aliases: &[], level: 53, demanded: &[], optional: &[Positional { names: &["dir"], variadic: false }] },
             Command { key: "alias", aliases: &[], level: 5, demanded: &[], optional: &[] },
-            Command { key: "reply", aliases: &[], level: 81, demanded: &[], optional: &[Positional { names: &["dest"], variadic: false }, Positional { names: &["message"], variadic: false }] },
-            Command { key: "inbox", aliases: &[], level: 48, demanded: &[], optional: &[] },
-            Command { key: "done", aliases: &[], level: 36, demanded: &[Positional { names: &["ref"], variadic: true }], optional: &[] },
-            Command { key: "outbox", aliases: &[], level: 64, demanded: &[], optional: &[] },
+            Command { key: "reply", aliases: &[], level: 82, demanded: &[], optional: &[Positional { names: &["dest"], variadic: false }, Positional { names: &["message"], variadic: false }] },
+            Command { key: "inbox", aliases: &[], level: 49, demanded: &[], optional: &[] },
+            Command { key: "done", aliases: &[], level: 37, demanded: &[Positional { names: &["ref"], variadic: true }], optional: &[] },
+            Command { key: "outbox", aliases: &[], level: 65, demanded: &[], optional: &[] },
             Command { key: "ask", aliases: &[], level: 11, demanded: &[], optional: &[Positional { names: &["target"], variadic: false }, Positional { names: &["question"], variadic: false }, Positional { names: &["choices"], variadic: true }] },
-            Command { key: "poll", aliases: &["vote"], level: 75, demanded: &[], optional: &[Positional { names: &["target"], variadic: false }, Positional { names: &["question"], variadic: false }, Positional { names: &["choices"], variadic: true }] },
-            Command { key: "sent", aliases: &[], level: 88, demanded: &[], optional: &[Positional { names: &["query"], variadic: false }] },
-            Command { key: "doctor", aliases: &[], level: 35, demanded: &[], optional: &[] },
-            Command { key: "schedule", aliases: &[], level: 82, demanded: &[], optional: &[] },
-            Command { key: "edit", aliases: &[], level: 45, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["newText"], variadic: false }], optional: &[] },
-            Command { key: "tick", aliases: &[], level: 92, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[Positional { names: &["n"], variadic: false }] },
-            Command { key: "delete", aliases: &[], level: 34, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
-            Command { key: "pinlog", aliases: &[], level: 68, demanded: &[], optional: &[] },
-            Command { key: "react", aliases: &[], level: 76, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["emoji"], variadic: false }], optional: &[] },
-            Command { key: "todo", aliases: &[], level: 93, demanded: &[], optional: &[] },
-            Command { key: "mytodo", aliases: &[], level: 61, demanded: &[], optional: &[] },
-            Command { key: "upload", aliases: &[], level: 105, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["file"], variadic: true }], optional: &[] },
-            Command { key: "files", aliases: &[], level: 46, demanded: &[], optional: &[] },
-            Command { key: "lists", aliases: &[], level: 54, demanded: &[], optional: &[] },
-            Command { key: "download", aliases: &[], level: 37, demanded: &[Positional { names: &["ref"], variadic: false }], optional: &[Positional { names: &["dest"], variadic: false }] },
-            Command { key: "dump", aliases: &[], level: 44, demanded: &[], optional: &[] },
-            Command { key: "todos", aliases: &[], level: 98, demanded: &[], optional: &[] },
-            Command { key: "drafts", aliases: &[], level: 38, demanded: &[], optional: &[] },
+            Command { key: "poll", aliases: &["vote"], level: 76, demanded: &[], optional: &[Positional { names: &["target"], variadic: false }, Positional { names: &["question"], variadic: false }, Positional { names: &["choices"], variadic: true }] },
+            Command { key: "sent", aliases: &[], level: 89, demanded: &[], optional: &[Positional { names: &["query"], variadic: false }] },
+            Command { key: "doctor", aliases: &[], level: 36, demanded: &[], optional: &[] },
+            Command { key: "schedule", aliases: &[], level: 83, demanded: &[], optional: &[] },
+            Command { key: "edit", aliases: &[], level: 46, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["newText"], variadic: false }], optional: &[] },
+            Command { key: "tick", aliases: &[], level: 93, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[Positional { names: &["n"], variadic: false }] },
+            Command { key: "delete", aliases: &[], level: 35, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
+            Command { key: "pinlog", aliases: &[], level: 69, demanded: &[], optional: &[] },
+            Command { key: "react", aliases: &[], level: 77, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["emoji"], variadic: false }], optional: &[] },
+            Command { key: "todo", aliases: &[], level: 94, demanded: &[], optional: &[] },
+            Command { key: "mytodo", aliases: &[], level: 62, demanded: &[], optional: &[] },
+            Command { key: "upload", aliases: &[], level: 106, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["file"], variadic: true }], optional: &[] },
+            Command { key: "files", aliases: &[], level: 47, demanded: &[], optional: &[] },
+            Command { key: "lists", aliases: &[], level: 55, demanded: &[], optional: &[] },
+            Command { key: "download", aliases: &[], level: 38, demanded: &[Positional { names: &["ref"], variadic: false }], optional: &[Positional { names: &["dest"], variadic: false }] },
+            Command { key: "dump", aliases: &[], level: 45, demanded: &[], optional: &[] },
+            Command { key: "todos", aliases: &[], level: 99, demanded: &[], optional: &[] },
+            Command { key: "drafts", aliases: &[], level: 39, demanded: &[], optional: &[] },
             Command { key: "auth", aliases: &[], level: 12, demanded: &[], optional: &[] },
-            Command { key: "relay", aliases: &[], level: 78, demanded: &[], optional: &[] },
-            Command { key: "watch", aliases: &[], level: 109, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
-            Command { key: "stream", aliases: &[], level: 89, demanded: &[], optional: &[] },
-            Command { key: "tail", aliases: &[], level: 90, demanded: &[], optional: &[Positional { names: &["target"], variadic: false }] },
-            Command { key: "upgrade", aliases: &[], level: 104, demanded: &[], optional: &[] },
-            Command { key: "login", aliases: &[], level: 60, demanded: &[], optional: &[] },
+            Command { key: "relay", aliases: &[], level: 79, demanded: &[], optional: &[] },
+            Command { key: "watch", aliases: &[], level: 110, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
+            Command { key: "stream", aliases: &[], level: 90, demanded: &[], optional: &[] },
+            Command { key: "tail", aliases: &[], level: 91, demanded: &[], optional: &[Positional { names: &["target"], variadic: false }] },
+            Command { key: "upgrade", aliases: &[], level: 105, demanded: &[], optional: &[] },
+            Command { key: "login", aliases: &[], level: 61, demanded: &[], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some("Specify a command. Run with --help for usage."), max_msg: None }),
@@ -1221,20 +1221,21 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "token", aliases: &[], level: 25, demanded: &[], optional: &[] },
+            Command { key: "token", aliases: &[], level: 26, demanded: &[], optional: &[] },
             Command { key: "env", aliases: &[], level: 16, demanded: &[], optional: &[] },
             Command { key: "app", aliases: &[], level: 14, demanded: &[], optional: &[] },
             Command { key: "login", aliases: &[], level: 18, demanded: &[], optional: &[] },
-            Command { key: "tokens", aliases: &[], level: 26, demanded: &[], optional: &[] },
-            Command { key: "save", aliases: &[], level: 24, demanded: &[], optional: &[] },
+            Command { key: "tokens", aliases: &[], level: 27, demanded: &[], optional: &[] },
+            Command { key: "save", aliases: &[], level: 25, demanded: &[], optional: &[] },
             Command { key: "ls", aliases: &["list", "status"], level: 23, demanded: &[], optional: &[] },
-            Command { key: "use", aliases: &[], level: 27, demanded: &[Positional { names: &["name"], variadic: false }], optional: &[] },
+            Command { key: "readonly", aliases: &[], level: 24, demanded: &[Positional { names: &["name"], variadic: false }], optional: &[] },
+            Command { key: "use", aliases: &[], level: 28, demanded: &[Positional { names: &["name"], variadic: false }], optional: &[] },
             Command { key: "logout", aliases: &["rm", "remove"], level: 22, demanded: &[Positional { names: &["name"], variadic: false }], optional: &[] },
             Command { key: "cookie", aliases: &["chrome"], level: 15, demanded: &[], optional: &[] },
             Command { key: "firefox", aliases: &[], level: 17, demanded: &[], optional: &[] },
             Command { key: "$0", aliases: &[], level: 13, demanded: &[], optional: &[] },
         ],
-        default_command: Some(11),
+        default_command: Some(12),
         demand_command: None,
         conflicts: &[],
         populate_double_dash: false,
@@ -1452,6 +1453,25 @@ pub static LEVELS: &[Level] = &[
         conflicts: &[],
         populate_double_dash: false,
     },
+    // slack auth readonly
+    Level {
+        key: "auth readonly",
+        keys: &["version", "workspace", "w", "as-user", "help", "name", "off"],
+        alias: &[("workspace", &["w"]), ("help", &["h"]), ("name", &[])],
+        array: &[],
+        boolean: &["version", "as-user", "help", "off"],
+        string: &["workspace", "w", "name"],
+        number: &[],
+        defaults: &[("off", Lit::Bool(false))],
+        choices: &[],
+        demanded: &[("name", None)],
+        hidden: &[],
+        commands: &[],
+        default_command: None,
+        demand_command: None,
+        conflicts: &[],
+        populate_double_dash: false,
+    },
     // slack auth save
     Level {
         key: "auth save",
@@ -1542,11 +1562,11 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "ls", aliases: &["list"], level: 32, demanded: &[], optional: &[] },
-            Command { key: "get", aliases: &[], level: 30, demanded: &[Positional { names: &["channel"], variadic: false }], optional: &[] },
-            Command { key: "invite", aliases: &[], level: 31, demanded: &[Positional { names: &["channel"], variadic: false }, Positional { names: &["users"], variadic: true }], optional: &[] },
-            Command { key: "create", aliases: &["new"], level: 29, demanded: &[Positional { names: &["name"], variadic: false }], optional: &[] },
-            Command { key: "rename", aliases: &["mv"], level: 33, demanded: &[Positional { names: &["channel"], variadic: false }, Positional { names: &["new-name"], variadic: false }], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 33, demanded: &[], optional: &[] },
+            Command { key: "get", aliases: &[], level: 31, demanded: &[Positional { names: &["channel"], variadic: false }], optional: &[] },
+            Command { key: "invite", aliases: &[], level: 32, demanded: &[Positional { names: &["channel"], variadic: false }, Positional { names: &["users"], variadic: true }], optional: &[] },
+            Command { key: "create", aliases: &["new"], level: 30, demanded: &[Positional { names: &["name"], variadic: false }], optional: &[] },
+            Command { key: "rename", aliases: &["mv"], level: 34, demanded: &[Positional { names: &["channel"], variadic: false }, Positional { names: &["new-name"], variadic: false }], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some(""), max_msg: None }),
@@ -1738,11 +1758,11 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "ls", aliases: &["list"], level: 42, demanded: &[], optional: &[] },
-            Command { key: "new", aliases: &["save"], level: 43, demanded: &[Positional { names: &["channel"], variadic: false }], optional: &[Positional { names: &["text"], variadic: true }] },
-            Command { key: "get", aliases: &[], level: 41, demanded: &[Positional { names: &["id"], variadic: false }], optional: &[] },
-            Command { key: "edit", aliases: &["update"], level: 40, demanded: &[Positional { names: &["id"], variadic: false }], optional: &[Positional { names: &["text"], variadic: true }] },
-            Command { key: "delete", aliases: &["rm"], level: 39, demanded: &[Positional { names: &["id"], variadic: false }], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 43, demanded: &[], optional: &[] },
+            Command { key: "new", aliases: &["save"], level: 44, demanded: &[Positional { names: &["channel"], variadic: false }], optional: &[Positional { names: &["text"], variadic: true }] },
+            Command { key: "get", aliases: &[], level: 42, demanded: &[Positional { names: &["id"], variadic: false }], optional: &[] },
+            Command { key: "edit", aliases: &["update"], level: 41, demanded: &[Positional { names: &["id"], variadic: false }], optional: &[Positional { names: &["text"], variadic: true }] },
+            Command { key: "delete", aliases: &["rm"], level: 40, demanded: &[Positional { names: &["id"], variadic: false }], optional: &[] },
         ],
         default_command: Some(0),
         demand_command: None,
@@ -1896,7 +1916,7 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "ls", aliases: &["list"], level: 47, demanded: &[], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 48, demanded: &[], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some(""), max_msg: None }),
@@ -1936,9 +1956,9 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "ls", aliases: &["list"], level: 50, demanded: &[], optional: &[] },
-            Command { key: "listen", aliases: &[], level: 49, demanded: &[], optional: &[] },
-            Command { key: "nudge", aliases: &[], level: 51, demanded: &[], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 51, demanded: &[], optional: &[] },
+            Command { key: "listen", aliases: &[], level: 50, demanded: &[], optional: &[] },
+            Command { key: "nudge", aliases: &[], level: 52, demanded: &[], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some("inbox needs a subcommand: ls, listen, nudge"), max_msg: None }),
@@ -2054,11 +2074,11 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "create", aliases: &[], level: 57, demanded: &[Positional { names: &["name"], variadic: false }], optional: &[] },
-            Command { key: "add", aliases: &[], level: 56, demanded: &[Positional { names: &["list"], variadic: false }, Positional { names: &["text"], variadic: false }], optional: &[] },
-            Command { key: "set", aliases: &[], level: 58, demanded: &[Positional { names: &["list"], variadic: false }, Positional { names: &["row"], variadic: false }], optional: &[] },
-            Command { key: "share", aliases: &[], level: 59, demanded: &[Positional { names: &["list"], variadic: false }], optional: &[] },
-            Command { key: "$0", aliases: &[], level: 55, demanded: &[Positional { names: &["ref"], variadic: false }], optional: &[] },
+            Command { key: "create", aliases: &[], level: 58, demanded: &[Positional { names: &["name"], variadic: false }], optional: &[] },
+            Command { key: "add", aliases: &[], level: 57, demanded: &[Positional { names: &["list"], variadic: false }, Positional { names: &["text"], variadic: false }], optional: &[] },
+            Command { key: "set", aliases: &[], level: 59, demanded: &[Positional { names: &["list"], variadic: false }, Positional { names: &["row"], variadic: false }], optional: &[] },
+            Command { key: "share", aliases: &[], level: 60, demanded: &[Positional { names: &["list"], variadic: false }], optional: &[] },
+            Command { key: "$0", aliases: &[], level: 56, demanded: &[Positional { names: &["ref"], variadic: false }], optional: &[] },
         ],
         default_command: Some(4),
         demand_command: None,
@@ -2193,7 +2213,7 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "ls", aliases: &["list"], level: 62, demanded: &[], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 63, demanded: &[], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some("Specify a mytodo subcommand (ls)"), max_msg: None }),
@@ -2252,9 +2272,9 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "add", aliases: &[], level: 65, demanded: &[Positional { names: &["dest"], variadic: false }, Positional { names: &["message"], variadic: false }], optional: &[] },
-            Command { key: "ls", aliases: &["list"], level: 67, demanded: &[], optional: &[] },
-            Command { key: "flush", aliases: &[], level: 66, demanded: &[], optional: &[] },
+            Command { key: "add", aliases: &[], level: 66, demanded: &[Positional { names: &["dest"], variadic: false }, Positional { names: &["message"], variadic: false }], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 68, demanded: &[], optional: &[] },
+            Command { key: "flush", aliases: &[], level: 67, demanded: &[], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some("outbox needs a subcommand: add, ls, flush"), max_msg: None }),
@@ -2332,12 +2352,12 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "new", aliases: &[], level: 71, demanded: &[Positional { names: &["channel"], variadic: false }], optional: &[Positional { names: &["state"], variadic: false }, Positional { names: &["reason"], variadic: false }] },
-            Command { key: "set", aliases: &[], level: 74, demanded: &[Positional { names: &["board"], variadic: false }], optional: &[Positional { names: &["state"], variadic: false }, Positional { names: &["reason"], variadic: false }] },
-            Command { key: "note", aliases: &[], level: 72, demanded: &[Positional { names: &["board"], variadic: false }, Positional { names: &["reason"], variadic: false }], optional: &[] },
-            Command { key: "get", aliases: &["show"], level: 69, demanded: &[Positional { names: &["board"], variadic: false }], optional: &[] },
-            Command { key: "ls", aliases: &["list"], level: 70, demanded: &[Positional { names: &["channel"], variadic: false }], optional: &[] },
-            Command { key: "pin", aliases: &[], level: 73, demanded: &[Positional { names: &["board"], variadic: false }], optional: &[] },
+            Command { key: "new", aliases: &[], level: 72, demanded: &[Positional { names: &["channel"], variadic: false }], optional: &[Positional { names: &["state"], variadic: false }, Positional { names: &["reason"], variadic: false }] },
+            Command { key: "set", aliases: &[], level: 75, demanded: &[Positional { names: &["board"], variadic: false }], optional: &[Positional { names: &["state"], variadic: false }, Positional { names: &["reason"], variadic: false }] },
+            Command { key: "note", aliases: &[], level: 73, demanded: &[Positional { names: &["board"], variadic: false }, Positional { names: &["reason"], variadic: false }], optional: &[] },
+            Command { key: "get", aliases: &["show"], level: 70, demanded: &[Positional { names: &["board"], variadic: false }], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 71, demanded: &[Positional { names: &["channel"], variadic: false }], optional: &[] },
+            Command { key: "pin", aliases: &[], level: 74, demanded: &[Positional { names: &["board"], variadic: false }], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some("Pick one: ls | get | new | set | note"), max_msg: None }),
@@ -2529,8 +2549,8 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "init", aliases: &[], level: 80, demanded: &[], optional: &[Positional { names: &["dir"], variadic: false }] },
-            Command { key: "health", aliases: &[], level: 79, demanded: &[], optional: &[] },
+            Command { key: "init", aliases: &[], level: 81, demanded: &[], optional: &[Positional { names: &["dir"], variadic: false }] },
+            Command { key: "health", aliases: &[], level: 80, demanded: &[], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some("Specify a relay subcommand (init, health)"), max_msg: None }),
@@ -2608,9 +2628,9 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "send", aliases: &[], level: 85, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["message"], variadic: false }], optional: &[] },
-            Command { key: "ls", aliases: &["list"], level: 83, demanded: &[], optional: &[] },
-            Command { key: "rm", aliases: &[], level: 84, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["id"], variadic: false }], optional: &[] },
+            Command { key: "send", aliases: &[], level: 86, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["message"], variadic: false }], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 84, demanded: &[], optional: &[] },
+            Command { key: "rm", aliases: &[], level: 85, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["id"], variadic: false }], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some(""), max_msg: None }),
@@ -2821,10 +2841,10 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "ls", aliases: &["list"], level: 96, demanded: &[], optional: &[] },
-            Command { key: "set", aliases: &[], level: 97, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["state"], variadic: false }], optional: &[] },
-            Command { key: "flag", aliases: &[], level: 95, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["flag"], variadic: false }], optional: &[] },
-            Command { key: "doctor", aliases: &[], level: 94, demanded: &[], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 97, demanded: &[], optional: &[] },
+            Command { key: "set", aliases: &[], level: 98, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["state"], variadic: false }], optional: &[] },
+            Command { key: "flag", aliases: &[], level: 96, demanded: &[Positional { names: &["target"], variadic: false }, Positional { names: &["flag"], variadic: false }], optional: &[] },
+            Command { key: "doctor", aliases: &[], level: 95, demanded: &[], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some("Specify a todo subcommand (ls, set, flag, doctor)"), max_msg: None }),
@@ -2921,11 +2941,11 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "ls", aliases: &["list"], level: 102, demanded: &[], optional: &[] },
-            Command { key: "add", aliases: &[], level: 99, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
-            Command { key: "done", aliases: &["complete"], level: 100, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
-            Command { key: "edit", aliases: &[], level: 101, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
-            Command { key: "rm", aliases: &["remove", "delete"], level: 103, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 103, demanded: &[], optional: &[] },
+            Command { key: "add", aliases: &[], level: 100, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
+            Command { key: "done", aliases: &["complete"], level: 101, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
+            Command { key: "edit", aliases: &[], level: 102, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
+            Command { key: "rm", aliases: &["remove", "delete"], level: 104, demanded: &[Positional { names: &["target"], variadic: false }], optional: &[] },
         ],
         default_command: Some(0),
         demand_command: None,
@@ -3079,8 +3099,8 @@ pub static LEVELS: &[Level] = &[
         demanded: &[],
         hidden: &[],
         commands: &[
-            Command { key: "ls", aliases: &["list"], level: 108, demanded: &[], optional: &[] },
-            Command { key: "get", aliases: &[], level: 107, demanded: &[Positional { names: &["user"], variadic: false }], optional: &[] },
+            Command { key: "ls", aliases: &["list"], level: 109, demanded: &[], optional: &[] },
+            Command { key: "get", aliases: &[], level: 108, demanded: &[Positional { names: &["user"], variadic: false }], optional: &[] },
         ],
         default_command: None,
         demand_command: Some(DemandCommand { min: 1.0, max: f64::INFINITY, min_msg: Some(""), max_msg: None }),
@@ -3163,26 +3183,27 @@ pub const HELP: &[(&str, u16)] = &[
     ("alias who", 40),
     ("ask", 52),
     ("auth", 102),
-    ("auth $0", 117),
+    ("auth $0", 118),
     ("auth app", 105),
-    ("auth chrome", 115),
-    ("auth cookie", 115),
+    ("auth chrome", 116),
+    ("auth cookie", 116),
     ("auth env", 104),
-    ("auth firefox", 116),
+    ("auth firefox", 117),
     ("auth list", 112),
     ("auth login", 106),
     ("auth login $0", 109),
     ("auth login chrome", 107),
     ("auth login firefox", 108),
-    ("auth logout", 114),
+    ("auth logout", 115),
     ("auth ls", 112),
-    ("auth remove", 114),
-    ("auth rm", 114),
+    ("auth readonly", 113),
+    ("auth remove", 115),
+    ("auth rm", 115),
     ("auth save", 111),
     ("auth status", 112),
     ("auth token", 103),
     ("auth tokens", 110),
-    ("auth use", 113),
+    ("auth use", 114),
     ("ch", 18),
     ("ch create", 22),
     ("ch get", 20),
@@ -3242,7 +3263,7 @@ pub const HELP: &[(&str, u16)] = &[
     ("lists create", 83),
     ("lists set", 85),
     ("lists share", 86),
-    ("login", 125),
+    ("login", 126),
     ("msgs", 4),
     ("mytodo", 77),
     ("mytodo list", 78),
@@ -3265,9 +3286,9 @@ pub const HELP: &[(&str, u16)] = &[
     ("poll", 53),
     ("react", 70),
     ("read", 4),
-    ("relay", 118),
-    ("relay health", 120),
-    ("relay init", 119),
+    ("relay", 119),
+    ("relay health", 121),
+    ("relay init", 120),
     ("reply", 42),
     ("schedule", 56),
     ("schedule list", 58),
@@ -3277,8 +3298,8 @@ pub const HELP: &[(&str, u16)] = &[
     ("search", 31),
     ("send", 32),
     ("sent", 54),
-    ("stream", 122),
-    ("tail", 123),
+    ("stream", 123),
+    ("tail", 124),
     ("thread", 5),
     ("tick", 61),
     ("todo", 71),
@@ -3297,7 +3318,7 @@ pub const HELP: &[(&str, u16)] = &[
     ("todos ls", 91),
     ("todos remove", 95),
     ("todos rm", 95),
-    ("upgrade", 124),
+    ("upgrade", 125),
     ("upload", 79),
     ("user", 24),
     ("user get", 26),
@@ -3308,7 +3329,7 @@ pub const HELP: &[(&str, u16)] = &[
     ("usr list", 28),
     ("usr ls", 28),
     ("vote", 53),
-    ("watch", 121),
+    ("watch", 122),
 ];
 
 /// The paths whose page differs with the hidden options shown, and that page.
@@ -3524,53 +3545,55 @@ pub static PAGES: &[&[u16]] = &[
     // 101
     &[610,611,3,60,604,62,3,47,48,49,50,51,52,49,53,49,612,51,3],
     // 102
-    &[613,614,3,1,615,3,616,3,617,3,618,3,619,3,620,3,621,622,623,3,624,625,626,627,628,3,3,47,48,49,50,51,52,49,53,49,3],
+    &[613,614,3,1,615,3,616,3,617,3,618,3,619,3,620,3,621,622,623,3,624,3,625,626,627,628,629,3,3,47,48,49,50,51,52,49,53,49,3],
     // 103
-    &[629,630,3,47,48,49,50,51,52,49,53,49,631,51,632,51,3],
+    &[630,631,3,47,48,49,50,51,52,49,53,49,632,51,633,51,3],
     // 104
-    &[633,634,3,47,48,49,50,51,52,49,53,49,3],
+    &[634,635,3,47,48,49,50,51,52,49,53,49,3],
     // 105
-    &[635,636,3,47,48,49,50,51,52,49,53,49,637,49,3],
+    &[636,637,3,47,48,49,50,51,52,49,53,49,638,49,3],
     // 106
-    &[638,639,3,1,640,3,641,3,3,47,642,49,643,51,644,49,645,49,646,51,647,51,648,76,649,76,650,76,651,76,652,76,3],
+    &[639,640,3,1,641,3,642,3,3,47,643,49,644,51,645,49,646,49,647,51,648,51,649,76,650,76,651,76,652,76,653,76,3],
     // 107
-    &[653,654,3,47,642,49,643,51,644,49,645,49,646,51,647,51,648,76,649,76,650,76,651,76,652,76,655,51,3],
+    &[654,655,3,47,643,49,644,51,645,49,646,49,647,51,648,51,649,76,650,76,651,76,652,76,653,76,656,51,3],
     // 108
-    &[656,657,3,47,65,49,658,51,67,49,68,49,659,51,660,51,661,76,662,76,663,76,664,76,665,76,3],
+    &[657,658,3,47,65,49,659,51,67,49,68,49,660,51,661,51,662,76,663,76,664,76,665,76,666,76,3],
     // 109
-    &[666,3,47,642,49,643,51,644,49,645,49,646,51,647,51,648,76,649,76,650,76,651,76,652,76,3],
+    &[667,3,47,643,49,644,51,645,49,646,49,647,51,648,51,649,76,650,76,651,76,652,76,653,76,3],
     // 110
-    &[667,668,3,47,65,49,669,51,67,49,68,49,3],
+    &[668,669,3,47,65,49,670,51,67,49,68,49,3],
     // 111
-    &[670,671,3,47,65,49,669,51,67,49,68,49,672,62,3],
+    &[671,672,3,47,65,49,670,51,67,49,68,49,673,62,3],
     // 112
-    &[673,674,3,47,48,49,50,51,52,49,53,49,3],
+    &[674,675,3,47,48,49,50,51,52,49,53,49,3],
     // 113
-    &[675,676,3,60,230,62,3,47,48,49,50,51,52,49,53,49,677,76,3],
+    &[676,677,3,60,230,62,3,47,48,49,50,51,52,49,53,49,678,76,3],
     // 114
-    &[678,679,3,60,230,62,3,47,48,49,50,51,52,49,53,49,3],
+    &[679,680,3,60,230,62,3,47,48,49,50,51,52,49,53,49,681,76,3],
     // 115
-    &[680,681,3,47,65,49,658,51,67,49,68,49,682,51,661,76,3],
+    &[682,683,3,60,230,62,3,47,48,49,50,51,52,49,53,49,3],
     // 116
-    &[683,684,3,47,65,49,658,51,67,49,68,49,661,76,3],
+    &[684,685,3,47,65,49,659,51,67,49,68,49,686,51,662,76,3],
     // 117
-    &[685,3,47,48,49,50,51,52,49,53,49,3],
+    &[687,688,3,47,65,49,659,51,67,49,68,49,662,76,3],
     // 118
-    &[686,687,3,1,688,3,689,3,3,47,48,49,50,51,52,49,53,49,3],
+    &[689,3,47,48,49,50,51,52,49,53,49,3],
     // 119
-    &[690,691,3,60,692,693,3,47,48,49,50,51,52,49,53,49,694,51,695,76,696,51,3],
+    &[690,691,3,1,692,3,693,3,3,47,48,49,50,51,52,49,53,49,3],
     // 120
-    &[697,698,3,47,48,49,50,51,52,49,53,49,699,51,700,51,3],
+    &[694,695,3,60,696,697,3,47,48,49,50,51,52,49,53,49,698,51,699,76,700,51,3],
     // 121
-    &[701,702,3,60,703,62,3,47,48,49,50,51,52,49,53,49,704,705,706,707,708,51,709,76,3],
+    &[701,702,3,47,48,49,50,51,52,49,53,49,703,51,704,51,3],
     // 122
-    &[710,711,3,47,65,49,66,51,712,76,68,49,713,62,714,76,715,269,716,269,717,76,718,76,719,51,720,721,722,723,724,51,725,726,727,728,729,51,730,194,731,732,733,76,734,76,3],
+    &[705,706,3,60,707,62,3,47,48,49,50,51,52,49,53,49,708,709,710,711,712,51,713,76,3],
     // 123
-    &[735,736,3,60,737,51,3,47,738,49,739,51,740,49,741,49,742,51,743,51,744,51,745,76,746,747,748,51,749,76,750,194,3],
+    &[714,715,3,47,65,49,66,51,716,76,68,49,717,62,718,76,719,269,720,269,721,76,722,76,723,51,724,725,726,727,728,51,729,730,731,732,733,51,734,194,735,736,737,76,738,76,3],
     // 124
-    &[751,752,3,47,48,49,50,51,52,49,53,49,753,76,754,51,3],
+    &[739,740,3,60,741,51,3,47,742,49,743,51,744,49,745,49,746,51,747,51,748,51,749,76,750,751,752,51,753,76,754,194,3],
     // 125
-    &[755,3,47,642,49,643,51,644,49,645,49,756,51,757,51,758,76,759,76,760,76,761,76,762,76,3],
+    &[755,756,3,47,48,49,50,51,52,49,53,49,757,76,758,51,3],
+    // 126
+    &[759,3,47,643,49,644,51,645,49,646,49,760,51,761,51,762,76,763,76,764,76,765,76,766,76,3],
 ];
 
 pub static ROWS: &[Row] = &[
@@ -4805,300 +4828,308 @@ pub static ROWS: &[Row] = &[
     // 614
     Row { span: false, args: &[Arg::Col(Col { text: "Authentication and workspace management", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 615
-    Row { span: true, args: &[Arg::Col(Col { text: "slack auth token", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Print the active token (or save one with --token)", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth token", padding: Some([0, 2, 0, 2]), width: Some(30), right: false }), Arg::Col(Col { text: "Print the active token (or save one with --token)", padding: None, width: None, right: false })] },
     // 616
-    Row { span: true, args: &[Arg::Col(Col { text: "slack auth env", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Print active workspace credentials in dotenv format", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth env", padding: Some([0, 2, 0, 2]), width: Some(30), right: false }), Arg::Col(Col { text: "Print active workspace credentials in dotenv format", padding: None, width: None, right: false })] },
     // 617
-    Row { span: true, args: &[Arg::Col(Col { text: "slack auth app", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Create a new Slack app and obtain a token (guided wizard)", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth app", padding: Some([0, 2, 0, 2]), width: Some(30), right: false }), Arg::Col(Col { text: "Create a new Slack app and obtain a token (guided wizard)", padding: None, width: None, right: false })] },
     // 618
-    Row { span: true, args: &[Arg::Col(Col { text: "slack auth login", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Log in: interactive wizard, or a source (chrome, firefox)", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth login", padding: Some([0, 2, 0, 2]), width: Some(30), right: false }), Arg::Col(Col { text: "Log in: interactive wizard, or a source (chrome, firefox)", padding: None, width: None, right: false })] },
     // 619
-    Row { span: true, args: &[Arg::Col(Col { text: "slack auth tokens", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Print the selected credentials as dotenv assignments", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth tokens", padding: Some([0, 2, 0, 2]), width: Some(30), right: false }), Arg::Col(Col { text: "Print the selected credentials as dotenv assignments", padding: None, width: None, right: false })] },
     // 620
-    Row { span: true, args: &[Arg::Col(Col { text: "slack auth save", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Save the active profile token and cookie to an env file", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth save", padding: Some([0, 2, 0, 2]), width: Some(30), right: false }), Arg::Col(Col { text: "Save the active profile token and cookie to an env file", padding: None, width: None, right: false })] },
     // 621
-    Row { span: true, args: &[Arg::Col(Col { text: "slack auth ls", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Show auth status", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth ls", padding: Some([0, 2, 0, 2]), width: Some(30), right: false }), Arg::Col(Col { text: "Show auth status", padding: None, width: None, right: false })] },
     // 622
     Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} list, status]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
     // 623
-    Row { span: true, args: &[Arg::Col(Col { text: "slack auth use <name>", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Switch active workspace", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth readonly <name>", padding: Some([0, 2, 0, 2]), width: Some(30), right: false }), Arg::Col(Col { text: "Mark a workspace read-only: every write to it is refused (--off allows writes again)", padding: None, width: None, right: false })] },
     // 624
-    Row { span: true, args: &[Arg::Col(Col { text: "slack auth logout <name>", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Remove a workspace", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth use <name>", padding: Some([0, 2, 0, 2]), width: Some(30), right: false }), Arg::Col(Col { text: "Switch active workspace", padding: None, width: None, right: false })] },
     // 625
-    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} rm, remove]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth logout <name>", padding: Some([0, 2, 0, 2]), width: Some(30), right: false }), Arg::Col(Col { text: "Remove a workspace", padding: None, width: None, right: false })] },
     // 626
-    Row { span: true, args: &[Arg::Col(Col { text: "slack auth cookie", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Attach a Chrome xoxd cookie to a workspace (macOS/Linux/Windows). To import workspaces, use: slack auth login chrome", padding: None, width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} rm, remove]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
     // 627
-    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} chrome]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth cookie", padding: Some([0, 2, 0, 2]), width: Some(30), right: false }), Arg::Col(Col { text: "Attach a Chrome xoxd cookie to a workspace (macOS/Linux/Windows). To import workspaces, use: slack auth login chrome", padding: None, width: None, right: false })] },
     // 628
-    Row { span: true, args: &[Arg::Col(Col { text: "slack auth firefox", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Attach Firefox browser xoxd cookie to a workspace (all platforms)", padding: None, width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}aliases:\u{e001} chrome]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
     // 629
-    Row { span: false, args: &[Arg::Col(Col { text: "slack auth token", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth firefox", padding: Some([0, 2, 0, 2]), width: Some(30), right: false }), Arg::Col(Col { text: "Attach Firefox browser xoxd cookie to a workspace (all platforms)", padding: None, width: None, right: false })] },
     // 630
-    Row { span: false, args: &[Arg::Col(Col { text: "Print the active token (or save one with --token)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth token", padding: None, width: None, right: false })] },
     // 631
-    Row { span: true, args: &[Arg::Col(Col { text: "--token", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Token to save directly (non-interactive)")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Print the active token (or save one with --token)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 632
-    Row { span: true, args: &[Arg::Col(Col { text: "--name", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Workspace name (used with --token)")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--token", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Token to save directly (non-interactive)")] },
     // 633
-    Row { span: false, args: &[Arg::Col(Col { text: "slack auth env", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--name", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Workspace name (used with --token)")] },
     // 634
-    Row { span: false, args: &[Arg::Col(Col { text: "Print active workspace credentials in dotenv format", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth env", padding: None, width: None, right: false })] },
     // 635
-    Row { span: false, args: &[Arg::Col(Col { text: "slack auth app", padding: None, width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Print active workspace credentials in dotenv format", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 636
-    Row { span: false, args: &[Arg::Col(Col { text: "Create a new Slack app and obtain a token (guided wizard)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth app", padding: None, width: None, right: false })] },
     // 637
-    Row { span: true, args: &[Arg::Col(Col { text: "--bot", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Create a bot token (xoxb-) instead of user (xoxp-)")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Create a new Slack app and obtain a token (guided wizard)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 638
-    Row { span: false, args: &[Arg::Col(Col { text: "slack auth login", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--bot", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Create a bot token (xoxb-) instead of user (xoxp-)")] },
     // 639
-    Row { span: false, args: &[Arg::Col(Col { text: "Log in: interactive wizard, or a source (chrome, firefox)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth login", padding: None, width: None, right: false })] },
     // 640
-    Row { span: true, args: &[Arg::Col(Col { text: "slack auth login chrome", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Import workspaces from Chrome, grouped by account (all platforms)", padding: None, width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Log in: interactive wizard, or a source (chrome, firefox)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 641
-    Row { span: true, args: &[Arg::Col(Col { text: "slack auth login firefox", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Import the xoxd cookie from Firefox into a workspace", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth login chrome", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Import workspaces from Chrome, grouped by account (all platforms)", padding: None, width: None, right: false })] },
     // 642
-    Row { span: true, args: &[Arg::Col(Col { text: "--version", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("\u{e000}Show version number\u{e001}")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "slack auth login firefox", padding: Some([0, 2, 0, 2]), width: Some(28), right: false }), Arg::Col(Col { text: "Import the xoxd cookie from Firefox into a workspace", padding: None, width: None, right: false })] },
     // 643
-    Row { span: true, args: &[Arg::Col(Col { text: "-w, --workspace", padding: Some([0, 2, 0, 2]), width: Some(22), right: false }), Arg::Str("Workspace name")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--version", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("\u{e000}Show version number\u{e001}")] },
     // 644
-    Row { span: true, args: &[Arg::Col(Col { text: "--as-user", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Act as the user session on purpose (not accepted for writes from inside an agent: name the person with slack @<who>)")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "-w, --workspace", padding: Some([0, 2, 0, 2]), width: Some(22), right: false }), Arg::Str("Workspace name")] },
     // 645
-    Row { span: true, args: &[Arg::Col(Col { text: "-h, --help", padding: Some([0, 2, 0, 2]), width: Some(22), right: false }), Arg::Str("\u{e000}Show help\u{e001}")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-user", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Act as the user session on purpose (not accepted for writes from inside an agent: name the person with slack @<who>)")] },
     // 646
-    Row { span: true, args: &[Arg::Col(Col { text: "--token", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Token to save directly (non-interactive)")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "-h, --help", padding: Some([0, 2, 0, 2]), width: Some(22), right: false }), Arg::Str("\u{e000}Show help\u{e001}")] },
     // 647
-    Row { span: true, args: &[Arg::Col(Col { text: "--name", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Workspace name (used with --token)")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--token", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Token to save directly (non-interactive)")] },
     // 648
-    Row { span: true, args: &[Arg::Col(Col { text: "--yes", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Allow reading browser profiles without a confirmation prompt")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--name", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Workspace name (used with --token)")] },
     // 649
-    Row { span: true, args: &[Arg::Col(Col { text: "--from-desktop", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Import the Slack Desktop token without scanning a browser")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--yes", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Allow reading browser profiles without a confirmation prompt")] },
     // 650
-    Row { span: true, args: &[Arg::Col(Col { text: "--from-chrome", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Import the desktop token and Chrome cookie")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-desktop", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Import the Slack Desktop token without scanning a browser")] },
     // 651
-    Row { span: true, args: &[Arg::Col(Col { text: "--from-firefox", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Import the desktop token and Firefox cookie")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-chrome", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Import the desktop token and Chrome cookie")] },
     // 652
-    Row { span: true, args: &[Arg::Col(Col { text: "--from-all", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Import the desktop token and scan Chrome and Firefox")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-firefox", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Import the desktop token and Firefox cookie")] },
     // 653
-    Row { span: false, args: &[Arg::Col(Col { text: "slack auth login chrome", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-all", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("Import the desktop token and scan Chrome and Firefox")] },
     // 654
-    Row { span: false, args: &[Arg::Col(Col { text: "Import workspaces from Chrome, grouped by account (all platforms)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth login chrome", padding: None, width: None, right: false })] },
     // 655
-    Row { span: true, args: &[Arg::Col(Col { text: "-p, --profile", padding: Some([0, 2, 0, 2]), width: Some(22), right: false }), Arg::Str(r#"Chrome profile email or dir (e.g. "you@example.com" or "Profile 3")"#)] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Import workspaces from Chrome, grouped by account (all platforms)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 656
-    Row { span: false, args: &[Arg::Col(Col { text: "slack auth login firefox", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "-p, --profile", padding: Some([0, 2, 0, 2]), width: Some(22), right: false }), Arg::Str(r#"Chrome profile email or dir (e.g. "you@example.com" or "Profile 3")"#)] },
     // 657
-    Row { span: false, args: &[Arg::Col(Col { text: "Import the xoxd cookie from Firefox into a workspace", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth login firefox", padding: None, width: None, right: false })] },
     // 658
-    Row { span: true, args: &[Arg::Col(Col { text: "-w, -w, --workspace", padding: Some([0, 2, 0, 2]), width: Some(23), right: false }), Arg::Str("Workspace name to update (default: active)")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Import the xoxd cookie from Firefox into a workspace", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 659
-    Row { span: true, args: &[Arg::Col(Col { text: "--token", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Token to save directly (non-interactive)")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "-w, -w, --workspace", padding: Some([0, 2, 0, 2]), width: Some(23), right: false }), Arg::Str("Workspace name to update (default: active)")] },
     // 660
-    Row { span: true, args: &[Arg::Col(Col { text: "--name", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Workspace name (used with --token)")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--token", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Token to save directly (non-interactive)")] },
     // 661
-    Row { span: true, args: &[Arg::Col(Col { text: "--yes", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Allow reading browser profiles without a confirmation prompt")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--name", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Workspace name (used with --token)")] },
     // 662
-    Row { span: true, args: &[Arg::Col(Col { text: "--from-desktop", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Import the Slack Desktop token without scanning a browser")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--yes", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Allow reading browser profiles without a confirmation prompt")] },
     // 663
-    Row { span: true, args: &[Arg::Col(Col { text: "--from-chrome", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Import the desktop token and Chrome cookie")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-desktop", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Import the Slack Desktop token without scanning a browser")] },
     // 664
-    Row { span: true, args: &[Arg::Col(Col { text: "--from-firefox", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Import the desktop token and Firefox cookie")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-chrome", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Import the desktop token and Chrome cookie")] },
     // 665
-    Row { span: true, args: &[Arg::Col(Col { text: "--from-all", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Import the desktop token and scan Chrome and Firefox")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-firefox", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Import the desktop token and Firefox cookie")] },
     // 666
-    Row { span: false, args: &[Arg::Col(Col { text: "slack auth login ", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-all", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Import the desktop token and scan Chrome and Firefox")] },
     // 667
-    Row { span: false, args: &[Arg::Col(Col { text: "slack auth tokens", padding: None, width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth login ", padding: None, width: None, right: false })] },
     // 668
-    Row { span: false, args: &[Arg::Col(Col { text: "Print the selected credentials as dotenv assignments", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth tokens", padding: None, width: None, right: false })] },
     // 669
-    Row { span: true, args: &[Arg::Col(Col { text: "-w, -w, --workspace", padding: Some([0, 2, 0, 2]), width: Some(23), right: false }), Arg::Str("Workspace name (default: active)")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Print the selected credentials as dotenv assignments", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 670
-    Row { span: false, args: &[Arg::Col(Col { text: "slack auth save", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "-w, -w, --workspace", padding: Some([0, 2, 0, 2]), width: Some(23), right: false }), Arg::Str("Workspace name (default: active)")] },
     // 671
-    Row { span: false, args: &[Arg::Col(Col { text: "Save the active profile token and cookie to an env file", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth save", padding: None, width: None, right: false })] },
     // 672
-    Row { span: true, args: &[Arg::Col(Col { text: "--envfile", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Destination env file (e.g. ./.env.local)")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Save the active profile token and cookie to an env file", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 673
-    Row { span: false, args: &[Arg::Col(Col { text: "slack auth ls", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--envfile", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Destination env file (e.g. ./.env.local)")] },
     // 674
-    Row { span: false, args: &[Arg::Col(Col { text: "Show auth status", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth ls", padding: None, width: None, right: false })] },
     // 675
-    Row { span: false, args: &[Arg::Col(Col { text: "slack auth use <name>", padding: None, width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Show auth status", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 676
-    Row { span: false, args: &[Arg::Col(Col { text: "Switch active workspace", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth readonly <name>", padding: None, width: None, right: false })] },
     // 677
-    Row { span: true, args: &[Arg::Col(Col { text: "-g", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("Write global lockfile (~/.slack-cli/workspace)")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Mark a workspace read-only: every write to it is refused (--off allows writes again)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 678
-    Row { span: false, args: &[Arg::Col(Col { text: "slack auth logout <name>", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--off", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Clear the flag: allow writes again")] },
     // 679
-    Row { span: false, args: &[Arg::Col(Col { text: "Remove a workspace", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth use <name>", padding: None, width: None, right: false })] },
     // 680
-    Row { span: false, args: &[Arg::Col(Col { text: "slack auth cookie", padding: None, width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Switch active workspace", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 681
-    Row { span: false, args: &[Arg::Col(Col { text: "Attach a Chrome xoxd cookie to a workspace (macOS/Linux/Windows). To import workspaces, use: slack auth login chrome", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "-g", padding: Some([0, 2, 0, 2]), width: Some(19), right: false }), Arg::Str("Write global lockfile (~/.slack-cli/workspace)")] },
     // 682
-    Row { span: true, args: &[Arg::Col(Col { text: "-p, --profile", padding: Some([0, 2, 0, 2]), width: Some(23), right: false }), Arg::Str("Chrome profile email or dir (Windows, when several have a session)")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth logout <name>", padding: None, width: None, right: false })] },
     // 683
-    Row { span: false, args: &[Arg::Col(Col { text: "slack auth firefox", padding: None, width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Remove a workspace", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 684
-    Row { span: false, args: &[Arg::Col(Col { text: "Attach Firefox browser xoxd cookie to a workspace (all platforms)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth cookie", padding: None, width: None, right: false })] },
     // 685
-    Row { span: false, args: &[Arg::Col(Col { text: "slack auth ", padding: None, width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Attach a Chrome xoxd cookie to a workspace (macOS/Linux/Windows). To import workspaces, use: slack auth login chrome", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 686
-    Row { span: false, args: &[Arg::Col(Col { text: "slack relay", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "-p, --profile", padding: Some([0, 2, 0, 2]), width: Some(23), right: false }), Arg::Str("Chrome profile email or dir (Windows, when several have a session)")] },
     // 687
-    Row { span: false, args: &[Arg::Col(Col { text: "Set up / check the real-time relay for `slack stream` (a Cloudflare Worker)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth firefox", padding: None, width: None, right: false })] },
     // 688
-    Row { span: true, args: &[Arg::Col(Col { text: "slack relay init [dir]", padding: Some([0, 2, 0, 2]), width: Some(26), right: false }), Arg::Col(Col { text: "Scaffold a deployable relay Worker folder (local files only; prints a fresh RELAY_TOKEN and the next steps)", padding: None, width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Attach Firefox browser xoxd cookie to a workspace (all platforms)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 689
-    Row { span: true, args: &[Arg::Col(Col { text: "slack relay health", padding: Some([0, 2, 0, 2]), width: Some(26), right: false }), Arg::Col(Col { text: "GET /health on the relay (SLACK_RELAY_URL / SLACK_RELAY_TOKEN); exit 0 = ok", padding: None, width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack auth ", padding: None, width: None, right: false })] },
     // 690
-    Row { span: false, args: &[Arg::Col(Col { text: "slack relay init [dir]", padding: None, width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack relay", padding: None, width: None, right: false })] },
     // 691
-    Row { span: false, args: &[Arg::Col(Col { text: "Scaffold a deployable relay Worker folder (local files only; prints a fresh RELAY_TOKEN and the next steps)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Set up / check the real-time relay for `slack stream` (a Cloudflare Worker)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 692
-    Row { span: true, args: &[Arg::Col(Col { text: "dir", padding: Some([0, 2, 0, 2]), width: Some(7), right: false }), Arg::Str("Folder to create")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "slack relay init [dir]", padding: Some([0, 2, 0, 2]), width: Some(26), right: false }), Arg::Col(Col { text: "Scaffold a deployable relay Worker folder (local files only; prints a fresh RELAY_TOKEN and the next steps)", padding: None, width: None, right: false })] },
     // 693
-    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"slack-hub-relay\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "slack relay health", padding: Some([0, 2, 0, 2]), width: Some(26), right: false }), Arg::Col(Col { text: "GET /health on the relay (SLACK_RELAY_URL / SLACK_RELAY_TOKEN); exit 0 = ok", padding: None, width: None, right: false })] },
     // 694
-    Row { span: true, args: &[Arg::Col(Col { text: "--name", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Worker name (default: the folder's name)")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack relay init [dir]", padding: None, width: None, right: false })] },
     // 695
-    Row { span: true, args: &[Arg::Col(Col { text: "--force", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Overwrite files that already exist")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Scaffold a deployable relay Worker folder (local files only; prints a fresh RELAY_TOKEN and the next steps)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 696
-    Row { span: true, args: &[Arg::Col(Col { text: "--slack-hub", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("slack-hub dependency spec (default: this CLI's version), e.g. latest or file:../slack-hub")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "dir", padding: Some([0, 2, 0, 2]), width: Some(7), right: false }), Arg::Str("Folder to create")] },
     // 697
-    Row { span: false, args: &[Arg::Col(Col { text: "slack relay health", padding: None, width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"slack-hub-relay\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
     // 698
-    Row { span: false, args: &[Arg::Col(Col { text: "GET /health on the relay (SLACK_RELAY_URL / SLACK_RELAY_TOKEN); exit 0 = ok", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--name", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Worker name (default: the folder's name)")] },
     // 699
-    Row { span: true, args: &[Arg::Col(Col { text: "--url", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Relay URL (default: $SLACK_RELAY_URL)")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--force", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Overwrite files that already exist")] },
     // 700
-    Row { span: true, args: &[Arg::Col(Col { text: "--token", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Relay token (default: $SLACK_RELAY_TOKEN)")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--slack-hub", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("slack-hub dependency spec (default: this CLI's version), e.g. latest or file:../slack-hub")] },
     // 701
-    Row { span: false, args: &[Arg::Col(Col { text: "slack watch <target>", padding: None, width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack relay health", padding: None, width: None, right: false })] },
     // 702
-    Row { span: false, args: &[Arg::Col(Col { text: "Watch new messages in one Slack thread or existing DM", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "GET /health on the relay (SLACK_RELAY_URL / SLACK_RELAY_TOKEN); exit 0 = ok", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 703
-    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("Thread permalink, #channel:<ts>, or existing DM (e.g. @alice or D…)")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--url", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Relay URL (default: $SLACK_RELAY_URL)")] },
     // 704
-    Row { span: true, args: &[Arg::Col(Col { text: "--filter", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Regex matched against message text")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--token", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Relay token (default: $SLACK_RELAY_TOKEN)")] },
     // 705
-    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack watch <target>", padding: None, width: None, right: false })] },
     // 706
-    Row { span: true, args: &[Arg::Col(Col { text: "--format", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Output format")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Watch new messages in one Slack thread or existing DM", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 707
-    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}choices:\u{e001} \"jsonl\", \"text\"] [\u{e000}default:\u{e001} \"jsonl\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("Thread permalink, #channel:<ts>, or existing DM (e.g. @alice or D…)")] },
     // 708
-    Row { span: true, args: &[Arg::Col(Col { text: "--since", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Replay from this long ago (e.g. 30m)")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--filter", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Regex matched against message text")] },
     // 709
-    Row { span: true, args: &[Arg::Col(Col { text: "--once", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Scan once and exit (2 if there are no matches)")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
     // 710
-    Row { span: false, args: &[Arg::Col(Col { text: "slack stream", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--format", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Output format")] },
     // 711
-    Row { span: false, args: &[Arg::Col(Col { text: "Print every new message matching --grep, across all channels the identity is in (threads included); resumable", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}choices:\u{e001} \"jsonl\", \"text\"] [\u{e000}default:\u{e001} \"jsonl\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
     // 712
-    Row { span: true, args: &[Arg::Col(Col { text: "--as-user", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Stream as the user identity (sees the user's DMs) instead of the bot")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--since", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Replay from this long ago (e.g. 30m)")] },
     // 713
-    Row { span: true, args: &[Arg::Col(Col { text: "-e, --grep", padding: Some([0, 2, 0, 2]), width: Some(23), right: false }), Arg::Str("Regex matched against each message's text (raw, e.g. <@U00000001>). Non-matching messages are never printed or logged")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--once", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Scan once and exit (2 if there are no matches)")] },
     // 714
-    Row { span: true, args: &[Arg::Col(Col { text: "-i, --ignore-case", padding: Some([0, 2, 0, 2]), width: Some(23), right: false }), Arg::Str("Case-insensitive --grep")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack stream", padding: None, width: None, right: false })] },
     // 715
-    Row { span: true, args: &[Arg::Col(Col { text: "--channel", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Only these channels (#name, id or permalink); repeatable")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Print every new message matching --grep, across all channels the identity is in (threads included); resumable", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 716
-    Row { span: true, args: &[Arg::Col(Col { text: "--replies-to", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Also print replies in threads this id started or replied in (user U…/bot B…; `self` = the streaming identity), --grep or not; repeatable")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-user", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Stream as the user identity (sees the user's DMs) instead of the bot")] },
     // 717
-    Row { span: true, args: &[Arg::Col(Col { text: "--json", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("One JSON object per match: type, channel{id,name}, ts, thread_ts, user{id,name}, text, permalink, match (grep | replies-to)")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "-e, --grep", padding: Some([0, 2, 0, 2]), width: Some(23), right: false }), Arg::Str("Regex matched against each message's text (raw, e.g. <@U00000001>). Non-matching messages are never printed or logged")] },
     // 718
-    Row { span: true, args: &[Arg::Col(Col { text: "--once", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Scan once from the saved cursor (or --since) and exit: 0 = matches printed, 2 = none, 3 = failure")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "-i, --ignore-case", padding: Some([0, 2, 0, 2]), width: Some(23), right: false }), Arg::Str("Case-insensitive --grep")] },
     // 719
-    Row { span: true, args: &[Arg::Col(Col { text: "--since", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Replay from this long ago (e.g. 30m, 2h), ignoring the saved cursor")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--channel", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Only these channels (#name, id or permalink); repeatable")] },
     // 720
-    Row { span: true, args: &[Arg::Col(Col { text: "--interval", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Poll interval (e.g. 30s, 2m)")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--replies-to", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Also print replies in threads this id started or replied in (user U…/bot B…; `self` = the streaming identity), --grep or not; repeatable")] },
     // 721
-    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"45s\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--json", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("One JSON object per match: type, channel{id,name}, ts, thread_ts, user{id,name}, text, permalink, match (grep | replies-to)")] },
     // 722
-    Row { span: true, args: &[Arg::Col(Col { text: "--thread-window", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Watch replies in threads whose parent is at most this old")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--once", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Scan once from the saved cursor (or --since) and exit: 0 = matches printed, 2 = none, 3 = failure")] },
     // 723
-    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"3d\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--since", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Replay from this long ago (e.g. 30m, 2h), ignoring the saved cursor")] },
     // 724
-    Row { span: true, args: &[Arg::Col(Col { text: "--threads-file", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Poll registered threads at any age; reload a file of CHANNEL_ID:THREAD_TS lines on each poll")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--interval", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Poll interval (e.g. 30s, 2m)")] },
     // 725
-    Row { span: true, args: &[Arg::Col(Col { text: "--thread-scan", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Polling: re-read each channel's whole --thread-window this often (cycles in between read only what is new)")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"45s\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
     // 726
-    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"3m\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--thread-window", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Watch replies in threads whose parent is at most this old")] },
     // 727
-    Row { span: true, args: &[Arg::Col(Col { text: "--calls-per-min", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Polling: pace conversations.history/replies to this many calls per minute (0 = unpaced)")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"3d\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
     // 728
-    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}number\u{e001}] [\u{e000}default:\u{e001} 40]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--threads-file", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Poll registered threads at any age; reload a file of CHANNEL_ID:THREAD_TS lines on each poll")] },
     // 729
-    Row { span: true, args: &[Arg::Col(Col { text: "--state", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Cursor file (default: one per identity+grep+channels under $XDG_STATE_HOME/slack-hub/stream/)")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--thread-scan", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Polling: re-read each channel's whole --thread-window this often (cycles in between read only what is new)")] },
     // 730
-    Row { span: true, args: &[Arg::Col(Col { text: "--relay", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Use the doorbell relay (`slack relay init`) when SLACK_RELAY_URL and SLACK_RELAY_TOKEN are set; --no-relay polls only")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"3m\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
     // 731
-    Row { span: true, args: &[Arg::Col(Col { text: "--reconcile", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("While the relay is connected, poll this rarely as a safety net")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--calls-per-min", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Polling: pace conversations.history/replies to this many calls per minute (0 = unpaced)")] },
     // 732
-    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"5m\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}number\u{e001}] [\u{e000}default:\u{e001} 40]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
     // 733
-    Row { span: true, args: &[Arg::Col(Col { text: "--inbox", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Also write each match into the inbox/ of every .slack-hub/ that subscribes its thread (redacted, text-only)")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--state", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Cursor file (default: one per identity+grep+channels under $XDG_STATE_HOME/slack-hub/stream/)")] },
     // 734
-    Row { span: true, args: &[Arg::Col(Col { text: "--reactions", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str(r#"Relay only: also print reaction_added bells as {type: "reaction", channel, ts, user} (the emoji: reactions.get)"#)] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--relay", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Use the doorbell relay (`slack relay init`) when SLACK_RELAY_URL and SLACK_RELAY_TOKEN are set; --no-relay polls only")] },
     // 735
-    Row { span: false, args: &[Arg::Col(Col { text: "slack tail [target]", padding: None, width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--reconcile", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("While the relay is connected, poll this rarely as a safety net")] },
     // 736
-    Row { span: false, args: &[Arg::Col(Col { text: "Stream new messages in real time (like tail -f)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}string\u{e001}] [\u{e000}default:\u{e001} \"5m\"]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
     // 737
-    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("#channel or @user to follow")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--inbox", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str("Also write each match into the inbox/ of every .slack-hub/ that subscribes its thread (redacted, text-only)")] },
     // 738
-    Row { span: true, args: &[Arg::Col(Col { text: "--version", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("\u{e000}Show version number\u{e001}")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--reactions", padding: Some([0, 2, 0, 6]), width: Some(23), right: false }), Arg::Str(r#"Relay only: also print reaction_added bells as {type: "reaction", channel, ts, user} (the emoji: reactions.get)"#)] },
     // 739
-    Row { span: true, args: &[Arg::Col(Col { text: "-w, --workspace", padding: Some([0, 2, 0, 2]), width: Some(25), right: false }), Arg::Str("Workspace name")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack tail [target]", padding: None, width: None, right: false })] },
     // 740
-    Row { span: true, args: &[Arg::Col(Col { text: "--as-user", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Act as the user session on purpose (not accepted for writes from inside an agent: name the person with slack @<who>)")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Stream new messages in real time (like tail -f)", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 741
-    Row { span: true, args: &[Arg::Col(Col { text: "-h, --help", padding: Some([0, 2, 0, 2]), width: Some(25), right: false }), Arg::Str("\u{e000}Show help\u{e001}")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "target", padding: Some([0, 2, 0, 2]), width: Some(10), right: false }), Arg::Str("#channel or @user to follow")] },
     // 742
-    Row { span: true, args: &[Arg::Col(Col { text: "--since", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Backfill from N ago (e.g. 10m, 2h, 1d)")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--version", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("\u{e000}Show version number\u{e001}")] },
     // 743
-    Row { span: true, args: &[Arg::Col(Col { text: "--thread", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Follow a single thread by timestamp")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "-w, --workspace", padding: Some([0, 2, 0, 2]), width: Some(25), right: false }), Arg::Str("Workspace name")] },
     // 744
-    Row { span: true, args: &[Arg::Col(Col { text: "--watch-thread", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Watch the channel's top-level timeline AND one thread's replies together (ts or permalink)")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--as-user", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Act as the user session on purpose (not accepted for writes from inside an agent: name the person with slack @<who>)")] },
     // 745
-    Row { span: true, args: &[Arg::Col(Col { text: "--me", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Filter to messages that mention you")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "-h, --help", padding: Some([0, 2, 0, 2]), width: Some(25), right: false }), Arg::Str("\u{e000}Show help\u{e001}")] },
     // 746
-    Row { span: true, args: &[Arg::Col(Col { text: "--interval", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Poll interval in ms (default 60s; use --interval=3000 for near-real-time)")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--since", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Backfill from N ago (e.g. 10m, 2h, 1d)")] },
     // 747
-    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}number\u{e001}] [\u{e000}default:\u{e001} 60000]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--thread", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Follow a single thread by timestamp")] },
     // 748
-    Row { span: true, args: &[Arg::Col(Col { text: "--timeout", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Auto-stop after this long (e.g. 30m, 2h). Exit code 0 even if nothing arrived.")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--watch-thread", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Watch the channel's top-level timeline AND one thread's replies together (ts or permalink)")] },
     // 749
-    Row { span: true, args: &[Arg::Col(Col { text: "--exit-on-message", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Stop as soon as the first new message from someone else arrives (wait-for-reply)")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--me", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Filter to messages that mention you")] },
     // 750
-    Row { span: true, args: &[Arg::Col(Col { text: "--rtm", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Use RTM WebSocket when available (xoxc + cookie); pass --no-rtm to force polling")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--interval", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Poll interval in ms (default 60s; use --interval=3000 for near-real-time)")] },
     // 751
-    Row { span: false, args: &[Arg::Col(Col { text: "slack upgrade", padding: None, width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "[\u{e000}number\u{e001}] [\u{e000}default:\u{e001} 60000]", padding: Some([0, 0, 0, 2]), width: None, right: true })] },
     // 752
-    Row { span: false, args: &[Arg::Col(Col { text: "Update slack-hub with the package manager that installed it", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--timeout", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Auto-stop after this long (e.g. 30m, 2h). Exit code 0 even if nothing arrived.")] },
     // 753
-    Row { span: true, args: &[Arg::Col(Col { text: "--check", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Report only; install nothing")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--exit-on-message", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Stop as soon as the first new message from someone else arrives (wait-for-reply)")] },
     // 754
-    Row { span: true, args: &[Arg::Col(Col { text: "--to", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("A version or dist-tag to install, e.g. 1.2.3")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--rtm", padding: Some([0, 2, 0, 6]), width: Some(25), right: false }), Arg::Str("Use RTM WebSocket when available (xoxc + cookie); pass --no-rtm to force polling")] },
     // 755
-    Row { span: false, args: &[Arg::Col(Col { text: "slack login", padding: None, width: None, right: false })] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack upgrade", padding: None, width: None, right: false })] },
     // 756
-    Row { span: true, args: &[Arg::Col(Col { text: "--token", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "Update slack-hub with the package manager that installed it", padding: Some([1, 0, 0, 0]), width: None, right: false })] },
     // 757
-    Row { span: true, args: &[Arg::Col(Col { text: "--name", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--check", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("Report only; install nothing")] },
     // 758
-    Row { span: true, args: &[Arg::Col(Col { text: "--yes", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--to", padding: Some([0, 2, 0, 6]), width: Some(19), right: false }), Arg::Str("A version or dist-tag to install, e.g. 1.2.3")] },
     // 759
-    Row { span: true, args: &[Arg::Col(Col { text: "--from-desktop", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
+    Row { span: false, args: &[Arg::Col(Col { text: "slack login", padding: None, width: None, right: false })] },
     // 760
-    Row { span: true, args: &[Arg::Col(Col { text: "--from-chrome", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--token", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
     // 761
-    Row { span: true, args: &[Arg::Col(Col { text: "--from-firefox", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
+    Row { span: true, args: &[Arg::Col(Col { text: "--name", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
     // 762
+    Row { span: true, args: &[Arg::Col(Col { text: "--yes", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
+    // 763
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-desktop", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
+    // 764
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-chrome", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
+    // 765
+    Row { span: true, args: &[Arg::Col(Col { text: "--from-firefox", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
+    // 766
     Row { span: true, args: &[Arg::Col(Col { text: "--from-all", padding: Some([0, 2, 0, 6]), width: Some(22), right: false }), Arg::Str("")] },
 ];
 

@@ -158,6 +158,9 @@ impl Watch<'_> {
 
 /// askPushWatch. Never returns.
 pub fn watch(c: &Ctx, tokens: &Tokens, ids: &[(String, Identity)], base: &PendingOpts, since: &str, minutes: f64) -> ! {
+    // This program's file, taken now: an update may replace it under a
+    // watch that runs for days.
+    super::push::own_program();
     let env = &c.cfg.env;
     match (env.truthy("SLACK_RELAY_URL"), env.truthy("SLACK_RELAY_TOKEN")) {
         (Some(url), Some(token)) => {
