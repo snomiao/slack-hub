@@ -216,7 +216,7 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
     writeFileSync(`${b}/.slack-cli/.env.local`, "npm_config_userconfig=/nowhere\n");
     const told = `${b}/told`;
     const args = ["sent", "--async", `--async-callback=printf %s "$UPDATES_ENV" > "${told}.part" && mv "${told}.part" "${told}"`];
-    const r = await runCommand(RUST_BIN, args, cleanEnv(b, registry.url, { SLACK_HUB_UPDATES: "off", SLACK_HUB_PACKAGE_ROOT: ROOT }), b);
+    expect((await runCommand(RUST_BIN, args, cleanEnv(b, registry.url, { SLACK_HUB_UPDATES: "off", SLACK_HUB_PACKAGE_ROOT: ROOT }), b)).status).toBe(0);
     expect(await until(() => existsSync(told))).toBe(true);
     expect(readFileSync(told, "utf8").split(" ")).toContain("-npm_config_userconfig");
   });

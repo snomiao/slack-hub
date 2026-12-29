@@ -3,18 +3,19 @@
 // whichever way the profile is selected — while reads keep working; `auth ls`
 // marks it and `auth readonly <name> [--off]` sets and clears it.
 //
-// Every case runs the binary with the real package as its root and
-// RUSTIFY_HANDBACK_TRACE set, so an outcome equal to the TypeScript's is the
-// binary's own (a hand-back would print the trace line). The HTTP-layer
-// allow-list behind the command check has its unit tests in
-// tests/readonly.test.ts and rs/src/readonly.rs.
+// Every case runs the binary from a package root as npm installs it (no
+// TypeScript to fall back on), so an outcome equal to the TypeScript's is the
+// binary's own. The HTTP-layer allow-list behind the command check has its
+// unit tests in tests/readonly.test.ts, rs/src/readonly.rs and rs/src/api.rs
+// (an unknown method is refused before it is sent); rs/src/main.rs checks
+// that every command the binary answers is classified.
+import { rmSync } from "node:fs";
 import { describe, expect } from "../harness.ts";
 import {
-  caseTest, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, has, modeIs, run, same,
+  caseTest, ENABLED, RS_IMPL, SELF, TS_IMPL, all, dump, exits, has, modeIs, pkg, run, same,
   type Case, type Outcome,
 } from "./runner.ts";
 
-const NATIVE_ENV = SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" };
 const PROFILES_JSON = ".config/slack-cli/profiles.json";
 const STORE = {
   profiles: {
@@ -40,9 +41,14 @@ function readonlyParity(title: string, cases: Case[]): void {
         const tsOut = await run(TS_IMPL, c);
         c.check?.(tsOut);
         expect(tsOut.signal).toBeNull();
-        const rsOut = await run(RS_IMPL, c, NATIVE_ENV);
-        dump(c.name, { ts: tsOut, rs: rsOut });
-        same(rsOut, tsOut);
+        const root = SELF ? undefined : pkg();
+        try {
+          const rsOut = await run(RS_IMPL, c, root ? { SLACK_HUB_PACKAGE_ROOT: root } : {});
+          dump(c.name, { ts: tsOut, rs: rsOut });
+          same(rsOut, tsOut);
+        } finally {
+          if (root) rmSync(root, { recursive: true, force: true });
+        }
       });
     }
   });
