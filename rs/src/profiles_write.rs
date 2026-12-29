@@ -301,6 +301,11 @@ fn resolve_as(cwd: &Path, p: &str, win: bool) -> Option<String> {
     Some(format!("/{}", parts.join("/")))
 }
 
+/// ts/profiles.ts isReadonlyProfile: `readonly` present and not null or false.
+pub fn is_readonly(profile: &Map<String, Value>) -> bool {
+    !matches!(profile.get("readonly"), None | Some(Value::Null) | Some(Value::Bool(false)))
+}
+
 /// One entry of ts/profiles.ts listProfiles.
 pub struct Listed {
     pub name: String,
@@ -463,6 +468,24 @@ impl Store {
         }
         self.set_user(identity, entry);
         Ok(())
+    }
+
+    /// ts/profiles.ts setReadonly: `readonly: true` (on) or no `readonly` at
+    /// all (off), every other field as it was; written atomically (a temp
+    /// file renamed over), mode 0600. A profile that is not an object hands back.
+    pub fn set_readonly(&mut self, name: &str, on: bool) -> Result<(), HandBack> {
+        let Some(Value::Object(p)) = self.profiles_mut().get_mut(name) else { return Err(HandBack) };
+        if on {
+            p.insert("readonly".into(), Value::Bool(true));
+        } else {
+            p.shift_remove("readonly");
+        }
+        let text = format!("{}\n", js::stringify_pretty(&Value::Object(self.value.clone())));
+        match crate::scope::atomic_write(&self.path.to_string_lossy(), &text) {
+            Ok(()) => Ok(()),
+            Err(crate::scope::Fail::Error(m) | crate::scope::Fail::Restricted(m)) => crate::cli::fail(&m),
+            Err(crate::scope::Fail::HandBack) => Err(HandBack),
+        }
     }
 
     /// `delete store.profiles[name]`; the other names keep their order.

@@ -450,6 +450,8 @@ impl<'a> Api<'a> {
     /// authScopes: the Authorization header, and the Cookie header when
     /// `cookie` is not empty. `what` names the request in fetchOrSay's error.
     fn send(&self, token: &str, method: &str, what: &str, how: &How, cookie: Option<&str>) -> Result<Response, Fail> {
+        // A read-only workspace: only readonly::READ_METHODS go out.
+        crate::readonly::guard_method(method);
         let url = format!("{}/{method}", self.base());
         let mut req = match how {
             How::Get => self.client.get(&url),
@@ -731,6 +733,7 @@ impl<'a> Api<'a> {
     /// body })` (the upload slot, `what` "the upload"): no Authorization, no
     /// rate-limit wait, no JSON, and the answer's body left unread.
     pub fn raw_post(&self, what: &str, url: &str, content_type: &str, body: Vec<u8>) -> Result<Raw, Fail> {
+        crate::readonly::guard_write(what);
         raw(what, url, self.raw_client()?.post(url).header("Content-Type", content_type).body(body), false)
     }
 

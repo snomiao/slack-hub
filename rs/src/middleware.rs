@@ -27,7 +27,7 @@ use crate::bot_intent::{self, Flags, Intent};
 use crate::config::{Config, HandBack};
 use crate::identity::{self, Identity, Kind, SessionCheck};
 use crate::settings::{self, Fail, Settings};
-use crate::{js, out};
+use crate::{js, out, readonly};
 use serde_json::Value;
 
 /// Why a command does not reach its handler.
@@ -242,6 +242,15 @@ pub fn run(pre: Prelude, argv: &mut Value) -> Result<Ready, Stop> {
     };
     let flags = Flags { ls: is_true("ls"), pending: is_true("pending"), push: is_true("push"), as_bot: is_true("as-bot"), has_as_bot: obj.contains_key("as-bot") };
     let as_user = is_true("as-user");
+    // A read-only workspace (profiles.json "readonly": true, readonly.rs):
+    // from here on every Web API write is refused, whatever the command; a
+    // known write command is refused now, before any API call.
+    if let Some(name) = cfg.readonly_profile_for(workspace.as_deref())? {
+        readonly::arm(&name);
+        if readonly::refuses_command(&path, &flags, is_true("eyes"), is_true("fix")) {
+            return Err(Stop::Exit { code: 1, message: readonly::message(&name, &readonly::command_label(&path)) });
+        }
+    }
     let cookie = cfg.resolve_cookie(workspace.as_deref());
     let bot = cfg.resolve_bot_token();
     if NO_TOKEN.contains(&cmd.as_str()) {

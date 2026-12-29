@@ -3,6 +3,7 @@ import { hubEnv } from "./brand.ts";
 import { resolveCookie } from "./profiles.ts";
 import { linkifyRichText } from "./urlGuard.ts";
 import { repairMessageText } from "./newlines.ts";
+import { guardMethod, guardWrite } from "./readonly.ts";
 
 export class RateLimitError extends Error {
   retryAfter: number;
@@ -111,6 +112,7 @@ function call(token: string, method: string, init: RequestInit, cookie?: string)
 }
 
 async function callOnce(token: string, method: string, init: RequestInit, cookie?: string): Promise<Json> {
+  guardMethod(method); // a read-only workspace: only READ_METHODS go out
   cookie = token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
   const extraHeaders: Record<string, string> = {};
   if (cookie) extraHeaders["Cookie"] = `d=${cookie}`;
@@ -184,6 +186,7 @@ function callSession(token: string, method: string, init: RequestInit, cookie?: 
 }
 
 async function callSessionOnce(token: string, method: string, init: RequestInit, cookie?: string): Promise<Json> {
+  guardMethod(method);
   const extraHeaders: Record<string, string> = {};
   if (cookie) extraHeaders["Cookie"] = `d=${cookie}`;
   const started = performance.now();
@@ -329,6 +332,7 @@ export async function authTest(
 export async function authScopes(token: string, cookie?: string): Promise<{
   userId: string; user: string; botId: string; team: string; url: string; scopes: string[];
 }> {
+  guardMethod("auth.test");
   cookie = token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   if (cookie) headers["Cookie"] = `d=${cookie}`;
@@ -1415,6 +1419,7 @@ export async function uploadFile(
 
   // Step 2: ファイルデータを外部URLへ PUT
   const fileData = readFileSync(filePath);
+  guardWrite("the upload");
   const putResp = await fetchOrSay("the upload", uploadUrl, {
     method: "POST",
     headers: { "Content-Type": "application/octet-stream" },
