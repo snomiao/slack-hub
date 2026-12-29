@@ -89,6 +89,10 @@ pub struct Profile {
     pub readonly: bool,
 }
 
+/// Where a token came from, by name: (name, from the environment, profiles it
+/// won over, the profile's own name when it is one).
+type TokenSource = (String, bool, bool, Option<String>);
+
 pub struct Config {
     /// `process.env` as the script starts: the environment, and what bun read
     /// from the working directory's .env files (before ts/cli.ts's own).
@@ -106,10 +110,8 @@ pub struct Config {
     /// profiles.json's `users`: identity → shared cookie.
     users: Map<String, Value>,
     warned: Cell<bool>,
-    /// ts/profiles.ts tokenSource(): where resolveToken's last answer came
-    /// from, by name: (name, from the environment, profiles it won over, the
-    /// profile's own name when it is one).
-    token_source: RefCell<Option<(String, bool, bool, Option<String>)>>,
+    /// ts/profiles.ts tokenSource(): where resolveToken's last answer came from.
+    token_source: RefCell<Option<TokenSource>>,
     /// ts/slack.ts authSourceLabel: set by the handler's `tok(argv)`.
     auth_source: RefCell<Option<String>>,
     token_note_shown: Cell<bool>,
