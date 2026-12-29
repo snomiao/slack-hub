@@ -12,15 +12,15 @@
 //! SIGTERM ends it with 0, the state saved. `--inbox` writes each match into
 //! the inbox/ of every scope subscribing its thread (rs/src/inbox.rs).
 //!
-//! `--grep` runs as an ECMAScript RegExp (rs/src/jsre.rs); one that does not
-//! compile, or whose source JavaScriptCore might write otherwise, is the
-//! JavaScript's. So are delays setTimeout would warn about. On Windows,
+//! `--grep` runs as JavaScriptCore runs a RegExp without `u` (rs/src/jsgrep.rs),
+//! and one it refuses is refused in its words. A delay past setTimeout's
+//! range is warned about in bun's (realtime::warn_timer). On Windows,
 //! Ctrl+C (or Ctrl+Break) is the SIGINT and the console closing the SIGTERM
 //! (rs/src/realtime.rs).
 
 use crate::api::{self, Api, AuthScopes};
 use crate::inbox::{self, Incoming};
-use crate::jsre::Re;
+use crate::jsgrep::Grep;
 use crate::middleware::Ready;
 use crate::realtime::{self, js_round, now_ms, phi_delay};
 use crate::relay::{self, Cursor, Event, Failed, Subscriber};
@@ -52,20 +52,17 @@ const SKIP_SUBTYPES: [&str; 6] = ["message_changed", "message_deleted", "channel
 
 // ─────────────────────────────── small things ───────────────────────────────
 
-/// What stops a step: a StreamFatal, a RateLimitError, any other Error,
-/// or something only the JavaScript can answer.
+/// What stops a step: a StreamFatal, a RateLimitError, any other Error.
 enum E {
     Fatal(String),
     RateLimit(f64, String),
     Other(String),
-    HandBack,
 }
 
 impl E {
     fn text(&self) -> String {
         match self {
             E::Fatal(m) | E::Other(m) | E::RateLimit(_, m) => m.clone(),
-            E::HandBack => String::new(),
         }
     }
 }
@@ -73,7 +70,6 @@ impl E {
 impl From<api::Fail> for E {
     fn from(f: api::Fail) -> E {
         match f {
-            api::Fail::HandBack => E::HandBack,
             api::Fail::RateLimit { retry_after, .. } => E::RateLimit(retry_after, f.message()),
             api::Fail::Error(m) => E::Other(m),
         }
@@ -129,17 +125,6 @@ fn err(line: &str) {
     out::err_plain(line);
 }
 
-/// `JSON.stringify` keys as JavaScript orders them: integer-like keys would
-/// move, which serde's map does not do, so such a state is the JavaScript's.
-fn plain_keys(v: &Value) -> bool {
-    match v {
-        Value::Object(m) => m.iter().all(|(k, v)| !js::is_index_key(k) && plain_keys(v)),
-        Value::Array(a) => a.iter().all(plain_keys),
-        Value::Number(n) => n.as_f64().is_some_and(|x| x.abs() < 9_007_199_254_740_992.0) || n.is_f64(),
-        _ => true,
-    }
-}
-
 /// ts/stream.ts matchText: the text and every legacy attachment's.
 fn match_text(m: &Value) -> String {
     let mut parts = vec![str_of(m, "text").to_string()];
@@ -161,24 +146,28 @@ fn permalink(team_url: &str, channel: &str, ts: &str, thread_ts: Option<&str>) -
     }
 }
 
-/// `new Date(sec * 1000).toISOString()` without its fraction; `None` where
-/// it would throw or write an extended year.
+/// `new Date(sec * 1000).toISOString()` without its fraction (a year
+/// past 9999 or before 0 as `+YYYYYY` / `-YYYYYY`); `None` where it throws
+/// (`RangeError: Invalid Date`).
 fn iso_seconds(sec: f64) -> Option<String> {
     let t = crate::msgfmt::utc(sec * 1000.0)?;
-    if !(0..=9999).contains(&t.year) {
-        return None;
-    }
-    Some(format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", t.year, t.month, t.day, t.hour, t.minute, t.second))
+    let year = if (0..=9999).contains(&t.year) {
+        format!("{:04}", t.year)
+    } else {
+        format!("{}{:06}", if t.year < 0 { '-' } else { '+' }, t.year.abs())
+    };
+    Some(format!("{year}-{:02}-{:02}T{:02}:{:02}:{:02}Z", t.month, t.day, t.hour, t.minute, t.second))
 }
 
-/// ts/stream.ts humanLine.
-fn human_line(rec: &Value) -> String {
+/// ts/stream.ts humanLine; its RangeError where the ts is past what a Date
+/// holds.
+fn human_line(rec: &Value) -> Result<String, E> {
     let ts = str_of(rec, "ts");
-    let Some(when) = iso_seconds(num(ts)) else { out::hand_back() };
+    let when = iso_seconds(num(ts)).ok_or_else(|| E::Other("Invalid Date".into()))?;
     let mark = if str_of(rec, "type") == "reply" { "↳ " } else { "" };
     let name = |o: &str| js::to_string(js::get(js::get(Some(rec), o), "name"));
     let body = str_of(rec, "text").split('\n').collect::<Vec<_>>().join("\n    ");
-    format!("{when}  {}  {mark}@{}: {body}\n    {}", name("channel"), name("user"), str_of(rec, "permalink"))
+    Ok(format!("{when}  {}  {mark}@{}: {body}\n    {}", name("channel"), name("user"), str_of(rec, "permalink")))
 }
 
 /// JavaScriptCore's `RegExp.prototype.source`: `/` escaped outside a class,
@@ -222,50 +211,9 @@ fn regexp_source(p: &str) -> String {
     out
 }
 
-/// `--grep` as `new RegExp(pattern, flags)` (flags "" or "i") runs it.
-pub struct Grep {
-    re: Re,
-    icase: bool,
-}
-
-impl Grep {
-    /// `re.test(text)`. With -i (no `u` flag), JavaScriptCore folds case by
-    /// toUpperCase, which leaves alone a character whose upper case is ASCII
-    /// while it is not (ſ, ı) and the Kelvin sign; regress folds them onto
-    /// s, i and k. The pattern being ASCII (`grep_regex`), such a character
-    /// is matched only as any other non-ASCII one is (`.`, `\W`, `[^…]`):
-    /// as one that folds to nothing, `×`.
-    pub fn test(&self, text: &str) -> bool {
-        if !self.icase {
-            return self.re.test(text);
-        }
-        let t: String = text.chars().map(|c| if matches!(c, '\u{212a}' | '\u{17f}' | '\u{130}' | '\u{131}') { '\u{d7}' } else { c }).collect();
-        self.re.test(&t)
-    }
-}
-
-/// `new RegExp(pattern, flags)` (flags "" or "i") where regress runs it as
-/// JavaScriptCore does; `Err` where it does not compile, or where regress's
-/// Annex B reading (no `u` flag) is not JavaScriptCore's: `\u{…}` (`u`
-/// repeated there, a code point here), and with -i anything but ASCII
-/// (regress folds astral characters and some others otherwise), `\u` and
-/// `\x` escapes included.
-fn grep_regex(pattern: &str, flags: &str) -> Result<Grep, ()> {
-    let icase = flags.contains('i');
-    if icase && !pattern.is_ascii() {
-        return Err(());
-    }
-    let mut chars = pattern.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            match chars.next() {
-                Some('u') if chars.peek() == Some(&'{') => return Err(()),
-                Some('u' | 'x') if icase => return Err(()),
-                _ => {}
-            }
-        }
-    }
-    Ok(Grep { re: Re::new(pattern, flags).map_err(|_| ())?, icase })
+/// `new RegExp(pattern, flags)` (flags "" or "i"), or the message it throws.
+fn grep_regex(pattern: &str, flags: &str) -> Result<Grep, String> {
+    Grep::new(pattern, flags.contains('i'))
 }
 
 /// `[...strings].sort()`: by UTF-16 code units.
@@ -346,14 +294,18 @@ impl Client<'_> {
             match js::coalesce(js::get(Some(&resp), "channels"), None) {
                 None => {}
                 Some(Value::Array(a)) => out.extend(a.iter().cloned()),
-                Some(_) => return Err(E::HandBack),
+                // `out.push(...channels)`: a string's characters, which
+                // have no id (so no channel); anything else cannot be spread.
+                Some(Value::String(_)) => {}
+                Some(_) => return Err(E::Other("Spread syntax requires ...iterable[Symbol.iterator] to be a function".into())),
             }
             let next = js::coalesce(js::get(js::get(Some(&resp), "response_metadata"), "next_cursor"), None);
             cursor = match next {
                 None => String::new(),
                 Some(Value::String(s)) => s.clone(),
                 Some(v) if !js::truthy(Some(v)) => String::new(),
-                Some(_) => return Err(E::HandBack),
+                // Sent as URLSearchParams writes it.
+                Some(v) => js::to_string(Some(v)),
             };
             if cursor.is_empty() {
                 return Ok(out);
@@ -377,7 +329,7 @@ impl Client<'_> {
             }
             None => match self.user_conversations("public_channel,private_channel,im,mpim") {
                 Ok(r) => r,
-                Err(e) if matches!(e, E::HandBack) || !e.text().contains("missing_scope") => return Err(e),
+                Err(e) if !e.text().contains("missing_scope") => return Err(e),
                 Err(_) => {
                     // One missing *:read scope fails the whole call: type by type.
                     let mut raw = Vec::new();
@@ -385,7 +337,7 @@ impl Client<'_> {
                     for t in ["public_channel", "private_channel", "im", "mpim"] {
                         match self.user_conversations(t) {
                             Ok(r) => raw.extend(r),
-                            Err(e) if matches!(e, E::HandBack) || !e.text().contains("missing_scope") => return Err(e),
+                            Err(e) if !e.text().contains("missing_scope") => return Err(e),
                             Err(_) => skipped.push(t),
                         }
                     }
@@ -468,28 +420,43 @@ struct RelayOpts {
 
 // ─────────────────────────────── the handler ───────────────────────────────
 
-/// The setup's end: a message and an exit code, or the JavaScript's turn.
+/// The setup's end: a message and an exit code.
 enum Stop {
-    HandBack,
     Exit(String, i32),
 }
 
-impl From<api::Fail> for Stop {
-    fn from(_: api::Fail) -> Stop {
-        Stop::HandBack
-    }
-}
-
-fn strings(argv: &Argv, key: &str) -> Result<Option<Vec<String>>, Stop> {
+/// An array option (`--channel`, `--replies-to`): its entries as
+/// template literals write them; `None` when it is not given or empty.
+fn strings(argv: &Argv, key: &str) -> Option<Vec<String>> {
     match argv.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Array(a)) if a.is_empty() => Ok(None),
-        Some(Value::Array(a)) => Ok(Some(a.iter().map(|v| v.as_str().map(str::to_string)).collect::<Option<_>>().ok_or(Stop::HandBack)?)),
-        Some(_) => Err(Stop::HandBack),
+        None | Some(Value::Null) => None,
+        Some(Value::Array(a)) if a.is_empty() => None,
+        Some(Value::Array(a)) => Some(a.iter().map(|v| js::to_string(Some(v))).collect()),
+        Some(v) => Some(vec![js::to_string(Some(v))]),
     }
 }
 
-/// AuthScopes' fields a stream uses, each a string (else the JavaScript's).
+/// A string option as the handler uses it in a template literal or a
+/// RegExp: `String(argv[key])` (an array when it is given twice: `a,b`).
+fn text(argv: &Argv, key: &str) -> Option<String> {
+    match argv.get(key) {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(js::to_string(Some(v))),
+    }
+}
+
+/// `parseDuration(argv[key])` (ts/tail.ts parseSince): an option given
+/// twice is an array, which has no `match`.
+fn duration(argv: &Argv, key: &str) -> Option<Result<f64, String>> {
+    match argv.get(key) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(parse_since(s)),
+        Some(_) => Some(Err(crate::tail::NO_MATCH.into())),
+    }
+}
+
+
+/// AuthScopes' fields a stream uses, as template literals write them.
 struct Me {
     user_id: String,
     user: String,
@@ -497,8 +464,9 @@ struct Me {
     url: String,
 }
 
-fn me_of(a: &AuthScopes) -> Option<Me> {
-    Some(Me { user_id: a.user_id.as_str()?.into(), user: a.user.as_str()?.into(), bot_id: a.bot_id.as_str()?.into(), url: a.url.as_str()?.into() })
+fn me_of(a: &AuthScopes) -> Me {
+    let s = |v: &Value| js::to_string(Some(v));
+    Me { user_id: s(&a.user_id), user: s(&a.user), bot_id: s(&a.bot_id), url: s(&a.url) }
 }
 
 /// `<base>/slack-hub`, or `<base>/slack-term` when only that one exists.
@@ -513,9 +481,8 @@ fn named_dir(base: &str) -> String {
 }
 
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    let Ok(mut api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let mut api = Api::open(&ready.cfg);
     match setup(ready, argv, &api) {
-        Err(Stop::HandBack) => out::hand_back(),
         Err(Stop::Exit(m, code)) => {
             out::err(&m);
             out::exit(code)
@@ -534,9 +501,8 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
 /// `slack watch <target>` (ts/cli.ts's handler): follow one Slack thread or
 /// existing DM via runStream.
 pub fn watch(ready: &Ready, argv: &Argv) -> ! {
-    let Ok(mut api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let mut api = Api::open(&ready.cfg);
     match watch_setup(ready, argv, &api) {
-        Err(Stop::HandBack) => out::hand_back(),
         Err(Stop::Exit(m, code)) => {
             out::err(&m);
             out::exit(code)
@@ -552,26 +518,19 @@ pub fn watch(ready: &Ready, argv: &Argv) -> ! {
 }
 
 fn watch_setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<String>), Stop> {
-    let filter = cli::opt_str(argv, "filter").ok_or(Stop::HandBack)?.ok_or(Stop::HandBack)?;
-    // An invalid pattern's error is JavaScriptCore's to word.
-    let re = grep_regex(&filter, "").map_err(|()| Stop::HandBack)?;
-    let since_sec = match cli::opt_str(argv, "since").ok_or(Stop::HandBack)? {
-        None => None,
-        Some(s) => Some(parse_since(&s).map_err(|e| Stop::Exit(e, 1))?),
-    };
-    let token = ready.token.clone().ok_or(Stop::HandBack)?;
+    let filter = text(argv, "filter").unwrap_or_default();
+    let re = grep_regex(&filter, "").map_err(|e| Stop::Exit(e, 1))?;
+    let since_sec = duration(argv, "since").transpose().map_err(|e| Stop::Exit(e, 1))?;
+    // The middleware resolved one: watch is not among the commands it lets
+    // run without a token.
+    let token = ready.token.clone().unwrap_or_default();
     ready.tok();
     let cookie = ready.cookie.clone();
-    let target_arg = cli::opt_str(argv, "target").ok_or(Stop::HandBack)?.ok_or(Stop::HandBack)?;
-    let parsed = match target::parse_target_thread(&ready.cfg, &target_arg, true) {
-        Ok(Ok(r)) => r,
-        Ok(Err(e)) => return Err(Stop::Exit(e, 1)),
-        Err(_) => return Err(Stop::HandBack),
-    };
+    let target_arg = text(argv, "target").unwrap_or_default();
+    let parsed = target::parse_target_thread(&ready.cfg, &target_arg, true).map_err(|e| Stop::Exit(e, 1))?;
     let thread_ts = parsed.ts.filter(|s| !s.is_empty());
     let channel = match resolve::resolve_channel_existing_dm(api, &token, &parsed.r#ref, cookie.as_deref()) {
         Ok(id) => id,
-        Err(api::Fail::HandBack) => return Err(Stop::HandBack),
         Err(e) => return Err(Stop::Exit(e.message(), 1)),
     };
     if thread_ts.is_none() && !channel.starts_with('D') && !channel.starts_with('G') {
@@ -581,7 +540,6 @@ fn watch_setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, O
         let probe = Client { api, token: token.clone(), cookie: cookie.clone(), gap: None, tat: f64::NEG_INFINITY };
         let listed = match probe.list_channels(Some(std::slice::from_ref(&channel))) {
             Ok(ch) => ch,
-            Err(E::HandBack) => return Err(Stop::HandBack),
             Err(e) => return Err(Stop::Exit(e.text(), 1)),
         };
         if !listed.iter().any(|c| c.is_im || c.is_mpim) {
@@ -589,8 +547,7 @@ fn watch_setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, O
         }
     }
     let me = match api.auth_scopes(&token, cookie.as_deref()) {
-        Ok(a) => me_of(&a).ok_or(Stop::HandBack)?,
-        Err(api::Fail::HandBack) => return Err(Stop::HandBack),
+        Ok(a) => me_of(&a),
         Err(e) => return Err(Stop::Exit(e.message(), 1)),
     };
     let key = vec![json!(me.url), json!(me.user_id), json!(channel), json!(thread_ts), json!(regexp_source(&filter))];
@@ -599,16 +556,18 @@ fn watch_setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, O
     let env = |k: &str| ready.cfg.env.get(k).map(str::to_string);
     let state_home = match env("XDG_STATE_HOME").filter(|s| !s.is_empty()) {
         Some(s) => s,
-        None => settings::join(&settings::join(ready.cfg.homedir().to_str().ok_or(Stop::HandBack)?, ".local"), "state"),
+        None => settings::join(&settings::join(&ready.cfg.homedir().to_string_lossy(), ".local"), "state"),
     };
     let state_path = settings::join(&settings::join(&named_dir(&state_home), "watch"), &format!("{}.json", &hex[..16]));
     let once = cli::flag(argv, "once");
-    let format = cli::opt_str(argv, "format").ok_or(Stop::HandBack)?.ok_or(Stop::HandBack)?;
-    let relay_url = env("SLACK_RELAY_URL").filter(|s| !s.is_empty());
+    // `argv.format === "jsonl"`: given twice (an array), it is not.
+    let format = argv.get("format").and_then(Value::as_str).unwrap_or_default().to_string();
     let relay_token = env("SLACK_RELAY_TOKEN").filter(|s| !s.is_empty());
+    let relay_env = ready.cfg.relay_env(relay_token.as_deref().unwrap_or_default());
+    let relay_url = relay_env.get("SLACK_RELAY_URL").filter(|s| !s.is_empty()).map(str::to_string);
     let relay = match (&relay_url, &relay_token) {
         (Some(u), Some(t)) if !once => {
-            Some(RelayOpts { url: u.clone(), subscriber: Some(Subscriber::new(u, t, relay::transport(env("SLACK_RELAY_TRANSPORT").as_deref()))), reconcile_ms: 300_000.0 })
+            Some(RelayOpts { url: u.clone(), subscriber: Some(Subscriber::new(relay_env.clone(), u, t, relay::transport(env("SLACK_RELAY_TRANSPORT").as_deref()))), reconcile_ms: 300_000.0 })
         }
         _ => None,
     };
@@ -645,32 +604,19 @@ fn watch_setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, O
 /// The handler up to runStream: options, identity, `--replies-to`,
 /// `--channel`, the state file's name, the relay.
 fn setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<String>), Stop> {
-    let grep = cli::opt_str(argv, "grep").ok_or(Stop::HandBack)?.ok_or(Stop::HandBack)?;
+    let grep = text(argv, "grep").unwrap_or_default();
     let ignore_case = cli::flag(argv, "ignore-case");
     let flags = if ignore_case { "i" } else { "" };
-    // An invalid pattern's error is JavaScriptCore's to word.
-    let re = grep_regex(&grep, flags).map_err(|()| Stop::HandBack)?;
-    let dur = |key: &str| -> Result<Option<f64>, Stop> {
-        match cli::opt_str(argv, key).ok_or(Stop::HandBack)? {
-            None => Ok(None),
-            Some(s) => parse_since(&s).map(Some).map_err(|e| Stop::Exit(format!("slack stream: {e}"), 1)),
-        }
-    };
-    let interval_ms = dur("interval")?.ok_or(Stop::HandBack)? * 1000.0;
-    let window_sec = dur("thread-window")?.ok_or(Stop::HandBack)?;
-    let thread_scan_sec = dur("thread-scan")?.ok_or(Stop::HandBack)?;
-    let since_sec = dur("since")?;
-    let reconcile_ms = dur("reconcile")?.ok_or(Stop::HandBack)? * 1000.0;
-    // A delay past setTimeout's range is warned about in bun's words.
-    let limit = 2_147_483_647.0;
-    if interval_ms > limit || reconcile_ms > limit {
-        return Err(Stop::HandBack);
-    }
-    argv.get("calls-per-min").and_then(Value::as_f64).ok_or(Stop::HandBack)?;
-    let state_arg = cli::opt_str(argv, "state").ok_or(Stop::HandBack)?;
-    if state_arg.as_deref() == Some("") {
-        return Err(Stop::HandBack);
-    }
+    let fail = |e: String| Stop::Exit(format!("slack stream: {e}"), 1);
+    let re = grep_regex(&grep, flags).map_err(fail)?;
+    // Each has a default (yargs gives it when the option is not there).
+    let dur = |key: &str, default: f64| -> Result<f64, Stop> { duration(argv, key).unwrap_or(Ok(default)).map_err(fail) };
+    let interval_ms = dur("interval", 45.0)? * 1000.0;
+    let window_sec = dur("thread-window", 3.0 * 86400.0)?;
+    let thread_scan_sec = dur("thread-scan", 180.0)?;
+    let since_sec = duration(argv, "since").transpose().map_err(fail)?;
+    let reconcile_ms = dur("reconcile", 300.0)? * 1000.0;
+    let state_arg = text(argv, "state");
     let json_out = cli::flag(argv, "json");
     let once = cli::flag(argv, "once");
     let use_relay = cli::flag(argv, "relay");
@@ -678,7 +624,7 @@ fn setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<
     let env = |k: &str| ready.cfg.env.get(k).map(str::to_string);
     let bot = env("SLACK_BOT_TOKEN").filter(|t| t.starts_with("xoxb-"));
     let as_user = argv.get("as-user") == Some(&Value::Bool(true)) || bot.is_none();
-    let (token, cookie) = if as_user { (ready.token.clone().ok_or(Stop::HandBack)?, ready.cookie.clone()) } else { (bot.clone().unwrap_or_default(), None) };
+    let (token, cookie) = if as_user { (ready.token.clone().unwrap_or_default(), ready.cookie.clone()) } else { (bot.clone().unwrap_or_default(), None) };
     if as_user {
         ready.tok();
     }
@@ -686,28 +632,23 @@ fn setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<
         out::err("slack stream: no bot token (SLACK_BOT_TOKEN) — streaming as the USER identity, which includes its DMs.");
     }
     let me = match api.auth_scopes(&token, cookie.as_deref()) {
-        Ok(a) => me_of(&a).ok_or(Stop::HandBack)?,
-        Err(api::Fail::HandBack) => return Err(Stop::HandBack),
+        Ok(a) => me_of(&a),
         Err(e) => return Err(Stop::Exit(format!("slack stream: fatal: {}", e.message()), 3)),
     };
     let mut self_users: HashSet<String> = [me.user_id.clone()].into_iter().filter(|s| !s.is_empty()).collect();
     let mut self_bots: HashSet<String> = [me.bot_id.clone()].into_iter().filter(|s| !s.is_empty()).collect();
     if let (true, Some(b)) = (as_user, &bot) {
-        match api.auth_scopes(b, None) {
-            Ok(a) => {
-                let b = me_of(&a).ok_or(Stop::HandBack)?;
-                if !b.user_id.is_empty() {
-                    self_users.insert(b.user_id);
-                }
-                if !b.bot_id.is_empty() {
-                    self_bots.insert(b.bot_id);
-                }
+        if let Ok(a) = api.auth_scopes(b, None) {
+            let b = me_of(&a);
+            if !b.user_id.is_empty() {
+                self_users.insert(b.user_id);
             }
-            Err(api::Fail::HandBack) => return Err(Stop::HandBack),
-            Err(_) => {}
+            if !b.bot_id.is_empty() {
+                self_bots.insert(b.bot_id);
+            }
         }
     }
-    let replies_arg = strings(argv, "replies-to")?;
+    let replies_arg = strings(argv, "replies-to");
     let mut replies_to = None;
     if let Some(list) = &replies_arg {
         let mut set = HashSet::new();
@@ -732,10 +673,10 @@ fn setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<
                         Some(Value::String(u)) if !u.is_empty() => {
                             set.insert(u.clone());
                         }
-                        None | Some(Value::String(_)) => {}
-                        Some(_) => return Err(Stop::HandBack),
+                        // `if (uid)`: anything else truthy is added, and as
+                        // no message's user is ever it, matches nothing.
+                        _ => {}
                     },
-                    Err(api::Fail::HandBack) => return Err(Stop::HandBack),
                     Err(e) => out::err(&format!(
                         "slack stream: --replies-to {r}: cannot resolve its bot user id ({}); threads where it shows as a user id are missed",
                         e.message()
@@ -746,12 +687,11 @@ fn setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<
         replies_to = Some(set);
     }
     let mut channels = None;
-    if let Some(list) = strings(argv, "channel")? {
+    if let Some(list) = strings(argv, "channel") {
         let mut ids = Vec::new();
         for c in &list {
             match resolve::resolve_channel(api, &token, c, cookie.as_deref()) {
                 Ok(id) => ids.push(id),
-                Err(api::Fail::HandBack) => return Err(Stop::HandBack),
                 Err(e) => return Err(Stop::Exit(format!("slack stream: --channel: {}", e.message()), 1)),
             }
         }
@@ -765,15 +705,16 @@ fn setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<
     let hex: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
     let state_home = match env("XDG_STATE_HOME").filter(|s| !s.is_empty()) {
         Some(s) => s,
-        None => settings::join(&settings::join(ready.cfg.homedir().to_str().ok_or(Stop::HandBack)?, ".local"), "state"),
+        None => settings::join(&settings::join(&ready.cfg.homedir().to_string_lossy(), ".local"), "state"),
     };
     let state_path = state_arg.unwrap_or_else(|| settings::join(&settings::join(&named_dir(&state_home), "stream"), &format!("{}.json", &hex[..16])));
     out::err(&format!("slack stream: as {} @{} ({}); state {state_path}", if as_user { "user" } else { "bot" }, me.user, me.user_id));
-    let relay_url = env("SLACK_RELAY_URL").filter(|s| !s.is_empty());
     let relay_token = env("SLACK_RELAY_TOKEN").filter(|s| !s.is_empty());
+    let relay_env = if use_relay { ready.cfg.relay_env(relay_token.as_deref().unwrap_or_default()) } else { ready.cfg.env.clone() };
+    let relay_url = relay_env.get("SLACK_RELAY_URL").filter(|s| !s.is_empty()).map(str::to_string);
     let relay = match (&relay_url, &relay_token) {
         (Some(u), Some(t)) if use_relay && !as_user && !once => {
-            Some(RelayOpts { url: u.clone(), subscriber: Some(Subscriber::new(u, t, relay::transport(env("SLACK_RELAY_TRANSPORT").as_deref()))), reconcile_ms })
+            Some(RelayOpts { url: u.clone(), subscriber: Some(Subscriber::new(relay_env.clone(), u, t, relay::transport(env("SLACK_RELAY_TRANSPORT").as_deref()))), reconcile_ms })
         }
         _ => None,
     };
@@ -798,7 +739,7 @@ fn setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<
             replies_to,
             channels,
             thread_ts: None,
-            threads_file: cli::opt_str(argv, "threads-file").ok_or(Stop::HandBack)?,
+            threads_file: text(argv, "threads-file"),
             self_users,
             self_bots,
             json: json_out,
@@ -926,12 +867,24 @@ impl<'a> Stream<'a> {
         if !std::path::Path::new(path).exists() {
             return Ok(fresh());
         }
-        let Ok(text) = std::fs::read(path) else { return Err(E::HandBack) };
-        // JSON.parse's complaint is JavaScriptCore's to word.
-        let Ok(text) = String::from_utf8(text) else { return Err(E::HandBack) };
+        let unreadable = |why: String| E::Fatal(format!("state file {path} is unreadable ({why}); move it aside to start fresh"));
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            // readFileSync: a folder fails on the read, anything else on the open.
+            Err(e) if std::path::Path::new(path).is_dir() => return Err(unreadable(crate::profiles_write::fs_message(&e, "read", None))),
+            Err(e) => return Err(unreadable(crate::profiles_write::fs_message(&e, "open", Some(std::path::Path::new(path))))),
+        };
+        // readFileSync(path, "utf8") puts U+FFFD for what is not UTF-8.
+        let text = String::from_utf8_lossy(&bytes);
         let parsed = match js::json_parse(&text) {
-            Ok(Some(v)) if plain_keys(&v) => v,
-            _ => return Err(E::HandBack),
+            Ok(Some(v)) => v,
+            // JSON.parse's complaint, as JavaScriptCore words the common
+            // cases (relay::json_error).
+            Ok(None) => return Err(unreadable(relay::json_error(&text))),
+            // JSON serde_json does not read (a number past f64, a lone
+            // surrogate): JavaScript reads it, but no state this program
+            // writes holds such a thing.
+            Err(()) => return Err(unreadable("JSON Parse error: Unable to parse JSON string".into())),
         };
         let shape_ok = (|| {
             let o = parsed.as_object()?;
@@ -946,24 +899,21 @@ impl<'a> Stream<'a> {
         })()
         .is_some();
         if !shape_ok {
-            // Shapes the TypeScript would read differently (channels an array…).
-            if parsed.get("channels").is_some_and(Value::is_array) || parsed.is_array() {
-                return Err(E::HandBack);
-            }
+            // Channels as an array pass the TypeScript's check (an array is
+            // an object), whose cursors then never reach the file: refused
+            // here as any other shape.
             return Err(E::Fatal(format!("state file {path} is not a slack stream state; move it aside to start fresh")));
         }
         if parsed.get("identity") != Some(&json!(self.opts.identity)) {
             return Err(E::Fatal(format!("state file {path} belongs to identity {}, not {}; pass a different --state", js::to_string(parsed.get("identity")), self.opts.identity)));
         }
-        // Fields the code below reads, in shapes it does not take.
-        let o = parsed.as_object().cloned().unwrap_or_default();
-        for k in ["seen", "joined"] {
+        // Fields the code below reads, in a shape no stream writes: dropped,
+        // as if they were not there.
+        let mut o = parsed.as_object().cloned().unwrap_or_default();
+        for k in ["seen", "joined", "relay"] {
             if o.get(k).is_some_and(|v| !v.is_object()) {
-                return Err(E::HandBack);
+                o.shift_remove(k);
             }
-        }
-        if o.get("relay").is_some_and(|v| !v.is_object() && !v.is_null()) {
-            return Err(E::HandBack);
         }
         Ok(o)
     }
@@ -976,13 +926,17 @@ impl<'a> Stream<'a> {
         let pid = std::process::id().to_string();
         let create = || std::fs::OpenOptions::new().write(true).create_new(true).open(&lock).and_then(|mut f| std::io::Write::write_all(&mut f, pid.as_bytes()));
         if create().is_err() {
-            let Ok(text) = std::fs::read_to_string(&lock) else { return Err(E::HandBack) };
+            let text = match std::fs::read(&lock) {
+                Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+                Err(e) if std::path::Path::new(&lock).is_dir() => return Err(E::Other(crate::profiles_write::fs_message(&e, "read", None))),
+                Err(e) => return Err(fs_error(&e, "open", &lock)),
+            };
             let other = js::string_to_number(js::trim(&text));
             if other != 0.0 && !other.is_nan() && pid_alive(other) {
                 return Err(E::Fatal(format!("another slack stream (pid {}) already uses {path}", js::num_to_string(other))));
             }
-            std::fs::remove_file(&lock).map_err(|_| E::HandBack)?;
-            create().map_err(|_| E::HandBack)?;
+            std::fs::remove_file(&lock).map_err(|e| fs_error(&e, "unlink", &lock))?;
+            create().map_err(|e| fs_error(&e, "open", &lock))?;
         }
         self.lock = Some(lock);
         Ok(())
@@ -1097,7 +1051,7 @@ impl<'a> Stream<'a> {
             "permalink": permalink(&self.opts.team_url, &ch.id, &ts, thread_ts.as_deref()),
             "match": hit,
         });
-        out::out(&if self.opts.json { js::stringify(&rec) } else { human_line(&rec) });
+        out::out(&if self.opts.json { js::stringify(&rec) } else { human_line(&rec)? });
         let files = js::get(Some(m), "files").and_then(Value::as_array).map_or(0, Vec::len);
         self.deliver(&rec, files);
         self.matches += 1;
@@ -1126,7 +1080,9 @@ impl<'a> Stream<'a> {
         match inbox::deliver(self.cfg, &m, &crate::scope::now_iso(), &known) {
             Ok(dirs) if dirs.is_empty() => {}
             Ok(dirs) => out::err(&format!("slack stream: delivered {}:{} to {} inbox(es)", m.channel_id, m.ts, dirs.len())),
-            Err(crate::scope::Fail::HandBack) => out::hand_back(),
+            // A registry, settings or inbox file the YAML reader cannot
+            // vouch for: the TypeScript's yaml words its error, and the
+            // stream goes on either way.
             Err(crate::scope::Fail::Error(e) | crate::scope::Fail::Restricted(e)) => out::err(&format!("slack stream: inbox delivery failed: {e}")),
         }
     }
@@ -1657,6 +1613,9 @@ impl<'a> Stream<'a> {
 
     fn resolved(&mut self, p: &Pending) {
         self.handled = self.handled.max(p.seq);
+        // `fetch_update`: `try_update`, its new name, is not stable on every
+        // toolchain the release builds with.
+        #[allow(deprecated)]
         let _ = self.pending.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| Some(n.saturating_sub(1)));
     }
 
@@ -1684,7 +1643,6 @@ impl<'a> Stream<'a> {
                     self.retry.push(p);
                     break;
                 }
-                Err(E::HandBack) => return Err(E::HandBack),
                 Err(e) => (false, Some(e.text())),
             };
             if failed.as_deref().is_some_and(|f| f.contains("thread_not_found") || f.contains("message_not_found")) {
@@ -1744,7 +1702,9 @@ impl<'a> Stream<'a> {
     /// Sleep until `until`, a relay event that rings, or a signal.
     fn sleep_until(&mut self, until: f64) {
         self.rung = false;
-        let deadline = now_ms() + realtime::timer_ms(until - now_ms());
+        let ms = until - now_ms();
+        realtime::warn_timer(ms);
+        let deadline = now_ms() + realtime::timer_ms(ms);
         loop {
             let seen = realtime::rings();
             self.pump();
@@ -1771,10 +1731,6 @@ impl<'a> Stream<'a> {
         }
         let code = match self.body(max_failures) {
             Ok(code) => code,
-            Err(E::HandBack) => {
-                self.release();
-                out::hand_back()
-            }
             Err(e) => {
                 err(&format!("slack stream: fatal: {}", e.text()));
                 3
@@ -1788,7 +1744,6 @@ impl<'a> Stream<'a> {
         self.acquire_lock()?;
         self.state = self.load()?;
         // From here on the stream answers: what waited on stderr goes out.
-        out::commit();
         // `joined` was recorded for these --replies-to ids, or it goes.
         let joined_by = self.opts.replies_to.as_ref().map(|r| js_sorted(r.iter().cloned().collect()).join(","));
         if self.state.get("joinedBy") != joined_by.as_ref().map(|j| json!(j)).as_ref() {
@@ -1828,7 +1783,8 @@ impl<'a> Stream<'a> {
                         }
                         failures = 0.0;
                     }
-                    Err(E::HandBack) => return Err(E::HandBack),
+                    // Asked to stop while it waited for an answer.
+                    Err(_) if self.aborted() => break,
                     Err(e) => {
                         let text = e.text();
                         if matches!(e, E::Fatal(_)) || classify(&text) == "fatal" {
@@ -1971,7 +1927,7 @@ fn read_tracked_threads(path: &str) -> Result<HashMap<String, Vec<String>>, E> {
         .map_err(|_| E::Fatal(format!("--threads-file: cannot read {path}")))?;
     let mut tracked: HashMap<String, Vec<String>> = HashMap::new();
     for (i, line) in text.lines().enumerate() {
-        let line = line.trim();
+        let line = js::trim(line);
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -2006,7 +1962,8 @@ fn mkdir_p(dir: &str) -> Result<(), E> {
     match crate::profiles_write::bun_mkdir_on_windows(dir) {
         Ok(()) => {}
         Err(Some(message)) => return Err(E::Other(message)),
-        Err(None) => return Err(E::HandBack),
+        // Where bun's answer was not measured: as elsewhere.
+        Err(None) => {}
     }
     if !std::path::Path::new(dir).is_dir() {
         std::fs::create_dir_all(dir).map_err(|e| fs_error(&e, "mkdir", dir))?;
@@ -2160,7 +2117,7 @@ mod tests {
     }
 
     /// What bun 1.4 gives for `new RegExp(p).test(t)` over these texts (one
-    /// digit each; "ERR": it throws). A pattern regress refuses is handed back,
+    /// digit each; "ERR": it throws). A pattern regress refuses is refused,
     /// whatever bun does with it; one it takes must match bun exactly, and
     /// one bun refuses must be refused.
     #[test]

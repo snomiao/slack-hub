@@ -18,8 +18,9 @@ reqwest = { version = "0.13", default-features = false, features = ["blocking", 
 hyper = { version = "1", default-features = false, features = ["http1", "client"] }
 ring = "0.17"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-yaml-rust2 = { version = "0.13", default-features = false }
 rusqlite = { version = "0.43", features = ["bundled"] }
+# --grep patterns without lookaround or backreferences: linear in the text.
+regex = { version = "1", default-features = false, features = ["std", "perf"] }
 regress = { version = "0.12", features = ["utf16"] }
 jiff = { version = "1", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always"] }
 # NFKC for ask's reply matching (already in the tree through reqwest's url).
@@ -27,10 +28,19 @@ icu_normalizer = { version = "2.1.1", default-features = false, features = ["com
 aes = "0.8"
 cbc = "0.1"
 unicode-width = "0.2.3"
+# Grapheme clusters, for string-width as yargs' help measures its text (yargs/text.rs).
+unicode-segmentation = "1.12"
 # wss:// for the relay and RTM (ws.rs), as reqwest connects: rustls with
 # aws-lc-rs and the platform's verifier (both already in the tree through it).
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws-lc-rs"] }
 rustls-platform-verifier = "0.6"
+# Mozilla's roots, for a system without a certificate store (already in the
+# tree through the verifier).
+webpki-root-certs = "1"
+# What fetch decodes in a download (Content-Encoding gzip, deflate, br, zstd).
+flate2 = "1"
+brotli-decompressor = "6"
+ruzstd = "0.9"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

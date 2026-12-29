@@ -10,15 +10,14 @@
 //   - the read cache: auth.test, conversations.info and users.info asked
 //     once per command (for a minute), emptied by a write.
 //
-// The binary runs with the real package as its root and
-// RUSTIFY_HANDBACK_TRACE set: a hand-back would print the trace line.
+// The binary runs with the real package as its root.
 import { describe, expect } from "../harness.ts";
 import {
   caseTest, AUTH, ENABLED, ONE, PROFILES_FILE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, ch, dump, exits, has, run, same,
   type Case, type InlineFixtures, type Outcome,
 } from "./runner.ts";
 
-const NATIVE_ENV = SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" };
+const NATIVE_ENV = SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT };
 
 function nativeParity(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED)(title, () => {

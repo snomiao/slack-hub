@@ -115,7 +115,7 @@ pub fn spawn_sync(cfg: &Config, program: &std::ffi::OsStr, args: &[String], time
     use std::process::{Command, Stdio};
     let failed = || Spawned { status: None, stdout: String::new(), stderr: String::new(), error: true };
     let mut cmd = Command::new(program);
-    cmd.args(args).current_dir(&cfg.cwd).env_clear().envs(cfg.env.vars()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(args).current_dir(&cfg.cwd).env_clear().envs(cfg.child_vars()).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd.stdin(if stdin_ignore { Stdio::null() } else { Stdio::piped() });
     let Ok(mut child) = cmd.spawn() else { return failed() };
     drop(child.stdin.take());

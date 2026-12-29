@@ -8,205 +8,393 @@
 //!   otherwise:  .env.development.local, .env.local, .env.development, .env
 //!
 //! A key the environment (or a file before it) already has keeps its value.
-//! `bun_env` reads the forms shown to read the same way (KEY=value, `export`,
-//! quotes, comments, `$VAR` from the environment); anything else hands back.
+//! `bun_env` is bun 1.4's own parser, ported: every form bun reads is read
+//! here the same way (tests/parity/dotenv.json holds bun's answers).
 //!
 //! Then ts/cli.ts loadDotenvFiles reads its own list with a simpler parser
 //! (`cli_line`), and ts/profiles.ts readEnvFile reads env files with the same
 //! one.
 
-use crate::config::HandBack;
 use crate::js;
+use std::collections::HashMap;
 use std::path::Path;
 
 /// The files bun loads from the working directory, highest precedence first.
-pub fn bun_files(node_env: Option<&str>) -> &'static [&'static str] {
-    match node_env {
+pub fn bun_files(mode: Option<&str>) -> &'static [&'static str] {
+    match mode {
         Some("production") => &[".env.production.local", ".env.local", ".env.production", ".env"],
         Some("test") => &[".env.test.local", ".env.test", ".env"],
         _ => &[".env.development.local", ".env.local", ".env.development", ".env"],
     }
 }
 
-/// Variables a bun .env file may not set here: the runtime reads them itself
-/// (time zone, colour, options, locale), so they would act on bun and not on
-/// this binary.
-fn runtime_var(key: &str) -> bool {
-    matches!(key, "TZ" | "TZDIR" | "NO_COLOR" | "FORCE_COLOR" | "PATH" | "HOME" | "USERPROFILE" | "LANG" | "LANGUAGE")
-        || key.starts_with("LC_")
-        || key.starts_with("BUN_")
-        || (key.starts_with("NODE_") && key != "NODE_ENV")
+/// bun's environment map (src/dotenv/env_loader.rs `Map`): insertion order,
+/// one value per key.
+struct Map {
+    entries: Vec<(Vec<u8>, Vec<u8>)>,
+    index: HashMap<Vec<u8>, usize>,
+    /// The entries whose value is not as written in the file: a `$` in it
+    /// was expanded.
+    expanded: Vec<usize>,
 }
 
-/// One value as written: its pieces, literal text or `$NAME`.
-enum Piece {
-    Text(String),
-    Var(String),
-}
-
-fn is_key_start(c: char) -> bool {
-    c.is_ascii_alphabetic() || c == '_'
-}
-
-fn is_key_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
-
-/// `$NAME` and `${NAME}` in `s`; any other `$` is not proven.
-fn pieces(s: &str) -> Result<Vec<Piece>, HandBack> {
-    let mut out = Vec::new();
-    let mut text = String::new();
-    let mut it = s.char_indices().peekable();
-    while let Some((i, c)) = it.next() {
-        if c != '$' {
-            text.push(c);
-            continue;
-        }
-        let rest = &s[i + 1..];
-        let (name, used) = if let Some(inner) = rest.strip_prefix('{') {
-            let end = inner.find('}').ok_or(HandBack)?;
-            (&inner[..end], end + 2)
-        } else {
-            let end = rest.find(|c: char| !is_key_char(c)).unwrap_or(rest.len());
-            (&rest[..end], end)
-        };
-        if name.is_empty() || !name.chars().all(is_key_char) {
-            return Err(HandBack);
-        }
-        if !text.is_empty() {
-            out.push(Piece::Text(std::mem::take(&mut text)));
-        }
-        out.push(Piece::Var(name.to_string()));
-        for _ in 0..used {
-            it.next();
-        }
+impl Map {
+    fn get(&self, key: &[u8]) -> Option<&[u8]> {
+        self.index.get(key).map(|&i| self.entries[i].1.as_slice())
     }
-    if !text.is_empty() {
-        out.push(Piece::Text(text));
-    }
-    Ok(out)
-}
 
-/// After a closing quote: blanks, then nothing or a comment.
-fn tail_ok(rest: &str) -> bool {
-    let t = rest.trim_start_matches([' ', '\t']);
-    t.is_empty() || t.starts_with('#')
-}
-
-/// One line of a bun .env file: `None` for a blank line or a comment.
-fn bun_line(line: &str) -> Result<Option<(String, Vec<Piece>)>, HandBack> {
-    let t = line.trim_start_matches([' ', '\t']);
-    if t.is_empty() || t.starts_with('#') {
-        return Ok(None);
-    }
-    let t = match t.strip_prefix("export") {
-        Some(rest) if rest.starts_with([' ', '\t']) => rest.trim_start_matches([' ', '\t']),
-        _ => t,
-    };
-    let key_len = t.find(|c: char| !is_key_char(c)).unwrap_or(t.len());
-    let key = &t[..key_len];
-    if !key.starts_with(is_key_start) {
-        return Err(HandBack);
-    }
-    let rest = t[key_len..].trim_start_matches([' ', '\t']);
-    let value = rest.strip_prefix('=').ok_or(HandBack)?.trim_start_matches([' ', '\t']);
-    let pieces = match value.chars().next() {
-        Some('"') => {
-            let end = value[1..].find('"').ok_or(HandBack)? + 1;
-            let inner = &value[1..end];
-            if !tail_ok(&value[end + 1..]) {
-                return Err(HandBack);
+    fn put(&mut self, key: &[u8], value: Vec<u8>) {
+        match self.index.get(key) {
+            Some(&i) => self.entries[i].1 = value,
+            None => {
+                self.index.insert(key.to_vec(), self.entries.len());
+                self.entries.push((key.to_vec(), value));
             }
-            // `\n` is a newline; every other backslash is not proven.
-            let mut s = String::new();
-            let mut chars = inner.chars();
-            while let Some(c) = chars.next() {
-                match c {
-                    '\\' if chars.next() == Some('n') => s.push('\n'),
-                    '\\' => return Err(HandBack),
-                    c => s.push(c),
+        }
+    }
+}
+
+// Input is UTF-8, so this set is ASCII-only (bun's WHITESPACE_CHARS).
+const WHITESPACE: &[u8] = b"\t\x0B\x0C \n\r";
+
+fn is_space(b: u8) -> bool {
+    WHITESPACE.contains(&b)
+}
+
+/// bun 1.4's dotenv `Parser` (src/dotenv/env_loader.rs), byte for byte: keys
+/// of `[A-Za-z0-9_.-]`, `export`, `=` or `: `, the three quotes (a value may
+/// span lines), `#` comments, then `$NAME`, `${NAME}` and `${NAME:-default}`
+/// expanded once the whole file is read.
+struct Parser<'a> {
+    pos: usize,
+    src: &'a [u8],
+}
+
+impl<'a> Parser<'a> {
+    fn skip_line(&mut self) {
+        match self.src[self.pos..].iter().position(|&b| b == b'\n' || b == b'\r') {
+            Some(i) => self.pos += i + 1,
+            None => self.pos = self.src.len(),
+        }
+    }
+
+    fn skip_whitespaces(&mut self) {
+        while self.pos < self.src.len() && is_space(self.src[self.pos]) {
+            self.pos += 1;
+        }
+    }
+
+    fn parse_key(&mut self, check_export: bool) -> Option<&'a [u8]> {
+        if check_export {
+            self.skip_whitespaces();
+        }
+        let start = self.pos;
+        let mut end = start;
+        while end < self.src.len() && matches!(self.src[end], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-' | b'.') {
+            end += 1;
+        }
+        if end < self.src.len() && start < end {
+            self.pos = end;
+            self.skip_whitespaces();
+            if self.pos < self.src.len() {
+                if check_export && end < self.pos && &self.src[start..end] == b"export" {
+                    if let Some(key) = self.parse_key(false) {
+                        return Some(key);
+                    }
+                }
+                match self.src[self.pos] {
+                    b'=' => {
+                        self.pos += 1;
+                        return Some(&self.src[start..end]);
+                    }
+                    b':' if self.src.get(self.pos + 1).is_some_and(|&b| is_space(b)) => {
+                        self.pos += 2;
+                        return Some(&self.src[start..end]);
+                    }
+                    _ => {}
                 }
             }
-            pieces(&s)?
         }
-        Some('\'') => {
-            let end = value[1..].find('\'').ok_or(HandBack)? + 1;
-            let inner = &value[1..end];
-            if !tail_ok(&value[end + 1..]) || inner.contains(['$', '\\']) {
-                return Err(HandBack);
-            }
-            vec![Piece::Text(inner.to_string())]
-        }
-        _ => {
-            // Unquoted: a `#` starts a comment, even with no space before it.
-            let v = value.split('#').next().unwrap_or("").trim_end_matches([' ', '\t']);
-            if v.contains(['"', '\'', '`', '\\']) {
-                return Err(HandBack);
-            }
-            pieces(v)?
-        }
-    };
-    Ok(Some((key.to_string(), pieces)))
-}
-
-/// A bun .env file's KEY/value pieces, the last of a repeated key winning.
-fn bun_file(path: &Path) -> Result<Vec<(String, Vec<Piece>)>, HandBack> {
-    let bytes = std::fs::read(path).map_err(|_| HandBack)?;
-    let text = String::from_utf8(bytes).map_err(|_| HandBack)?;
-    let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
-    let mut out: Vec<(String, Vec<Piece>)> = Vec::new();
-    for raw in text.split('\n') {
-        let line = raw.strip_suffix('\r').unwrap_or(raw);
-        if line.contains('\r') || line.chars().any(|c| c.is_control() && c != '\t') {
-            return Err(HandBack);
-        }
-        if let Some((k, v)) = bun_line(line)? {
-            match out.iter_mut().find(|(ok, _)| *ok == k) {
-                Some(slot) => slot.1 = v,
-                None => out.push((k, v)),
-            }
-        }
+        self.pos = start;
+        None
     }
-    Ok(out)
-}
 
-/// What bun adds to the environment from the working directory's .env files.
-/// `lookup` is the environment bun started with.
-pub fn bun_env(cwd: &Path, lookup: &dyn Fn(&str) -> Option<String>) -> Result<Vec<(String, String)>, HandBack> {
-    let node_env = lookup("NODE_ENV");
-    let mut files = Vec::new();
-    for name in bun_files(node_env.as_deref()) {
-        let path = cwd.join(name);
-        match std::fs::metadata(&path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Ok(m) if m.is_file() => files.push(bun_file(&path)?),
-            _ => return Err(HandBack),
-        }
-    }
-    let defined = |name: &str| files.iter().any(|f| f.iter().any(|(k, _)| k == name));
-    let mut out: Vec<(String, String)> = Vec::new();
-    for file in &files {
-        for (key, pieces) in file {
-            let mut value = String::new();
-            for p in pieces {
-                match p {
-                    Piece::Text(t) => value.push_str(t),
-                    // Only the environment's own variables: how bun expands one
-                    // its files define depends on the order it reads them.
-                    Piece::Var(name) if defined(name) => return Err(HandBack),
-                    Piece::Var(name) => value.push_str(&lookup(name).unwrap_or_default()),
+    /// The value between `quote`s, the quotes kept; `None` when it never ends.
+    fn parse_quoted(&mut self, quote: u8) -> Option<Vec<u8>> {
+        let start = self.pos;
+        let mut end = start + 1;
+        while end < self.src.len() {
+            match self.src[end] {
+                b'\\' => end += 1,
+                q if q == quote => {
+                    end += 1;
+                    // The first unescaped closing quote ends the value; the
+                    // rest of its line is dropped.
+                    self.pos = end;
+                    self.skip_line();
+                    let mut out = Vec::new();
+                    let mut i = start;
+                    while i < end {
+                        match self.src[i] {
+                            b'\\' if quote == b'"' => {
+                                match self.src[i + 1] {
+                                    b'n' => out.push(b'\n'),
+                                    b'r' => out.push(b'\r'),
+                                    _ => out.extend_from_slice(&self.src[i..i + 2]),
+                                }
+                                i += 2;
+                            }
+                            b'\\' => {
+                                out.push(b'\\');
+                                i += 1;
+                            }
+                            b'\r' => {
+                                i += 1;
+                                if i >= end || self.src[i] != b'\n' {
+                                    out.push(b'\n');
+                                }
+                            }
+                            c => {
+                                out.push(c);
+                                i += 1;
+                            }
+                        }
+                    }
+                    return Some(out);
                 }
+                _ => {}
             }
-            if lookup(key).is_some() || out.iter().any(|(k, _)| k == key) {
+            end += 1;
+        }
+        None
+    }
+
+    fn parse_value(&mut self) -> Vec<u8> {
+        let start = self.pos;
+        self.skip_whitespaces();
+        if self.pos >= self.src.len() {
+            return Vec::new();
+        }
+        let quote = self.src[self.pos];
+        if matches!(quote, b'`' | b'"' | b'\'') {
+            if let Some(v) = self.parse_quoted(quote) {
+                return v[1..v.len() - 1].to_vec();
+            }
+        }
+        let mut end = start;
+        while end < self.src.len() && !matches!(self.src[end], b'#' | b'\r' | b'\n') {
+            end += 1;
+        }
+        self.pos = end;
+        let mut v = &self.src[start..end];
+        while let [first, rest @ ..] = v {
+            if !is_space(*first) {
+                break;
+            }
+            v = rest;
+        }
+        while let [rest @ .., last] = v {
+            if !is_space(*last) {
+                break;
+            }
+            v = rest;
+        }
+        v.to_vec()
+    }
+
+    /// `$NAME`, `${NAME}` and `${NAME:-default}`, left to right; `\$` is a
+    /// `$`. `None` when nothing was expanded (the value stays as it is).
+    fn expand(map: &Map, value: &[u8]) -> Option<Vec<u8>> {
+        if value.len() < 2 {
+            return None;
+        }
+        let mut out = Vec::new();
+        Parser::expand_into(map, value, &mut out, 0).then_some(out)
+    }
+
+    fn expand_into(map: &Map, value: &[u8], out: &mut Vec<u8>, depth: u8) -> bool {
+        fn is_ident(b: u8) -> bool {
+            matches!(b, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_')
+        }
+        let mut pos = 0;
+        let mut changed = false;
+        while pos < value.len() {
+            let b = value[pos];
+            if b == b'\\' && value.get(pos + 1) == Some(&b'$') {
+                out.push(b'$');
+                pos += 2;
+                changed = true;
                 continue;
             }
-            if runtime_var(key) {
-                return Err(HandBack);
+            if b != b'$' || pos + 1 >= value.len() {
+                out.push(b);
+                pos += 1;
+                continue;
             }
-            out.push((key.clone(), value));
+            let next = value[pos + 1];
+            if next == b'{' {
+                let inner_start = pos + 2;
+                let close = {
+                    let (mut i, mut nest) = (inner_start, 1usize);
+                    loop {
+                        if i >= value.len() {
+                            break None;
+                        }
+                        match value[i] {
+                            b'\\' if i + 1 < value.len() => i += 2,
+                            b'$' if value.get(i + 1) == Some(&b'{') => {
+                                nest += 1;
+                                i += 2;
+                            }
+                            b'}' => {
+                                nest -= 1;
+                                if nest == 0 {
+                                    break Some(i);
+                                }
+                                i += 1;
+                            }
+                            _ => i += 1,
+                        }
+                    }
+                };
+                let Some(close) = close else {
+                    out.extend_from_slice(&value[pos..]);
+                    pos = value.len();
+                    continue;
+                };
+                changed = true;
+                let inner = &value[inner_start..close];
+                let key_end = inner.iter().position(|&c| !is_ident(c)).unwrap_or(inner.len());
+                let (key, rest) = inner.split_at(key_end);
+                if rest.is_empty() {
+                    if let Some(v) = map.get(key) {
+                        out.extend_from_slice(v);
+                    }
+                } else if let Some(default) = rest.strip_prefix(b":-") {
+                    if let Some(v) = map.get(key) {
+                        out.extend_from_slice(v);
+                    } else if depth < 200 {
+                        Parser::expand_into(map, default, out, depth + 1);
+                    } else {
+                        out.extend_from_slice(default);
+                    }
+                } else {
+                    out.extend_from_slice(&value[pos..=close]);
+                }
+                pos = close + 1;
+                continue;
+            }
+            if is_ident(next) {
+                changed = true;
+                let key_start = pos + 1;
+                let mut k = key_start;
+                while k < value.len() && is_ident(value[k]) {
+                    k += 1;
+                }
+                if let Some(v) = map.get(&value[key_start..k]) {
+                    out.extend_from_slice(v);
+                }
+                pos = k;
+                continue;
+            }
+            out.push(b'$');
+            pos += 1;
+        }
+        changed
+    }
+
+    /// One file into `map`: a key the map had before this file keeps its
+    /// value; within the file the last one wins. Then this file's values are
+    /// expanded, in order, against the map as it is by then.
+    fn parse_file(src: &[u8], map: &mut Map) {
+        let src = src.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(src);
+        let mut p = Parser { pos: 0, src };
+        let count = map.entries.len();
+        while p.pos < p.src.len() {
+            let Some(key) = p.parse_key(true) else {
+                p.skip_line();
+                continue;
+            };
+            let value = p.parse_value();
+            if map.index.get(key).is_some_and(|&i| i < count) {
+                continue;
+            }
+            map.put(key, value);
+        }
+        for i in count..map.entries.len() {
+            if let Some(expanded) = Parser::expand(map, &map.entries[i].1) {
+                map.entries[i].1 = expanded;
+                map.expanded.push(i);
+            }
         }
     }
-    Ok(out)
+}
+
+/// What bun adds to the environment from the working directory's .env files,
+/// as bun 1.4 reads them. `start` is the environment bun started with. A file
+/// that is not a regular one (a directory, a socket) is skipped; one bun
+/// cannot read is reported as bun reports it, and skipped.
+#[cfg(test)]
+pub fn bun_env(cwd: &Path, start: &[(String, String)]) -> Vec<(String, String)> {
+    bun_env_by_file(cwd, start).into_iter().map(|v| (v.key, v.value)).collect()
+}
+
+/// One variable of a .env file, as bun reads it.
+pub struct Added {
+    pub key: String,
+    pub value: String,
+    /// The name of the file it came from.
+    pub file: &'static str,
+    /// Whether the value stands in the file as it is; not so when it was put
+    /// together from other variables (`$NAME`).
+    pub literal: bool,
+}
+
+/// `bun_env`, each variable with where it came from.
+pub fn bun_env_by_file(cwd: &Path, start: &[(String, String)]) -> Vec<Added> {
+    let mut map = Map { entries: Vec::new(), index: HashMap::new(), expanded: Vec::new() };
+    for (k, v) in start {
+        if !k.is_empty() {
+            map.put(k.as_bytes(), v.as_bytes().to_vec());
+        }
+    }
+    let first = map.entries.len();
+    // Up to which entry each file added: (the count after it, its name).
+    let mut added: Vec<(usize, &'static str)> = Vec::new();
+    let var = |name: &str| start.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+    for name in bun_files(var("BUN_ENV").or_else(|| var("NODE_ENV"))) {
+        let path = cwd.join(name);
+        match std::fs::metadata(&path) {
+            Ok(m) if m.is_file() => {}
+            _ => continue,
+        }
+        match std::fs::read(&path) {
+            Ok(bytes) if bytes.is_empty() => {}
+            Ok(bytes) => Parser::parse_file(&bytes, &mut map),
+            Err(e) => {
+                let name_of = match e.kind() {
+                    std::io::ErrorKind::PermissionDenied => "EACCES",
+                    _ => "EIO",
+                };
+                crate::out::err(&format!("{name_of} error loading {name} file"));
+            }
+        }
+        added.push((map.entries.len(), name));
+    }
+    map.entries
+        .iter()
+        .enumerate()
+        .skip(first)
+        .map(|(i, (k, v))| {
+            let file = added.iter().find(|(count, _)| i < *count).map_or(".env", |(_, name)| *name);
+            Added {
+                key: String::from_utf8_lossy(k).into_owned(),
+                value: String::from_utf8_lossy(v).into_owned(),
+                file,
+                literal: !map.expanded.contains(&i),
+            }
+        })
+        .collect()
 }
 
 /// KEY=value lines as ts/cli.ts loadDotenv and ts/profiles.ts parseEnvVars
@@ -228,6 +416,12 @@ pub fn cli_line(raw: &str) -> Option<(&str, &str)> {
 /// ts/identity.ts readEnvFile's line: `/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/`,
 /// then one pair of matching quotes off the value.
 pub fn identity_line(line: &str) -> Option<(String, String)> {
+    fn is_key_start(c: char) -> bool {
+        c.is_ascii_alphabetic() || c == '_'
+    }
+    fn is_key_char(c: char) -> bool {
+        c.is_ascii_alphanumeric() || c == '_'
+    }
     fn key_value(s: &str) -> Option<(String, String)> {
         let key_len = s.find(|c: char| !is_key_char(c)).unwrap_or(s.len());
         let key = &s[..key_len];
@@ -264,34 +458,31 @@ pub fn identity_line(line: &str) -> Option<(String, String)> {
 mod tests {
     use super::*;
 
-    fn bun(text: &str, env: &[(&str, &str)]) -> Result<Vec<(String, String)>, HandBack> {
-        let dir = std::env::temp_dir().join(format!("slack-dotenv-test-{}-{}", std::process::id(), text.len()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(".env"), text).unwrap();
-        let env: Vec<(String, String)> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        let r = bun_env(&dir, &|k| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()));
-        std::fs::remove_dir_all(&dir).unwrap();
-        r
-    }
-
-    fn pairs(p: &[(&str, &str)]) -> Vec<(String, String)> {
-        p.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
-    }
-
-    /// Each as bun read it (`bun -e` over the same file).
+    /// Every record of tests/parity/dotenv.json: what bun 1.4 added to the
+    /// environment for those files (tests/parity/dotenv-corpus.ts).
     #[test]
-    fn bun_forms() {
-        assert_eq!(bun("X1=plain\nX2 = spaced \nexport X3=exp\n", &[]), Ok(pairs(&[("X1", "plain"), ("X2", "spaced"), ("X3", "exp")])));
-        assert_eq!(bun("X4=\"dq\"\nX5='sq'\nX7=a#b\nX8=a #b\nX9=\"a\" # c\nX10='a'#c\n", &[]), Ok(pairs(&[("X4", "dq"), ("X5", "sq"), ("X7", "a"), ("X8", "a"), ("X9", "a"), ("X10", "a")])));
-        assert_eq!(bun("X11=$X1\nX12=${X1}x\nX13=\"pre $X1 post\"\nX16=$UNDEF\nX17=$1abc\n", &[("X1", "one")]), Ok(pairs(&[("X11", "one"), ("X12", "onex"), ("X13", "pre one post"), ("X16", ""), ("X17", "")])));
-        assert_eq!(bun("X1=\"a\\nb\"\nX2=\nX3=\"\"\nX4=''\nX5=#c\n", &[]), Ok(pairs(&[("X1", "a\nb"), ("X2", ""), ("X3", ""), ("X4", ""), ("X5", "")])));
-        assert_eq!(bun("\u{feff}X1=a\r\nX1=b\r\n  # c\n\tX2=\"q\"\t# c", &[]), Ok(pairs(&[("X1", "b"), ("X2", "q")])));
-        assert_eq!(bun("X1=file\nX2=$X1\n", &[("X1", "shell")]), Err(HandBack));
-        assert_eq!(bun("X1=shadowed\n", &[("X1", "shell")]), Ok(vec![]));
-        for bad in ["X1='$X0'\n", "X1=\"a\\tb\"\n", "X1=a\\b\n", "X1=`bt`\n", "X1=\"multi\nline\"\n", "X1: v\n", "X.1=v\n", "X1\n", "X1=\"a\" b\n", "X1=$\n", "X1=${A:-b}\n", "X1=a\rb\n", "TZ=UTC\n", "NO_COLOR=1\n", "BUN_X=1\n"] {
-            assert_eq!(bun(bad, &[]), Err(HandBack), "{bad:?}");
+    fn reads_as_bun_reads() {
+        let doc: serde_json::Value = serde_json::from_str(include_str!("../../tests/parity/dotenv.json")).expect("dotenv.json");
+        let records = doc["records"].as_array().expect("records");
+        assert!(records.len() > 20);
+        for (n, r) in records.iter().enumerate() {
+            let dir = std::env::temp_dir().join(format!("slack-dotenv-test-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            for (name, text) in r["files"].as_object().unwrap() {
+                match name.strip_suffix('/') {
+                    Some(d) => std::fs::create_dir_all(dir.join(d)).unwrap(),
+                    None => std::fs::write(dir.join(name), text.as_str().unwrap()).unwrap(),
+                }
+            }
+            let start: Vec<(String, String)> = r["env"].as_object().map_or_else(Vec::new, |e| e.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string())).collect());
+            let mut got = bun_env(&dir, &start);
+            got.sort();
+            let mut want: Vec<(String, String)> = r["added"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string())).collect();
+            want.sort();
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(got, want, "record {n}: {}", r["files"]);
         }
-        assert_eq!(bun("NODE_ENV=test\n", &[]), Ok(pairs(&[("NODE_ENV", "test")])));
     }
 
     #[test]

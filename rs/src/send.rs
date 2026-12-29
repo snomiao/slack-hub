@@ -9,15 +9,13 @@
 //!
 //! main() has parsed the command line (rs/src/yargs.rs) and run the global
 //! middleware before `run` is called; `opts` reads the argv as runSend does.
-//! Before the post (or a conversations.open) anything this port cannot vouch
-//! for is handed back, with stdin given back if it was read; from the post
-//! on, every failure is reported here, as the TypeScript reports it.
+//! Every failure is reported here, as the TypeScript reports it.
 
 use crate::api::{Api, Fail};
 use crate::attribution::{attribution_enabled, attribution_metadata, capture_attribution};
 use crate::cache::{Cache, Lookups};
 use crate::cli;
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::gate::{self, SelfId};
 use crate::locales::Packs;
 use crate::mentions::{self, Reason};
@@ -59,42 +57,91 @@ pub struct Opts {
     pub any_thread: bool,
 }
 
-/// A string option read as `if (argv[key])`: `Some` when truthy; `None`
-/// (hand back) for a truthy value that is not a string — the array of a
-/// repeated option, which would travel on as an array.
-fn truthy_str(argv: &Argv, key: &str) -> Option<Option<String>> {
+/// An option given more than once: yargs makes an array of it, which the
+/// TypeScript carries on with, into its runtime's TypeError or into the
+/// request as it is (`channel: ["C1", "C2"]`). Refused here, before anything
+/// is sent.
+pub fn given_twice(key: &str) -> ! {
+    out::err(&given_twice_text(key));
+    out::exit(1)
+}
+
+pub fn given_twice_text(key: &str) -> String {
+    format!("Error: --{key} was given more than once")
+}
+
+/// `argv[key]` where the TypeScript reads a string: `None` when undefined, a
+/// string as it is, any other value as `String(x)` writes it; an array (the
+/// option given twice) is `given_twice`.
+pub fn arg_str(argv: &Argv, key: &str) -> Option<String> {
     match argv.get(key) {
-        Some(Value::String(s)) if !s.is_empty() => Some(Some(s.clone())),
-        v if js::truthy(v) => None,
-        _ => Some(None),
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::Array(_)) => given_twice(key),
+        v => Some(js::to_string(v)),
     }
 }
 
-/// The argv as the send command's handler and runSend read it; `None` hands
-/// the invocation back.
-pub fn opts(argv: &Argv) -> Option<Opts> {
-    let code = match argv.get("code") {
+/// `argv[key]` where the TypeScript reads a number: `None` when undefined,
+/// any other value as `Number(x)` reads it (an array: NaN).
+pub fn arg_number(argv: &Argv, key: &str) -> Option<f64> {
+    match argv.get(key) {
+        None | Some(Value::Null) => None,
+        // Given twice: `Number([1, 2])` is NaN, which the TypeScript carries on with.
+        v => Some(js::to_number(v)),
+    }
+}
+
+/// A string option read as `if (argv[key])`: `Some` only when truthy (see
+/// `arg_str`).
+pub fn arg_truthy(argv: &Argv, key: &str) -> Option<String> {
+    if js::truthy(argv.get(key)) {
+        arg_str(argv, key)
+    } else {
+        None
+    }
+}
+
+/// `--code` as the handlers keep it (only when truthy): a string, or
+/// `String(x)` of anything else (the array yargs makes of a repeated
+/// option), which never equals a code.
+pub fn truthy_code(argv: &Argv) -> Option<Code> {
+    match argv.get("code") {
         Some(Value::String(c)) if !c.is_empty() => Some(Code { text: c.clone(), matchable: true }),
-        Some(v @ Value::Array(_)) => Some(Code { text: js::to_string(Some(v)), matchable: false }),
-        v if js::truthy(v) => return None,
+        v if js::truthy(v) => Some(Code { text: js::to_string(v), matchable: false }),
         _ => None,
-    };
+    }
+}
+
+/// The token the middleware resolved for a command that needs one.
+pub fn token_of(ready: &Ready) -> String {
+    match &ready.token {
+        Some(t) => t.clone(),
+        None => {
+            out::err("Error: no Slack token was resolved for this command");
+            out::exit(1)
+        }
+    }
+}
+
+/// The argv as the send command's handler and runSend read it.
+pub fn opts(argv: &Argv) -> Opts {
     let flag = |k: &str| js::truthy(argv.get(k));
-    Some(Opts {
-        target: argv.str("target")?.to_string(),
-        message: argv.str("message")?.to_string(),
-        code,
+    Opts {
+        target: arg_str(argv, "target").unwrap_or_default(),
+        message: arg_str(argv, "message").unwrap_or_default(),
+        code: truthy_code(argv),
         allow_url_adjacent: argv.get("allow-url-adjacent") == Some(&Value::Bool(true)),
         fix_urls: flag("fix-urls"),
-        channel_id: truthy_str(argv, "channel-id")?,
-        user_id: truthy_str(argv, "user-id")?,
+        channel_id: arg_truthy(argv, "channel-id"),
+        user_id: arg_truthy(argv, "user-id"),
         as_bot: flag("as-bot"),
         broadcast: flag("broadcast"),
         mentions: argv.get("mentions") != Some(&Value::Bool(false)),
-        to: truthy_str(argv, "to")?,
+        to: arg_truthy(argv, "to"),
         json: flag("json"),
         any_thread: flag("any-thread"),
-    })
+    }
 }
 
 /// `process.argv.slice(2)`: the arguments as given (`@who` included), less
@@ -107,16 +154,6 @@ fn raw_args() -> Vec<String> {
     }
 }
 
-/// A hand-back from here: stdin first put back if it was read.
-pub fn hand_back() -> ! {
-    escapes::give_back_stdin();
-    out::hand_back()
-}
-
-pub fn hand_back_on<T>(r: Result<T, HandBack>) -> T {
-    r.unwrap_or_else(|HandBack| hand_back())
-}
-
 /// Where a message sits (ts/scope.ts MessagePlace).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MessagePlace {
@@ -127,30 +164,20 @@ pub struct MessagePlace {
 
 /// Why a command stopped before it finished.
 pub enum Stop {
-    /// Only the JavaScript can answer.
-    HandBack,
     /// A thrown Error: its message.
     Error(String),
 }
 
 impl From<Fail> for Stop {
     fn from(f: Fail) -> Stop {
-        match f {
-            Fail::HandBack => Stop::HandBack,
-            e => Stop::Error(e.message()),
-        }
+        Stop::Error(f.message())
     }
 }
 
-impl From<HandBack> for Stop {
-    fn from(_: HandBack) -> Stop {
-        Stop::HandBack
-    }
-}
 
 /// parseTargetThread(s), its throw an Error.
 pub fn target_thread(cfg: &Config, s: &str) -> Result<Ref, Stop> {
-    match target::parse_target_thread(cfg, s, true)? {
+    match target::parse_target_thread(cfg, s, true) {
         Ok(r) => Ok(r),
         Err(message) => Err(Stop::Error(message)),
     }
@@ -174,7 +201,7 @@ pub fn message_place(api: &Api, cfg: &Config, token: &str, target_s: &str, cooki
     if root.as_deref().is_none_or(str::is_empty) {
         match api.get(token, "conversations.replies", &[("channel", &channel), ("ts", &ts), ("limit", "1")], cookie) {
             Ok(mut resp) => {
-                newlines::repair_messages(&mut resp).map_err(|_| Stop::HandBack)?;
+                newlines::repair_messages(&mut resp)?;
                 let msgs = resolve::elements(js::get(Some(&resp), "messages"))?;
                 let own = msgs.iter().find(|m| js::get(Some(m), "ts") == Some(&Value::String(ts.clone()))).or(msgs.first());
                 root = Some(match js::get(own.filter(|m| m.is_object()), "thread_ts") {
@@ -182,7 +209,6 @@ pub fn message_place(api: &Api, cfg: &Config, token: &str, target_s: &str, cooki
                     _ => ts.clone(),
                 });
             }
-            Err(Fail::HandBack) => return Err(Stop::HandBack),
             Err(e) => {
                 let m = e.message();
                 if !m.contains("thread_not_found") {
@@ -256,7 +282,7 @@ impl SelfLookup {
     /// as the requests after it go out (`crate::api::land_seed`).
     fn start(api: &Api, token: &str, cookie: Option<&str>) -> Result<SelfLookup, Stop> {
         let me = match api.auth_scopes_started(token, cookie) {
-            Ok(a) => Some(SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team).ok_or(Stop::HandBack)?),
+            Ok(a) => SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team),
             // selfIdentity: whatever goes wrong is "unknown".
             Err(_) => None,
         };
@@ -269,7 +295,7 @@ impl SelfLookup {
             return Ok(s.clone());
         }
         let me = match api.auth_scopes(token, cookie) {
-            Ok(a) => Some(SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team).ok_or(Stop::HandBack)?),
+            Ok(a) => SelfId::from_values(&a.user_id, &a.user, &a.bot_id, &a.team),
             Err(_) => None,
         };
         self.done = Some(me.clone());
@@ -345,7 +371,7 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
     let thread_ts = place.ts.clone().filter(|t| !t.is_empty());
     let cookie = a.cookie.as_deref();
 
-    if a.code.is_none() && guards::choice_question_lang(packs, &a.message)?.is_some() {
+    if a.code.is_none() && guards::choice_question_lang(packs, &a.message).is_some() {
         out::err(&guards::choice_hint(a.target));
     }
 
@@ -391,7 +417,7 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
     let mut message = raw_message.clone();
     let mut report = None;
     if a.mentions {
-        let r = mentions::encode_mentions_detailed(api, &a.mention_token, &raw_message, Some(&channel_id), a.mention_cookie.as_deref())?;
+        let r = mentions::encode_mentions_detailed(api, &a.mention_token, &raw_message, Some(&channel_id), a.mention_cookie.as_deref());
         message = r.text.clone();
         for line in mentions::mention_warnings(&r.unresolved) {
             out::err(&format!("⚠ {}", gate::strip_terminal_controls(&line)));
@@ -422,7 +448,7 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
     let (mut last_user_id, mut last_bot_id, mut last_ts) = (None, None, None);
     if thread_ts.is_some() {
         if let Ok(mut resp) = context {
-            newlines::repair_messages(&mut resp).map_err(|_| Stop::HandBack)?;
+            newlines::repair_messages(&mut resp)?;
             thread_msgs = js::array(js::get(Some(&resp), "messages")).iter().map(|m| if m.is_object() { m.clone() } else { json!({}) }).collect();
             let last = thread_msgs.last();
             last_text = str_of(last, "text").unwrap_or_default();
@@ -431,7 +457,7 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
             last_ts = str_of(last, "ts");
         }
     } else if let Ok(mut resp) = context {
-        newlines::repair_messages(&mut resp).map_err(|_| Stop::HandBack)?;
+        newlines::repair_messages(&mut resp)?;
         let raw: Vec<Value> = js::array(js::get(Some(&resp), "messages")).iter().map(|m| if m.is_object() { m.clone() } else { json!({}) }).collect();
         let last = raw.iter().find(|m| matches!(js::get(Some(m), "subtype"), None | Some(Value::Null)));
         last_text = str_of(last, "text").unwrap_or_default();
@@ -453,7 +479,7 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
     };
     // `args.mentionToken ?? token`: without mentions, the sending token.
     let (lint_token, lint_cookie) = if a.mentions { (a.mention_token.as_str(), a.mention_cookie.as_deref()) } else { (token, None) };
-    if let Some(found) = mentions::find_untagged_mentions(api, lint_token, &message, lint_cookie)? {
+    if let Some(found) = mentions::find_untagged_mentions(api, lint_token, &message, lint_cookie) {
         for u in found {
             if notified.contains(&u.user_id) {
                 continue;
@@ -491,7 +517,7 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
 
     // The duplicate guard.
     if thread_ts.is_some() && !thread_msgs.is_empty() {
-        if let Some((pct, m)) = guards::duplicate(&message, &thread_msgs)? {
+        if let Some((pct, m)) = guards::duplicate(&message, &thread_msgs) {
             let line = gate::thread_msg_line(api, token, m, 60, cookie);
             out::err(&format!("⚠ possible duplicate: {pct}% similar to an existing thread message — {line}"));
         }
@@ -530,14 +556,13 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
         }
         lines.push(format!("  Message: {message}"));
         lines.push("--------------------------------────────────".into());
-        let clock = gate::clock_line(cfg, crate::quiet::now_ms(), recipient_tz.as_deref())?;
+        let clock = gate::clock_line(cfg, crate::quiet::now_ms(), recipient_tz.as_deref());
         gate::require_code(a.code.as_ref().map(|c| c.text.as_str()), &code, &lines, clock.as_deref());
     }
 
-    // The post: from here on nothing is handed back.
+    // The post.
     let attribution = attribution_enabled(cfg).then(|| capture_attribution(cfg));
     let metadata = attribution.as_ref().map(|at| attribution_metadata("send", at));
-    out::commit_write("chat.postMessage");
     let ts = post_message(api, token, Post { channel: &channel_id, text: &message, thread_ts: thread_ts.as_deref(), broadcast: a.broadcast, metadata }, cookie)?;
     let ts_s = js::to_string(Some(&ts));
     let permalink = get_permalink(api, token, &channel_id, &ts_s, cookie).unwrap_or_else(|_| Value::String(String::new()));
@@ -590,12 +615,12 @@ fn cmd_send(api: &Api, cfg: &Config, packs: &Packs, token: &str, a: &Args) -> Re
 
 /// The handler: the command's --to check, then runSend.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    let Some(o) = opts(argv) else { out::hand_back() };
+    let o = opts(argv);
     let args = raw_args();
     let cfg = &ready.cfg;
-    let Some(user_token) = ready.token.clone() else { out::hand_back() };
+    let user_token = token_of(ready);
     let ck = ready.cookie.clone();
-    let Ok(api) = Api::new(cfg) else { out::hand_back() };
+    let api = Api::open(cfg);
 
     // The command's own check of --to, before runSend.
     if let Some(to) = o.to.as_deref().filter(|t| !t.is_empty()) {
@@ -617,7 +642,6 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
 /// runSend's catch: a thrown error as friendlySlackError words it, exit 1.
 pub fn fail(e: Stop) -> ! {
     match e {
-        Stop::HandBack => hand_back(),
         Stop::Error(m) => cli::fail(&gate::friendly_slack_error(&m)),
     }
 }
@@ -634,13 +658,13 @@ pub fn process_args() -> Vec<String> {
 pub fn run_send(ready: &Ready, o: &Opts, args: &[String]) -> ! {
     let as_bot = o.as_bot;
     let cfg = &ready.cfg;
-    let Some(user_token) = ready.token.clone() else { hand_back() };
+    let user_token = token_of(ready);
     // ck(argv) as given to a call, and as runSend keeps it (only when truthy).
     let ck = ready.cookie.clone();
     let user_cookie = ck.clone().filter(|c| !c.is_empty());
-    let Ok(api) = Api::new(cfg) else { hand_back() };
+    let api = Api::open(cfg);
 
-    let packs = hand_back_on(Packs::new(cfg));
+    let packs = Packs::new(cfg);
     let mut message = o.message.clone();
     if escapes::is_stdin_arg(Some(&message), args) {
         message = escapes::stdin_text();
@@ -680,7 +704,6 @@ pub fn run_send(ready: &Ready, o: &Opts, args: &[String]) -> ! {
             ready.tok();
             match resolve::resolve_user_id(&api, &user_token, &o.target, ck.as_deref()) {
                 Ok(u) => a.user_id = Some(u),
-                Err(Fail::HandBack) => hand_back(),
                 Err(e) => {
                     out::err(&format!(
                         "Error: could not resolve {} to a user for the bot DM.\n  {}\n  Tip: pass --user-id <Uxxxx> to skip the lookup.",
@@ -708,24 +731,23 @@ pub fn run_send(ready: &Ready, o: &Opts, args: &[String]) -> ! {
 mod tests {
     use super::*;
 
-    fn p(args: &[&str]) -> Option<Opts> {
+    fn p(args: &[&str]) -> Opts {
         let argv = crate::yargs::handler_argv(&[&["send"], args].concat()).expect("yargs lets it through");
         opts(&argv)
     }
 
     #[test]
     fn options_as_run_send_reads_them() {
-        let o = p(&["#general", "hi"]).unwrap();
+        let o = p(&["#general", "hi"]);
         assert_eq!((o.target.as_str(), o.message.as_str(), o.mentions, o.code.clone()), ("#general", "hi", true, None));
-        let o = p(&["#general", "-", "--code", "ab12", "--no-mentions", "--as-bot", "-w", "acme", "--json"]).unwrap();
+        let o = p(&["#general", "-", "--code", "ab12", "--no-mentions", "--as-bot", "-w", "acme", "--json"]);
         assert_eq!((o.message.as_str(), o.code.as_ref().map(|c| c.text.as_str()), o.mentions, o.as_bot, o.json), ("", Some("ab12"), false, true, true));
-        let o = p(&["#g", "x", "--allowUrlAdjacent", "--channelId=C00000001", "--mentions", "false", "--anyThread", "--fix-urls=true"]).unwrap();
+        let o = p(&["#g", "x", "--allowUrlAdjacent", "--channelId=C00000001", "--mentions", "false", "--anyThread", "--fix-urls=true"]);
         assert!(o.allow_url_adjacent && o.any_thread && o.fix_urls && !o.mentions);
         assert_eq!(o.channel_id.as_deref(), Some("C00000001"));
-        let o = p(&["#g", "x", "--code", "a", "--code", "b"]).unwrap();
+        let o = p(&["#g", "x", "--code", "a", "--code", "b"]);
         assert_eq!(o.code, Some(Code { text: "a,b".into(), matchable: false }));
-        assert_eq!(p(&["#g", "x", "--code", ""]).unwrap().code, None);
-        assert_eq!(p(&["#g", "x", "--channel-id", "C1", "--channel-id", "C2"]), None);
+        assert_eq!(p(&["#g", "x", "--code", ""]).code, None);
     }
 
     #[test]

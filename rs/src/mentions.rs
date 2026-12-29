@@ -4,12 +4,10 @@
 //! Unicode scripts, so they run on an ECMAScript engine (rs/src/jsre.rs).
 //!
 //! Directory lookups are fail-soft as there: a failed users.list or channel
-//! member read leaves the tokens "unavailable", never fails the send. Only a
-//! name this binary cannot lower-case as the TypeScript's runtime would is a
-//! `HandBack`.
+//! member read leaves the tokens "unavailable", never fails the send. Names
+//! are lower-cased from the table (js::to_lower).
 
 use crate::api::{Api, Fail};
-use crate::config::HandBack;
 use crate::guards::to_lower;
 use crate::js;
 use crate::jsre::{utf16, Re};
@@ -65,8 +63,8 @@ pub fn is_cjk(s: &str) -> bool {
 }
 
 /// normHandle: lower case, without `-`, `_` and whitespace.
-fn norm_handle(s: &str) -> Result<String, HandBack> {
-    Ok(to_lower(s)?.chars().filter(|&c| c != '-' && c != '_' && !js::is_space(c)).collect())
+fn norm_handle(s: &str) -> String {
+    to_lower(s).chars().filter(|&c| c != '-' && c != '_' && !js::is_space(c)).collect()
 }
 
 fn len16(s: &str) -> usize {
@@ -93,36 +91,36 @@ fn profile(u: &Map<String, Value>) -> Map<String, Value> {
 
 /// userMatchesHandle: name, real_name, display_name or the profile's
 /// real_name equal to the handle (loosely), or the email exactly.
-fn user_matches_handle(u: &Map<String, Value>, handle: &str) -> Result<bool, HandBack> {
-    let nh = norm_handle(handle)?;
+fn user_matches_handle(u: &Map<String, Value>, handle: &str) -> bool {
+    let nh = norm_handle(handle);
     let p = profile(u);
     for v in [str_field(u, "name"), str_field(u, "real_name"), str_field(&p, "display_name"), str_field(&p, "real_name")].into_iter().flatten() {
-        if !v.is_empty() && norm_handle(v)? == nh {
-            return Ok(true);
+        if !v.is_empty() && norm_handle(v) == nh {
+            return true;
         }
     }
     let email = match str_field(&p, "email") {
-        Some(e) => to_lower(e)?,
+        Some(e) => to_lower(e),
         None => String::new(),
     };
-    Ok(!email.is_empty() && email == to_lower(handle)?)
+    !email.is_empty() && email == to_lower(handle)
 }
 
 /// fullNameForms: the whole display_name / real_name / name, normalised,
 /// 2 code units or more, each once.
-fn full_name_forms(u: &Map<String, Value>) -> Result<Vec<String>, HandBack> {
+fn full_name_forms(u: &Map<String, Value>) -> Vec<String> {
     let p = profile(u);
     let mut forms: Vec<String> = Vec::new();
     for v in [str_field(&p, "display_name"), str_field(u, "real_name"), str_field(u, "name"), str_field(&p, "real_name")].into_iter().flatten() {
         if v.is_empty() {
             continue;
         }
-        let n = norm_handle(v)?;
+        let n = norm_handle(v);
         if len16(&n) >= 2 && !forms.contains(&n) {
             forms.push(n);
         }
     }
-    Ok(forms)
+    forms
 }
 
 /// displayNameOf: display_name, real_name or name, the first not empty;
@@ -141,8 +139,8 @@ enum Cjk {
 /// matchCjkRun: a directory member whose full name is the token, or the
 /// token less one trailing honorific; the longest name wins, a tie between
 /// two people is ambiguous.
-fn match_cjk_run(run: &str, dir: &[Map<String, Value>]) -> Result<Option<Cjk>, HandBack> {
-    let nr = norm_handle(run)?;
+fn match_cjk_run(run: &str, dir: &[Map<String, Value>]) -> Option<Cjk> {
+    let nr = norm_handle(run);
     let mut best: Option<(String, usize, usize, String)> = None;
     let mut ambiguous = false;
     for u in dir {
@@ -150,13 +148,13 @@ fn match_cjk_run(run: &str, dir: &[Map<String, Value>]) -> Result<Option<Cjk>, H
         if id.is_empty() {
             continue;
         }
-        for form in full_name_forms(u)? {
+        for form in full_name_forms(u) {
             let mut raw_len = None;
             if nr == form {
                 raw_len = Some(len16(run));
             } else {
                 for h in HONORIFIC_SUFFIXES {
-                    if len16(run) > len16(h) && run.ends_with(h) && norm_handle(&run[..run.len() - h.len()])? == form {
+                    if len16(run) > len16(h) && run.ends_with(h) && norm_handle(&run[..run.len() - h.len()]) == form {
                         raw_len = Some(len16(run) - len16(h));
                         break;
                     }
@@ -174,7 +172,7 @@ fn match_cjk_run(run: &str, dir: &[Map<String, Value>]) -> Result<Option<Cjk>, H
             }
         }
     }
-    Ok(best.map(|(user_id, match_len, _, display)| if ambiguous { Cjk::Ambiguous } else { Cjk::Match { user_id, match_len, display } }))
+    best.map(|(user_id, match_len, _, display)| if ambiguous { Cjk::Ambiguous } else { Cjk::Match { user_id, match_len, display } })
 }
 
 /// A paged list read the way ts/slack.ts reads it: `field` of each page, the
@@ -231,7 +229,7 @@ enum State {
 
 /// encodeMentionsDetailed(token, text, channelId): each `@token` resolved
 /// against users.list, then (for those still open) the channel's members.
-pub fn encode_mentions_detailed(api: &Api, token: &str, text: &str, channel_id: Option<&str>, cookie: Option<&str>) -> Result<Encoded, HandBack> {
+pub fn encode_mentions_detailed(api: &Api, token: &str, text: &str, channel_id: Option<&str>, cookie: Option<&str>) -> Encoded {
     let re = token_re();
     let u = utf16(text);
     let mut tokens: Vec<String> = Vec::new();
@@ -242,16 +240,16 @@ pub fn encode_mentions_detailed(api: &Api, token: &str, text: &str, channel_id: 
         }
     }
     if tokens.is_empty() {
-        return Ok(Encoded { text: text.to_string(), resolved: Vec::new(), unresolved: Vec::new() });
+        return Encoded { text: text.to_string(), resolved: Vec::new(), unresolved: Vec::new() };
     }
     let mut res: Vec<State> = tokens.iter().map(|_| State::Pending).collect();
-    let resolve_against = |res: &mut Vec<State>, dir: &[Map<String, Value>]| -> Result<(), HandBack> {
+    let resolve_against = |res: &mut Vec<State>, dir: &[Map<String, Value>]| {
         for (i, t) in tokens.iter().enumerate() {
             if !matches!(res[i], State::Pending) {
                 continue;
             }
             if is_cjk(t) {
-                match match_cjk_run(t, dir)? {
+                match match_cjk_run(t, dir) {
                     Some(Cjk::Ambiguous) => res[i] = State::Ambiguous,
                     Some(Cjk::Match { user_id, match_len, display }) => res[i] = State::Resolved { user_id, match_len, display },
                     None => {}
@@ -259,7 +257,7 @@ pub fn encode_mentions_detailed(api: &Api, token: &str, text: &str, channel_id: 
             } else {
                 let mut hits = Vec::new();
                 for u in dir {
-                    if user_matches_handle(u, t)? {
+                    if user_matches_handle(u, t) {
                         hits.push(u);
                     }
                 }
@@ -279,12 +277,11 @@ pub fn encode_mentions_detailed(api: &Api, token: &str, text: &str, channel_id: 
                 }
             }
         }
-        Ok(())
     };
 
     let ws_ok = match list_users(api, token, cookie) {
         Ok(members) => {
-            resolve_against(&mut res, &records(&members))?;
+            resolve_against(&mut res, &records(&members));
             true
         }
         Err(_) => false,
@@ -310,7 +307,7 @@ pub fn encode_mentions_detailed(api: &Api, token: &str, text: &str, channel_id: 
             Ok(infos)
         })();
         match infos {
-            Ok(infos) => resolve_against(&mut res, &infos)?,
+            Ok(infos) => resolve_against(&mut res, &infos),
             Err(_) => channel_ok = false,
         }
     }
@@ -333,7 +330,7 @@ pub fn encode_mentions_detailed(api: &Api, token: &str, text: &str, channel_id: 
             _ => full,
         }
     });
-    Ok(Encoded { text: out, resolved, unresolved })
+    Encoded { text: out, resolved, unresolved }
 }
 
 /// mentionWarnings: a line for each mention that will not notify (the
@@ -387,7 +384,7 @@ fn extract_person_refs(text: &str) -> Vec<(String, String)> {
 
 /// nameFormsOf: name, real_name, display_name and the profile's real_name,
 /// whole and split at whitespace, normalised, 2 code units or more.
-fn name_forms_of(u: &Map<String, Value>) -> Result<Vec<String>, HandBack> {
+fn name_forms_of(u: &Map<String, Value>) -> Vec<String> {
     let p = profile(u);
     let mut forms: Vec<String> = Vec::new();
     for v in [str_field(u, "name"), str_field(u, "real_name"), str_field(&p, "display_name"), str_field(&p, "real_name")].into_iter().flatten() {
@@ -396,13 +393,13 @@ fn name_forms_of(u: &Map<String, Value>) -> Result<Vec<String>, HandBack> {
         }
         let pieces = std::iter::once(v).chain(split_ws(v));
         for piece in pieces {
-            let n = norm_handle(piece)?;
+            let n = norm_handle(piece);
             if len16(&n) >= 2 && !forms.contains(&n) {
                 forms.push(n);
             }
         }
     }
-    Ok(forms)
+    forms
 }
 
 /// `v.split(/\s+/)`.
@@ -427,34 +424,34 @@ fn split_ws(v: &str) -> Vec<&str> {
 
 /// matchMemberForm: the member form a reference matches: exactly, or for a
 /// CJK reference, one containing the other.
-fn match_member_form(r: &str, forms: &[String]) -> Result<Option<String>, HandBack> {
-    let nr = norm_handle(r)?;
+fn match_member_form(r: &str, forms: &[String]) -> Option<String> {
+    let nr = norm_handle(r);
     if len16(&nr) < 2 {
-        return Ok(None);
+        return None;
     }
     if let Some(f) = forms.iter().find(|f| **f == nr) {
-        return Ok(Some(f.clone()));
+        return Some(f.clone());
     }
     if is_cjk(r) {
         if let Some(f) = forms.iter().find(|f| nr.contains(f.as_str()) || f.contains(nr.as_str())) {
-            return Ok(Some(f.clone()));
+            return Some(f.clone());
         }
     }
-    Ok(None)
+    None
 }
 
 /// findUntaggedMentions: person-references in the text that are a member
 /// with no `<@U…>` in it. No users.list read when there is no reference.
-/// `Ok(None)`: users.list could not be read (the caller drops the lint then).
-pub fn find_untagged_mentions(api: &Api, token: &str, text: &str, cookie: Option<&str>) -> Result<Option<Vec<Untagged>>, HandBack> {
+/// `None`: users.list could not be read (the caller drops the lint then).
+pub fn find_untagged_mentions(api: &Api, token: &str, text: &str, cookie: Option<&str>) -> Option<Vec<Untagged>> {
     let refs = extract_person_refs(text);
     if refs.is_empty() {
-        return Ok(Some(Vec::new()));
+        return Some(Vec::new());
     }
     let tag = Re::new("<@([A-Z0-9]+)(?:\\|[^>]*)?>", "g").expect("the TypeScript's own pattern");
     let u = utf16(text);
     let tagged: Vec<String> = tag.all(&u).iter().filter_map(|m| m.text(&u, 1)).collect();
-    let Ok(members) = list_users(api, token, cookie) else { return Ok(None) };
+    let Ok(members) = list_users(api, token, cookie) else { return None };
     let mut pool = Vec::new();
     for m in records(&members) {
         if m.get("deleted") == Some(&Value::Bool(true)) || m.get("is_bot") == Some(&Value::Bool(true)) || m.get("id") == Some(&Value::from("USLACKBOT")) {
@@ -464,13 +461,13 @@ pub fn find_untagged_mentions(api: &Api, token: &str, text: &str, cookie: Option
         if id.is_empty() {
             continue;
         }
-        pool.push((id, name_forms_of(&m)?, display_name_of(&m)));
+        pool.push((id, name_forms_of(&m), display_name_of(&m)));
     }
     let mut out = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     for (r, honorific) in refs {
         for (id, forms, display) in &pool {
-            let Some(form) = match_member_form(&r, forms)? else { continue };
+            let Some(form) = match_member_form(&r, forms) else { continue };
             if tagged.contains(id) || seen.contains(id) {
                 break;
             }
@@ -480,7 +477,7 @@ pub fn find_untagged_mentions(api: &Api, token: &str, text: &str, cookie: Option
             break;
         }
     }
-    Ok(Some(out))
+    Some(out)
 }
 
 #[cfg(test)]
@@ -497,8 +494,8 @@ mod tests {
         assert!(is_cjk("x山") && !is_cjk("abc"));
         let u = serde_json::json!({ "id": "U1", "name": "taro.yamada", "real_name": "Taro Yamada", "profile": { "display_name": "山田 太郎" } });
         let u = u.as_object().unwrap();
-        assert_eq!(name_forms_of(u).unwrap(), vec!["taro.yamada", "taroyamada", "taro", "yamada", "山田太郎", "山田", "太郎"]);
-        assert_eq!(full_name_forms(u).unwrap(), vec!["山田太郎", "taroyamada", "taro.yamada"]);
+        assert_eq!(name_forms_of(u), vec!["taro.yamada", "taroyamada", "taro", "yamada", "山田太郎", "山田", "太郎"]);
+        assert_eq!(full_name_forms(u), vec!["山田太郎", "taroyamada", "taro.yamada"]);
         assert_eq!(mention_warnings(&[Unresolved { surface: "@x".into(), reason: Reason::Unavailable }, Unresolved { surface: "@y".into(), reason: Reason::Unavailable }]).len(), 1);
     }
 
@@ -509,7 +506,7 @@ mod tests {
         let toks: Vec<String> = re.all(&s).iter().filter_map(|m| m.text(&s, 1)).collect();
         assert_eq!(toks, vec!["alice", "田中Taro", "佐藤.dev", "鈴木陽菜さん"]);
         let dir = vec![serde_json::json!({ "id": "U2", "name": "hina", "profile": { "display_name": "鈴木陽菜" } }).as_object().unwrap().clone()];
-        match match_cjk_run("鈴木陽菜さん", &dir).unwrap() {
+        match match_cjk_run("鈴木陽菜さん", &dir) {
             Some(Cjk::Match { user_id, match_len, .. }) => assert_eq!((user_id.as_str(), match_len), ("U2", 4)),
             _ => panic!("no match"),
         }

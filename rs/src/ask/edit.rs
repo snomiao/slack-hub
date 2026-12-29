@@ -47,7 +47,7 @@ fn has_responses(c: &Ctx, token: &str, channel_id: &str, ts: &str, msg: &Value, 
 /// cmdAskEdit.
 pub fn cmd_ask_edit(c: &Ctx, token: &str, a: &EditArgs) -> Result<(), Stop> {
     let cookie = a.cookie.as_deref();
-    let me = super::self_identity(c.api, token, cookie)?;
+    let me = super::self_identity(c.api, token, cookie);
     let t = match load_own_open(c, token, &a.link, me.as_ref(), a.as_bot, cookie)? {
         Loaded::Open(t) => t,
         Loaded::Void => die(&format!("✗ {}: a voided question cannot be edited", strip_terminal_controls(&a.link)), EXIT_ERROR),
@@ -57,7 +57,7 @@ pub fn cmd_ask_edit(c: &Ctx, token: &str, a: &EditArgs) -> Result<(), Stop> {
     let channel_id = t.target.channel_id.as_str();
     let encode = |raw: &str| -> Result<String, Stop> {
         let (text, _) = encode_broadcasts(&escapes::unescape_arg(raw));
-        let rep = mentions::encode_mentions_detailed(c.api, &a.mention_token, &text, Some(channel_id), cookie)?;
+        let rep = mentions::encode_mentions_detailed(c.api, &a.mention_token, &text, Some(channel_id), cookie);
         refuse_unresolved(&rep.unresolved);
         Ok(rep.text)
     };
@@ -137,7 +137,7 @@ pub fn cmd_ask_edit(c: &Ctx, token: &str, a: &EditArgs) -> Result<(), Stop> {
             lines.push(format!("  Language: {} → {} (the instructions are rewritten)", old.lang.as_str(), lang.as_str()));
         }
         lines.push("----------------------------------------------".into());
-        let clock = gate::clock_line(c.cfg, crate::quiet::now_ms(), None)?;
+        let clock = gate::clock_line(c.cfg, crate::quiet::now_ms(), None);
         gate::require_code(a.code.as_deref(), &code, &lines, clock.as_deref());
     }
 

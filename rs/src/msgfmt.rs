@@ -5,6 +5,7 @@
 
 use crate::api::{Api, Fail};
 use crate::cache::{Cache, Lookups};
+use crate::jsre::Re;
 use crate::{js, writers};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
@@ -141,38 +142,25 @@ pub fn mention_ids(text: &str) -> Vec<String> {
     ids
 }
 
-/// An id the TypeScript can put into `new RegExp(...)` as literal text. Any
-/// other would throw there or match something else.
-pub fn regex_safe(uid: &str) -> bool {
-    !uid.contains(['\\', '^', '$', '.', '?', '*', '+', '(', ')', '[', ']', '{', '}'])
-}
-
-/// Whether every id resolveMentions finds in `text` is `regex_safe`: else
-/// the TypeScript would build a RegExp it cannot (or that matches something
-/// else), which only the JavaScript can answer.
-pub fn mentions_safe(text: &str) -> bool {
-    mention_ids(text).iter().all(|id| regex_safe(id))
-}
-
-/// One mention resolved in `text`: `<@UID>` and `<@UID|label>` become `@name`.
-fn apply_mention(text: &str, uid: &str, display: &Value) -> String {
+/// One mention resolved in `text`: `<@UID>` and `<@UID|label>` become `@name`;
+/// `Err` with the message of the SyntaxError `new RegExp` throws for an id
+/// it cannot hold.
+fn apply_mention(text: &str, uid: &str, display: &Value) -> Result<String, String> {
     let rep = format!("@{}", js::to_string(Some(display)));
     let text = js::replace_all(text, &format!("<@{uid}>"), &rep);
     // text.replace(new RegExp(`<@${uid}\\|[^>]*>`, "g"), rep)
-    let open = format!("<@{uid}|");
-    let mut out = String::new();
-    let mut i = 0;
-    while let Some(p) = text[i..].find(&open) {
-        let start = i + p;
-        let after = start + open.len();
-        let Some(g) = text[after..].find('>') else { break };
-        let end = after + g + 1;
-        out.push_str(&text[i..start]);
-        out.push_str(&js::substitution(&rep, &text, start, &text[start..end]));
-        i = end;
-    }
-    out.push_str(&text[i..]);
-    out
+    let source = format!("<@{uid}\\|[^>]*>");
+    let re = Re::new(&source, "g").map_err(|e| crate::jsre::syntax_error(&source, &e))?;
+    Ok(re.replace_all_subst(&text, &rep))
+}
+
+/// `apply_mention`, or the end of the command where the TypeScript throws:
+/// the error reaches ts/cli.ts main()'s catch, which prints its message.
+fn apply_mention_or_exit(text: &str, uid: &str, display: &Value) -> String {
+    apply_mention(text, uid, display).unwrap_or_else(|message| {
+        crate::out::err(&message);
+        crate::out::exit(1)
+    })
 }
 
 /// A resolveMentions call in progress.
@@ -360,8 +348,10 @@ impl<'a> Fmt<'a> {
         }
     }
 
-    /// ts/format.ts resolveMentions on one text, through the Map. The caller
-    /// has checked `mentions_safe(text)`.
+    /// ts/format.ts resolveMentions on one text, through the Map. The
+    /// RegExp the TypeScript builds from each id is built as JavaScript
+    /// builds it (rs/src/jsre.rs); where that throws, the command ends with
+    /// the SyntaxError's message, as ts/cli.ts main()'s catch does.
     pub fn resolve_mentions(&mut self, token: &str, text: &str, cookie: Option<&str>) -> String {
         self.resolve_mentions_all(token, vec![text.to_string()], cookie).remove(0)
     }
@@ -382,7 +372,7 @@ impl<'a> Fmt<'a> {
             self.mem.insert(uid.clone(), name);
             let display = self.mem[&uid].clone();
             let job = &mut jobs[i];
-            job.text = apply_mention(&job.text, &uid, &display);
+            job.text = apply_mention_or_exit(&job.text, &uid, &display);
             job.next += 1;
             if let Some(uid) = self.advance(&mut jobs[i]) {
                 pending.push_back((i, uid));
@@ -396,7 +386,7 @@ impl<'a> Fmt<'a> {
         while job.next < job.ids.len() {
             let uid = &job.ids[job.next];
             let Some(display) = self.mem.get(uid) else { return Some(uid.clone()) };
-            job.text = apply_mention(&job.text, uid, display);
+            job.text = apply_mention_or_exit(&job.text, uid, display);
             job.next += 1;
         }
         None
@@ -499,6 +489,10 @@ mod tests {
     #[test]
     fn mentions() {
         assert_eq!(mention_ids("a <@U00000001> <@U00000002|x> <@U1> <@U0000000X"), ["U00000001", "U00000002", "U0000000X"]);
-        assert_eq!(apply_mention("<@U00000001|a <@U00000001|b> c", "U00000001", &s("Al")), "@Al c");
+        assert_eq!(apply_mention("<@U00000001|a <@U00000001|b> c", "U00000001", &s("Al")).unwrap(), "@Al c");
+        // The id is a pattern: `[` opens a class, `\\` ends one alternative.
+        assert_eq!(apply_mention("<@U1234567[8|x> <@U1234567>", "U1234567[8", &s("$&")).unwrap(), "<@U1234567[8|x> @<@U1234567>");
+        assert_eq!(apply_mention("<@U1234567\\|x> y>", "U1234567\\", &s("Al")).unwrap(), "@Al@Al@Al");
+        assert_eq!(apply_mention("<@U1234567(8>", "U1234567(8", &s("Al")), Err("Invalid regular expression: missing )".into()));
     }
 }

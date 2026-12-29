@@ -5,11 +5,11 @@
 //! cmdListsCreate/Add/Set/Share and the schema and cell model of
 //! ts/lists.ts.
 
-use crate::api::{Api, Fail, Res};
+use crate::api::{Api, Res};
 use crate::config::Config;
 use crate::gate::{self, SelfId};
 use crate::middleware::Ready;
-use crate::send::{Code, Stop};
+use crate::send::{arg_number, arg_str, given_twice, token_of, Code, Stop};
 use crate::session;
 use crate::yargs::Argv;
 use crate::{cli, js, out};
@@ -96,7 +96,8 @@ fn list_field_value(f: &Value) -> String {
 
 /// `s.slice(0, n)`'s end for an array of `len`.
 fn slice_end(len: usize, n: f64) -> usize {
-    let n = n.trunc();
+    // ToIntegerOrInfinity: NaN (an option given twice) is 0.
+    let n = if n.is_nan() { 0.0 } else { n.trunc() };
     if n < 0.0 {
         (len as f64 + n).max(0.0) as usize
     } else {
@@ -106,7 +107,6 @@ fn slice_end(len: usize, n: f64) -> usize {
 
 fn fail(e: Stop) -> ! {
     match e {
-        Stop::HandBack => out::hand_back(),
         Stop::Error(m) => cli::fail(&gate::friendly_slack_error(&m)),
     }
 }
@@ -139,17 +139,23 @@ fn slack_lists_items_list(api: &Api, bot: &str, list_id: &str, limit: u32, curso
 
 /// `slack lists <ref>`: the yargs handler and cmdLists.
 pub fn read(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(r), Some(limit), Some(json), Some(format)) = (argv.str("ref"), cli::number(argv, "limit"), cli::boolean(argv, "json"), argv.str("format")) else {
-        out::hand_back()
+    let r = arg_str(argv, "ref").unwrap_or_default();
+    let r = r.as_str();
+    let limit = arg_number(argv, "limit").unwrap_or(f64::NAN);
+    let json = match argv.get("json") {
+        Some(Value::Array(_)) => given_twice("json"),
+        v => js::truthy(v),
     };
+    let format = arg_str(argv, "format").unwrap_or_default();
     let jsonl = json || format == "jsonl";
     let as_bot = argv.get("asBot") == Some(&Value::Bool(true));
-    let Some(token) = ready.token.as_deref() else { out::hand_back() };
+    let token = token_of(ready);
+    let token = token.as_str();
     // --as-bot never touches the user token.
     if !as_bot {
         ready.tok();
     }
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     let Some(list_id) = parse_list_id(r) else {
         fail(Stop::Error(format!("Not a list ID or list URL: {r}\nExpected F… or https://<ws>.slack.com/lists/<TEAM>/<F-id>")))
     };
@@ -373,10 +379,12 @@ fn completed_column(cols: &[Column]) -> Option<&Column> {
 }
 
 /// An array option of strings (`--col`, `--set`, `--user`, `--channel`).
-fn strings(argv: &Argv, key: &str) -> Option<Vec<String>> {
-    match argv.get(key)? {
-        Value::Array(a) => a.iter().map(|v| v.as_str().map(str::to_string)).collect(),
-        _ => None,
+fn strings(argv: &Argv, key: &str) -> Vec<String> {
+    match argv.get(key) {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(a)) => a.iter().map(|v| js::to_string(Some(v))).collect(),
+        // yargs gives an array option as a list.
+        v => vec![js::to_string(v)],
     }
 }
 
@@ -391,11 +399,10 @@ impl<'a> Writer<'a> {
     /// listsBotToken, then requireListsWrite: fail early when the bot lacks
     /// lists:write (a failed lookup lets the write report it).
     fn new(ready: &'a Ready) -> Result<Writer<'a>, Stop> {
-        let api = Api::new(&ready.cfg).map_err(|_| Stop::HandBack)?;
+        let api = Api::new(&ready.cfg)?;
         let bot = lists_bot_token(ready);
         let scopes = match api.auth_scopes(&bot, None) {
             Ok(a) => a.scopes,
-            Err(Fail::HandBack) => return Err(Stop::HandBack),
             Err(_) => vec![],
         };
         if !scopes.is_empty() && !scopes.iter().any(|s| s == "lists:write") {
@@ -408,14 +415,17 @@ impl<'a> Writer<'a> {
     /// ts/cli.ts listColumns: the list's column schema.
     fn columns(&self, list_id: &str) -> Result<Vec<Column>, Stop> {
         let resp = slack_lists_items_list(&self.api, &self.bot, list_id, 1, None, true)?;
-        let cols = parse_list_schema(js::get(Some(&resp), "list")).ok_or(Stop::HandBack)?;
+        // A schema (or its choices) that is not a list has no columns to
+        // read: said as for an empty one (the TypeScript's `.map` throws a
+        // TypeError quoting its own transpiled source).
+        let cols = parse_list_schema(js::get(Some(&resp), "list")).unwrap_or_default();
         if cols.is_empty() {
             return Err(Stop::Error(format!("could not read the column schema of list {list_id}")));
         }
         Ok(cols)
     }
 
-    fn me(&self) -> Result<Option<SelfId>, Stop> {
+    fn me(&self) -> Option<SelfId> {
         session::self_identity(&self.api, &self.bot, None)
     }
 
@@ -428,13 +438,12 @@ impl<'a> Writer<'a> {
         let mut all = vec![head.to_string(), gate::from_line(me, true, Some(9))];
         all.extend(lines);
         all.push("--------------------------------────────────".into());
-        let clock = gate::clock_line(self.cfg, crate::quiet::now_ms(), None)?;
+        let clock = gate::clock_line(self.cfg, crate::quiet::now_ms(), None);
         gate::require_code(code.map(|c| c.text.as_str()), expected, &all, clock.as_deref())
     }
 
     /// A slackLists.* write; its failure is listWriteFail's (friendlySlackError, exit 1).
     fn write(&self, method: &str, body: Value) -> Value {
-        out::commit_write(method);
         self.api.post(&self.bot, method, &body, None).unwrap_or_else(|e| fail(e.into()))
     }
 }
@@ -453,13 +462,15 @@ fn handle(run: impl FnOnce() -> Result<(), Stop>) -> ! {
 
 /// `slack lists create <name>`: cmdListsCreate.
 pub fn create(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(name), Some(cols), Some(code)) = (argv.str("name"), strings(argv, "col"), session::given_code(argv)) else { out::hand_back() };
+    let (name, cols) = (arg_str(argv, "name").unwrap_or_default(), strings(argv, "col"));
+    let name = name.as_str();
+    let code = session::given_code(argv);
     let todo = argv.get("todo") == Some(&Value::Bool(true));
     handle(|| {
         let specs = cols.iter().map(|c| parse_column_spec(c)).collect::<Result<Vec<_>, _>>().map_err(Stop::Error)?;
         let schema = build_list_schema(&specs).map_err(Stop::Error)?;
         let w = Writer::new(ready)?;
-        let me = w.me()?;
+        let me = w.me();
         let expected = gate::safety_code(&["lists-create", name, &js::stringify(&schema), if todo { "true" } else { "false" }, user_id(me.as_ref())]);
         let mut lines = vec![format!("  name:    {name}")];
         for (i, c) in specs.iter().enumerate() {
@@ -486,7 +497,6 @@ pub fn create(ready: &Ready, argv: &Argv) -> ! {
 fn list_url(w: &Writer, list_id: &str) -> String {
     let resp = match w.api.get(&w.bot, "auth.test", &[], None) {
         Ok(r) => r,
-        Err(Fail::HandBack) => out::hand_back(),
         Err(_) => return list_id.to_string(),
     };
     let url = js::coalesce(js::get(Some(&resp), "url"), None);
@@ -514,7 +524,9 @@ fn cell(head: Map<String, Value>, col: &Column, value: &str) -> Result<Value, St
 
 /// `slack lists add <list> <text>`: cmdListsAdd.
 pub fn add(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(list), Some(text), Some(sets), Some(code)) = (argv.str("list"), argv.str("text"), strings(argv, "set"), session::given_code(argv)) else { out::hand_back() };
+    let (list, text, sets) = (arg_str(argv, "list").unwrap_or_default(), arg_str(argv, "text").unwrap_or_default(), strings(argv, "set"));
+    let (list, text) = (list.as_str(), text.as_str());
+    let code = session::given_code(argv);
     handle(|| {
         let list_id = parse_list_id(list).ok_or_else(|| Stop::Error(format!("Not a list ID or list URL: {list}")))?;
         let w = Writer::new(ready)?;
@@ -533,7 +545,7 @@ pub fn add(ready: &Ready, argv: &Argv) -> ! {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let fields = Value::Array(fields);
-        let me = w.me()?;
+        let me = w.me();
         let expected = gate::safety_code(&["lists-add", &list_id, &js::stringify(&fields), user_id(me.as_ref())]);
         let mut lines = vec![format!("  list:    {list_id}")];
         lines.extend(pairs.iter().map(|(c, v)| pair_line(c, v)));
@@ -546,11 +558,14 @@ pub fn add(ready: &Ready, argv: &Argv) -> ! {
 
 /// `slack lists set <list> <row>`: cmdListsSet.
 pub fn set(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(list), Some(row), Some(sets), Some(code)) = (argv.str("list"), argv.str("row"), strings(argv, "set"), session::given_code(argv)) else { out::hand_back() };
+    let (list, row, sets) = (arg_str(argv, "list").unwrap_or_default(), arg_str(argv, "row").unwrap_or_default(), strings(argv, "set"));
+    let (list, row) = (list.as_str(), row.as_str());
+    let code = session::given_code(argv);
+    // `String(args.done)` in the cell: a boolean, as yargs gives it.
     let done = match argv.get("done") {
-        None => None,
-        Some(Value::Bool(b)) => Some(*b),
-        Some(_) => out::hand_back(),
+        None | Some(Value::Null) => None,
+        Some(Value::Array(_)) => given_twice("done"),
+        v => Some(js::truthy(v)),
     };
     handle(|| {
         let list_id = parse_list_id(list).ok_or_else(|| Stop::Error(format!("Not a list ID or list URL: {list}")))?;
@@ -579,7 +594,7 @@ pub fn set(ready: &Ready, argv: &Argv) -> ! {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let cells = Value::Array(cells);
-        let me = w.me()?;
+        let me = w.me();
         let expected = gate::safety_code(&["lists-set", &list_id, row, &js::stringify(&cells), user_id(me.as_ref())]);
         let mut lines = vec![format!("  list:    {list_id}"), format!("  row:     {row}")];
         lines.extend(pairs.iter().map(|(c, v)| pair_line(c, v)));
@@ -592,11 +607,9 @@ pub fn set(ready: &Ready, argv: &Argv) -> ! {
 
 /// `slack lists share <list>`: cmdListsShare.
 pub fn share(ready: &Ready, argv: &Argv) -> ! {
-    let (Some(list), Some(users), Some(channels), Some(level), Some(code)) =
-        (argv.str("list"), strings(argv, "user"), strings(argv, "channel"), argv.str("level"), session::given_code(argv))
-    else {
-        out::hand_back()
-    };
+    let (list, users, channels, level) = (arg_str(argv, "list").unwrap_or_default(), strings(argv, "user"), strings(argv, "channel"), arg_str(argv, "level").unwrap_or_default());
+    let (list, level) = (list.as_str(), level.as_str());
+    let code = session::given_code(argv);
     handle(|| {
         let list_id = parse_list_id(list).ok_or_else(|| Stop::Error(format!("Not a list ID or list URL: {list}")))?;
         if users.is_empty() == channels.is_empty() {
@@ -607,7 +620,7 @@ pub fn share(ready: &Ready, argv: &Argv) -> ! {
         }
         let w = Writer::new(ready)?;
         let who = if users.is_empty() { &channels } else { &users };
-        let me = w.me()?;
+        let me = w.me();
         let expected = gate::safety_code(&["lists-share", &list_id, level, &who.join(","), user_id(me.as_ref())]);
         let lines = vec![
             format!("  {} {}", if users.is_empty() { "channels:" } else { "users:  " }, who.join(", ")),

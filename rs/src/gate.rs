@@ -7,7 +7,7 @@
 
 use crate::api::{Api, Fail};
 use crate::cache::Lookups;
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::{js, jsre, msgfmt, out, quiet};
 use serde_json::Value;
 
@@ -130,16 +130,15 @@ pub struct SelfId {
 }
 
 impl SelfId {
-    /// From authScopes' fields (`?? ""` of what Slack sent). `None` for a
-    /// value that is not a string: the TypeScript would then fail in its
-    /// runtime's words somewhere along the gate, so the caller hands back.
+    /// From authScopes' fields (`?? ""` of what Slack sent). A value of
+    /// another type is taken as `String(x)` writes it, as the gate's
+    /// templates and the safety hash do (`(${me.userId})`). Never `None`.
     pub fn from_values(user_id: &Value, user: &Value, bot_id: &Value, team: &Value) -> Option<SelfId> {
         let s = |v: &Value| match v {
-            Value::String(s) => Some(s.clone()),
-            Value::Null => Some(String::new()),
-            _ => None,
+            Value::Null => String::new(),
+            v => js::to_string(Some(v)),
         };
-        Some(SelfId { user_id: s(user_id)?, user: s(user)?, bot_id: s(bot_id)?, team: s(team)? })
+        Some(SelfId { user_id: s(user_id), user: s(user), bot_id: s(bot_id), team: s(team) })
     }
 }
 
@@ -161,9 +160,7 @@ pub fn from_line(me: Option<&SelfId>, as_bot: bool, pad: Option<usize>) -> Strin
 
 /// The clock line requireCode prints under the preview (quietHoursNotice):
 /// `when_ms` is when the message reaches its reader (now, for a send).
-/// Worked out before the preview is printed, so that a zone this binary
-/// cannot vouch for still hands back.
-pub fn clock_line(cfg: &Config, when_ms: i64, recipient_tz: Option<&str>) -> Result<Option<String>, HandBack> {
+pub fn clock_line(cfg: &Config, when_ms: i64, recipient_tz: Option<&str>) -> Option<String> {
     quiet::quiet_hours_notice(&|k| cfg.env.get(k).map(str::to_string), when_ms, recipient_tz)
 }
 

@@ -4,8 +4,7 @@
 // ts/poll.ts and ts/tick.ts (the corpus at the end).
 //
 // Every case runs the binary with the real package as its root (the ask copy
-// is in its locale packs) and RUSTIFY_HANDBACK_TRACE set, so an outcome equal
-// to the TypeScript's is the binary's own. The clock line and attribution are
+// is in its locale packs). The clock line and attribution are
 // off unless a case is about them; reactions are seeded without the pause
 // (SLACK_REACTION_SEED_GAP_MS=0). The waiting modes get their answer on the
 // first look, or look once (--waitFor --timeout 0), or give up at once
@@ -13,7 +12,7 @@
 import { describe, test, expect } from "../harness.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ENABLED, caseTest, HERE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, has, run, same, user, type Case, type InlineFixtures, type Outcome } from "./runner.ts";
+import { ENABLED, caseTest, HERE, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, answers, dump, exits, has, native, nativeWithRoot, run, same, user, type Case, type InlineFixtures, type Outcome } from "./runner.ts";
 import { bunGives } from "./ask-model.ts";
 import { applyInvalidNotice, askBuildResolvedText, askBuildText, askBuildVoidText, type AskLang } from "../../ts/ask.ts";
 import { pollBuildClosedText, pollBuildText } from "../../ts/poll.ts";
@@ -21,7 +20,7 @@ import { pollBuildClosedText, pollBuildText } from "../../ts/poll.ts";
 const QUIET = { SLACK_QUIET_TZ: "Invalid/Zone", SLACK_HUB_ATTRIBUTION: "off", SLACK_REACTION_SEED_GAP_MS: "0" };
 const q = (c: Case): Case => ({ ...c, env: { ...QUIET, ...c.env } });
 
-/** TypeScript and binary on one case; the binary must not hand back. */
+/** TypeScript and binary on one case. */
 function askParity(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED)(title, () => {
     for (const raw of cases) {
@@ -30,7 +29,7 @@ function askParity(title: string, cases: Case[]): void {
         const tsOut = await run(TS_IMPL, c);
         c.check?.(tsOut);
         expect(tsOut.signal).toBeNull();
-        const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
+        const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT });
         dump(c.name, { ts: tsOut, rs: rsOut });
         same(rsOut, tsOut);
       });
@@ -55,7 +54,7 @@ function confirmed(title: string, cases: Case[]): void {
         const cc = q({ ...c, args: [...c.args, `--code=${code}`] });
         const tsOut = await run(TS_IMPL, cc);
         c.check?.(tsOut);
-        const rsOut = await run(RS_IMPL, cc, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
+        const rsOut = await run(RS_IMPL, cc, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT });
         dump(c.name, { ts: tsOut, rs: rsOut });
         same(rsOut, tsOut);
       });
@@ -406,6 +405,46 @@ const RESULTS: Case[] = [
   { name: "close: the rewrite refused", args: ["poll", "--close", LINK], fixtures: { ...BASE, ...AT(msg(pollBuildText("Lunch?", "", ["a", "b"]))), "reactions.get": { ok: true, message: { reactions: [] } }, "chat.update": { ok: false, error: "cant_update_message" } }, check: all(exits(3), has("stderr", "Slack error on chat.update: cant_update_message")) },
 ];
 askParity("poll --results / --close", RESULTS);
+
+// ─────────────────────────── the language packs ───────────────────────────
+
+/** An override of the ask copy in the working directory's scope. */
+const OVERRIDE = (lang: string, ask: Record<string, unknown>) => ({ [`work/.slack-hub/locales/${lang}.json`]: JSON.stringify({ lang, ask }) });
+const BIG_N = askBuildResolvedText("<@U00000001> pick", { answer: "c1001", how: "reply (1001)" }, "Alice", "en");
+askParity("ask: the copy overridden, and what a reply is read as", [
+  { name: "packs: the ✅ stamp overridden, a placeholder on Object.prototype", args: ["ask", "--waitFor", LINK, "--timeout", "0"], files: OVERRIDE("en", { answeredVia: "_By {how}{who}, {constructor} {__proto__}_" }), fixtures: { ...BASE, ...AT(msg(ASKED)), ...LOOK(msg(ASKED, { reactions: [{ name: "one", users: ["U00000001"] }] })) }, check: all(exits(0), updated("_By reaction 1️⃣ (Alice), function Object() { [native code] } [object Object]_")) },
+  { name: "packs: how a reply reads, overridden in ja", args: ["ask", "--waitFor", LINK, "--timeout", "0", "--json"], files: OVERRIDE("ja", { howReplyN: "返信 #{n}" }), fixtures: { ...BASE, ...AT(msg(Q("<@U00000001> どれ?", ["はい", "いいえ"], { lang: "ja" }), { reply_count: 1 })), ...LOOK(msg(Q("<@U00000001> どれ?", ["はい", "いいえ"], { lang: "ja" }), { reply_count: 1 })), "conversations.replies": HISTORY([{ user: "U00000001", ts: "1700000001.000100", text: "２" }]) }, check: has("stdout", '"how":"返信 #2"') },
+  { name: "packs: an instruction overridden is not read back", args: ["ask", "--waitFor", LINK, "--timeout", "0"], files: OVERRIDE("en", { instructionReactionThread: "Press one." }), fixtures: { ...BASE, ...AT(msg(ASKED)) }, check: exits(3) },
+  { name: "reply: a code point bun's Unicode does not assign", args: ["ask", "--waitFor", "D00000001:1700000000.000100", "--timeout", "0"], fixtures: { ...DM, "conversations.history__channel=D00000001&inclusive=true&limit=1&oldest=1700000000.000100": HISTORY([msg(Q("ship it?", ["yes", "no"], { threadOnly: false }))]), "conversations.history__channel=D00000001&inclusive=true&limit=30&oldest=1700000000.000100": HISTORY([msg(Q("ship it?", ["yes", "no"], { threadOnly: false })), { user: "U00000001", ts: "1700000001.000100", text: "１．ｙｅｓ \u{E0080}" }]) }, check: all(exits(5), has("stdout", "１．ｙｅｓ \u{E0080}\n")) },
+  { name: "reply: the answer reply of choice 1001 is skipped", args: ["ask", "--waitFor", LINK], fixtures: { ...BASE, ...AT(msg(BIG_N, { reply_count: 2 })), "conversations.replies": HISTORY([{ user: "U00000001", ts: "1700000001.000100", text: "「c1001」。" }, { user: "U00000001", ts: "1700000002.000100", text: "thanks" }]) }, check: all(exits(0), has("stderr", "1 thread note(s)")) },
+]);
+confirmed("ask: posting with the copy overridden", [
+  { name: "packs: the other line and the instructions", args: ["ask", "#general", "@alice ship it?", "yes", "no"], files: OVERRIDE("en", { otherThread: "None fits? Say so in the thread.", instructionReactionThread: "_Press one ({nobody})._" }), fixtures: BASE, check: (o) => expect(calls("chat.postMessage")(o)[0]?.text).toContain(":heavy_plus_sign: None fits? Say so in the thread.\n\n_Press one ({nobody})._") },
+  { name: "packs: ja overridden, asked in ja", args: ["ask", "#general", "@alice q", "a", "--lang", "ja"], files: OVERRIDE("ja", { otherThread: "どれでもなければスレッドへ" }), fixtures: BASE, check: (o) => expect(calls("chat.postMessage")(o)[0]?.text).toContain("どれでもなければスレッドへ") },
+]);
+
+// What the TypeScript's runtime answers (a TypeError, bun's crash report),
+// answered plainly by the binary: differences the ledger lists.
+native("ask and poll: answered natively", [
+  { name: "packs: an ask entry that is not a string", args: ["ask", "#general", "@alice q"], env: QUIET, files: OVERRIDE("en", { otherThread: 5 }), fixtures: BASE, expect: answers({ stderr: "slack: language pack en: ask.otherThread is not a string\n", exit: 1 }) },
+  { name: "args: --body given twice", args: ["ask", "#general", "@alice q", "--body", "a", "--body", "b"], env: QUIET, fixtures: BASE, expect: answers({ stderr: "Error: --body was given more than once\n", exit: 3 }) },
+  { name: "args: --channel-id given twice", args: ["ask", "#general", "@alice q", "--channel-id", "C00000001", "--channel-id", "C00000002"], env: QUIET, fixtures: BASE, expect: answers({ stderr: "Error: --channel-id was given more than once\n", exit: 3 }) },
+  // The TypeScript opens a group DM with both (conversations.open's users as a JSON array).
+  { name: "args: --user-id given twice", args: ["ask", "@alice", "@alice q", "--user-id", "U00000001", "--user-id", "U00000002"], env: QUIET, fixtures: BASE, expect: answers({ stderr: "Error: --user-id was given more than once\n", exit: 3 }) },
+  { name: "poll: --body given twice", args: ["poll", "#general", "q", "a", "b", "--body", "a", "--body", "b"], env: QUIET, fixtures: BASE, expect: answers({ stderr: "Error: --body was given more than once\n", exit: 3 }) },
+  { name: "poll: --channel-id given twice", args: ["poll", "#general", "q", "a", "b", "--channel-id", "C00000001", "--channel-id", "C00000002"], env: QUIET, fixtures: BASE, expect: answers({ stderr: "Error: --channel-id was given more than once\n", exit: 3 }) },
+  { name: "results: message.reactions that is not a list", args: ["poll", "--results", LINK], env: QUIET, fixtures: { ...BASE, ...AT(msg(pollBuildText("Lunch?", "", ["ramen", "soba"]))), "reactions.get": { ok: true, message: { reactions: { one: 1 } } } }, expect: (o) => { expect(o.exit).toBe(3); expect(o.stderr).toContain("reactions.get answered with message.reactions that is not a list"); } },
+]);
+
+// The binary installed without the package's locales/ reads the packs it
+// was built with, the ones the package ships: the same answers.
+nativeWithRoot("ask and poll: a binary without the package's locales", [
+  GATE[0]!,
+  GATE.find((c) => c.name === "gate: --lang ja")!,
+  COLLECT.find((c) => c.name === "collect: open, a pill pressed")!,
+  COLLECT.find((c) => c.name === "collect: already answered")!,
+  RESULTS[0]!,
+].map(q));
 
 // ─────────────────────────── the model ───────────────────────────
 

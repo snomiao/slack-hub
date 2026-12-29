@@ -1,13 +1,12 @@
 # slack — Slack CLI
 
 A lightweight Slack CLI for quick workspace interaction from the terminal.
-Two implementations of one command surface: the npm package installs a native
-**Rust** binary for your platform, and ships the **TypeScript** (run by bun)
-beside it. On Linux and macOS, every command has a native path. Invocations whose
-inputs, configuration or platform are not proven equivalent are handed to
-the TypeScript; Windows still hands entire command families back.
-The parity suites ([`tests/parity.test.ts`](tests/parity.test.ts) and
-[`tests/parity/`](tests/parity)) compare the two, byte for byte, on every change.
+The npm package installs one native **Rust** binary for your platform, and
+that binary answers every command. The **TypeScript** implementation in
+[`ts/`](ts) stays in this repository as the reference: the parity suites
+([`tests/parity.test.ts`](tests/parity.test.ts) and
+[`tests/parity/`](tests/parity)) compare the binary with it, byte for byte, on
+every change.
 
 ## Features
 
@@ -54,20 +53,19 @@ may be a better fit.
 
 ### npm (recommended)
 
-One package. Installing it gives you the native `slack` binary for your platform
-(Linux, macOS and Windows, x64 and arm64) and the TypeScript fallback, which needs [bun](https://bun.sh).
-Ordinary configurations such as a cwd bunfig.toml or proxy variables can
-select the fallback; on Windows this also includes file-writing and
-long-running command families. `SLACK_HUB_NO_NATIVE=1`
-runs every command on the TypeScript.
+Installing `slack-hub` gives you the native `slack` binary on Linux, macOS and
+Windows on x64 and arm64. Enable optional dependencies so your package manager
+installs the platform package. The binary uses Node.js or Bun for
+[`slack upgrade` and background checks](#updates), which run
+`update-guard.mjs` and `updates.mjs`.
 
-`slack --version` prints the package version, the runtime that answered the
-flag, and the build source, for example `2.1.0 (rust, release)`. If the
-package includes the Bun fallback, a second line lists it as
-`-> 2.1.0 (bun, release)`. That line describes an available route.
-A Git checkout includes its short commit ID when Git is available. A
-standalone development binary reports `dev`. For a specific subcommand, set
-`RUSTIFY_HANDBACK_TRACE=1` to see any hand-back to Bun on stderr.
+If the platform package is unavailable on your system, stay on the last
+hybrid release with `npm install -g slack-hub@2.6.2` and set
+`SLACK_HUB_UPDATES=notify` in your shell. Its JavaScript fallback needs Bun.
+
+`slack --version` prints the package version and the build source, for
+example `2.1.0 (rust, release)`. A Git checkout includes its short commit ID
+when Git is available. A standalone development binary reports `dev`.
 
 ```sh
 npm install -g slack-hub
@@ -85,8 +83,9 @@ npm install -g slack-hub
 cargo install --path rs
 ```
 
-A binary built this way has no TypeScript beside it, so an input it would hand
-back fails with a message saying so: use the npm package for everyday use.
+The standalone binary uses its built-in language packs. To update it,
+check out the revision you want and run `cargo install --path rs` again.
+`slack upgrade` requires the updater scripts shipped with the npm package.
 
 ## Updates
 
@@ -102,9 +101,8 @@ slack-hub 2.4.0 is installed; it runs from the next start (this is 2.3.0).
 (SLACK_HUB_UPDATES=off turns these notices off.)
 ```
 
-Where it cannot install, for example into an npm prefix owned by root, the
-notice gives the command instead:
-`slack-hub 2.4.0 is available (this is 2.3.0). Update: npm install -g slack-hub@latest`.
+If the package manager cannot write to the install directory, the notice
+suggests running `slack upgrade` with an account that can.
 
 ```sh
 slack upgrade               # install the latest version now, with the manager that installed slack-hub
@@ -112,20 +110,17 @@ slack upgrade --check       # only report whether there is a newer version
 slack upgrade --to 2.3.0    # a version or a dist-tag
 ```
 
-Later versions run as the native program alone, without the JavaScript this one
-falls back to. Where the native program is missing (optional dependencies
-turned off, or a system there is no build for), such a version would not start,
-so it is not installed: the notice and `slack upgrade` say how to get the
-native program, and this version keeps working. `slack upgrade --to <version>`
-with that very version installs it all the same.
+Before installing a native-only release, the updater tries its binary in
+slack-hub's cache directory. If that fails, it leaves the current installation
+alone. It also checks `slack --version` after installation. If that fails, it
+tries to restore the previous version offline. After a rollback you can retry
+manually with `slack upgrade`.
 
-Where the native program is there, slack-hub first tries such a version in its
-cache directory, and installs it only when its native program could be fetched
-and starts. If `slack` does not start after the install, the version before is
-put back from a copy, without the registry. The background check tries each
-version once; the notice says what happened, and `slack upgrade` tries again.
+After an upgrade, restart any running `slack stream`, `slack watch`,
+`slack ask --pending --push --watch` or `slack tail` processes and the
+services that run them. Running commands keep using the version they started with.
 
-To change this, set one of these in the environment (not in a `.env` file):
+Set your update preference in your shell or service configuration.
 
 - `SLACK_HUB_UPDATES=notify`: check and tell, but never install.
 - `SLACK_HUB_UPDATES=off`: no checks and no notices. `slack upgrade` still works.
@@ -889,6 +884,13 @@ export SLACK_MCP_XOXP_TOKEN=xoxp-...
 
 Or place it in `~/.config/slack-cli/.env` or a local `.env` file.
 
+A `.env` file in the directory you run `slack` in does not decide where a saved
+token or cookie goes: an API base, relay address, proxy or certificate setting
+found there counts only for credentials from that same file, and only when it is
+written out in full (no `$NAME` in it). Otherwise it is left out, and one line on
+stderr says so. Nor does it choose a program that `slack` starts (`SLACK_HUB_AY`),
+or what is loaded into one (`PATH`, `NODE_OPTIONS`, `LD_…`). To use such a setting, put it in your environment or in `~/.config/slack-cli/.env`.
+
 See [`SKILL.md`](SKILL.md) for a full token-acquisition walkthrough.
 
 ### Read-only workspaces
@@ -965,7 +967,7 @@ Within one command, `auth.test`, `conversations.info` and `users.info` answers a
 bun install
 bun run dev -- news --limit 3      # run straight from source
 bun run typecheck
-bun run build                      # produces the CLI and compiled SDK exports
+bun run build                      # compiles the SDK exports
 bun run typecheck:worker           # installs local workerd test dependencies
 bun run test:sdk:package           # packed Node/Bun imports, declarations, CF adapter
 
@@ -981,7 +983,7 @@ bun test tests/parity.test.ts tests/parity/ --timeout 90000
 
 ## Dependencies
 
-**TypeScript impl** — [yargs](https://www.npmjs.com/package/yargs) for
+**TypeScript reference** (ts/, not shipped) — [yargs](https://www.npmjs.com/package/yargs) for
 argument parsing; built-in `fetch` and `node:crypto` for HTTP and hashing.
 
 **Rust impl** — arguments are parsed as yargs parses them, from a table
@@ -990,7 +992,7 @@ own answers (case mapping, zone names) are recorded from bun (`rs/*.gen.mjs`).
 
 - [reqwest](https://crates.io/crates/reqwest), [rustls](https://crates.io/crates/rustls) — HTTP, TLS and WebSocket for the Slack Web API and the relay
 - [serde_json](https://crates.io/crates/serde_json) — JSON, in JavaScript's key order
-- [yaml-rust2](https://crates.io/crates/yaml-rust2) — `settings.yml`, read as `Bun.YAML` reads it
+- `settings.yml` is read with bun's own YAML parser, ported (rs/src/yaml_parser.rs), as `Bun.YAML` reads it
 - [rusqlite](https://crates.io/crates/rusqlite) — the sent log (bundled SQLite)
 - [regress](https://crates.io/crates/regress) — ECMAScript regular expressions (locale patterns, gitleaks rules, `--grep`)
 - [jiff](https://crates.io/crates/jiff) — time zones

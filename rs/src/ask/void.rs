@@ -5,7 +5,6 @@
 use super::model::{ask_build_void_text, ask_detect_lang, ask_explain_reject, ask_parse_message, ask_salvage_unreadable, ask_seed_marker, AskParsed, Lang, Open, ASK_EXPLAIN_MARKER, ASK_KEYCAPS, ASK_MARKER, ASK_OTHER_MARKER, ASK_VOID_MARKER};
 use super::wait::{fetch_at, locate};
 use super::{die, keycap_names, slack, Ctx, EXIT_ERROR};
-use crate::api::Fail;
 use crate::gate::{self, strip_terminal_controls, SelfId};
 use crate::send::Stop;
 use crate::{js, out};
@@ -85,7 +84,7 @@ pub fn load_own_open(c: &Ctx, token: &str, link: &str, me: Option<&SelfId>, as_b
 pub fn apply_void(c: &Ctx, token: &str, t: &VoidTarget, reason: &str, superseded_by: Option<&str>, cookie: Option<&str>) -> bool {
     let shown = strip_terminal_controls(&t.link);
     let p = &t.parsed;
-    let next = ask_build_void_text(c.copies, &p.question, reason, p.lang, Some(&p.body).filter(|b| !b.is_empty()).map(String::as_str), superseded_by).unwrap_or_else(|_| out::hand_back());
+    let next = ask_build_void_text(c.copies, &p.question, reason, p.lang, Some(&p.body).filter(|b| !b.is_empty()).map(String::as_str), superseded_by);
     let ts = json!(t.ts);
     if let Err(e) = slack::edit_plain(c.api, token, &t.channel_id, &ts, &next, cookie) {
         out::err(&format!("✗ {shown}: failed to rewrite: {}", slack::message(e)));
@@ -136,7 +135,7 @@ fn has_user(r: &Value, id: &str) -> bool {
 /// cmdAskVoid: the exit code it ends with.
 pub fn cmd_ask_void(c: &Ctx, token: &str, a: &VoidArgs) -> Result<i32, Stop> {
     let cookie = a.cookie.as_deref();
-    let me = super::self_identity(c.api, token, cookie)?;
+    let me = super::self_identity(c.api, token, cookie);
     if let Some(sup) = &a.superseded_by {
         let shown = strip_terminal_controls(sup);
         let Some((ch, ts, tt)) = locate(sup) else {
@@ -145,7 +144,6 @@ pub fn cmd_ask_void(c: &Ctx, token: &str, a: &VoidArgs) -> Result<i32, Stop> {
         match fetch_at(c, token, &ch, &ts, tt.as_deref(), cookie) {
             Ok(Some(_)) => {}
             Ok(None) => die(&format!("Error: --superseded-by message not found: {shown}"), EXIT_ERROR),
-            Err(Fail::HandBack) => return Err(Stop::HandBack),
             Err(e) => die(&format!("Error: cannot check --superseded-by: {shown} ({})", e.message()), EXIT_ERROR),
         }
     }
@@ -187,7 +185,7 @@ pub fn cmd_ask_void(c: &Ctx, token: &str, a: &VoidArgs) -> Result<i32, Stop> {
             }
             AskParsed::Open(p) => (p, false),
             AskParsed::Other => {
-                let Some((question, body)) = ask_salvage_unreadable(c.copies, &text)? else {
+                let Some((question, body)) = ask_salvage_unreadable(c.copies, &text) else {
                     out::err(&format!("✗ {shown}: cannot be read as a `slack ask` question — {}", ask_explain_reject(&text)));
                     refused += 1;
                     continue;
@@ -254,7 +252,7 @@ pub fn cmd_ask_void(c: &Ctx, token: &str, a: &VoidArgs) -> Result<i32, Stop> {
             lines.push(format!("  ({refused} link(s) above were refused and will be skipped)"));
         }
         lines.push("----------------------------------------------".into());
-        let clock = gate::clock_line(c.cfg, crate::quiet::now_ms(), None)?;
+        let clock = gate::clock_line(c.cfg, crate::quiet::now_ms(), None);
         gate::require_code(a.code.as_deref(), &code, &lines, clock.as_deref());
     }
 

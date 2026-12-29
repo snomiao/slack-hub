@@ -6,7 +6,6 @@
 //! notice is `ask`'s (rs/src/ask/model.rs).
 
 use super::model::{apply_invalid_notice, ask_flatten, is_invalid_notice, read_invalid_notice, Copies, Lang, ASK_KEYCAPS};
-use crate::config::HandBack;
 use crate::jsre::{self, Re};
 use crate::js;
 use serde_json::Value;
@@ -215,19 +214,20 @@ pub struct Reaction {
     pub users: Vec<String>,
 }
 
-/// reactionsGet's mapping of `message.reactions`; `HandBack` where it
-/// throws a TypeError (not an array, an entry that is null or undefined).
-pub fn reactions_of(resp: &Value) -> Result<Vec<Reaction>, HandBack> {
+/// reactionsGet's mapping of `message.reactions`. Where the TypeScript
+/// throws a TypeError in its runtime's words (not an array, an entry that is
+/// null), the error says so plainly.
+pub fn reactions_of(resp: &Value) -> Result<Vec<Reaction>, String> {
     let rs = js::get(js::get(Some(resp), "message"), "reactions");
     let rs = match rs {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(Value::Array(a)) => a,
-        Some(_) => return Err(HandBack),
+        Some(_) => return Err("reactions.get answered with message.reactions that is not a list".into()),
     };
     rs.iter()
         .map(|r| {
             if r.is_null() {
-                return Err(HandBack);
+                return Err("reactions.get answered with a reaction that is null".into());
             }
             let name = match js::get(Some(r), "name") {
                 None | Some(Value::Null) => String::new(),

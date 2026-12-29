@@ -1,19 +1,21 @@
 // settings.yml documents, and what bun makes of each: `Bun.YAML.parse`, then
 // ts/scope.ts readSettingsFile and ts/identity.ts listIdentities over it.
 //
-// The Rust reads settings.yml with yaml-rust2 (rs/src/yaml.rs, rs/src/settings.rs).
+// The Rust reads settings.yml with bun 1.4.0's own parser, ported
+// (rs/src/yaml_parser.rs, rs/src/yaml.rs, rs/src/settings.rs).
 // settings-yaml.json, generated from this corpus, is what its unit tests
 // compare against (`cargo test`); global.test.ts checks that bun still gives
 // what the JSON records. Regenerate it with
 //   PARITY_WRITE_YAML=1 bun test tests/parity/global.test.ts
 //
-// `native: false` marks a document the Rust must refuse (and hand to the
-// JavaScript) instead of reading: what has not been shown to read the same.
+// `rust` marks a document the binary answers with an error of its own, where
+// bun makes a value a tree of values cannot hold (a cyclic alias): that
+// error's message, which the Rust's unit tests expect instead of bun's value.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export type YamlCase = { yaml: string; native?: false };
+export type YamlCase = { yaml: string; rust?: string };
 
 /** The template `slack alias init` writes (ts/scope.ts SETTINGS). */
 const TEMPLATE = `# slack-hub settings for this directory. settings.local.yml (written by
@@ -37,7 +39,8 @@ const TEMPLATE = `# slack-hub settings for this directory. settings.local.yml (w
 const LOCAL_HEADER = "# Written by `slack alias set/unset`; wins over settings.yml. Safe to edit by hand.\n";
 
 const v = (scalar: string): string => `v: ${scalar}\n`;
-const no = (yaml: string): YamlCase => ({ yaml, native: false });
+const doc = (yaml: string): YamlCase => ({ yaml });
+const CYCLIC = "a cyclic alias (an alias inside the node it names) is not supported";
 
 export const YAML_CASES: YamlCase[] = [
   // What the CLI writes: the template, `slack alias init --prefix …`, settings.local.yml.
@@ -66,15 +69,15 @@ export const YAML_CASES: YamlCase[] = [
   // prefix, and the unquoted `prefix: [lane]` scope.ts takes as "[lane]".
   ...["[lane]", "[lane]  # c", "[ lane ]", "[a, b]", "[]", "[1]", '["[x]"]', "[[x]]", "[la ne]", "[la:ne]", "[la: ne]", "[la#ne]", "[lane, ]", "[yes]", "[null]", "[~]", '[""]', "[' x ']",
     '"[lane]"', "'[lane]'", "lane", "  spaced  ", '"  "', '""', "", "~", "42", "true", "{a: 1}", '"[a] "', "|\n  [block]\n"].map((p) => ({ yaml: `prefix: ${p}\n` })),
-  no("prefix: [lane\n"),
-  no("prefix: [la #ne]\n"),
+  doc("prefix: [lane\n"),
+  doc("prefix: [la #ne]\n"),
 
   // Every other key readSettingsFile keeps.
   { yaml: "channel: C00000001\nas_bot: false\nrestrict_to_subscriptions: true\nauto_subscribe: [D00000001, 5, C00000002, null]\nnudge_after_min: 30\nowner: ~/ws/x/tree/shr\n" },
   { yaml: "channel: \"\"\nas_bot: \"true\"\nrestrict_to_subscriptions: yes\nauto_subscribe: D00000001\nnudge_after_min: -5\nowner: ~\n" },
   { yaml: "channel: 12\nas_bot: True\nrestrict_to_subscriptions: \"true\"\nauto_subscribe:\n  - D00000001\n  - [x]\nnudge_after_min: 1.5\nowner: \"\"\n" },
   { yaml: "nudge_after_min: \"30\"\n" }, { yaml: "nudge_after_min: 0\n" }, { yaml: "nudge_after_min: 1e3\n" },
-  no("nudge_after_min: .inf\n"), no("nudge_after_min: 0x1e\n"),
+  doc("nudge_after_min: .inf\n"), doc("nudge_after_min: 0x1e\n"),
   {
     yaml: "subscriptions:\n  board:\n    channel: C00000001\n    thread_ts: \"1700000000.000100\"\n    added: 2026-01-02T03:04:05.678Z\n    note: hi\n"
       + "  unquoted:\n    channel: C00000001\n    thread_ts: 1700000000.000100\n  short-ts:\n    channel: C00000001\n    thread_ts: \"1700000000.1\"\n"
@@ -94,7 +97,7 @@ export const YAML_CASES: YamlCase[] = [
     "0O17", "0X1F", "0xg", "0x", "0o", "0o8", "0x_1", "1_000", "1__0", "1_0.5", "1,000", "0b1", "0b11", "-.nan", "+.nan", ".e3", "e5", "1e", "+-1", "--1", "+", ".", "1.2.3", "12:30:45", "1:20",
     "2001-12-14", "2001-12-14t21:59:43.10-05:00", "2001-12-14 21:59:43.10 -5", "2026-01-02T03:04:05.678Z", "=", "<<", "a b  c", "x#y", "x #y", "日本", "C00000001", "~/x", "-x", "?x", ":x", "x:", "x:y", "%x"].map((s) => ({ yaml: v(s) })),
   ...["1234567890123456", "9007199254740993", "1.7976931348623157e309", "1e400", "-1e400", ".inf", ".Inf", ".INF", "+.inf", "-.inf", ".nan", ".NaN", ".NAN", "0o17", "0x1F", "-0x10", "+0x10",
-    "0x7FFFFFFFFFFFFFFFF", "0o777777777777777777777777", "1e201", "1700000000.123456", ",b"].map((s) => no(v(s))),
+    "0x7FFFFFFFFFFFFFFFF", "0o777777777777777777777777", "1e201", "1700000000.123456", ",b"].map((s) => doc(v(s))),
 
   // Quoted scalars and escapes.
   { yaml: "a: 'it''s'\nb: \"a\\\"b\"\nc: \"\\t\\n\\\\\\/\"\nd: \"\\u00e9\\x41\"\ne: \"\\U0001f600\"\nf: \"\\e\\a\\0\"\ng: \"\\N\\_\\L\\P\"\nh: \"\\ \"\ni: \"\\b\\f\\r\\v\"\nj: \"\\\t\"\n" },
@@ -111,12 +114,12 @@ export const YAML_CASES: YamlCase[] = [
   { yaml: "a: |\n  line1\n  line2\nb: >\n  folded\n  text\n\n  para\nc: |-\n  strip\nd: |+\n  keep\n\ne: x\n" },
   { yaml: "a: |2\n   indented\nb: >-\n  x\n\n    more\n  y\n" },
   { yaml: "a: |\n\n  leading blank\n" },
-  no("a: |\n"), no("a: >-\n\nb: 1\n"),
+  doc("a: |\n"), doc("a: >-\n\nb: 1\n"),
 
   // Flow collections.
   { yaml: "a: {x: 1, y: [p, q]}\nb: [a, {c: d}]\nc: {k}\nd: {k: }\ne: [a, ]\nf: { \"a\": 1 }\n" },
   // bun fails on some flow collections that span lines (the third here).
-  no("g: [\n  a,\n  b\n]\n"), no("h: {\n  x: 1, # c\n  y: 2\n}\n"), no("a: {\n x: 1,\n}\n"), no("a: [x, # c\n  y]\n"), no("a: [\n  x,   # c\n  y\n]\n"),
+  doc("g: [\n  a,\n  b\n]\n"), doc("h: {\n  x: 1, # c\n  y: 2\n}\n"), doc("a: {\n x: 1,\n}\n"), doc("a: [x, # c\n  y]\n"), doc("a: [\n  x,   # c\n  y\n]\n"),
   { yaml: "a: [a, b: c]\nb: {a, b: c}\nc: [[], {}]\n" },
 
   // Keys.
@@ -126,7 +129,7 @@ export const YAML_CASES: YamlCase[] = [
   { yaml: "__proto__: x\nconstructor: y\ntoString: z\n" },
   { yaml: "'quoted key': 1\n\"dq key\": 2\n'': 3\n" },
   { yaml: "? a\n: b\n" },
-  no("[a]: b\n"), no("{a: 1}: b\n"), no(": x\n"), no("0x10: t\n"), no(".inf: r\n"),
+  doc("[a]: b\n"), doc("{a: 1}: b\n"), doc(": x\n"), doc("0x10: t\n"), doc(".inf: r\n"),
 
   // Shapes people write by hand.
   { yaml: "identities:\n  - kind: bot\n    env: X\n  - kind: user\n    profile: p\n" },
@@ -135,7 +138,7 @@ export const YAML_CASES: YamlCase[] = [
   { yaml: "a: # c\n  b: 1\n" },
   { yaml: "a:\n  - [x, y]\n  - - p\n    - q\n  - {k: v}\n" },
   { yaml: "identities: {deploy-bot: {kind: bot, env_file: \"~/.config/slack-cli/deploy bot.env\"}, alice: {kind: user, profile: acme}}\n" },
-  no("identities: {\n  # comment inside\n  deploy-bot: {kind: bot},\n  alice: {kind: user, profile: acme},\n}\n"),
+  doc("identities: {\n  # comment inside\n  deploy-bot: {kind: bot},\n  alice: {kind: user, profile: acme},\n}\n"),
   { yaml: "subscriptions:\n    board:\n        channel: C00000001\n        thread_ts: '1700000000.000100'\n" },
   { yaml: "prefix: \"[lane]\"\nprefix: [other]\n" },
   { yaml: "x: " + "long ".repeat(200) + "\n" },
@@ -149,20 +152,52 @@ export const YAML_CASES: YamlCase[] = [
   { yaml: "a: {x: [1, 2], y: {z: [3]}}\n" },
 
   // Whitespace and encodings.
-  { yaml: "\ufeffa: 1\n" }, { yaml: "a: 1\r\nb: 2\r\n" }, { yaml: "a: 1   \nb: 2" }, no("a: x\t\nb:\ty\n"), no("a:\tb\n"), no("a:\n  \tb: 1\n"), { yaml: "a:    spaced value   \n" },
+  { yaml: "\ufeffa: 1\n" }, { yaml: "a: 1\r\nb: 2\r\n" }, { yaml: "a: 1   \nb: 2" }, doc("a: x\t\nb:\ty\n"), doc("a:\tb\n"), doc("a:\n  \tb: 1\n"), { yaml: "a:    spaced value   \n" },
   { yaml: "日本: 語\nü: \"ü\"\n" }, { yaml: "a:\n- x\n- y\nb: z\n" }, { yaml: "a:\n  - \n  - ~\n  -\n" }, { yaml: "a:\nb: \nc: ~\n" },
   { yaml: "a:\n    deep: 1\n    deeper:\n        x: y\n" },
-  no("a: 1\rb: 2\n"), no("a: \u0001\n"), no("a: x\u2028y\n"), no("a: \ufeff\n"),
+  doc("a: 1\rb: 2\n"), doc("a: \u0001\n"), doc("a: x\u2028y\n"), doc("a: \ufeff\n"),
 
   // Document markers and directives, anchors, aliases, tags.
   { yaml: "---\na: 1\n" }, { yaml: "# c\n--- # c\na: 1\n" },
-  no("%YAML 1.2\n---\na: 1\n"), no("a: 1\n...\n"), no("---\na: 1\n---\nb: 2\n"), no("--- a: 1\n"), no("a: 1\n---\n"), no("--- |\n  x\n"),
-  no("a: &x 1\nb: *x\n"), no("base: &b {x: 1}\nd:\n  <<: *b\n  y: 2\n"), no("a: !!str 1\n"), no("a: !custom x\n"), no("a: !b\n"), no("a: &b\n"), no("a: *b\n"), no("! a: 1\n"),
+  doc("%YAML 1.2\n---\na: 1\n"), doc("a: 1\n...\n"), doc("---\na: 1\n---\nb: 2\n"), doc("--- a: 1\n"), doc("a: 1\n---\n"), doc("--- |\n  x\n"),
+  doc("a: &x 1\nb: *x\n"), doc("base: &b {x: 1}\nd:\n  <<: *b\n  y: 2\n"), doc("a: !!str 1\n"), doc("a: !custom x\n"), doc("a: !b\n"), doc("a: &b\n"), doc("a: *b\n"), doc("! a: 1\n"),
 
   // Broken documents: bun fails on each, with its own message.
   ...["a: \"unterminated\n", "\ta: 1\n", "a:\n\t- x\n", "a: b: c\n", "a: [b\n", "- a\nb: c\n", "\"a\": \"b\" \"c\"\n", "a: @x\n", "a: `x\n", "a: %x\n", "a: 1\n  b: 2\n",
     "a:\n  b: 1\n c: 2\n", "a: -b\n", "c: ?d\n", "e: :f\n", "g: h:\n", "a: |b\n", "a: >b\n", "a: [b]c\n", "a: {b}c\n", "a:\nb: \nc: ~\n- x\n", "a: 'x'y\n", "a: \"x\"y\n", "v: -\n",
     "a: [b, c\n", "a: {b: c\n", "a: }\n", "a: ]\n", "a:\n  - b\n  c: d\n", "- a\n - b\n", "a: b\n- c\n", "a:\n- b\nc\n"].map((yaml) => ({ yaml })),
+
+  // What bun reads beyond the forms above, now read by its own parser.
+  // Anchors, aliases and merge keys.
+  ...["a: &x [1, 2]\nb: *x\nc: *x\n", "a: &x {k: v}\nb:\n  <<: *x\n  k: w\n", "a: &x {k: v, j: 1}\nb:\n  j: 2\n  <<: *x\n", "a: &x {k: 1}\nb: &y {k: 2, m: 3}\nc:\n  <<: [*x, *y]\n",
+    "\"<<\": {a: 1}\nb: 2\n", "a: &x 1\n*x : y\n", "&a a: &b b\n*b : *a\n", "a: &x\n  - 1\nb: *x\n", "a: &x\nb: *x\n", "a: &x &y 1\n", "&x\na: 1\n", "a: *x\n&x b: 1\n",
+    "a: &x 1\na2: &x 2\nb: *x\n", "a: !!str &x 1\nb: *x\n", "a: &x !!str 1\nb: *x\n", "- &x a\n- *x\n", "a: &x [1]\nb: {<<: *x}\n",
+    "base: &b\n  x: 1\nd:\n  <<: *b\n  <<: {y: 2}\n", "a: &anchor-with.dots 1\nb: *anchor-with.dots\n"].map((yaml) => ({ yaml })),
+  { yaml: "a: &x [*x]\n", rust: CYCLIC }, { yaml: "a: &x {k: *x}\n", rust: CYCLIC }, { yaml: "&x [*x, 1]\n", rust: CYCLIC },
+  // Tags.
+  ...["a: !!str 1\n", "a: !!int \"1\"\n", "a: !!int 1\n", "a: !!float 1\n", "a: !!bool true\n", "a: !!bool 1\n", "a: !!null ~\n", "a: !!null x\n", "a: !!str\n", "a: !\n", "a: ! 1\n", "a: !custom x\n",
+    "a: !<tag:yaml.org,2002:str> 1\n", "a: !!str [1]\n", "a: !!map {k: v}\n", "a: !e!x 1\n", "%TAG !e! tag:example.com,2000:\n---\na: !e!x 1\n", "a: !!str &x 1\n", "! a: 1\n", "a: !!str !!int 1\n",
+    "!!str : x\n", "a: !!int 0x10\n", "a: !!float .inf\n", "a: !!str true\n", "a: !!str null\n"].map((yaml) => ({ yaml })),
+  // Directives and documents.
+  ...["%YAML 1.2\n---\na: 1\n", "%YAML 1.1\n---\na: 1\n", "%YAML 1.2\n%YAML 1.2\n---\na: 1\n", "%FOO bar baz\n---\na: 1\n", "%YAML 1.2\na: 1\n", " %YAML 1.2\n---\n", "a: 1\n...\n", "a: 1\n...\n...\n",
+    "---\na: 1\n---\nb: 2\n", "--- a: 1\n", "a: 1\n---\n", "--- |\n  x\n", "---\n---\n", "--- 1\n--- 2\n", "a: 1\n... # c\n---\nb: 2\n", "a: 1\n... x\n", "...\n", "---\n- a\n", "--- - a\n",
+    "--- [a]\n", "--- {a: 1}\n", "--- \"x\"\n", "a: \"x\n---\n\"\n", "a: 'x\n...\n'\n"].map((yaml) => ({ yaml })),
+  // Numbers.
+  ...["0x10", "-0x10", "+0x10", "0X1F", "0x1f", "0o17", "0O17", "-0o17", "0o8", "0x", "0xg", "0x7FFFFFFFFFFFFFFF", "0xFFFFFFFFFFFFFFFF", "0x10000000000000000", "0o777777777777777777777777",
+    ".inf", ".Inf", ".INF", "+.inf", "-.inf", "-.Inf", ".nan", ".NaN", ".NAN", "-.nan", ".inF", "1234567890123456", "9007199254740993", "12345678901234567890", "1e400", "-1e400", "1e201",
+    "1.7976931348623157e309", "1700000000.123456", "0.1e-400", "1e-400", "+.5", "-.5e1", "1e+", "1.5.5", "1e5e5", "0b101", "0e", "-", "+", "-x", "+x", "1-1", "1+1", "0x1.5", "1abc", "12e3x"]
+    .map((n) => ({ yaml: v(n) })),
+  ...["[0x10, .inf, -0o7]\n", "{a: .nan}\n", "0x10: hex key\n.inf: inf key\n-0: neg zero\n1e3: e key\n"].map((yaml) => ({ yaml })),
+  // Flow collections over lines, tabs, scalars over lines.
+  ...["g: [\n  a,\n  b\n]\n", "h: {\n  x: 1, # c\n  y: 2\n}\n", "a: {\n x: 1,\n}\n", "a: [x, # c\n  y]\n", "a: [\n  x,   # c\n  y\n]\n", "a: [\n]\n", "a: [\nx]\n", "[\na]\n", "{\na: 1}\n",
+    "identities: {\n  # comment inside\n  deploy-bot: {kind: bot},\n  alice: {kind: user, profile: acme},\n}\n", "a: [b,\n  c]\nd: e\n", "a:\n  - [b,\n    c]\n",
+    "a: x\t\nb:\ty\n", "a:\tb\n", "a:\n  \tb: 1\n", "\ta: 1\n", "a:\n\t- x\n", "a: [\tx]\n", "- \ta\n", "a: |\n\tx\n", "a: \"x\n\ty\"\n", "a: |\n", "a: >-\n\nb: 1\n", "a: |+\n", "a: >\n\n\n",
+    "a: |\nb: 1\n", "a: |2\n  x\n", "a: |1\n x\n", "a: |-2\n   x\n", "a: |9\n x\n", "a: |0\n x\n", "a: |++\n x\n", "a: \"x\r\n  y\"\n", "a: 'x\r\n  y'\n", "a: x\r\n  y\r\n"]
+    .map((yaml) => ({ yaml })),
+  // Keys that are not scalars, odd characters.
+  ...["[a]: b\n", "{a: 1}: b\n", "[a, b]: c\n", "[1, [2, 3]]: x\n", "{}: x\n", "[]: x\n", "? [a, b]\n: c\n", "? {a: 1}\n: c\n", ": x\n", "? a\n", "? \n: x\n", "[a]: 1\n[a]: 2\n", "a: [b: c]\n",
+    "a: \u0001\n", "a: x\u2028y\n", "a: \ufeff\n", "a: 1\rb: 2\n", "a: \u0085\n", "a: é\n", "é: ü\n", "a: \"\\x80\"\n", "a: \"\\ud83d\\ude00\"\n", "a: \"\\ud83d\"\n", "a: \"\\U0010ffff\"\n",
+    "a: \"\\U00110000\"\n", "a: \0\n", "a: x\u007f\n"].map((yaml) => ({ yaml })),
 ];
 
 /** A value as the corpus records it: numbers by `String(n)` (and `-0`), objects

@@ -33,22 +33,16 @@ fn profile_dirs(user_data: &str) -> Result<Vec<String>, Fault> {
 }
 
 /// `JSON.parse(readFileSync(path, "utf8"))` inside a try: `None` where it
-/// throws.
-fn read_json(path: &str) -> Result<Option<Value>, Fault> {
-    let Ok(bytes) = std::fs::read(path) else { return Ok(None) };
-    js::json_parse(&String::from_utf8_lossy(&bytes)).map_err(|()| Fault::HandBack)
+/// throws. A lone surrogate in it is printed as bun prints one: U+FFFD.
+fn read_json(path: &str) -> Option<Value> {
+    let bytes = std::fs::read(path).ok()?;
+    super::js_json_parse(&String::from_utf8_lossy(&bytes), &|_| "\u{FFFD}".to_string())
 }
 
-/// A string field as the label code uses it: a falsy value is "", a string
-/// is itself, anything else (which the TypeScript would print as JavaScript
-/// does) is not read here.
-fn text_field(v: Option<&Value>) -> Result<String, Fault> {
-    match v {
-        None | Some(Value::Null | Value::Bool(false)) => Ok(String::new()),
-        Some(Value::Number(n)) if n.as_f64() == Some(0.0) => Ok(String::new()),
-        Some(Value::String(s)) => Ok(s.clone()),
-        Some(_) => Err(Fault::HandBack),
-    }
+/// A field as the label code uses it: a falsy value is "", anything else
+/// as a template literal writes it.
+fn text_field(v: Option<&Value>) -> String {
+    if js::truthy(v) { js::to_string(v) } else { String::new() }
 }
 
 /// `localState.profile?.info_cache?.[profileDir]`.
@@ -56,19 +50,19 @@ fn info<'a>(local_state: Option<&'a Value>, profile_dir: &str) -> Option<&'a Val
     js::get(js::get(js::get(local_state, "profile"), "info_cache"), profile_dir)
 }
 
-fn local_state(user_data: &str) -> Result<Option<Value>, Fault> {
+fn local_state(user_data: &str) -> Option<Value> {
     read_json(&join(&[user_data, "Local State"]))
 }
 
-/// chromeProfileEmail: the account email, if `Local State` has one.
-fn profile_email(user_data: &str, profile_dir: &str) -> Result<Option<String>, Fault> {
-    let state = local_state(user_data)?;
-    let email = text_field(js::get(info(state.as_ref(), profile_dir), "user_name"))?;
-    Ok((!email.is_empty()).then_some(email))
+/// chromeProfileEmail: the account email (`email || undefined`), if
+/// `Local State` has one: the value as it is there.
+fn profile_email(user_data: &str, profile_dir: &str) -> Option<Value> {
+    let state = local_state(user_data);
+    js::get(info(state.as_ref(), profile_dir), "user_name").filter(|v| js::truthy(Some(v))).cloned()
 }
 
 /// chromeProfileName: "nickname (email)", either alone, else the folder's name.
-pub fn profile_name(user_data: &str, profile_dir: &str) -> Result<String, Fault> {
+pub fn profile_name(user_data: &str, profile_dir: &str) -> String {
     let label = |name: String, email: String| -> String {
         if !name.is_empty() && !email.is_empty() {
             format!("{name} ({email})")
@@ -80,25 +74,28 @@ pub fn profile_name(user_data: &str, profile_dir: &str) -> Result<String, Fault>
             profile_dir.to_string()
         }
     };
-    let state = local_state(user_data)?;
+    let state = local_state(user_data);
     if let Some(info @ Value::Object(_)) = info(state.as_ref(), profile_dir) {
-        let (name, email) = (text_field(info.get("name"))?, text_field(info.get("user_name"))?);
+        let (name, email) = (text_field(info.get("name")), text_field(info.get("user_name")));
         if !name.is_empty() || !email.is_empty() {
-            return Ok(label(name, email));
+            return label(name, email);
         }
     }
-    let Some(prefs) = read_json(&join(&[user_data, profile_dir, "Preferences"]))? else { return Ok(profile_dir.to_string()) };
+    let Some(prefs) = read_json(&join(&[user_data, profile_dir, "Preferences"])) else { return profile_dir.to_string() };
     // `prefs.profile` throws on null: the catch's answer.
     if prefs.is_null() {
-        return Ok(profile_dir.to_string());
+        return profile_dir.to_string();
     }
     let profile = js::get(Some(&prefs), "profile");
-    Ok(label(text_field(js::get(profile, "name"))?, text_field(js::get(profile, "user_name"))?))
+    label(text_field(js::get(profile, "name")), text_field(js::get(profile, "user_name")))
 }
 
 /// ts/slack-app.ts ChromeSessionProfile.
 pub struct SessionProfile {
     pub profile_dir: String,
+    /// The email as Local State has it (text, as a template writes it, in
+    /// `email`), for the identity saved.
+    pub email_value: Option<Value>,
     pub email: Option<String>,
     pub label: String,
     pub sessions: Vec<Session>,
@@ -108,6 +105,16 @@ impl SessionProfile {
     /// `p.email ?? p.label`.
     pub fn email_or_label(&self) -> &str {
         self.email.as_deref().unwrap_or(&self.label)
+    }
+
+    /// `p.email === key`.
+    pub fn email_is(&self, key: &str) -> bool {
+        matches!(&self.email_value, Some(Value::String(e)) if e == key)
+    }
+
+    /// `p.email ?? p.label`, as it is.
+    pub fn identity(&self) -> Value {
+        self.email_value.clone().unwrap_or_else(|| Value::String(self.label.clone()))
     }
 }
 
@@ -124,9 +131,10 @@ pub fn discover_sessions(cfg: &Config) -> Result<Vec<SessionProfile>, Fault> {
         if sessions.is_empty() {
             continue;
         }
-        let email = profile_email(&user_data, &profile_dir)?;
-        let label = profile_name(&user_data, &profile_dir)?;
-        out.push(SessionProfile { profile_dir, email, label, sessions });
+        let email_value = profile_email(&user_data, &profile_dir);
+        let email = email_value.as_ref().map(|v| js::to_string(Some(v)));
+        let label = profile_name(&user_data, &profile_dir);
+        out.push(SessionProfile { profile_dir, email_value, email, label, sessions });
     }
     Ok(out)
 }
@@ -290,7 +298,7 @@ pub fn discover_cookies(cfg: &Config) -> Result<Discovery, Fault> {
         };
         match found {
             Found::Cookie(cookie) if !cookie.is_empty() => {
-                candidates.push(Candidate { profile_dir: profile_dir.clone(), profile_name: profile_name(&user_data, profile_dir)?, cookie });
+                candidates.push(Candidate { profile_dir: profile_dir.clone(), profile_name: profile_name(&user_data, profile_dir), cookie });
             }
             Found::MissingKey => missing_key = true,
             _ => {}
@@ -322,11 +330,7 @@ pub fn extract_sessions(cfg: &Config) -> Result<Vec<Session>, Fault> {
         if !exists(Path::new(&leveldb)) {
             continue;
         }
-        let found = match scan::scan(Path::new(&leveldb)) {
-            Ok(f) => f,
-            Err(Fault::Throw(_)) => continue,
-            Err(Fault::HandBack) => return Err(Fault::HandBack),
-        };
+        let Ok(found) = scan::scan(Path::new(&leveldb)) else { continue };
         // A Map from profile to cookie: the last candidate of a profile wins.
         let cookie = cookies.iter().rev().find(|c| c.profile_dir == profile_dir).map(|c| c.cookie.clone());
         for mut session in found {

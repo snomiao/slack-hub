@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 /// A history/replies response with the newline repair of ts/slack.ts
 /// repairMessages.
 fn repaired(mut resp: Value) -> Result<Value, Fail> {
-    newlines::repair_messages(&mut resp).map_err(|_| Fail::HandBack)?;
+    newlines::repair_messages(&mut resp)?;
     Ok(resp)
 }
 

@@ -161,12 +161,6 @@ pub fn nfc(text: &str) -> String {
     icu_normalizer::ComposingNormalizerBorrowed::new_nfc().normalize(text).into_owned()
 }
 
-/// Whether `nfc` is the one bun gives for `text`: every code point is one
-/// bun's Unicode assigns (rs/src/unicode.rs).
-pub fn nfc_sure(text: &str) -> bool {
-    text.chars().all(js::assigned)
-}
-
 fn is_space_unit(u: u16) -> bool {
     char::from_u32(u32::from(u)).is_some_and(js::is_space)
 }

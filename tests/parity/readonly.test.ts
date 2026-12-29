@@ -3,18 +3,19 @@
 // whichever way the profile is selected — while reads keep working; `auth ls`
 // marks it and `auth readonly <name> [--off]` sets and clears it.
 //
-// Every case runs the binary with the real package as its root and
-// RUSTIFY_HANDBACK_TRACE set, so an outcome equal to the TypeScript's is the
-// binary's own (a hand-back would print the trace line). The HTTP-layer
-// allow-list behind the command check has its unit tests in
-// tests/readonly.test.ts and rs/src/readonly.rs.
+// Every case runs the binary from a package root as npm installs it (no
+// TypeScript to fall back on), so an outcome equal to the TypeScript's is the
+// binary's own. The HTTP-layer allow-list behind the command check has its
+// unit tests in tests/readonly.test.ts, rs/src/readonly.rs and rs/src/api.rs
+// (an unknown method is refused before it is sent); rs/src/main.rs checks
+// that every command the binary answers is classified.
+import { rmSync } from "node:fs";
 import { describe, expect } from "../harness.ts";
 import {
-  caseTest, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, has, modeIs, run, same,
+  caseTest, ENABLED, RS_IMPL, SELF, TS_IMPL, all, dump, exits, has, modeIs, pkg, run, same,
   type Case, type Outcome,
 } from "./runner.ts";
 
-const NATIVE_ENV = SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" };
 const PROFILES_JSON = ".config/slack-cli/profiles.json";
 const STORE = {
   profiles: {
@@ -40,9 +41,14 @@ function readonlyParity(title: string, cases: Case[]): void {
         const tsOut = await run(TS_IMPL, c);
         c.check?.(tsOut);
         expect(tsOut.signal).toBeNull();
-        const rsOut = await run(RS_IMPL, c, NATIVE_ENV);
-        dump(c.name, { ts: tsOut, rs: rsOut });
-        same(rsOut, tsOut);
+        const root = SELF ? undefined : pkg();
+        try {
+          const rsOut = await run(RS_IMPL, c, root ? { SLACK_HUB_PACKAGE_ROOT: root } : {});
+          dump(c.name, { ts: tsOut, rs: rsOut });
+          same(rsOut, tsOut);
+        } finally {
+          if (root) rmSync(root, { recursive: true, force: true });
+        }
       });
     }
   });
@@ -66,15 +72,26 @@ const WRITES: [string[], string][] = [
   [["ch", "invite", "#general", "@bob"], "ch invite"],
   [["channel", "rename", "#general", "lobby"], "channel rename"],
   [["drafts", "new", "#general", "hi"], "drafts new"],
+  [["drafts", "edit", "Dr00000001", "new"], "drafts edit"],
+  [["drafts", "save", "#general", "hi"], "drafts save"],
   [["drafts", "delete", "Dr00000001"], "drafts delete"],
   [["lists", "create", "Tasks"], "lists create"],
+  [["lists", "add", "F00000001", "row"], "lists add"],
+  [["lists", "set", "F00000001", "Rec00000001"], "lists set"],
+  [["lists", "share", "F00000001"], "lists share"],
   [["pinlog", "new", "#general", "status"], "pinlog new"],
+  [["pinlog", "set", "status", "green"], "pinlog set"],
+  [["pinlog", "note", "status", "why"], "pinlog note"],
   [["pinlog", "pin", T], "pinlog pin"],
   [["todo", "set", T, "done"], "todo set"],
   [["todo", "flag", T, "urgent"], "todo flag"],
   [["todo", "doctor", "--fix"], "todo doctor"],
   [["todos", "add", T], "todos add"],
+  [["todos", "done", T], "todos done"],
+  [["todos", "edit", T, "--due", "2030-01-01"], "todos edit"],
   [["todos", "rm", T], "todos rm"],
+  [["channels", "create", "new-room"], "channels create"],
+  [["vote", T, "1"], "vote"],
   [["outbox", "flush"], "outbox flush"],
   [["inbox", "nudge", "--eyes"], "inbox nudge"],
   [["ask", "#general", "ok? @bob", "yes", "no"], "ask"],

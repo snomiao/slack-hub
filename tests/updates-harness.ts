@@ -195,7 +195,8 @@ export function nativeInstall(base: string, root: string, bin: string, { onTrial
   platformPackage(root);
   writeFileSync(join(dirname(root), `slack-hub-${PLATFORM}`, "bin", "slack"), program(VERSION));
   // As the packer writes it.
-  writeFileSync(join(root, "package.json"), JSON.stringify({ ...pkgJson, optionalDependencies: { [`slack-hub-${PLATFORM}`]: VERSION } }));
+  const commands = Object.fromEntries(Object.keys(pkgJson.rustify.bins).map((name) => [name, `rustify/${name}`]));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ ...pkgJson, bin: commands, optionalDependencies: { [`slack-hub-${PLATFORM}`]: VERSION } }));
   // The command a package manager links: here it starts the program at once.
   mkdirSync(join(root, "rustify"));
   writeFileSync(join(root, "rustify", "slack"), `#!/bin/sh\nexec "${dirname(root)}/slack-hub-${PLATFORM}/bin/slack" "$@"\n`);

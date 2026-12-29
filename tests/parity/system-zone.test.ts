@@ -4,8 +4,8 @@
 // On Linux and macOS ICU names it after the path /etc/localtime leads to
 // (rs/src/tz.rs, unix_system_zone); on Windows after the zone Windows is set
 // to and the user's home region (windowsZones). The binary names it the same
-// way and reads the clock from its own copy of the tz database, where that
-// reads the moment as bun's does (tz::vouch), else it hands back.
+// way (a file of its own at /etc/localtime: the zone file with the same
+// bytes) and reads the clock from its own copy of the tz database.
 //
 // The cases run in whatever zone the machine is in. On CI they run once more
 // in each zone of SLACK_HUB_PARITY_SYSTEM_ZONES (Linux and macOS: zone names,

@@ -10,6 +10,11 @@
 //! runtime and script) for the worker and the command, this binary starts
 //! itself, with the environment the TypeScript's children inherit (the
 //! dotenv files and `@who` applied).
+//!
+//! A job file of a shape slack-hub never writes,
+//! which the JavaScript would trip over with a TypeError of its runtime's
+//! wording, is a plain error (`not_a_job`); JSON only JavaScript reads
+//! (numbers past a double, lone surrogates) is taken as no JSON.
 
 use crate::config::Config;
 use crate::middleware::Ready;
@@ -128,13 +133,32 @@ fn fs_fail(e: &std::io::Error, syscall: &str, path: &str) -> String {
     crate::profiles_write::fs_message(e, syscall, Some(std::path::Path::new(path)))
 }
 
-/// `JSON.parse(fs.readFileSync(path, "utf8"))` in a try: `Ok(None)` when
-/// either throws, `Err(())` for JSON only bun reads.
-fn read_json(path: &str) -> Result<Option<Value>, ()> {
-    match std::fs::read(path) {
-        Ok(bytes) => js::json_parse(&String::from_utf8_lossy(&bytes)),
-        Err(_) => Ok(None),
+/// `JSON.parse(fs.readFileSync(path, "utf8"))` in a try: `None` when either
+/// throws (or the JSON is one only JavaScript reads).
+fn read_json(path: &str) -> Option<Value> {
+    std::fs::read(path).ok().and_then(|bytes| js::json_parse(&String::from_utf8_lossy(&bytes)).ok().flatten())
+}
+
+/// `JSON.parse(fs.readFileSync(path, "utf8"))` where a throw is the
+/// command's error: the file's read error in bun's words; JSON that does not
+/// parse is `not_a_job`.
+fn read_job(path: &str) -> Value {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if settings::is_dir_read(&e, path) => cli::fail("EISDIR: illegal operation on a directory, read"),
+        Err(e) => cli::fail(&fs_fail(&e, "open", path)),
+    };
+    match js::json_parse(&String::from_utf8_lossy(&bytes)) {
+        Ok(Some(v)) => v,
+        _ => not_a_job(path),
     }
+}
+
+/// A job file the JavaScript would fail on in its runtime's words (JSON
+/// that does not parse, a job that is not an object, fields of other types):
+/// one plain line, exit 1 (Rust-only).
+fn not_a_job(path: &str) -> ! {
+    cli::fail(&format!("{path}: not a job file slack-hub wrote"))
 }
 
 /// The `.json` files of the jobs directory, in the order readdirSync lists
@@ -158,7 +182,7 @@ fn prop<'a>(j: &'a Value, key: &str) -> Option<&'a Value> {
 /// A child's environment: `process.env` as the TypeScript has it by then.
 fn command(cfg: &Config, program: &std::path::Path) -> std::process::Command {
     let mut c = std::process::Command::new(program);
-    c.current_dir(&cfg.cwd).env_clear().envs(cfg.env.vars());
+    c.current_dir(&cfg.cwd).env_clear().envs(cfg.child_vars());
     c
 }
 
@@ -168,8 +192,6 @@ pub fn queue(cfg: &Config, who: Option<&str>, q: Queued) -> ! {
     let state = state_dir(cfg);
     let jobs_dir = settings::join(&state, "jobs");
     let last_failed_file = settings::join(&state, "last-failed.json");
-    // What is read back does not depend on the order: what only bun can
-    // read is handed back before stdin is taken.
     if let Err(e) = make_private_dirs(&jobs_dir) {
         cli::fail(&fs_fail(&e, "mkdir", &jobs_dir))
     }
@@ -178,14 +200,10 @@ pub fn queue(cfg: &Config, who: Option<&str>, q: Queued) -> ! {
             cli::fail(&fs_fail(&e, "chmod", d))
         }
     }
-    let last_failed = if std::path::Path::new(&last_failed_file).exists() {
-        read_json(&last_failed_file).unwrap_or_else(|()| out::hand_back())
-    } else {
-        None
-    };
+    let last_failed = if std::path::Path::new(&last_failed_file).exists() { read_json(&last_failed_file) } else { None };
     let mut in_flight: Vec<Value> = Vec::new();
     for f in job_files(&jobs_dir) {
-        let Some(j) = read_json(&f).unwrap_or_else(|()| out::hand_back()) else { continue };
+        let Some(j) = read_json(&f) else { continue };
         if j.is_null() {
             continue; // `j.status` throws, in a try
         }
@@ -203,9 +221,8 @@ pub fn queue(cfg: &Config, who: Option<&str>, q: Queued) -> ! {
     // `-` reads stdin, but the detached worker has none: it goes in the job.
     let stdin = if q.args.iter().any(|a| a == "-") && !std::io::stdin().is_terminal() {
         let mut buf = Vec::new();
-        if std::io::stdin().read_to_end(&mut buf).is_err() {
-            out::hand_back()
-        }
+        // What could be read before an error is what there is.
+        let _ = std::io::stdin().read_to_end(&mut buf);
         Some(String::from_utf8_lossy(&buf).into_owned())
     } else {
         None
@@ -225,10 +242,10 @@ pub fn queue(cfg: &Config, who: Option<&str>, q: Queued) -> ! {
     if let Some(s) = &stdin {
         job.insert("stdin".into(), json!(s));
     }
-    if let Err(e) = write_private(&job_file, &js::stringify_pretty(&Value::Object(job))) {
+    if let Err(e) = write_private(&job_file, &js::stringify_pretty(&Value::Object(job.clone()))) {
         cli::fail(&fs_fail(&e, "open", &job_file))
     }
-    if let Ok(exe) = std::env::current_exe() {
+    let started = crate::package::exe().and_then(|exe| {
         let mut c = command(cfg, &exe);
         c.args(["_post-worker", &job_file]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
         // `detached: true`: a session of its own, so it outlives this one.
@@ -240,7 +257,20 @@ pub fn queue(cfg: &Config, who: Option<&str>, q: Queued) -> ! {
                 Ok(())
             });
         }
-        let _ = c.spawn();
+        c.spawn().map(drop)
+    });
+    if let Err(e) = started {
+        // Nobody will run it: said here, and kept where the next `--async`
+        // and `slack jobs` look.
+        let error = format!("the worker could not be started: {e}");
+        job.shift_remove("stdin");
+        job.insert("status".into(), json!("failed"));
+        job.insert("finishedAt".into(), json!(scope::now_iso()));
+        job.insert("error".into(), json!(error));
+        let _ = write_private(&job_file, &js::stringify_pretty(&Value::Object(job)));
+        let failed = json!({ "jobId": id, "target": q.args.join(" "), "error": error, "finishedAt": scope::now_iso() });
+        let _ = write_private(&last_failed_file, &js::stringify_pretty(&failed));
+        cli::fail(&format!("Error: not queued, nothing was sent (job: {id}): {error}"));
     }
     if q.args.iter().any(|a| a == "--json") {
         let mut o = Map::new();
@@ -278,23 +308,18 @@ fn tail_utf16(s: &str, n: usize) -> String {
 /// with its stdin), its end recorded, the callback run.
 pub fn worker(ready: &Ready, argv: &Argv) -> ! {
     let cfg = &ready.cfg;
-    let Some(job_file) = argv.str("jobFile").map(str::to_string) else { out::hand_back() };
+    let job_file = js::to_string(argv.get("jobFile"));
     let last_failed_file = settings::join(&scope::dirname(&scope::dirname(&job_file)), "last-failed.json");
-    // What throws before the first write is the runtime's to word.
-    let Ok(bytes) = std::fs::read(&job_file) else { out::hand_back() };
-    let Ok(Some(Value::Object(mut job))) = js::json_parse(&String::from_utf8_lossy(&bytes)) else { out::hand_back() };
-    let who = match job.get("who") {
-        w if !js::truthy(w) => None,
-        Some(Value::String(w)) => Some(w.clone()),
-        _ => out::hand_back(),
+    let Value::Object(mut job) = read_job(&job_file) else { not_a_job(&job_file) };
+    // `${job.who}`, `...job.forwardArgs` (each `String(a)`; a string spreads
+    // into its characters), `job.callback` as bash's command.
+    let who = job.get("who").filter(|w| js::truthy(Some(w))).map(|w| js::to_string(Some(w)));
+    let forward: Vec<String> = match job.get("forwardArgs") {
+        Some(Value::Array(fwd)) => fwd.iter().map(|a| js::to_string(Some(a))).collect(),
+        Some(Value::String(s)) => s.chars().map(String::from).collect(),
+        _ => not_a_job(&job_file),
     };
-    let Some(Value::Array(fwd)) = job.get("forwardArgs") else { out::hand_back() };
-    let Some(forward) = fwd.iter().map(|a| a.as_str().map(str::to_string)).collect::<Option<Vec<String>>>() else { out::hand_back() };
-    let callback = match job.get("callback") {
-        c if !js::truthy(c) => None,
-        Some(Value::String(c)) => Some(c.clone()),
-        _ => out::hand_back(),
-    };
+    let callback = job.get("callback").filter(|c| js::truthy(Some(c))).map(|c| js::to_string(Some(c)));
     let input = match job.get("stdin") {
         Some(Value::String(s)) => Some(s.clone()),
         _ => None,
@@ -307,15 +332,15 @@ pub fn worker(ready: &Ready, argv: &Argv) -> ! {
         }
     };
     save(&job, &job_file);
-    out::commit_write("the queued command");
 
     // spawnSync(process.execPath, [script, @who?, ...forwardArgs]): this binary.
     let mut args: Vec<String> = who.iter().map(|w| format!("@{w}")).collect();
     args.extend(forward);
-    let ran = std::env::current_exe().ok().and_then(|exe| {
+    let mut unstarted = None;
+    let ran = crate::package::exe().map_err(|e| unstarted = Some(e.to_string())).ok().and_then(|exe| {
         let mut c = command(cfg, &exe);
         c.args(&args).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
-        let mut child = c.spawn().ok()?;
+        let mut child = c.spawn().map_err(|e| unstarted = Some(e.to_string())).ok()?;
         let mut pipe = child.stdin.take()?;
         let text = input.clone().unwrap_or_default();
         let feeder = std::thread::spawn(move || {
@@ -327,7 +352,7 @@ pub fn worker(ready: &Ready, argv: &Argv) -> ! {
     });
     let (status, stdout, stderr) = match &ran {
         Some(o) => (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned()),
-        None => (None, String::new(), String::new()),
+        None => (None, String::new(), unstarted.map_or_else(String::new, |e| format!("the command could not be started: {e}"))),
     };
     job.shift_remove("stdin"); // the message is not kept once it is sent
     job.insert("finishedAt".into(), json!(scope::now_iso()));
@@ -418,17 +443,16 @@ pub fn jobs(ready: &Ready, argv: &Argv) -> ! {
     let json_out = js::truthy(argv.get("json"));
     let id = argv.get("jobId");
     if js::truthy(id) {
-        let Some(id) = id.and_then(Value::as_str) else { out::hand_back() };
+        let id = &js::to_string(id);
         let job_file = settings::join(&jobs_dir, &format!("{id}.json"));
         let named = !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase() || b == b'-');
         if !named || !std::path::Path::new(&job_file).exists() {
             out::err(&format!("Error: job not found: {id} (list them: slack jobs)"));
             out::exit(1)
         }
-        let Ok(bytes) = std::fs::read(&job_file) else { out::hand_back() };
-        let Ok(Some(mut j)) = js::json_parse(&String::from_utf8_lossy(&bytes)) else { out::hand_back() };
+        let mut j = read_job(&job_file);
         match &mut j {
-            Value::Null => out::hand_back(),
+            Value::Null => not_a_job(&job_file),
             Value::Object(o) => {
                 o.shift_remove("stdin");
             }
@@ -442,11 +466,11 @@ pub fn jobs(ready: &Ready, argv: &Argv) -> ! {
             None | Some(Value::Null) => Some(String::new()),
             v => strip(v),
         }) else {
-            out::hand_back()
+            not_a_job(&job_file)
         };
         let error = match prop(&j, "error") {
             v if !js::truthy(v) => None,
-            v => Some(strip(v).unwrap_or_else(|| out::hand_back())),
+            v => Some(strip(v).unwrap_or_else(|| not_a_job(&job_file))),
         };
         let who = prop(&j, "who").filter(|w| js::truthy(Some(w))).map(|w| format!(" as @{}", tmpl(Some(w)))).unwrap_or_default();
         out::out(&format!("job {}: {}{who}", tmpl(prop(&j, "jobId")), tmpl(prop(&j, "status"))));
@@ -462,12 +486,11 @@ pub fn jobs(ready: &Ready, argv: &Argv) -> ! {
         out::exit(0)
     }
 
-    let mut jobs: Vec<Value> = Vec::new();
+    let mut jobs: Vec<(String, Value)> = Vec::new();
     for f in job_files(&jobs_dir) {
-        match read_json(&f) {
-            Ok(Some(j)) => jobs.push(j),
-            Ok(None) => {} // half-written
-            Err(()) => out::hand_back(),
+        // None: half-written.
+        if let Some(j) = read_json(&f) {
+            jobs.push((f, j));
         }
     }
     // `x.createdAt` of null throws; a createdAt that is not a string has no
@@ -479,20 +502,17 @@ pub fn jobs(ready: &Ready, argv: &Argv) -> ! {
             Some(_) => None,
         }
     };
-    if jobs.iter().any(|j| j.is_null() || created(j).is_none()) {
-        out::hand_back()
+    if let Some((f, _)) = jobs.iter().find(|(_, j)| j.is_null() || created(j).is_none()) {
+        not_a_job(f)
     }
-    let mut order_ok = true;
-    jobs.sort_by(|x, y| {
+    // `(y.createdAt ?? "").localeCompare(x.createdAt ?? "")`: the stamps
+    // slack-hub writes as ICU orders them; any other text by a plain
+    // caseless order (Rust-only: ICU's full collation is not carried over).
+    jobs.sort_by(|(_, x), (_, y)| {
         let (a, b) = (created(y).unwrap_or_default(), created(x).unwrap_or_default());
-        iso_order(&a, &b).unwrap_or_else(|| {
-            order_ok = false;
-            std::cmp::Ordering::Equal
-        })
+        iso_order(&a, &b).unwrap_or_else(|| a.to_lowercase().cmp(&b.to_lowercase()).then(a.cmp(&b)))
     });
-    if !order_ok {
-        out::hand_back()
-    }
+    let mut jobs: Vec<(String, Value)> = jobs;
     // `.slice(0, Math.max(1, argv.limit))`.
     let limit = js::to_number(argv.get("limit"));
     let keep = if limit.is_nan() { 0.0 } else { limit.max(1.0) };
@@ -500,7 +520,7 @@ pub fn jobs(ready: &Ready, argv: &Argv) -> ! {
         jobs.truncate(keep as usize);
     }
     if json_out {
-        for j in &jobs {
+        for (_, j) in &jobs {
             let mut o = Map::new();
             for k in ["jobId", "status", "createdAt", "finishedAt", "permalink", "error"] {
                 if let Some(v) = prop(j, k) {
@@ -516,8 +536,8 @@ pub fn jobs(ready: &Ready, argv: &Argv) -> ! {
         out::exit(0)
     }
     let mut lines = Vec::new();
-    for j in &jobs {
-        let Some(Value::String(status)) = prop(j, "status") else { out::hand_back() };
+    for (f, j) in &jobs {
+        let Some(Value::String(status)) = prop(j, "status") else { not_a_job(f) };
         let when = js::slice_utf16(&created(j).unwrap_or_default().replacen('T', " ", 1), 19);
         let what = match status.as_str() {
             "done" => match prop(j, "permalink") {
@@ -531,7 +551,7 @@ pub fn jobs(ready: &Ready, argv: &Argv) -> ! {
             },
             _ => Some(String::new()),
         };
-        let Some(what) = what else { out::hand_back() };
+        let Some(what) = what else { not_a_job(f) };
         lines.push(format!("{when}  {}  {}  {}", tmpl(prop(j, "jobId")), js::pad_end_slice(status, js::utf16_len(status).max(7), ' '), js::slice_utf16(&what, 120)));
     }
     for l in lines {

@@ -4,12 +4,15 @@
 //! JSON object per row. A `Native::Handler`; the middleware asks no token.
 //!
 //! The log is opened as the TypeScript opens it, so a read creates it. A
-//! row the TypeScript would print through its runtime's coercions (a blob,
-//! text where a number belongs) and a `--since` that is not `30m`/`2h`/…
-//! nor an ISO date of the shapes below are the JavaScript's to answer.
+//! `--count` SQLite refuses is its error (`datatype mismatch`, exit 1), an
+//! option given twice is `String(array)` as the TypeScript has it, text not
+//! in UTF-8 is read with U+FFFD, a blob is the Uint8Array bun gives (in
+//! `--json`). A row the text format would trip over with a TypeError (a blob
+//! or a number where it splits or pads text) is a plain error (Rust-only).
+//! A `--since` date is read as Date.parse reads it (sentlog::parse_since).
 
 use crate::attribution::hub_env;
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::middleware::Ready;
 use crate::sentlog::{self, parse_since};
 #[cfg(test)]
@@ -23,35 +26,44 @@ use serde_json::{Map, Value};
 /// A column's value as bun:sqlite hands it to JavaScript.
 #[derive(Clone, Debug, PartialEq)]
 enum Cell {
+    /// A column the table does not have: `undefined`.
+    Undefined,
     Null,
     /// An INTEGER, which bun turns into a double.
     Num(f64),
     Text(String),
+    /// A BLOB: a Uint8Array.
+    Blob(Vec<u8>),
 }
 
 impl Cell {
     /// `${v}`.
     fn js_string(&self) -> String {
         match self {
+            Cell::Undefined => "undefined".into(),
             Cell::Null => "null".into(),
             Cell::Num(n) => js::num_to_string(*n),
             Cell::Text(s) => s.clone(),
+            Cell::Blob(b) => b.iter().map(u8::to_string).collect::<Vec<_>>().join(","),
         }
     }
 
     fn truthy(&self) -> bool {
         match self {
-            Cell::Null => false,
+            Cell::Undefined | Cell::Null => false,
             Cell::Num(n) => *n != 0.0 && !n.is_nan(),
             Cell::Text(s) => !s.is_empty(),
+            Cell::Blob(_) => true,
         }
     }
 
     fn json(&self) -> Value {
         match self {
-            Cell::Null => Value::Null,
+            Cell::Undefined | Cell::Null => Value::Null,
             Cell::Num(n) => serde_json::Number::from_f64(*n).map_or(Value::Null, Value::Number),
             Cell::Text(s) => Value::String(s.clone()),
+            // JSON.stringify of a Uint8Array: its indices as keys.
+            Cell::Blob(b) => Value::Object(b.iter().enumerate().map(|(i, x)| (i.to_string(), Value::from(*x))).collect()),
         }
     }
 }
@@ -59,15 +71,21 @@ impl Cell {
 /// One row: its columns in the table's order.
 struct Row(Vec<(String, Cell)>);
 
+/// A row the text format cannot print: its JavaScript would throw a
+/// TypeError there (`r.text.split is not a function`).
+#[derive(Debug, PartialEq)]
+struct OddRow;
+
 impl Row {
-    fn get(&self, key: &str) -> Result<&Cell, HandBack> {
-        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v).ok_or(HandBack)
+    fn get(&self, key: &str) -> Result<&Cell, OddRow> {
+        Ok(self.0.iter().find(|(k, _)| k == key).map_or(&Cell::Undefined, |(_, v)| v))
     }
 
-    fn text(&self, key: &str) -> Result<&str, HandBack> {
+    /// A column the TypeScript calls a string method on.
+    fn text(&self, key: &str) -> Result<&str, OddRow> {
         match self.get(key)? {
             Cell::Text(s) => Ok(s),
-            _ => Err(HandBack),
+            _ => Err(OddRow),
         }
     }
 
@@ -88,7 +106,7 @@ fn pad_end(s: &str, n: usize) -> String {
 }
 
 /// ts/cli.ts formatSentRow: when, what, where, then who.
-fn format_row(r: &Row) -> Result<String, HandBack> {
+fn format_row(r: &Row) -> Result<String, OddRow> {
     let text = r.text("text")?;
     let first = js::slice_utf16(&gate::strip_terminal_controls(text.split('\n').next().unwrap_or_default()), 100);
     let where_ = match r.get("permalink")? {
@@ -96,7 +114,7 @@ fn format_row(r: &Row) -> Result<String, HandBack> {
         _ => format!("{}:{}", r.get("channel")?.js_string(), r.get("ts")?.js_string()),
     };
     let cli = match r.get("cli")? {
-        Cell::Null => "?".to_string(),
+        Cell::Null | Cell::Undefined => "?".to_string(),
         c if c.truthy() => c.js_string(),
         _ => String::new(),
     };
@@ -114,21 +132,23 @@ fn format_row(r: &Row) -> Result<String, HandBack> {
     .filter(|s| !s.is_empty())
     .collect::<Vec<_>>()
     .join("  ");
-    // `r.sent_at / 1000`: null is 0.
+    // `r.sent_at / 1000`: `Number(x)` of it (null is 0).
     let sent_at = match r.get("sent_at")? {
         Cell::Null => 0.0,
         Cell::Num(n) => *n,
-        Cell::Text(_) => return Err(HandBack),
+        Cell::Text(t) => js::string_to_number(t),
+        Cell::Undefined => f64::NAN,
+        Cell::Blob(b) => js::string_to_number(&Cell::Blob(b.clone()).js_string()),
     };
     let kind = r.text("kind")?;
     let to = match r.get("target")? {
-        Cell::Null => r.text("channel")?,
+        Cell::Null | Cell::Undefined => r.text("channel")?,
         Cell::Text(t) => t,
-        Cell::Num(_) => return Err(HandBack),
+        _ => return Err(OddRow),
     };
     Ok(format!(
         "{}  {}  {}  {where_}\n    {first}\n    {}",
-        writers::format_ymd_hm(sent_at / 1000.0)?,
+        writers::format_ymd_hm(sent_at / 1000.0),
         pad_end(kind, 4),
         gate::strip_terminal_controls(to),
         gate::strip_terminal_controls(&who)
@@ -149,10 +169,22 @@ fn like_escape(s: &str) -> String {
 
 /// ts/sentlog.ts sentDbPath as the TypeScript prints it: SLACK_HUB_SENT_DB
 /// as given, else `path.join(HOME, ".config/slack-cli/sent.sqlite")`.
-fn db_path_text(cfg: &Config) -> Result<String, HandBack> {
+fn db_path_text(cfg: &Config) -> String {
     match hub_env(cfg, "SENT_DB").filter(|p| !p.is_empty()) {
-        Some(p) => Ok(p.to_string()),
-        None => Ok(settings::join(cfg.home().to_str().ok_or(HandBack)?, ".config/slack-cli/sent.sqlite")),
+        Some(p) => p.to_string(),
+        None => settings::join(&cfg.home().to_string_lossy(), ".config/slack-cli/sent.sqlite"),
+    }
+}
+
+/// The message bun:sqlite's error carries: SQLite's own.
+fn sqlite_message(e: &rusqlite::Error) -> String {
+    match e {
+        rusqlite::Error::SqliteFailure(f, Some(m)) if !m.is_empty() => {
+            let _ = f;
+            m.clone()
+        }
+        rusqlite::Error::SqliteFailure(f, _) => rusqlite::ffi::code_to_str(f.extended_code).to_string(),
+        e => e.to_string(),
     }
 }
 
@@ -173,70 +205,48 @@ impl rusqlite::ToSql for Param {
     }
 }
 
-/// An optional string option: `None` when absent or empty (`if (argv.x)`).
-fn given(argv: &Argv, key: &str) -> Result<Option<String>, HandBack> {
-    match argv.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) => Ok(Some(s.clone()).filter(|s| !s.is_empty())),
-        Some(_) => Err(HandBack),
-    }
+/// An optional string option: `None` when not truthy (`if (argv.x)`), else
+/// `String(argv.x)` (an option given twice is its values joined by `,`).
+fn given(argv: &Argv, key: &str) -> Option<String> {
+    js::truthy(argv.get(key)).then(|| js::to_string(argv.get(key)))
 }
 
 /// The `sent` handler.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    match answer(ready, argv) {
-        Ok(code) => out::exit(code),
-        Err(HandBack) => out::hand_back(),
-    }
+    out::exit(answer(ready, argv))
 }
 
-fn answer(ready: &Ready, argv: &Argv) -> Result<i32, HandBack> {
+fn answer(ready: &Ready, argv: &Argv) -> i32 {
     let cfg = &ready.cfg;
     let mut since_ms = None;
-    match argv.get("since") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(s)) => match parse_since(cfg, s, tz::now_ms())? {
+    // `argv.since !== undefined`: `parseSince(String(argv.since))`.
+    if let Some(v) = argv.get("since").filter(|v| !v.is_null()) {
+        let s = js::to_string(Some(v));
+        match parse_since(cfg, &s, tz::now_ms()) {
             Some(ms) => since_ms = Some(ms),
             None => {
-                out::err(&format!("Error: --since needs 30m / 2h / 7d / 1w or an ISO date (got {})", gate::strip_terminal_controls(s)));
-                return Ok(1);
+                out::err(&format!("Error: --since needs 30m / 2h / 7d / 1w or an ISO date (got {})", gate::strip_terminal_controls(&s)));
+                return 1;
             }
-        },
-        Some(_) => return Err(HandBack),
-    }
-    // `Number(argv.count) || 50`: an array (given twice) is NaN.
-    let limit = match argv.get("count") {
-        Some(Value::Array(_)) => 50.0,
-        Some(v) => match v.as_f64() {
-            Some(n) if n.is_finite() => n,
-            _ => return Err(HandBack),
-        },
-        None => 50.0,
-    };
-    let limit = if limit == 0.0 { 50.0 } else { limit };
-    // A fraction is SQLite's "datatype mismatch".
-    if limit.fract() != 0.0 || limit.abs() > 9_007_199_254_740_992.0 {
-        return Err(HandBack);
-    }
-    let query = given(argv, "query")?;
-    let channel = given(argv, "channel")?;
-    let session = given(argv, "session")?;
-    let kind = given(argv, "kind")?;
-    let cwd = match given(argv, "cwd")? {
-        None => None,
-        // `realpathSync(resolve(cwd))`, else `resolve(cwd)`: on Windows as
-        // `path.win32` and libuv give them (rs/src/nodepath.rs).
-        Some(c) => {
-            let raw = crate::profiles_write::resolve(&cfg.cwd, &c).ok_or(HandBack)?;
-            Some(crate::nodepath::realpath_sync(&raw).ok_or(HandBack)?)
         }
+    }
+    // `Number(argv.count) || 50` (an array, given twice, is NaN).
+    let limit = match js::to_number(argv.get("count")) {
+        n if n.is_nan() || n == 0.0 => 50.0,
+        n => n,
     };
+    let query = given(argv, "query");
+    let channel = given(argv, "channel");
+    let session = given(argv, "session");
+    let kind = given(argv, "kind");
+    // `realpathSync(resolve(cwd))`, else `resolve(cwd)`.
+    let cwd = given(argv, "cwd").map(|c| settings::realpath(&settings::resolve(cfg, &c)));
 
-    let path_text = db_path_text(cfg)?;
+    let path_text = db_path_text(cfg);
     // Opening it creates it, as the TypeScript does.
     let Some(db) = sentlog::open_sent_log(cfg) else {
         out::err(&format!("Error: {}\n  ({path_text})", sentlog::SENT_LOG_UNAVAILABLE));
-        return Ok(1);
+        return 1;
     };
     let mut wh: Vec<&str> = Vec::new();
     let mut params: Vec<Param> = Vec::new();
@@ -269,7 +279,9 @@ fn answer(ready: &Ready, argv: &Argv) -> Result<i32, HandBack> {
         "SELECT * FROM sent{} ORDER BY sent_at DESC, id DESC LIMIT ?",
         if wh.is_empty() { String::new() } else { format!(" WHERE {}", wh.join(" AND ")) }
     );
-    params.push(Param::Int(limit as i64));
+    // bun binds a whole number SQLite can hold as an integer, anything else
+    // as a real, which LIMIT refuses ("datatype mismatch").
+    params.push(if limit.fract() == 0.0 && (-9.223_372_036_854_776e18..9.223_372_036_854_776e18).contains(&limit) { Param::Int(limit as i64) } else { Param::Real(limit) });
     // Whatever SQLite or a row says that the TypeScript would meet in its
     // runtime's words (an error thrown, a blob) is the JavaScript's.
     let rows = (|| -> rusqlite::Result<Option<Vec<Row>>> {
@@ -284,11 +296,8 @@ fn answer(ready: &Ready, argv: &Argv) -> Result<i32, HandBack> {
                     ValueRef::Null => Cell::Null,
                     ValueRef::Integer(n) => Cell::Num(n as f64),
                     ValueRef::Real(f) => Cell::Num(f),
-                    ValueRef::Text(t) => match std::str::from_utf8(t) {
-                        Ok(s) => Cell::Text(s.to_string()),
-                        Err(_) => return Ok(None),
-                    },
-                    ValueRef::Blob(_) => return Ok(None),
+                    ValueRef::Text(t) => Cell::Text(String::from_utf8_lossy(t).into_owned()),
+                    ValueRef::Blob(b) => Cell::Blob(b.to_vec()),
                 };
                 cells.push((name.clone(), cell));
             }
@@ -297,26 +306,34 @@ fn answer(ready: &Ready, argv: &Argv) -> Result<i32, HandBack> {
         Ok(Some(out))
     })();
     drop(db);
-    let Ok(Some(rows)) = rows else { return Err(HandBack) };
-    if rows.iter().any(|r| r.0.iter().any(|(k, _)| k == "__proto__")) {
-        return Err(HandBack);
-    }
+    // What SQLite throws is the handler's error: its message, exit 1.
+    let rows = match rows {
+        Ok(Some(rows)) => rows,
+        Ok(None) => Vec::new(),
+        Err(e) => {
+            out::err(&sqlite_message(&e));
+            return 1;
+        }
+    };
     if js::truthy(argv.get("json")) {
         for r in &rows {
             out::out(&r.json());
         }
-        return Ok(0);
+        return 0;
     }
     if rows.is_empty() {
         out::err(&format!("No sent messages match (log: {path_text})."));
-        return Ok(0);
+        return 0;
     }
-    tz::check_local_clock(cfg)?;
-    let lines = rows.iter().map(format_row).collect::<Result<Vec<_>, _>>()?;
+    tz::check_local_clock(cfg);
+    let Ok(lines) = rows.iter().map(format_row).collect::<Result<Vec<_>, _>>() else {
+        out::err("Error: the sent log holds a row slack-hub did not write (a blob, or a number where text belongs)");
+        return 1;
+    };
     for l in lines {
         out::out(&l);
     }
-    Ok(0)
+    0
 }
 
 #[cfg(test)]
@@ -367,10 +384,16 @@ mod tests {
             ("2026-01-01T10:00+24:00", None),
             ("2026-01-01T10:00:00+09:60", None),
         ] {
-            assert_eq!(date_parse(&c, s), Ok(want), "{s}");
+            assert_eq!(date_parse(&c, s), want, "{s}");
         }
-        for s in ["", "yesterday", "1", "2026-1-1", "2026-01-01 10:00", " 2026-01-01", "2026-01-01Z", "2026-01-01T10", "2026-01-01T10:00+09", "2026-01-01T10:00:00.1234Z", "+002026-01-01", "2026-01-01T10:00 "] {
-            assert_eq!(date_parse(&c, s), Err(HandBack), "{s}");
+        // The forms JavaScriptCore's fallback parser reads, as bun 1.4.0 gives them.
+        for (s, want) in [
+            ("", None), ("yesterday", None), ("1", Some(978274800000.0)), ("2026-1-1", Some(1767193200000.0)),
+            ("2026-01-01 10:00", Some(1767229200000.0)), (" 2026-01-01", Some(1767193200000.0)), ("2026-01-01Z", Some(1767225600000.0)),
+            ("2026-01-01T10", None), ("2026-01-01T10:00+09", None), ("2026-01-01T10:00:00.1234Z", Some(1767261600123.0)),
+            ("+002026-01-01", Some(1767225600000.0)), ("2026-01-01T10:00 ", None),
+        ] {
+            assert_eq!(date_parse(&c, s), want, "{s}");
         }
     }
 
@@ -379,10 +402,10 @@ mod tests {
         let c = cfg();
         let now = 1_800_000_000_000.0;
         for (s, want) in [("30m", now - 1_800_000.0), (" 2h ", now - 7_200_000.0), ("1.5D", now - 129_600_000.0), ("7 d", now - 604_800_000.0), ("1w", now - 604_800_000.0), ("10s", now - 10_000.0), ("0m", now)] {
-            assert_eq!(parse_since(&c, s, now), Ok(Some(want)), "{s}");
+            assert_eq!(parse_since(&c, s, now), Some(want), "{s}");
         }
-        assert_eq!(parse_since(&c, "1.h", now), Err(HandBack));
-        assert_eq!(parse_since(&c, "2026-12-01", now), Ok(Some(1796083200000.0)));
+        assert_eq!(parse_since(&c, "1.h", now), None);
+        assert_eq!(parse_since(&c, "2026-12-01", now), Some(1796083200000.0));
         assert_eq!(like_escape("a_b%c\\d"), "a\\_b\\%c\\\\d");
         assert_eq!(pad_end("ask", 4), "ask ");
         assert_eq!(pad_end("send", 4), "send");

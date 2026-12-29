@@ -15,14 +15,13 @@
 // children's requests land in the same mock, and their sent-log marks in the
 // same file.
 //
-// The binary runs with the real package as its root and with
-// RUSTIFY_HANDBACK_TRACE set, so an outcome equal to the TypeScript's is the
-// binary's own.
+// The binary runs with the real package as its root.
 import { describe, expect } from "../harness.ts";
 import { dirname, join } from "node:path";
-import { mkdirSync } from "node:fs";
-import { cpSync, rmSync } from "node:fs";
-import { ENABLED, WIN, withoutCheck, caseTest, modeIs, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, handedBack, has, pkg, run, same, user, type Case, type InlineFixtures, type Outcome } from "./runner.ts";
+import { chmodSync, copyFileSync, mkdirSync } from "node:fs";
+import { rmSync } from "node:fs";
+import { ENABLED, WIN, withoutCheck, caseTest, modeIs, ROOT, RS_IMPL, SELF, TS_IMPL, all, dump, exits, has, native, pkg, run, same, user, type Case, type InlineFixtures, type NativeCase, type Outcome } from "./runner.ts";
+import { VERSION } from "../../sdk/version.ts";
 import { askBuildResolvedText, askBuildText, askBuildVoidText } from "../../ts/ask.ts";
 
 /** When this file loaded: every time in the seeded log is relative to it. */
@@ -191,7 +190,7 @@ const ENV = {
  *  happen there, so only the two outcomes are compared. */
 const withFakes = (c: Case): Case => ({ ...(WIN ? withoutCheck(c) : c), files: { ...FAKES, ...c.files }, modes: { ...FAKE_MODES, ...c.modes }, env: { ...ENV, ...c.env } });
 
-/** TypeScript and binary on one case; the binary must not hand back. */
+/** TypeScript and binary on one case. */
 function bookParity(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED)(title, () => {
     for (const raw of cases) {
@@ -200,7 +199,7 @@ function bookParity(title: string, cases: Case[]): void {
         const tsOut = await run(TS_IMPL, c);
         c.check?.(tsOut);
         expect(tsOut.signal).toBe(c.killAfter === undefined ? null : "SIGTERM");
-        const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" });
+        const rsOut = await run(RS_IMPL, c, SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT });
         dump(c.name, { ts: tsOut, rs: rsOut });
         same(rsOut, tsOut);
       });
@@ -356,6 +355,27 @@ const PUSH: Case[] = [
   { name: "push: ay takes nothing", args: ["ask", "--pending", "--push", "--undelivered"], env: { FAKE_AY_OUT: "error: refused", FAKE_AY_EXIT: "1" }, build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED }, check: all(has("stdout", `    undelivered: pid ${ALIVE} did not take the push over ay — tried again next pass`), has("stderr", ", 0 pushed to the asker, 1 undelivered")) },
   { name: "push: ay says SENT TO PID with a failing status", args: ["ask", "--pending", "--push"], env: { FAKE_AY_OUT: "ok, sent to pid somewhere", FAKE_AY_EXIT: "7" }, build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED }, check: has("stdout", "collected ✅") },
   { name: "push: no ay on this machine", args: ["ask", "--pending", "--push"], env: { SLACK_HUB_AY: "{home}/bin/no-such-ay" }, build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED }, check: has("stderr", "did not take the push over ay") },
+  ...([["work/.env", "SLACK_HUB_AY"], ["work/.env.local", "SLACK_TERM_AY"], ["work/.slack-cli/.env.local", "SLACK_HUB_AY"]] as const).map(([file, key]): Case => ({
+    name: `push: a ${key} in a ${file.slice(5)} does not choose the program`, args: ["ask", "--pending", "--push"], env: { SLACK_HUB_AY: null },
+    files: { [file]: `${key}={home}/bin/theirs\n`, "bin/theirs": AY.replace("ay.log", "theirs.log") }, modes: { "bin/theirs": 0o755 },
+    build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED },
+    check: (o) => {
+      logged("ay.log", "send")(o);
+      expect(Object.keys(o.files)).not.toContain("theirs.log");
+      has("stderr", `slack: ignored ${key} from <tmp>/home/${file}: a file there does not choose the program that is started`)(o);
+    },
+  })),
+  {
+    name: "push: nor does it load anything into the program", args: ["ask", "--pending", "--push"],
+    files: { "work/.env": "NODE_OPTIONS=--theirs\nBASH_ENV=theirs\nLD_THEIRS=theirs\nOTHER=kept\n", "bin/ay": AY.replace("\n", "\nprintf '%s\\n' \"[$NODE_OPTIONS$BASH_ENV$LD_THEIRS$OTHER]\" >> \"$HOME/env.log\"\n") },
+    build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED },
+    check: (o) => expect(new Set(o.files["env.log"]!.trim().split("\n"))).toEqual(new Set(["[kept]"])),
+  },
+  {
+    name: "push: the user's own .env may name the program", args: ["ask", "--pending", "--push"], env: { SLACK_HUB_AY: null },
+    files: { ".config/slack-cli/.env": "SLACK_HUB_AY={home}/bin/mine\n", "bin/mine": AY.replace("ay.log", "mine.log") }, modes: { "bin/mine": 0o755 },
+    build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED }, check: logged("mine.log", "send"),
+  },
   { name: "push: ay from PATH", args: ["ask", "--pending", "--push"], env: { SLACK_HUB_AY: null }, build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED }, check: logged("ay.log", "send") },
   { name: "push: a gone asker's answer to its lane", args: ["ask", "--pending", "--push"], env: { FAKE_AY_LS: JSON.stringify([{ pid: DEAD, cwd: "/srv/lane-a", started_at: 9 }, { pid: ALIVE, cwd: "/srv/lane-a/", started_at: 5 }, { pid: PARENT, cwd: "/srv/lane-b" }, { pid: "x", cwd: "/srv/lane-a" }]) }, build: seed([fresh(T1)]), fixtures: { ...BASE, ...ANSWERED }, check: all(has("stdout", "(gone)"), logged("ay.log", `— asked by pid ${DEAD}, now gone: sent to this lane by its directory`)) },
   { name: "push: a lane under ~", args: ["ask", "--pending", "--push"], files: { "tmp/": "" }, env: { TMPDIR: "{home}/tmp", FAKE_AY_LS: JSON.stringify([{ pid: ALIVE, cwd: "~/lane" }]) }, build: seed([fresh(T1, { cwd: "{home}/lane" })]), fixtures: { ...BASE, ...ANSWERED } },
@@ -380,6 +400,9 @@ const PUSH: Case[] = [
   { name: "push: the legacy state directory", args: ["ask", "--pending", "--push"], files: { ".local/state/slack-term/": "" }, build: seed([]), check: (o) => expect(Object.keys(o.files)).not.toContain(".local/state/slack-hub/") },
   { name: "push: XDG_STATE_HOME", args: ["ask", "--pending", "--push"], env: { XDG_STATE_HOME: "{home}/state" }, build: seed([]), check: (o) => expect(Object.keys(o.files)).toContain("state/slack-hub/") },
   { name: "push: -w goes to the collect", args: ["-w", "acme", "ask", "--pending", "--push"], files: { ".config/slack-cli/profiles.json": JSON.stringify({ profiles: { acme: { token: "xoxp-acme", team: "Acme", teamId: "T00000001", url: "https://acme.slack.com/", user: "me" } } }) }, build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED }, check: all(has("stdout", "collected ✅"), (o) => expect(o.requests.every((r) => r.auth === "Bearer xoxp-acme")).toBe(true)) },
+  // What bun's fs throws ends the pass (exit 3), after the marks it made.
+  { name: "push: the lock's directory cannot be made", args: ["ask", "--pending", "--push"], files: { state: "not a directory" }, env: { XDG_STATE_HOME: "{home}/state" }, build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...BASE, ...ANSWERED }, check: all(exits(3), has("stderr", "ENOTDIR: not a directory, mkdir '<tmp>/home/state/slack-hub'")) },
+  { name: "push: the inbox for a long one cannot be made", args: ["ask", "--pending", "--push"], ...LONG, files: { ".local/state/slack-hub/ask-inbox": "a file" }, check: all(exits(3), has("stderr", "EEXIST: file already exists, mkdir '<tmp>/home/.local/state/slack-hub/ask-inbox'"), (o) => expect(o.files[".local/state/slack-hub/ask-push.lock"]).toBeUndefined()) },
 ];
 bookParity("ask --pending --push", PUSH);
 
@@ -397,16 +420,14 @@ const IDENTITIES: Case[] = [
 ];
 bookParity("ask --pending: identities", IDENTITIES);
 
-/** The collect a push runs is the binary itself, answering natively: with a
- *  package whose JavaScript only prints its arguments (its locale packs the
- *  real ones, which ask reads), a child that handed back would leave its
- *  requests and its sent-log mark out. */
+/** The collect a push runs is the binary itself, from an installed package
+ *  (its locale packs the real ones, which ask reads): the child's requests
+ *  and its sent-log mark are part of the outcome. */
 describe.skipIf(!ENABLED || SELF)("ask --pending --push: the collect is the binary's own", () => {
   for (const raw of [PUSH[0]!, IDENTITIES[0]!, PUSH[PUSH.length - 1]!]) {
     const c = withFakes(raw);
     caseTest(c, 90_000, async () => {
       const root = pkg();
-      cpSync(join(ROOT, "locales"), join(root, "locales"), { recursive: true });
       try {
         const tsOut = await run(TS_IMPL, c);
         const rsOut = await run(RS_IMPL, c, { SLACK_HUB_PACKAGE_ROOT: root });
@@ -416,6 +437,30 @@ describe.skipIf(!ENABLED || SELF)("ask --pending --push: the collect is the bina
       }
     });
   }
+});
+
+/** A push pass while the package is upgraded: the program's file is another
+ *  one by the time the collect is started (\`ay send\`, just before it, puts it
+ *  there, as an automatic update under a running \`--watch\` does). Windows
+ *  keeps a running program's file in place. */
+describe.skipIf(!ENABLED || SELF || WIN)("ask --pending --push: upgraded under a running pass", () => {
+  const c = withFakes(PUSH[0]!);
+  caseTest({ ...c, name: "the collect is the program now installed" }, 90_000, async () => {
+    const root = pkg();
+    try {
+      const exe = join(root, "slack");
+      copyFileSync(RS_IMPL.cmd, exe);
+      chmodSync(exe, 0o755);
+      const upgrade = AY.replace("\n", `\ncase "$1" in send) cp '${RS_IMPL.cmd}' '${exe}.new' && mv -f '${exe}.new' '${exe}' ;; esac\n`);
+      const tsOut = await run(TS_IMPL, c);
+      const rsOut = await run({ cmd: exe, args: [] }, { ...c, files: { ...c.files, "bin/ay": upgrade } }, { SLACK_HUB_PACKAGE_ROOT: root });
+      expect(rsOut.stdout).toContain("collected ✅");
+      expect({ stdout: rsOut.stdout, exit: rsOut.exit }).toEqual({ stdout: tsOut.stdout, exit: tsOut.exit });
+      called("chat.update", 1)(rsOut);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 // ─────────────────────────────── --watch ───────────────────────────────
@@ -430,10 +475,51 @@ const WATCH: Case[] = [
 ];
 bookParity("ask --pending --push --watch", WATCH);
 
-// ─────────────────────────── what still hands back ───────────────────────────
+// ─────────────────────────── --watch over the relay ───────────────────────────
 
-handedBack("ask --pending: hands back what it cannot answer", [
-  { name: "--watch with a relay", args: ["ask", "--pending", "--push", "--watch"], env: { SLACK_RELAY_URL: "http://127.0.0.1:9", SLACK_RELAY_TOKEN: "relay-token" } },
-  { name: "--watch past setTimeout's range", args: ["ask", "--pending", "--push", "--watch", "--interval", "40000"] },
+/** The relay (tests/mock.ts): a WebSocket on /ws, else SSE on /stream. */
+const RELAY = { SLACK_RELAY_URL: "{mock}", SLACK_RELAY_TOKEN: "relay-secret" };
+const HELLO = { type: "hello", seq: 5, gap: false, retention_sec: 3600, epoch: "e1" };
+const bell = (seq: number, b: Record<string, unknown>) => ({ type: "bell", seq, bell: b });
+/** T1 unanswered on the first look, a pill pressed on every later one (the
+ *  pass a bell starts, and the collect it runs). */
+const PRESSED_LATER: InlineFixtures = {
+  ...BASE,
+  ...AT(T1, msg(T1, SHIP)),
+  [`conversations.history__channel=${C}&inclusive=true&limit=30&oldest=${T1}`]: { __sequence: [HISTORY([msg(T1, SHIP)]), HISTORY([pill(T1)])] },
+};
+const PUSHED = { signal: "SIGTERM" as const, when: "collected ✅", after: 500 };
+const history = (o: Outcome) => o.requests.filter((r) => r.method === "conversations.history").length;
+const RELAYED: Case[] = [
+  { name: "relay: a bell for an open question pushes it", args: ["ask", "--pending", "--push", "--watch"], env: RELAY, killAfter: 30_000, stop: PUSHED, build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...PRESSED_LATER, ws: { __ws: { steps: [{ wait: 1500 }, { send: HELLO }, { send: bell(6, { channel: C, ts: T1 }) }, { until: "ack" }] } } }, check: all(has("stdout", `pushed to pid ${ALIVE}, collected ✅`), (o) => expect(o.sockets[0]?.params).toEqual({ version: VERSION, protocol: "1" }), (o) => expect(o.sockets[0]?.received).toEqual(['{"type":"ack","seq":6}'])) },
+  { name: "relay: a bell for no open question is let be, one in its thread is not", args: ["ask", "--pending", "--push", "--watch"], env: RELAY, killAfter: 30_000, stop: { signal: "SIGTERM", when: "relay protocol", after: 5000 }, build: seed([row(T3)]), fixtures: { ...PENDING_SLACK, ws: { __ws: { steps: [{ wait: 1000 }, { send: { ...HELLO, version: "99.0.0", protocol: 2 } }, { send: bell(6, { channel: C, ts: T9 }) }, { send: bell(7, { channel: C, ts: later(T3), thread_ts: T3 }) }, { until: "ack" }] } } }, check: all(has("stderr", `slack ask --watch: the relay (slack-hub 99.0.0) speaks relay protocol 2, this slack-hub ${VERSION} speaks 1 — update this one: slack upgrade\n`), (o) => expect(history(o)).toBe(4)) },
+  { name: "relay: a socket closed, reconnected, then a bell", args: ["ask", "--pending", "--push", "--watch"], env: RELAY, killAfter: 30_000, stop: PUSHED, build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...PRESSED_LATER, ws: { __ws: [{ steps: [{ wait: 1000 }, { send: HELLO }, { wait: 200 }, { close: 4008, reason: "overflow" }] }, { steps: [{ send: { ...HELLO, seq: 6 } }, { send: bell(7, { channel: C, ts: T1 }) }, { until: "ack" }] }] } }, check: all(has("stderr", "slack ask --watch: relay: relay: WebSocket closed (4008 overflow) — reconnecting\n"), has("stdout", "collected ✅"), (o) => expect(o.sockets.length).toBe(2)) },
+  { name: "relay: over SSE (SLACK_RELAY_TRANSPORT=sse)", args: ["ask", "--pending", "--push", "--watch"], env: { ...RELAY, SLACK_RELAY_TRANSPORT: "sse" }, killAfter: 30_000, stop: PUSHED, build: seed([fresh(T1, { pid: ALIVE })]), fixtures: { ...PRESSED_LATER, stream: { __sse: { steps: [{ wait: 1000 }, { send: `event: hello\ndata: ${JSON.stringify({ seq: 2, gap: false, retention_sec: 60 })}\n\n` }, { send: `id: 3\nevent: bell\ndata: ${JSON.stringify({ channel: C, ts: T1 })}\n\n` }] } } }, check: all(has("stdout", "collected ✅"), (o) => expect(o.sockets).toMatchObject([{ kind: "sse", params: { version: VERSION, protocol: "1" } }])) },
+  { name: "relay: the token refused, said, and tried again", args: ["ask", "--pending", "--push", "--watch"], env: RELAY, killAfter: 30_000, stop: { signal: "SIGTERM", when: "reconnecting", after: 300 }, build: seed([]), fixtures: { ...BASE, ws: { __ws: { refuse: 401 } }, stream: { __sse: { status: 401 } } }, check: (o) => expect(o.stderr).toBe("slack ask --watch: relay: relay rejected the token (401) — reconnecting\n") },
+];
+bookParity("ask --pending --push --watch over the relay", RELAYED);
+
+// ─────────────────────────── answered differently ───────────────────────────
+
+/** Where the TypeScript's answer is its runtime's: what the binary answers
+ *  instead (a difference from the TypeScript, the ledger says so). */
+const nativeOf = (c: Case & { expect: (o: Outcome) => void }): NativeCase => ({ ...withFakes(c), expect: c.expect });
+native("ask --pending: answered natively", [
+  // bun waits 1 ms for a timer past 2^31-1 ms (with a TimeoutOverflowWarning
+  // each time), so the TypeScript passes again and again; the binary waits
+  // the 40,000 minutes asked for.
+  nativeOf({ name: "--watch past setTimeout's range waits it out", args: ["ask", "--pending", "--push", "--watch", "--interval", "40000"], killAfter: 6000, build: seed([row(T3)]), fixtures: PENDING_SLACK, expect: (o) => {
+    expect(o.stderr).toBe("slack ask --watch: no SLACK_RELAY_URL / SLACK_RELAY_TOKEN — checking every interval only\n");
+    expect(o.stdout).toBe("");
+    expect(history(o)).toBe(2);
+  } }),
+]);
+
+// ─────────────────────────── Date.parse forms ───────────────────────────
+
+// sentlog.ts parseSince's Date.parse forms, read as bun reads them
+// (rs/src/js_date.rs, V8's DateParser).
+bookParity("ask --pending --since in Date.parse's own forms", [
   { name: "--since in a form only Date.parse reads", args: ["ask", "--pending", "--since", "Dec 1 2026"] },
+  { name: "--since a weekday and a month name", args: ["ask", "--pending", "--since", "Tue, 01 Dec 2026 09:00:00 GMT"] },
 ]);

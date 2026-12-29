@@ -1,18 +1,26 @@
 //! ts/locales.ts: the language packs. `locales/<lang>.json` in the package
-//! (found through `js_fallback::package_root`), overridden key by key by the
+//! (found through `package::package_root`), overridden key by key by the
 //! nearest `.slack-hub/locales/<lang>.json`. They are read when asked for, on
-//! purpose: a pack is edited in place and takes effect on the next command,
-//! so nothing of them is compiled into the binary.
+//! purpose: a pack is edited in place and takes effect on the next command
+//! (and, through `Packs::stamp`, on the next look of a long `--wait` or
+//! `--watch`), as the TypeScript re-reads a pack whose mtime changed.
 //!
-//! A pack whose shape the TypeScript would trip over in its runtime's words
-//! (a `choice_patterns` that cannot be iterated, an `ask` entry that is not a
-//! string) is `HandBack`.
+//! A binary installed without its package's `locales/` (the standalone
+//! binary, or a package that ships only the binary) reads the en and ja packs
+//! it was built with, the ones the package ships; overrides are read as ever.
+//!
+//! A pack whose shape the TypeScript would trip over in its runtime (a
+//! `choice_patterns` or `locale_prefixes` that cannot be iterated) is read as
+//! though that entry were not there, as a pack that is not JSON is.
 
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::jsre::Re;
 use crate::{js, settings};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
+
+/// The packs the package ships, built into the binary.
+const EMBEDDED: [(&str, &str); 2] = [("en", include_str!("../../locales/en.json")), ("ja", include_str!("../../locales/ja.json"))];
 
 /// One pack, as JSON.parse read it (only when `lang` is a string).
 #[derive(Clone, Debug, PartialEq)]
@@ -24,31 +32,55 @@ impl Pack {
     }
 }
 
-/// readPack: `undefined` when the file is missing, unreadable, not JSON, or
-/// has no string `lang`.
-fn read_pack(path: &Path) -> Option<Pack> {
-    let bytes = std::fs::read(path).ok()?;
-    let text = String::from_utf8(bytes).ok()?;
-    match serde_json::from_str::<Value>(&text).ok()? {
+/// readPack's parse: `undefined` when not JSON or without a string `lang`.
+fn parse_pack(text: &str) -> Option<Pack> {
+    match serde_json::from_str::<Value>(text).ok()? {
         Value::Object(m) if m.get("lang").is_some_and(Value::is_string) => Some(Pack(m)),
         _ => None,
     }
 }
 
+/// readPack: `undefined` when the file is missing, unreadable, not JSON, or
+/// has no string `lang`.
+fn read_pack(path: &Path) -> Option<Pack> {
+    let bytes = std::fs::read(path).ok()?;
+    parse_pack(&String::from_utf8(bytes).ok()?)
+}
+
+/// `statSync(path).mtimeMs`, `None` when there is no such file.
+fn mtime(path: &Path) -> Option<f64> {
+    std::fs::metadata(path).ok().and_then(|m| crate::scope::mtime_ms(&m))
+}
+
+/// `for (const x of v)`: an array's elements, a string's characters (by
+/// code point); `None` for what is not iterable.
+fn iterate(v: &Value) -> Option<Vec<Value>> {
+    match v {
+        Value::Array(a) => Some(a.clone()),
+        Value::String(s) => Some(s.chars().map(|c| Value::String(c.to_string())).collect()),
+        _ => None,
+    }
+}
+
 /// Where the packs are.
+#[derive(Clone, Debug)]
 pub struct Packs {
+    /// The package's `locales/`; `None` reads the built-in packs.
     package: Option<PathBuf>,
     over: Option<PathBuf>,
 }
 
 impl Packs {
-    /// PACKAGE_DIR and overrideDir(): the package's `locales/` (none for a
-    /// binary without its package) and the nearest scope's, not the global's.
-    pub fn new(cfg: &Config) -> Result<Packs, HandBack> {
-        let package = crate::js_fallback::package_root().map(|r| r.join("locales"));
-        let scope = settings::find_scope(cfg).map_err(|_| HandBack)?;
+    /// PACKAGE_DIR and overrideDir(): the package's `locales/` (the built-in
+    /// packs for a binary without one) and the nearest scope's, not the
+    /// global's.
+    pub fn new(cfg: &Config) -> Packs {
+        let package = crate::package::package_root().map(|r| r.join("locales")).filter(|d| d.is_dir());
+        // findScope's Error (a working directory that is not Unicode) is
+        // thrown, as there: its message, exit 1.
+        let scope = settings::find_scope(cfg).unwrap_or_else(|settings::Fail::Error(m)| crate::cli::fail(&m));
         let over = (!scope.global).then(|| PathBuf::from(settings::join(&scope.dir, "locales")));
-        Ok(Packs { package, over })
+        Packs { package, over }
     }
 
     /// The packs of a package directory and an override directory, as given.
@@ -57,9 +89,33 @@ impl Packs {
         Packs { package, over }
     }
 
+    /// The package's pack for `lang`.
+    fn base(&self, lang: &str) -> Option<Pack> {
+        match &self.package {
+            Some(d) => read_pack(&d.join(format!("{lang}.json"))),
+            None => EMBEDDED.iter().find(|(l, _)| *l == lang).and_then(|(_, text)| parse_pack(text)),
+        }
+    }
+
+    /// The mtimes of the files `lang`'s pack is read from: what changes when
+    /// one of them is edited, made or removed.
+    pub fn stamp(&self, langs: &[&str]) -> Vec<Option<f64>> {
+        let mut out = Vec::new();
+        for lang in langs {
+            let file = format!("{lang}.json");
+            for d in [&self.package, &self.over].into_iter().flatten() {
+                out.push(mtime(&d.join(&file)));
+            }
+        }
+        out
+    }
+
     /// packLangs: every language with a pack, sorted.
     pub fn langs(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
+        if self.package.is_none() {
+            out.extend(EMBEDDED.iter().map(|(l, _)| l.to_string()));
+        }
         for d in [&self.package, &self.over].into_iter().flatten() {
             let Ok(entries) = std::fs::read_dir(d) else { continue };
             for e in entries.flatten() {
@@ -78,9 +134,8 @@ impl Packs {
     /// pack(lang): the package's, with the override's keys on top (`ask`
     /// merged key by key, `choice_patterns` the override's when it has them).
     pub fn pack(&self, lang: &str) -> Option<Pack> {
-        let file = format!("{lang}.json");
-        let base = self.package.as_ref().and_then(|d| read_pack(&d.join(&file)));
-        let over = self.over.as_ref().and_then(|d| read_pack(&d.join(&file)));
+        let base = self.base(lang);
+        let over = self.over.as_ref().and_then(|d| read_pack(&d.join(format!("{lang}.json"))));
         let Some(over) = over else { return base };
         let Some(base) = base else { return Some(over) };
         let mut merged = base.0.clone();
@@ -89,10 +144,25 @@ impl Packs {
         }
         let mut ask = Map::new();
         for p in [&base, &over] {
-            if let Some(Value::Object(a)) = p.0.get("ask") {
-                for (k, v) in a {
-                    ask.insert(k.clone(), v.clone());
+            // `{ ...base.ask, ...over.ask }`: an object's entries, a string's
+            // characters by index; anything else spreads nothing.
+            match p.0.get("ask") {
+                Some(Value::Object(a)) => {
+                    for (k, v) in a {
+                        ask.insert(k.clone(), v.clone());
+                    }
                 }
+                Some(Value::String(s)) => {
+                    for (i, u) in s.encode_utf16().enumerate() {
+                        ask.insert(i.to_string(), Value::String(String::from_utf16_lossy(&[u])));
+                    }
+                }
+                Some(Value::Array(a)) => {
+                    for (i, v) in a.iter().enumerate() {
+                        ask.insert(i.to_string(), v.clone());
+                    }
+                }
+                _ => {}
             }
         }
         merged.insert("ask".into(), Value::Object(ask));
@@ -103,90 +173,95 @@ impl Packs {
 
     /// choicePatterns: every pack's patterns compiled with flags `iu`, a
     /// pattern that does not compile skipped.
-    pub fn choice_patterns(&self) -> Result<Vec<(String, Re)>, HandBack> {
+    pub fn choice_patterns(&self) -> Vec<(String, Re)> {
         let mut out = Vec::new();
         for l in self.langs() {
             let Some(p) = self.pack(&l) else { continue };
             // `for (const src of …)`: an array's elements, a string's
-            // characters; anything else is not iterable (a TypeError).
-            let srcs: Vec<String> = match p.choice_patterns() {
-                None => continue,
-                Some(Value::Array(a)) => a.iter().map(|v| js::to_string(Some(v))).collect(),
-                Some(Value::String(s)) => s.chars().map(String::from).collect(),
-                Some(_) => return Err(HandBack),
-            };
+            // characters. What cannot be iterated (a TypeError in the
+            // TypeScript) is skipped, as a broken pattern is.
+            let Some(srcs) = p.choice_patterns().and_then(iterate) else { continue };
             // `new RegExp(src, "iu")` takes String(src).
             for src in srcs {
-                if let Ok(re) = Re::new(&src, "iu") {
+                if let Ok(re) = Re::new(&js::to_string(Some(&src)), "iu") {
                     out.push((l.clone(), re));
                 }
             }
         }
-        Ok(out)
+        out
     }
 
     /// The pack's `ask.<key>` (or `<key> (WIRE)`), else English's, before
-    /// its placeholders are filled. `Err(None)` is the TypeScript's
-    /// "language pack <lang>: no ask.<key>" error; a value that is not a
-    /// string is `Err(Some(HandBack))`. A `null` entry counts as missing, as
-    /// `??` has it.
-    pub fn ask_raw(&self, lang: &str, key: &str) -> Result<String, Option<HandBack>> {
+    /// its placeholders are filled. `Err` is what the TypeScript throws: its
+    /// "language pack <lang>: no ask.<key>", or for an entry that is not a
+    /// string (which has no `.replace`) the plain words of this port. A
+    /// `null` entry counts as missing, as `??` has it.
+    pub fn ask_raw(&self, lang: &str, key: &str) -> Result<String, String> {
         let lookup = |p: Option<Pack>| -> Option<Value> {
             let ask = p?.0.get("ask")?.as_object()?.clone();
             let present = |k: &str| ask.get(k).filter(|v| !v.is_null()).cloned();
             present(key).or_else(|| present(&format!("{key} (WIRE)")))
         };
         match lookup(self.pack(lang)).or_else(|| lookup(self.pack("en"))) {
-            None => Err(None),
+            None => Err(format!("language pack {lang}: no ask.{key}")),
             Some(Value::String(s)) => Ok(s),
-            Some(_) => Err(Some(HandBack)),
+            Some(_) => Err(format!("language pack {lang}: ask.{key} is not a string")),
         }
     }
 
     /// askString(lang, key, vars): the pack's `ask.<key>` (or `<key> (WIRE)`),
-    /// else English's, with `{name}` placeholders filled. `Err(None)` is the
-    /// TypeScript's "language pack <lang>: no ask.<key>" error.
+    /// else English's, with `{name}` placeholders filled.
     #[allow(dead_code)]
-    pub fn ask_string(&self, lang: &str, key: &str, vars: &[(&str, String)]) -> Result<String, Option<HandBack>> {
-        let raw = self.ask_raw(lang, key)?;
-        fill(&raw, vars).map_err(Some)
+    pub fn ask_string(&self, lang: &str, key: &str, vars: &[(&str, String)]) -> Result<String, String> {
+        Ok(fill(&self.ask_raw(lang, key)?, vars))
     }
 
     /// langOfLocale: the pack whose `locale_prefixes` (default: its name) the
     /// locale names, case-insensitively, whole or followed by `_ . - @`.
+    /// Prefixes that cannot be iterated, and entries that are not strings
+    /// (TypeErrors in the TypeScript), are passed over.
     #[allow(dead_code)]
-    pub fn lang_of_locale(&self, locale: Option<&str>) -> Result<Option<String>, HandBack> {
-        let v = locale.unwrap_or("").to_lowercase();
+    pub fn lang_of_locale(&self, locale: Option<&str>) -> Option<String> {
+        let v = crate::js::to_lower(locale.unwrap_or("")).unwrap_or_else(|| locale.unwrap_or("").to_lowercase());
         if v.is_empty() {
-            return Ok(None);
+            return None;
         }
         for l in self.langs() {
             let prefixes = match self.pack(&l).and_then(|p| p.0.get("locale_prefixes").cloned()) {
-                None | Some(Value::Null) => vec![l.clone()],
-                Some(Value::Array(a)) => a.iter().map(|x| x.as_str().map(str::to_string).ok_or(HandBack)).collect::<Result<_, _>>()?,
-                Some(_) => return Err(HandBack),
+                None | Some(Value::Null) => vec![Value::String(l.clone())],
+                Some(p) => iterate(&p).unwrap_or_default(),
             };
             for p in prefixes {
-                let q = p.to_lowercase();
+                let Value::String(p) = p else { continue };
+                let q = crate::js::to_lower(&p).unwrap_or_else(|| p.to_lowercase());
                 if v == q || (v.starts_with(&q) && v[q.len()..].starts_with(['_', '.', '-', '@'])) {
-                    return Ok(Some(l));
+                    return Some(l);
                 }
             }
         }
-        Ok(None)
+        None
     }
 }
 
 /// What `k in vars` also finds on a plain object: Object.prototype's own
-/// properties. A placeholder naming one is filled with the runtime's own
-/// text for it (`String(vars.toString)`), which only the JavaScript has.
-const PROTOTYPE_KEYS: [&str; 12] = [
-    "constructor", "__defineGetter__", "__defineSetter__", "hasOwnProperty", "__lookupGetter__", "__lookupSetter__",
-    "isPrototypeOf", "propertyIsEnumerable", "toString", "valueOf", "__proto__", "toLocaleString",
+/// properties, and what `String(vars[k])` gives for each in bun.
+const PROTOTYPE_KEYS: [(&str, &str); 12] = [
+    ("constructor", "function Object() { [native code] }"),
+    ("__defineGetter__", "function __defineGetter__() { [native code] }"),
+    ("__defineSetter__", "function __defineSetter__() { [native code] }"),
+    ("hasOwnProperty", "function hasOwnProperty() { [native code] }"),
+    ("__lookupGetter__", "function __lookupGetter__() { [native code] }"),
+    ("__lookupSetter__", "function __lookupSetter__() { [native code] }"),
+    ("isPrototypeOf", "function isPrototypeOf() { [native code] }"),
+    ("propertyIsEnumerable", "function propertyIsEnumerable() { [native code] }"),
+    ("toString", "function toString() { [native code] }"),
+    ("valueOf", "function valueOf() { [native code] }"),
+    ("__proto__", "[object Object]"),
+    ("toLocaleString", "function toLocaleString() { [native code] }"),
 ];
 
 /// askString's `raw.replace(/\{(\w+)\}/g, (m, k) => k in vars ? String(vars[k]) : m)`.
-pub fn fill(raw: &str, vars: &[(&str, String)]) -> Result<String, HandBack> {
+pub fn fill(raw: &str, vars: &[(&str, String)]) -> String {
     let mut out = String::new();
     let mut rest = raw;
     while let Some(open) = rest.find('{') {
@@ -197,8 +272,10 @@ pub fn fill(raw: &str, vars: &[(&str, String)]) -> Result<String, HandBack> {
             let name = &after[..n];
             match vars.iter().find(|(k, _)| *k == name) {
                 Some((_, v)) => out.push_str(v),
-                None if PROTOTYPE_KEYS.contains(&name) => return Err(HandBack),
-                None => out.push_str(&rest[open..open + n + 2]),
+                None => match PROTOTYPE_KEYS.iter().find(|(k, _)| *k == name) {
+                    Some((_, text)) => out.push_str(text),
+                    None => out.push_str(&rest[open..open + n + 2]),
+                },
             }
             rest = &after[n + 1..];
         } else {
@@ -207,7 +284,7 @@ pub fn fill(raw: &str, vars: &[(&str, String)]) -> Result<String, HandBack> {
         }
     }
     out.push_str(rest);
-    Ok(out)
+    out
 }
 
 #[cfg(test)]
@@ -231,19 +308,42 @@ mod tests {
         std::fs::write(over.join("xx.json"), "not json").unwrap();
         let p = packs(&pkg, Some(&over));
         assert_eq!(p.langs(), vec!["en", "ja", "xx"]);
-        let pats = p.choice_patterns().unwrap();
+        let pats = p.choice_patterns();
         assert_eq!(pats.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>(), vec!["en", "ja"]);
         assert!(pats[0].1.test("Ship it (YES/no) ?"));
         assert!(pats[1].1.test("どっち"));
         assert_eq!(p.ask_string("ja", "a", &[("n", "1".into())]), Ok("A 1 {x}".into()));
         assert_eq!(p.ask_string("en", "b", &[]), Ok("B".into()));
-        assert_eq!(p.ask_string("en", "zz", &[]), Err(None));
-        assert_eq!(p.lang_of_locale(Some("ja_JP.UTF-8")), Ok(Some("ja".into())));
-        assert_eq!(p.lang_of_locale(Some("jaa")), Ok(None));
+        assert_eq!(p.ask_string("en", "zz", &[]), Err("language pack en: no ask.zz".into()));
+        assert_eq!(p.ask_string("en", "a", &[("x", "y".into())]), Ok("A {n} y".into()));
+        assert_eq!(p.lang_of_locale(Some("ja_JP.UTF-8")), Some("ja".into()));
+        assert_eq!(p.lang_of_locale(Some("jaa")), None);
         std::fs::write(over.join("ja.json"), r#"{"lang":"ja","choice_patterns":"xy"}"#).unwrap();
-        assert_eq!(p.choice_patterns().unwrap().len(), 3);
+        assert_eq!(p.choice_patterns().len(), 3);
         std::fs::write(over.join("ja.json"), r#"{"lang":"ja","choice_patterns":{"a":1}}"#).unwrap();
-        assert_eq!(p.choice_patterns().err(), Some(HandBack));
+        // Not iterable: passed over, the package's English ones kept.
+        assert_eq!(p.choice_patterns().len(), 1);
+        std::fs::write(over.join("ja.json"), r#"{"lang":"ja","locale_prefixes":{"a":1},"ask":{"a":5}}"#).unwrap();
+        assert_eq!(p.lang_of_locale(Some("ja")), None);
+        assert_eq!(p.ask_raw("ja", "a"), Err("language pack ja: ask.a is not a string".into()));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn built_in_packs_are_the_shipped_ones() {
+        let p = Packs { package: None, over: None };
+        assert_eq!(p.langs(), vec!["en", "ja"]);
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("locales");
+        let shipped = packs(&dir, None);
+        assert_eq!(p.pack("en"), shipped.pack("en"));
+        assert_eq!(p.pack("ja"), shipped.pack("ja"));
+        assert_eq!(p.pack("xx"), None);
+        assert!(p.ask_raw("ja", "howReply").is_ok());
+    }
+
+    #[test]
+    fn placeholders_on_the_prototype() {
+        assert_eq!(fill("{toString}|{__proto__}|{nope}|{n}", &[("n", "5".into())]), "function toString() { [native code] }|[object Object]|{nope}|5");
+        assert_eq!(fill("{a b} {} {x", &[]), "{a b} {} {x");
     }
 }

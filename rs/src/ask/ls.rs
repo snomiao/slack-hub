@@ -6,8 +6,7 @@
 
 use super::model::{ask_flatten, ask_parse_message, AskParsed, ASK_MARKER_PREFIX};
 use super::wait::fetch_at;
-use super::{die, hand_back_on, Ctx, Tokens, EXIT_ERROR};
-use crate::api::Fail;
+use super::{die, Ctx, Tokens, EXIT_ERROR};
 use crate::gate::{self, strip_terminal_controls};
 use crate::sentlog::{parse_since, query_sent, sent_db_path_text, SentQuery, SENT_LOG_UNAVAILABLE};
 use crate::{js, out, tz};
@@ -59,11 +58,10 @@ pub fn cmd_ask_ls(c: &Ctx, tokens: &Tokens, a: &LsArgs) -> ! {
     // A throw here is yargs': its message, exit 1.
     let rows = match query_sent(c.cfg, &q) {
         Ok(Some(rows)) => rows,
-        Ok(None) => die(&format!("Error: {SENT_LOG_UNAVAILABLE}\n  ({})", hand_back_on(sent_db_path_text(c.cfg))), EXIT_ERROR),
-        Err(Fail::Error(m)) => die(&m, 1),
-        Err(_) => out::hand_back(),
+        Ok(None) => die(&format!("Error: {SENT_LOG_UNAVAILABLE}\n  ({})", sent_db_path_text(c.cfg)), EXIT_ERROR),
+        Err(e) => die(&e.message(), 1),
     };
-    let stale_before = a.stale.as_deref().map(|s| match hand_back_on(parse_since(c.cfg, s, tz::now_ms())) {
+    let stale_before = a.stale.as_deref().map(|s| match parse_since(c.cfg, s, tz::now_ms()) {
         Some(t) => t,
         None => die(&format!("Error: --stale needs a duration like 24h / 3d (got {})", strip_terminal_controls(s)), EXIT_ERROR),
     });
@@ -107,7 +105,6 @@ pub fn cmd_ask_ls(c: &Ctx, tokens: &Tokens, a: &LsArgs) -> ! {
                         answer = Some(ans);
                     }
                 }
-                Err(Fail::HandBack) => out::hand_back(),
                 Err(_) => state = "unknown",
             }
         }

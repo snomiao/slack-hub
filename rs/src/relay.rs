@@ -15,7 +15,9 @@
 //! slack-hub's version and relay protocol; the relay's hello and /health
 //! carry its own, and `notice` compares them as sdk/client.ts relayNotice.
 
-use crate::js_fallback;
+use crate::config::Env;
+use crate::netenv;
+use crate::package;
 use crate::realtime;
 use crate::ws::{base64url, Frame, Ws};
 use crate::js;
@@ -48,7 +50,7 @@ pub fn version() -> &'static str {
             let v = serde_json::from_str::<Value>(text).ok()?.get("version")?.as_str()?.to_string();
             (!v.is_empty()).then_some(v)
         };
-        js_fallback::package_root()
+        package::package_root()
             .and_then(|root| std::fs::read_to_string(root.join("package.json")).ok())
             .and_then(|text| of(&text))
             .or_else(|| of(include_str!("../../package.json")))
@@ -202,9 +204,10 @@ pub fn encode_uri_component(s: &str) -> String {
     o
 }
 
-/// ts/relay.ts resumeQuery: where to resume, then this slack-hub's version
-/// and relay protocol.
-fn resume_query(after: &Cursor) -> String {
+/// ts/relay.ts resumeQuery: where to resume (nowhere: the relay's live
+/// bells only), then this slack-hub's version and relay protocol.
+fn resume_query(after: Option<&Cursor>) -> String {
+    let Some(after) = after else { return format!("?version={}&protocol={RELAY_PROTOCOL}", encode_uri_component(version())) };
     let epoch = match &after.epoch {
         Some(e) if js::truthy(Some(e)) => format!("&epoch={}", encode_uri_component(&js::to_string(Some(e)))),
         _ => String::new(),
@@ -224,15 +227,23 @@ fn number(v: &Value) -> f64 {
 }
 
 /// How JavaScriptCore's JSON.parse words what it cannot read (the common
-/// cases).
-fn json_error(text: &str) -> String {
-    let t = text.trim_start_matches([' ', '\t', '\n', '\r']);
+/// cases: what a bell, a hello or a hand-edited file holds).
+pub(crate) fn json_error(text: &str) -> String {
+    let ws = [' ', '\t', '\n', '\r'];
+    let t = text.trim_start_matches(ws);
     match t.chars().next() {
         None => "JSON Parse error: Unexpected EOF".into(),
         Some(c) if c.is_ascii_alphabetic() => {
             let word: String = t.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
             format!("JSON Parse error: Unexpected identifier \"{word}\"")
         }
+        Some('{') => match t[1..].trim_start_matches(ws).chars().next() {
+            Some('\'') => "JSON Parse error: Single quotes (') are not allowed in JSON".into(),
+            Some('}') => "JSON Parse error: Unable to parse JSON string".into(),
+            _ => "JSON Parse error: Expected '}'".into(),
+        },
+        Some('[') if t[1..].trim_start_matches(ws).is_empty() => "JSON Parse error: Unexpected EOF".into(),
+        Some('"') if !t[1..].contains('"') => "JSON Parse error: Unterminated string".into(),
         Some(c) => format!("JSON Parse error: Unrecognized token '{c}'"),
     }
 }
@@ -257,6 +268,8 @@ fn fetch_error(e: &reqwest::Error, url: &str) -> String {
 }
 
 pub struct Subscriber {
+    /// Proxies and certificates (netenv.rs).
+    env: Env,
     base: String,
     token: String,
     idle: Duration,
@@ -267,8 +280,9 @@ pub struct Subscriber {
 
 impl Subscriber {
     /// ts/relay.ts relaySubscriber(baseUrl, token, 70 s): trailing slashes off.
-    pub fn new(base_url: &str, token: &str, transport: Transport) -> Subscriber {
+    pub fn new(env: Env, base_url: &str, token: &str, transport: Transport) -> Subscriber {
         Subscriber {
+            env,
             base: base_url.trim_end_matches('/').to_string(),
             token: token.to_string(),
             idle: Duration::from_millis(70_000),
@@ -281,6 +295,12 @@ impl Subscriber {
     /// One subscription from `after`. `on` returns false to hang up (the
     /// stream's backlog is full).
     pub fn subscribe(&self, after: &Cursor, on: &mut dyn FnMut(Event) -> bool) -> Result<(), Failed> {
+        self.subscribe_from(Some(after), on)
+    }
+
+    /// `subscribe(after, …)` with `after` possibly `undefined` (`slack ask
+    /// --watch`: no cursor, the bells from now on).
+    pub fn subscribe_from(&self, after: Option<&Cursor>, on: &mut dyn FnMut(Event) -> bool) -> Result<(), Failed> {
         if self.transport != Transport::Sse {
             if self.ws(after, on)? || realtime::stopped().is_some() {
                 return Ok(());
@@ -298,14 +318,14 @@ impl Subscriber {
 
     /// wsSubscribe: `Ok(true)` once it has been open, `Ok(false)` when it
     /// never opened (the caller falls back to SSE).
-    fn ws(&self, after: &Cursor, on: &mut dyn FnMut(Event) -> bool) -> Result<bool, Failed> {
+    fn ws(&self, after: Option<&Cursor>, on: &mut dyn FnMut(Event) -> bool) -> Result<bool, Failed> {
         if realtime::stopped().is_some() {
             return Ok(true);
         }
         let base = if self.base.get(..4).is_some_and(|h| h.eq_ignore_ascii_case("http")) { format!("ws{}", &self.base[4..]) } else { self.base.clone() };
         let url = format!("{base}/ws{}", resume_query(after));
         let protocols = [WS_PROTOCOL.to_string(), LEGACY_WS_PROTOCOL.to_string(), format!("bearer.{}", base64url(&self.token))];
-        let Ok(mut ws) = Ws::connect(&url, &protocols, Some(self.idle)) else { return Ok(false) };
+        let Ok(mut ws) = Ws::connect(&self.env, &url, &protocols, self.idle) else { return Ok(false) };
         let now = realtime::now_ms;
         let ms = |d: Duration| d.as_millis() as f64;
         let mut idle_at = now() + ms(self.idle);
@@ -388,7 +408,7 @@ impl Subscriber {
     }
 
     /// sseSubscriber: GET /stream, read until the server ends it.
-    fn sse(&self, after: &Cursor, on: &mut dyn FnMut(Event) -> bool) -> Result<(), Failed> {
+    fn sse(&self, after: Option<&Cursor>, on: &mut dyn FnMut(Event) -> bool) -> Result<(), Failed> {
         let url = format!("{}/stream{}", self.base, resume_query(after));
         let parsed = reqwest::Url::parse(&url);
         match parsed.as_ref().map(|u| u.scheme()) {
@@ -396,7 +416,11 @@ impl Subscriber {
             Ok("http" | "https") => {}
             Ok(_) => return Err(Failed::Other("protocol must be http:, https: or s3:".into())),
         }
-        let client = reqwest::blocking::Client::builder().timeout(self.idle).build().map_err(|e| Failed::Other(e.to_string()))?;
+        if let Some(why) = netenv::proxy_problem(&self.env, &url) {
+            return Err(Failed::Other(format!("relay: {why}")));
+        }
+        let _timers = netenv::timers();
+        let client = netenv::client(&self.env, self.idle, 20).map_err(|e| Failed::Other(e.to_string()))?;
         let res = client
             .get(&url)
             .header("authorization", format!("Bearer {}", self.token))
@@ -503,9 +527,10 @@ mod tests {
     #[test]
     fn resume_queries() {
         let v = format!("&version={}&protocol=1", encode_uri_component(version()));
-        assert_eq!(resume_query(&Cursor { seq: json!(4), epoch: Some(json!("e 1/ü")) }), format!("?after=4&epoch=e%201%2F%C3%BC{v}"));
-        assert_eq!(resume_query(&Cursor { seq: json!(0), epoch: None }), format!("?after=0{v}"));
-        assert_eq!(resume_query(&Cursor { seq: json!(2), epoch: Some(json!("")) }), format!("?after=2{v}"));
+        assert_eq!(resume_query(Some(&Cursor { seq: json!(4), epoch: Some(json!("e 1/ü")) })), format!("?after=4&epoch=e%201%2F%C3%BC{v}"));
+        assert_eq!(resume_query(Some(&Cursor { seq: json!(0), epoch: None })), format!("?after=0{v}"));
+        assert_eq!(resume_query(Some(&Cursor { seq: json!(2), epoch: Some(json!("")) })), format!("?after=2{v}"));
+        assert_eq!(resume_query(None), format!("?{}", &v[1..]));
     }
 
     #[test]

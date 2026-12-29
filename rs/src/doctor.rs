@@ -36,11 +36,8 @@ pub fn diagnose(api: &Api, token: &str) -> Result<Diagnosis, Fail> {
     let mut app_id = Value::String(String::new());
     if js::truthy(Some(&a.bot_id)) {
         let bot = js::to_string(Some(&a.bot_id));
-        match api.get(token, "bots.info", &[("bot", &bot)], None) {
-            Ok(resp) => app_id = js::coalesce(js::get(js::get(Some(&resp), "bot"), "app_id"), None).cloned().unwrap_or_else(|| Value::String(String::new())),
-            // What the JavaScript reads differently is the JavaScript's.
-            Err(Fail::HandBack) => return Err(Fail::HandBack),
-            Err(_) => {}
+        if let Ok(resp) = api.get(token, "bots.info", &[("bot", &bot)], None) {
+            app_id = js::coalesce(js::get(js::get(Some(&resp), "bot"), "app_id"), None).cloned().unwrap_or_else(|| Value::String(String::new()));
         }
     }
     let has = |s: &str| a.scopes.iter().any(|x| x == s);
@@ -126,7 +123,7 @@ pub fn run(ready: &Ready, _argv: &Argv) -> ! {
         out::err("Error: slack doctor checks the bot token, but no xoxb- token was found.\n  Set SLACK_BOT_TOKEN=xoxb-... in ~/.config/slack-cli/.env (or your shell).");
         out::exit(1)
     };
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let api = Api::open(&ready.cfg);
     match diagnose(&api, &bot) {
         Ok(d) => {
             for line in format_diagnosis(&d, false) {
@@ -134,7 +131,6 @@ pub fn run(ready: &Ready, _argv: &Argv) -> ! {
             }
             out::exit(if d.ok { 0 } else { 1 })
         }
-        Err(Fail::HandBack) => out::hand_back(),
         Err(e) => cli::fail(&e.message()),
     }
 }

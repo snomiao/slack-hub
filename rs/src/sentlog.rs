@@ -6,7 +6,7 @@
 
 use crate::api::Fail;
 use crate::attribution::{attribution_enabled, hub_env, Attribution};
-use crate::config::{Config, HandBack};
+use crate::config::Config;
 use crate::{js, out, settings};
 use rusqlite::{params, Connection};
 use std::path::PathBuf;
@@ -220,18 +220,20 @@ pub fn mark_ask_settled(cfg: &Config, channel: &str, ts: &str, exit: i32) {
 
 /// sentDbPath as the TypeScript prints it: SLACK_HUB_SENT_DB as given, else
 /// `path.join(HOME || os.homedir(), ".config", "slack-cli", "sent.sqlite")`.
-pub fn sent_db_path_text(cfg: &Config) -> Result<String, HandBack> {
+pub fn sent_db_path_text(cfg: &Config) -> String {
     match hub_env(cfg, "SENT_DB").filter(|p| !p.is_empty()) {
-        Some(p) => Ok(p.to_string()),
-        None => Ok(settings::join(cfg.home().to_str().ok_or(HandBack)?, ".config/slack-cli/sent.sqlite")),
+        Some(p) => p.to_string(),
+        None => settings::join(&cfg.home().to_string_lossy(), ".config/slack-cli/sent.sqlite"),
     }
 }
 
 /// SentRow: one logged message as bun:sqlite reads it (a column's value as
-/// its storage class gives it). A value of a class the column cannot hold as
-/// the TypeScript writes it (a text `sent_at`, a blob anywhere, an integer
-/// past 2^53, text that is not UTF-8) is `HandBack`: what the JavaScript
-/// makes of it is its own.
+/// its storage class gives it). A value of a class the TypeScript never
+/// writes there is taken as JavaScript would coerce it where it is used:
+/// text not in UTF-8 with U+FFFD, a number in a text column as `String(n)`,
+/// text in a number column as `Number(s)`, a blob as `String(bytes)` (its
+/// bytes joined by `,`), an integer past 2^53 rounded, a column the table
+/// lacks as null (and a required one as "" or NaN).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SentRow {
     pub id: f64,
@@ -269,26 +271,30 @@ impl SentRow {
         self.agent_pid.unwrap_or(self.pid)
     }
 
-    fn read(row: &rusqlite::Row) -> Result<SentRow, HandBack> {
+    fn read(row: &rusqlite::Row) -> Result<SentRow, std::convert::Infallible> {
         use rusqlite::types::ValueRef;
-        let value = |name: &str| row.get_ref(name).map_err(|_| HandBack);
-        let text = |name: &str| -> Result<Option<String>, HandBack> {
-            match value(name)? {
-                ValueRef::Null => Ok(None),
-                ValueRef::Text(b) => Ok(Some(std::str::from_utf8(b).map_err(|_| HandBack)?.to_string())),
-                _ => Err(HandBack),
-            }
+        let value = |name: &str| row.get_ref(name).unwrap_or(ValueRef::Null);
+        let blob = |b: &[u8]| b.iter().map(u8::to_string).collect::<Vec<_>>().join(",");
+        let text = |name: &str| -> Result<Option<String>, std::convert::Infallible> {
+            Ok(match value(name) {
+                ValueRef::Null => None,
+                ValueRef::Text(b) => Some(String::from_utf8_lossy(b).into_owned()),
+                ValueRef::Integer(i) => Some(js::num_to_string(i as f64)),
+                ValueRef::Real(f) => Some(js::num_to_string(f)),
+                ValueRef::Blob(b) => Some(blob(b)),
+            })
         };
-        let number = |name: &str| -> Result<Option<f64>, HandBack> {
-            match value(name)? {
-                ValueRef::Null => Ok(None),
-                ValueRef::Integer(i) if i.unsigned_abs() <= 1 << 53 => Ok(Some(i as f64)),
-                ValueRef::Real(f) => Ok(Some(f)),
-                _ => Err(HandBack),
-            }
+        let number = |name: &str| -> Result<Option<f64>, std::convert::Infallible> {
+            Ok(match value(name) {
+                ValueRef::Null => None,
+                ValueRef::Integer(i) => Some(i as f64),
+                ValueRef::Real(f) => Some(f),
+                ValueRef::Text(b) => Some(js::string_to_number(&String::from_utf8_lossy(b))),
+                ValueRef::Blob(b) => Some(js::string_to_number(&blob(b))),
+            })
         };
-        let need = |v: Option<String>| v.ok_or(HandBack);
-        let need_n = |v: Option<f64>| v.ok_or(HandBack);
+        let need = |v: Option<String>| -> Result<String, std::convert::Infallible> { Ok(v.unwrap_or_default()) };
+        let need_n = |v: Option<f64>| -> Result<f64, std::convert::Infallible> { Ok(v.unwrap_or(f64::NAN)) };
         Ok(SentRow {
             id: need_n(number("id")?)?,
             kind: need(text("kind")?)?,
@@ -331,14 +337,20 @@ fn js_number(n: f64) -> rusqlite::types::Value {
     }
 }
 
-/// Every row a query gives. A failing query (a table without the columns it
-/// names) throws in the JavaScript: `HandBack`.
-fn rows(db: &Connection, sql: &str, params: &[&dyn rusqlite::ToSql]) -> Result<Vec<SentRow>, HandBack> {
-    let mut stmt = db.prepare(sql).map_err(|_| HandBack)?;
-    let mut q = stmt.query(params).map_err(|_| HandBack)?;
+/// Every row a query gives; a failing query (a table without the columns it
+/// names) is SQLite's message, which bun:sqlite throws.
+fn rows(db: &Connection, sql: &str, params: &[&dyn rusqlite::ToSql]) -> Result<Vec<SentRow>, String> {
+    let message = |e: rusqlite::Error| match e {
+        rusqlite::Error::SqliteFailure(_, Some(m)) => m,
+        rusqlite::Error::SqliteFailure(f, None) => rusqlite::ffi::code_to_str(f.extended_code).to_string(),
+        e => e.to_string(),
+    };
+    let mut stmt = db.prepare(sql).map_err(message)?;
+    let mut q = stmt.query(params).map_err(message)?;
     let mut out = Vec::new();
-    while let Some(r) = q.next().map_err(|_| HandBack)? {
-        out.push(SentRow::read(r)?);
+    while let Some(r) = q.next().map_err(message)? {
+        let Ok(row) = SentRow::read(r);
+        out.push(row);
     }
     Ok(out)
 }
@@ -360,7 +372,7 @@ pub fn query_sent(cfg: &Config, q: &SentQuery) -> Result<Option<Vec<SentRow>>, F
         return Err(Fail::Error("datatype mismatch".into()));
     }
     let limit = q.limit as i64;
-    let found = (|| -> Result<Vec<SentRow>, HandBack> {
+    let found = (|| -> Result<Vec<SentRow>, String> {
         Ok(match q.channel {
         Some(ch) => rows(
             &db,
@@ -370,133 +382,38 @@ pub fn query_sent(cfg: &Config, q: &SentQuery) -> Result<Option<Vec<SentRow>>, F
         None => rows(&db, "SELECT * FROM sent WHERE kind = ? ORDER BY sent_at DESC, id DESC LIMIT ?", params![q.kind, limit])?,
         })
     })()
-    .map_err(|HandBack| Fail::HandBack)?;
+    .map_err(Fail::Error)?;
     Ok(Some(found))
 }
 
 /// uncollectedAsks: logged asks nobody has collected, oldest first. No log
-/// file is no rows (it is not created); `Ok(None)` when it cannot be opened.
-pub fn uncollected_asks(cfg: &Config, since_ms: f64) -> Result<Option<Vec<SentRow>>, HandBack> {
+/// file is no rows (it is not created); `None` when it cannot be opened,
+/// or (Rust-only: the JavaScript throws SQLite's error) cannot be queried.
+pub fn uncollected_asks(cfg: &Config, since_ms: f64) -> Option<Vec<SentRow>> {
     if !sent_db_path(cfg).exists() {
-        return Ok(Some(Vec::new()));
+        return Some(Vec::new());
     }
-    let Some(db) = open_sent_log(cfg) else { return Ok(None) };
+    let db = open_sent_log(cfg)?;
     let found = rows(
         &db,
         "SELECT * FROM sent WHERE kind = 'ask' AND collected_at IS NULL AND sent_at >= ? ORDER BY sent_at ASC, id ASC",
         params![js_number(since_ms)],
-    )?;
-    Ok(Some(found))
+    );
+    found.ok()
 }
 
-/// Days from 1970-01-01 to `y`-`m`-`d` (proleptic Gregorian).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-/// A wall-clock time in the local zone (bun's, where this binary's clock
-/// answers for it: `tz::check_local_clock`) as epoch ms; 1970-2099 only.
-fn local_ms(cfg: &Config, year: i64, wall: i64) -> Result<f64, HandBack> {
-    crate::tz::check_local_clock(cfg)?;
-    if !(1970..=2099).contains(&year) {
-        return Err(HandBack);
-    }
-    crate::tz::local_wall_ms(wall)
-}
-
-/// `Date.parse(s)` for the ISO shapes JavaScriptCore's ES5 parser takes
-/// (measured under bun 1.4.0): `YYYY`, `YYYY-MM`, `YYYY-MM-DD` (UTC), or a
-/// date with `THH:mm`, `:ss` and 1-3 digits of `.sss`, then `Z` or
-/// `±HH:mm`/`±HHmm`, or nothing for local time. Its checks are kept: a day
-/// up to 31 in any month (the 31st of February is the 3rd of March), hour
-/// 24 only on the hour. `Ok(None)` is NaN; any other string is handed back
-/// (bun's fallback parser reads many more).
-pub fn date_parse(cfg: &Config, s: &str) -> Result<Option<f64>, HandBack> {
-    let b = s.as_bytes();
-    let digits = |from: usize, n: usize| -> Option<i64> {
-        let part = b.get(from..from + n)?;
-        part.iter().all(u8::is_ascii_digit).then(|| part.iter().fold(0, |acc, d| acc * 10 + i64::from(d - b'0')))
-    };
-    let year = digits(0, 4).ok_or(HandBack)?;
-    let mut at = 4;
-    let mut month = 1;
-    let mut day = 1;
-    if b.get(at) == Some(&b'-') {
-        month = digits(at + 1, 2).ok_or(HandBack)?;
-        at += 3;
-        if b.get(at) == Some(&b'-') {
-            day = digits(at + 1, 2).ok_or(HandBack)?;
-            at += 3;
-        }
-    }
-    let (mut hour, mut minute, mut second, mut ms) = (0, 0, 0, 0);
-    let mut fraction_zero = true;
-    let mut offset_min: Option<i64> = Some(0);
-    if matches!(b.get(at), Some(b'T' | b't')) {
-        hour = digits(at + 1, 2).ok_or(HandBack)?;
-        if b.get(at + 3) != Some(&b':') {
-            return Err(HandBack);
-        }
-        minute = digits(at + 4, 2).ok_or(HandBack)?;
-        at += 6;
-        if b.get(at) == Some(&b':') {
-            second = digits(at + 1, 2).ok_or(HandBack)?;
-            at += 3;
-            if b.get(at) == Some(&b'.') {
-                let n = b[at + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
-                if !(1..=3).contains(&n) {
-                    return Err(HandBack);
-                }
-                let frac = &s[at + 1..at + 1 + n];
-                fraction_zero = frac.bytes().all(|c| c == b'0');
-                ms = format!("{frac:0<3}").parse::<i64>().map_err(|_| HandBack)?;
-                at += 1 + n;
-            }
-        }
-        offset_min = match b.get(at) {
-            None => None,
-            Some(b'Z' | b'z') => {
-                at += 1;
-                Some(0)
-            }
-            Some(&sign @ (b'+' | b'-')) => {
-                let hh = digits(at + 1, 2).ok_or(HandBack)?;
-                let (mm, len) = if b.get(at + 3) == Some(&b':') { (digits(at + 4, 2).ok_or(HandBack)?, 6) } else { (digits(at + 3, 2).ok_or(HandBack)?, 5) };
-                at += len;
-                if hh > 23 || mm > 59 {
-                    return Ok(None);
-                }
-                Some(if sign == b'-' { -(hh * 60 + mm) } else { hh * 60 + mm })
-            }
-            Some(_) => return Err(HandBack),
-        };
-    }
-    if at != b.len() {
-        return Err(HandBack);
-    }
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 24 || minute > 59 || second > 59 {
-        return Ok(None);
-    }
-    if hour == 24 && (minute != 0 || second != 0 || !fraction_zero) {
-        return Ok(None);
-    }
-    let days = days_from_civil(year, month, 1) + day - 1;
-    let wall = (((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + ms;
-    match offset_min {
-        Some(off) => Ok(Some((wall - off * 60_000) as f64)),
-        None => local_ms(cfg, year, wall).map(Some),
-    }
+/// `Date.parse(s)` as bun gives it: JavaScriptCore with V8's DateParser
+/// (rs/src/js_date.rs), a local time in the local zone by JavaScriptCore's
+/// rule for a gap or a fold. `None` is NaN.
+pub fn date_parse(cfg: &Config, s: &str) -> Option<f64> {
+    let (date, local) = crate::js_date::parse(s)?;
+    let ms = if local { date - crate::tz::offset_from_local(cfg, date as i64) as f64 } else { date };
+    crate::js_date::time_clip(ms)
 }
 
 /// parseSince: `30m`, `2h`, `7d`, `1w` (or seconds) before `now`, or an ISO
 /// date, in epoch ms; `None` when unreadable.
-pub fn parse_since(cfg: &Config, s: &str, now: f64) -> Result<Option<f64>, HandBack> {
+pub fn parse_since(cfg: &Config, s: &str, now: f64) -> Option<f64> {
     // `/^(\d+(?:\.\d+)?)\s*(s|m|h|d|w)$/i` on the trimmed text.
     let t = js::trim(s);
     let int = t.bytes().take_while(u8::is_ascii_digit).count();
@@ -518,8 +435,8 @@ pub fn parse_since(cfg: &Config, s: &str, now: f64) -> Result<Option<f64>, HandB
             _ => None,
         };
         if let Some(unit) = unit {
-            let n: f64 = t[..num_len].parse().map_err(|_| HandBack)?;
-            return Ok(Some(now - n * unit));
+            let n: f64 = t[..num_len].parse().unwrap_or(f64::NAN);
+            return Some(now - n * unit);
         }
     }
     date_parse(cfg, s)
@@ -551,62 +468,41 @@ pub fn pid_alive(pid: f64) -> bool {
     }
 }
 
-/// `Date.parse(line.slice(0, 24))` of `ps -o lstart=`'s start time: the
-/// fixed `Www Mmm dd hh:mm:ss yyyy` ps prints, in local time; `None` (NaN)
-/// for nothing at all. Any other text is read by JavaScriptCore's lenient
-/// parser in ways of its own: `HandBack`.
-fn lstart_ms(cfg: &Config, head: &str) -> Result<Option<f64>, HandBack> {
+/// `Date.parse(line.slice(0, 24))` of `ps -o lstart=`'s start time (`Www
+/// Mmm dd hh:mm:ss yyyy` in local time); `None` (NaN) for nothing at all.
+fn lstart_ms(cfg: &Config, head: &str) -> Option<f64> {
     if head.is_empty() {
-        return Ok(None);
+        return None;
     }
-    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let b = head.as_bytes();
-    if b.len() != 24 || !DAYS.contains(&&head[..3]) || b[3] != b' ' || b[7] != b' ' || b[10] != b' ' || b[13] != b':' || b[16] != b':' || b[19] != b' ' {
-        return Err(HandBack);
-    }
-    let month = MONTHS.iter().position(|m| *m == &head[4..7]).ok_or(HandBack)? as i64 + 1;
-    let num = |from: usize, n: usize| -> Result<i64, HandBack> {
-        let part = &b[from..from + n];
-        part.iter().all(u8::is_ascii_digit).then(|| part.iter().fold(0, |acc, d| acc * 10 + i64::from(d - b'0'))).ok_or(HandBack)
-    };
-    let day = if b[8] == b' ' { num(9, 1)? } else { num(8, 2)? };
-    let (hour, minute, second, year) = (num(11, 2)?, num(14, 2)?, num(17, 2)?, num(20, 4)?);
-    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    let month_days = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month as usize - 1];
-    if !(1..=month_days).contains(&day) || hour > 23 || minute > 59 || second > 59 {
-        return Err(HandBack);
-    }
-    let wall = (((days_from_civil(year, month, day) * 24 + hour) * 60 + minute) * 60 + second) * 1000;
-    local_ms(cfg, year, wall).map(Some)
+    date_parse(cfg, head)
 }
 
 /// senderAlive: is the agent that sent this row still the process at its
 /// pid? It must be alive, have started before the message was sent (`ps -o
 /// lstart=`), and carry the process name of the recorded CLI when that is
 /// one known by name.
-pub fn sender_alive(cfg: &Config, row: &SentRow) -> Result<bool, HandBack> {
+pub fn sender_alive(cfg: &Config, row: &SentRow) -> bool {
     let pid = row.asker();
     if !pid_alive(pid) {
-        return Ok(false);
+        return false;
     }
     let out = crate::attribution::run_ps(cfg, &["-o", "lstart=,comm=", "-p", &js::num_to_string(pid)]).unwrap_or_default();
     let line = js::trim(&out);
     let units: Vec<u16> = line.encode_utf16().collect();
     let head = String::from_utf16_lossy(&units[..units.len().min(24)]);
-    if let Some(started) = lstart_ms(cfg, &head)? {
+    if let Some(started) = lstart_ms(cfg, &head) {
         if started > row.sent_at + 1000.0 {
-            return Ok(false);
+            return false;
         }
     }
     let rest = String::from_utf16_lossy(&units[units.len().min(24)..]);
     let comm = crate::attribution::basename(js::trim(&rest));
     if let Some(cli) = row.cli.as_deref() {
         if !cli.is_empty() && crate::attribution::is_known_cli(cli) && !comm.is_empty() && crate::attribution::agent_cli(&comm) != Some(cli) {
-            return Ok(false);
+            return false;
         }
     }
-    Ok(true)
+    true
 }
 
 #[cfg(test)]
@@ -624,14 +520,18 @@ mod tests {
     #[test]
     fn ps_start_times() {
         let c = Config::for_tests(&[]);
-        assert_eq!(lstart_ms(&c, ""), Ok(None));
-        let a = lstart_ms(&c, "Thu Dec  3 10:00:00 2026").unwrap().unwrap();
-        assert_eq!(lstart_ms(&c, "Thu Dec 03 10:00:01 2026"), Ok(Some(a + 1000.0)));
-        assert!(lstart_ms(&c, "Sat Feb 29 23:59:59 2028").unwrap().is_some());
-        // What JavaScriptCore reads its own way (an unknown day name, a 30th of
-        // February, a 60th second, lower case) is not answered here.
-        for s in ["Xyz Dec  3 10:00:00 2026", "Thu Feb 30 10:00:00 2026", "Thu Dec  3 10:00:60 2026", "thu dec  3 10:00:00 2026", "Thu Dec  3 10:00:00 1969", "Thu Dec 3 10:00:00 2026"] {
-            assert_eq!(lstart_ms(&c, s), Err(HandBack), "{s}");
+        assert_eq!(lstart_ms(&c, ""), None);
+        let a = lstart_ms(&c, "Thu Dec  3 10:00:00 2026").unwrap();
+        assert_eq!(lstart_ms(&c, "Thu Dec 03 10:00:01 2026"), Some(a + 1000.0));
+        assert!(lstart_ms(&c, "Sat Feb 29 23:59:59 2028").is_some());
+        // What JavaScriptCore reads its own way, as bun 1.4.0 gives it (TZ=UTC).
+        let utc = Config::for_tests(&[("TZ", "UTC")]);
+        for (s, want) in [
+            ("Xyz Dec  3 10:00:00 2026", 1_796_292_000_000.0), ("Thu Feb 30 10:00:00 2026", 1_772_445_600_000.0),
+            ("Thu Dec  3 10:00:60 2026", -286_466_400_000.0), ("thu dec  3 10:00:00 2026", 1_796_292_000_000.0),
+            ("Thu Dec  3 10:00:00 1969", -2_469_600_000.0), ("Thu Dec 3 10:00:00 2026", 1_796_292_000_000.0),
+        ] {
+            assert_eq!(lstart_ms(&utc, s), Some(want), "{s}");
         }
     }
 
@@ -640,12 +540,13 @@ mod tests {
         let c = Config::for_tests(&[]);
         let now = 1_800_000_000_000.0;
         for (s, want) in [("30m", now - 1_800_000.0), (" 2h ", now - 7_200_000.0), ("1.5D", now - 129_600_000.0), ("7 d", now - 604_800_000.0), ("1w", now - 604_800_000.0)] {
-            assert_eq!(parse_since(&c, s, now), Ok(Some(want)), "{s}");
+            assert_eq!(parse_since(&c, s, now), Some(want), "{s}");
         }
-        assert_eq!(parse_since(&c, "2026-12-01", now), Ok(Some(1_796_083_200_000.0)));
-        assert_eq!(parse_since(&c, "2026-01-01T10:00Z", now), Ok(Some(1_767_261_600_000.0)));
-        assert_eq!(parse_since(&c, "2026-13-01", now), Ok(None));
-        assert_eq!(parse_since(&c, "Dec 1 2026", now), Err(HandBack));
-        assert_eq!(parse_since(&c, "1.h", now), Err(HandBack));
+        assert_eq!(parse_since(&c, "2026-12-01", now), Some(1_796_083_200_000.0));
+        assert_eq!(parse_since(&c, "2026-01-01T10:00Z", now), Some(1_767_261_600_000.0));
+        assert_eq!(parse_since(&c, "2026-13-01", now), None);
+        let utc = Config::for_tests(&[("TZ", "UTC")]);
+        assert_eq!(parse_since(&utc, "Dec 1 2026", now), Some(1_796_083_200_000.0));
+        assert_eq!(parse_since(&utc, "1.h", now), None);
     }
 }

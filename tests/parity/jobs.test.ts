@@ -8,18 +8,16 @@
 // until the job it queued is done or failed (and its callback has run), so
 // the requests the worker's command made and the files it left are part of
 // the outcome. The job id (time and random letters) is masked; its times are
-// ISO times of the run. The binary runs with the real package as its root and
-// RUSTIFY_HANDBACK_TRACE set, which its worker and the worker's command
-// inherit: a hand-back anywhere shows in what a failed job records.
+// ISO times of the run. The binary runs with the real package as its root.
 import { describe, expect } from "../harness.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  caseTest, modeIs, WIN, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, dump, exits, handedBack, has, run, same,
-  type Case, type InlineFixtures, type Outcome, type Route,
+  caseTest, modeIs, seps, stdinOnWindows, ENABLED, ROOT, RS_IMPL, SELF, TS_IMPL, USERS, all, answers, dump, exits, has, native, run, same,
+  type Case, type InlineFixtures, type Outcome,
 } from "./runner.ts";
 
-const NATIVE_ENV = SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT, RUSTIFY_HANDBACK_TRACE: "1" };
+const NATIVE_ENV = SELF ? {} : { SLACK_HUB_PACKAGE_ROOT: ROOT };
 
 function jobsParity(title: string, cases: Case[]): void {
   describe.skipIf(!ENABLED)(title, () => {
@@ -95,9 +93,9 @@ const QUEUE: Case[] = [
   queued({ name: "async: what failed last and what is in flight, on stderr", args: ["send", "#general", "hi", "--async"], files: IN_FLIGHT, check: all(has("stderr", "⚠ Last post failed (job: failed-before, target: send #general earlier): Slack error on chat.postMessage: not_in_channel\n"), has("stderr", "⏳ In-flight posts (2): ")) }),
   queued({ name: "async: a last-failed.json that is not JSON", args: ["send", "#general", "hi", "--async"], files: { [`${STATE}/last-failed.json`]: "{nope" }, check: exits(0) }),
   queued({ name: "async: a last-failed.json that is not an object", args: ["send", "#general", "hi", "--async"], files: { [`${STATE}/last-failed.json`]: "7" }, check: has("stderr", "⚠ Last post failed (job: undefined, target: undefined): undefined") }),
-  // On Windows the job's `send … -` ends at Bun.stdin.text() (exit 0,
-  // nothing said: STDIN_TEXT_ON_WINDOWS), which the job records as done.
-  queued({ name: "async: stdin goes in the job, and to the command", args: ["send", "#general", "-", "--async"], stdin: "piped text\n", check: all(jobHas(WIN ? '"status": "done"' : "Rerun with --code="), (o) => expect(jobFile(o)).not.toContain('"stdin"')) }),
+  // On Windows the JavaScript's `send … -` ends at Bun.stdin.text() (exit 0,
+  // nothing said: STDIN_TEXT_ON_WINDOWS), where the binary's reads stdin.
+  queued(stdinOnWindows({ name: "async: stdin goes in the job, and to the command", args: ["send", "#general", "-", "--async"], stdin: "piped text\n", check: all(jobHas("Rerun with --code="), (o) => expect(jobFile(o)).not.toContain('"stdin"')) })),
   queued({ name: "async: as @ops, the worker runs it as @ops", args: ["@ops", "send", "#general", "hi", "--async"], env: { OPS: "xoxb-ops" }, files: IDS, check: all(jobHas('"who": "ops"'), (o) => expect(o.requests.find((r) => r.method === "auth.test")?.auth).toBe("Bearer xoxb-ops")) }),
   queued({ name: "async: the callback is told how it went", args: ["send", "#general", "hi", "--async", "--async-callback", 'printf "%s %s ts=%s" "$SLACK_POST_JOB_ID" "$SLACK_POST_STATUS" "$SLACK_POST_TS" > "$HOME/callback.txt"'], settle: andWrote("callback.txt"), check: (o) => expect(o.files["callback.txt"]).toBe("<masked 1> failed ts=") }),
   queued({ name: "async: --async-callback=…", args: ["search", "deploy", "--async-callback=echo $SLACK_POST_STATUS > \"$HOME/cb\"", "--async"], settle: andWrote("cb"), check: (o) => expect(o.files.cb).toBe("done\n") }),
@@ -136,6 +134,8 @@ const JOBS_CASES: Case[] = [
   { name: "jobs --limit 2", args: ["jobs", "--limit", "2"], files: LISTED },
   { name: "jobs --limit 0 is one", args: ["jobs", "--limit", "0"], files: LISTED },
   { name: "jobs --limit 1.5", args: ["jobs", "--limit", "1.5"], files: LISTED },
+  // yargs makes it NaN: `.slice(0, Math.max(1, NaN))` lists none.
+  { name: "jobs --limit that is not a number", args: ["jobs", "--limit", "x"], files: LISTED },
   { name: "jobs --json", args: ["jobs", "--json"], files: LISTED, check: has("stdout", '{"jobId":"m0000003-cccc","status":"running","createdAt":"2026-12-03T09:00:00.000Z"}\n') },
   { name: "jobs <id>: who, the command, the times, the output", args: ["jobs", "m0000002-bbbb"], files: LISTED, check: all(has("stdout", "job m0000002-bbbb: failed as @ops\n  command: slack send #nope x\n"), has("stdout", "  output:\n    Rerun with --code=abcdchannel not found: #nope red\n")) },
   { name: "jobs <id>: a done one", args: ["jobs", "m0000001-aaaa"], files: LISTED, check: has("stdout", "  permalink: https://acme.slack.com/archives/C00000001/p1700000000000100\n") },
@@ -156,17 +156,24 @@ const WORKER: Case[] = [
   { name: "_post-worker: a command whose output is no JSON", args: ["_post-worker", `{home}/${JOBS}/m0000001-aaaa.json`], fixtures: BASE, files: { [`${JOBS}/m0000001-aaaa.json`]: job({ jobId: "m0000001-aaaa", status: "queued", forwardArgs: ["auth", "ls"] }) }, check: (o) => expect(o.files[`${JOBS}/m0000001-aaaa.json`]).toContain('"status": "done"') },
 ];
 
-const HANDED_BACK: Route[] = [
-  { name: "_post-worker: no such job file (bun's own words)", args: ["_post-worker", "nope.json"] },
-  { name: "_post-worker: a job file that is not JSON", args: ["_post-worker", "bad.json"], files: { "work/bad.json": "{" } },
-  // An argv number yargs gives as NaN is the JavaScript's (rs/src/yargs.rs).
-  { name: "jobs --limit that is not a number", args: ["jobs", "--limit", "x"], files: LISTED },
-  { name: "jobs <id>: a job file that is not JSON", args: ["jobs", "m0000001-aaaa"], files: { [`${JOBS}/m0000001-aaaa.json`]: "{" } },
-  { name: "jobs: a status that is not a string", args: ["jobs"], files: { [`${JOBS}/m0000001-aaaa.json`]: job({ jobId: "m0000001-aaaa", status: 5 }) } },
+// What the worker and `jobs` once left to the TypeScript: a missing job file is the
+// error bun's fs throws; a job file of a shape slack-hub never writes, which
+// the TypeScript meets with a SyntaxError or TypeError in its runtime's
+// words, is one plain line of the binary's own.
+const FORMERLY_HANDED_BACK: Case[] = [
+  { name: "_post-worker: no such job file", args: ["_post-worker", "nope.json"], check: all(exits(1), has("stderr", "ENOENT: no such file or directory, open 'nope.json'")) },
+  { name: "jobs <id>: who and callback that are not strings", args: ["jobs", "m0000001-aaaa"], files: { [`${JOBS}/m0000001-aaaa.json`]: job({ jobId: "m0000001-aaaa", status: "done", who: 7, target: "x" }) } },
 ];
+
+native("native: job files slack-hub did not write", [
+  { name: "_post-worker: a job file that is not JSON", args: ["_post-worker", "bad.json"], files: { "work/bad.json": "{" }, expect: answers({ stderr: "bad.json: not a job file slack-hub wrote\n", exit: 1 }) },
+  { name: "jobs <id>: a job file that is not JSON", args: ["jobs", "m0000001-aaaa"], files: { [`${JOBS}/m0000001-aaaa.json`]: "{" }, expect: (o) => answers({ stderr: `<tmp>/home/${JOBS}/m0000001-aaaa.json: not a job file slack-hub wrote\n`, exit: 1 })({ ...o, stderr: seps(o.stderr) }) },
+  { name: "jobs: a status that is not a string", args: ["jobs"], files: { [`${JOBS}/m0000001-aaaa.json`]: job({ jobId: "m0000001-aaaa", status: 5 }) }, expect: (o) => answers({ stderr: `<tmp>/home/${JOBS}/m0000001-aaaa.json: not a job file slack-hub wrote\n`, exit: 1 })({ ...o, stderr: seps(o.stderr) }) },
+]);
+
 
 jobsParity("parity: --async queues the command", QUEUE);
 jobsParity("parity: --async that queues nothing", NOT_QUEUED);
 jobsParity("parity: jobs", JOBS_CASES);
 jobsParity("parity: _post-worker", WORKER);
-handedBack("parity: jobs and the worker hand back", HANDED_BACK);
+jobsParity("parity: jobs and the worker, odd job files", FORMERLY_HANDED_BACK);

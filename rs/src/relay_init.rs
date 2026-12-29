@@ -3,15 +3,17 @@
 //!
 //! `init` writes the relay Worker's folder and prints a fresh RELAY_TOKEN;
 //! `health` GETs `<url>/health` (not under /api) with a 10 s time limit.
+//! A relay that cannot be reached is reported in bun's words for the common
+//! cases (a refused connection, a name that does not resolve), in plain
+//! words otherwise.
 
-use crate::config::{Config, HandBack};
+use crate::cli;
+use crate::config::{Config, Env};
 use crate::middleware::Ready;
-#[cfg(unix)]
 use crate::profiles_write as pw;
 use crate::yargs::Argv;
-use crate::{js, js_fallback, out};
+use crate::{js, netenv, out};
 use serde_json::{json, Value};
-#[cfg(unix)]
 use std::path::{Path, PathBuf};
 
 /// The wrangler the repo deploys worker/ with (worker/package.json).
@@ -23,59 +25,63 @@ const RELAY_DOCS_URL: &str = "https://github.com/snomiao/slack-hub/blob/main/wor
 
 struct InitOpts {
     dir: String,
+    /// `dir` given more than once: `path.resolve` of an array throws.
+    dir_twice: bool,
     name: Option<String>,
     force: bool,
-    slack_hub: Option<String>,
-    workspace: Option<String>,
+    /// As given: an array (given more than once) goes into package.json as one.
+    slack_hub: Option<Value>,
 }
 
-/// A string option: absent, or one string; given twice (an array), it goes
-/// to the JavaScript.
-fn string(argv: &Argv, key: &str) -> Result<Option<String>, HandBack> {
+/// A string option: absent, or its text (an array, an option given more
+/// than once, as a template literal writes it).
+fn string(argv: &Argv, key: &str) -> Option<String> {
     match argv.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) => Ok(Some(s.clone())),
-        Some(_) => Err(HandBack),
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(v) => Some(js::to_string(Some(v))),
     }
 }
 
+fn twice(argv: &Argv, key: &str) -> bool {
+    matches!(argv.get(key), Some(Value::Array(_)))
+}
+
 /// `relay init [dir] [--name n] [--force] [--slack-hub spec]`; `dir` has its default.
-fn init_opts(argv: &Argv) -> Result<InitOpts, HandBack> {
-    Ok(InitOpts {
-        dir: string(argv, "dir")?.ok_or(HandBack)?,
-        name: string(argv, "name")?,
-        force: argv.get("force").and_then(Value::as_bool).ok_or(HandBack)?,
-        slack_hub: string(argv, "slack-hub")?,
-        workspace: string(argv, "workspace")?,
-    })
+fn init_opts(argv: &Argv) -> InitOpts {
+    InitOpts {
+        dir: string(argv, "dir").unwrap_or_else(|| DEFAULT_DIR.into()),
+        dir_twice: twice(argv, "dir"),
+        name: string(argv, "name"),
+        force: js::truthy(argv.get("force")),
+        slack_hub: argv.get("slack-hub").filter(|v| !v.is_null()).cloned(),
+    }
 }
 
 struct HealthOpts {
     url: Option<String>,
+    /// `--url` given more than once: `url.replace` of an array throws.
+    url_twice: bool,
     token: Option<String>,
-    workspace: Option<String>,
 }
 
-fn health_opts(argv: &Argv) -> Result<HealthOpts, HandBack> {
-    Ok(HealthOpts { url: string(argv, "url")?, token: string(argv, "token")?, workspace: string(argv, "workspace")? })
+fn health_opts(argv: &Argv) -> HealthOpts {
+    HealthOpts { url: string(argv, "url"), url_twice: twice(argv, "url"), token: string(argv, "token") }
 }
 
-/// Prints the answer and exits with its code, or hands back.
-fn serve(command: impl FnOnce() -> Result<i32, HandBack>) -> ! {
-    match js_fallback::attempt(|| command().map_err(|HandBack| js_fallback::HandBack)) {
-        Some(code) => out::exit(code),
-        None => out::hand_back(),
-    }
+/// Prints the answer and exits with its code.
+fn serve(command: impl FnOnce() -> i32) -> ! {
+    out::exit(command())
 }
 
 /// `slack relay init` (main.rs' NATIVE table).
 pub fn init(ready: &Ready, argv: &Argv) -> ! {
-    serve(|| cmd_init(&ready.cfg, init_opts(argv)?))
+    serve(|| cmd_init(&ready.cfg, init_opts(argv)))
 }
 
 /// `slack relay health`.
 pub fn health(ready: &Ready, argv: &Argv) -> ! {
-    serve(|| cmd_health(&ready.cfg, health_opts(argv)?))
+    serve(|| cmd_health(&ready.cfg, health_opts(argv)))
 }
 
 // ─────────────────────────────── init ───────────────────────────────
@@ -87,9 +93,17 @@ fn valid_worker_name(name: &str) -> bool {
     (1..=63).contains(&b.len()) && ok(&b[0]) && ok(&b[b.len() - 1]) && b.iter().all(|c| ok(c) || *c == b'-')
 }
 
+/// `path.basename(root)`: path.win32's on Windows.
+fn basename(root: &str) -> String {
+    if cfg!(windows) {
+        return crate::nodepath::basename(root);
+    }
+    root.rsplit('/').next().unwrap_or("").to_string()
+}
+
 /// ts/relayInit.ts workerNameFrom: the folder's name, made a Worker name.
 fn worker_name_from(root: &str) -> String {
-    let base = root.rsplit('/').next().unwrap_or("");
+    let base = basename(root);
     // `[^a-z0-9-]+` → "-": a run of other characters becomes one dash,
     // beside the dashes that were there.
     let (mut n, mut in_run) = (String::new(), false);
@@ -109,7 +123,7 @@ fn worker_name_from(root: &str) -> String {
 }
 
 /// ts/relayInit.ts relayFiles: relative path → content, in writing order.
-fn relay_files(name: &str, slack_hub: &str) -> Vec<(&'static str, String)> {
+fn relay_files(name: &str, slack_hub: &Value) -> Vec<(&'static str, String)> {
     let package_json = json!({
         "name": name,
         "private": true,
@@ -212,74 +226,28 @@ Details (endpoints, privacy, protocol): {RELAY_DOCS_URL}
     )
 }
 
-/// `pkg.version`: the version in the package.json of the package this
-/// binary was installed with, where the TypeScript reads it.
-fn package_version() -> Result<String, HandBack> {
-    let root = js_fallback::package_root().ok_or(HandBack)?;
-    let text = std::fs::read(root.join("package.json")).map_err(|_| HandBack)?;
-    match serde_json::from_slice::<Value>(&text).map_err(|_| HandBack)? {
-        Value::Object(m) => match m.get("version") {
-            Some(Value::String(v)) => Ok(v.clone()),
-            _ => Err(HandBack),
-        },
-        _ => Err(HandBack),
-    }
-}
-
 /// `crypto.randomBytes(32).toString("hex")`.
-fn relay_token() -> Result<String, HandBack> {
+fn relay_token() -> String {
     use ring::rand::SecureRandom;
     let mut bytes = [0u8; 32];
-    ring::rand::SystemRandom::new().fill(&mut bytes).map_err(|_| HandBack)?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
-}
-
-#[cfg(unix)]
-fn writable(path: &Path) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
-    // SAFETY: a NUL-terminated path.
-    unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
-}
-
-/// Whether writing the files can be expected to go through: anything that
-/// would fail after a first file is written (a directory or a link where a
-/// file goes, a `src` that is a file, a file or folder not writable) is left
-/// to the JavaScript, before anything is written.
-#[cfg(unix)]
-fn preflight(root: &Path, files: &[(&'static str, String)]) -> Result<(), HandBack> {
-    for dir in [root.to_path_buf(), root.join("src")] {
-        match std::fs::metadata(&dir) {
-            Ok(m) if m.is_dir() && writable(&dir) => {}
-            Ok(_) => return Err(HandBack),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(HandBack),
-        }
+    if ring::rand::SystemRandom::new().fill(&mut bytes).is_err() {
+        cli::fail("slack relay init: the system gave no random bytes for RELAY_TOKEN");
     }
-    for (rel, _) in files {
-        let p = root.join(rel);
-        match std::fs::symlink_metadata(&p) {
-            Ok(m) if m.is_file() && writable(&p) => {}
-            Ok(_) => return Err(HandBack),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(HandBack),
-        }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `path.resolve` of an array (`dir` given more than once).
+const PATHS_NOT_A_STRING: &str = "The \"paths[0]\" property must be of type string, got array";
+
+/// ts/relayInit.ts initRelay, and initReport printed. The files are written
+/// in order, as the TypeScript writes them: one that cannot be (a folder
+/// where it goes, `src` a file) is bun's error, after those before it.
+fn cmd_init(cfg: &Config, o: InitOpts) -> i32 {
+    if o.dir_twice {
+        cli::fail(PATHS_NOT_A_STRING);
     }
-    Ok(())
-}
-
-/// path.resolve and the files are written as on Linux and macOS.
-#[cfg(not(unix))]
-fn cmd_init(_: &Config, _: InitOpts) -> Result<i32, HandBack> {
-    Err(HandBack)
-}
-
-/// ts/relayInit.ts initRelay, and initReport printed.
-#[cfg(unix)]
-fn cmd_init(cfg: &Config, o: InitOpts) -> Result<i32, HandBack> {
-    cfg.check_workspace(o.workspace.as_deref())?;
-    let cwd = cfg.cwd.to_str().ok_or(HandBack)?.to_string();
-    let root = pw::resolve(&cfg.cwd, &o.dir).ok_or(HandBack)?;
+    let cwd = cfg.cwd.to_string_lossy().into_owned();
+    let root = pw::resolve_path(&cfg.cwd, &o.dir);
     let name = match o.name {
         Some(n) => n,
         None => worker_name_from(&root),
@@ -288,12 +256,11 @@ fn cmd_init(cfg: &Config, o: InitOpts) -> Result<i32, HandBack> {
         out::err(&format!(
             "slack relay init: invalid worker name \"{name}\": use lowercase letters, digits and dashes (1-63 chars, no leading/trailing dash)"
         ));
-        return Ok(2);
+        return 2;
     }
-    let spec = match o.slack_hub {
-        Some(s) => s,
-        None => format!("^{}", package_version()?),
-    };
+    // `^${pkg.version}`: the version of the package this binary belongs
+    // to, read where the TypeScript reads it, else the one it was built from.
+    let spec = o.slack_hub.unwrap_or_else(|| Value::String(format!("^{}", crate::relay::version())));
     let files = relay_files(&name, &spec);
     let root_path = PathBuf::from(&root);
     let existing: Vec<&str> = files.iter().map(|(f, _)| *f).filter(|f| pw::exists(&root_path.join(f))).collect();
@@ -302,15 +269,16 @@ fn cmd_init(cfg: &Config, o: InitOpts) -> Result<i32, HandBack> {
         for f in existing {
             out::err(&format!("  exists: {f}"));
         }
-        return Ok(2);
+        return 2;
     }
-    preflight(&root_path, &files)?;
-    let token = relay_token()?;
     for (rel, content) in &files {
-        let p = root_path.join(rel);
-        pw::mkdir_p(p.parent().unwrap_or(&root_path))?;
-        pw::write(&p, content, None)?;
+        let p = Path::new(&crate::browser::join(&[&root, rel])).to_path_buf();
+        pw::mkdir_p(Path::new(&crate::browser::join(&[&p.to_string_lossy(), ".."])));
+        pw::write(&p, content, None);
     }
+    let token = relay_token();
+    // As initReport tests it: `${cwd}/`, which a Windows path (with `\`)
+    // never starts with, so there the folder is named by its whole path.
     let rel = match root.strip_prefix(&format!("{cwd}/")) {
         Some(r) => r.to_string(),
         None => root.clone(),
@@ -327,51 +295,107 @@ fn cmd_init(cfg: &Config, o: InitOpts) -> Result<i32, HandBack> {
         next_steps(&name, Some(&token)),
     ]);
     out::out(&lines.join("\n"));
-    Ok(0)
+    0
 }
 
 // ─────────────────────────────── health ───────────────────────────────
 
 /// What GET <url>/health got: a status and the body as `res.text()` decodes
-/// it (UTF-8, a BOM dropped, bad bytes as U+FFFD).
+/// it (UTF-8, a BOM dropped, bad bytes as U+FFFD); or why there is none, as
+/// the message after "cannot reach <url>: ".
 enum Reply {
     Got(u16, String),
-    /// `AbortSignal.timeout(10_000)` fired: bun's words for it.
-    TimedOut,
+    Failed(String),
 }
 
-/// The request bun's fetch makes, as far as this port can make the same one.
-/// Anything else (another scheme, credentials in the URL, a redirect, a body
-/// sent compressed, no answer) is the JavaScript's to report in its words.
-fn get_health(target: &str, token: &str) -> Result<Reply, HandBack> {
-    if !target.bytes().all(|b| (0x21..=0x7e).contains(&b) && b != b'\\') || !token.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
-        return Err(HandBack);
+/// bun's fetch's words for a refused connection.
+const REFUSED: &str = "ECONNREFUSED: Unable to connect. Is the computer able to access the url?";
+
+/// The `Authorization` value as bun's fetch puts it on the wire: trimmed of
+/// spaces and tabs, each character up to U+00FF a byte; `None` where fetch
+/// throws (a character past U+00FF, NUL, CR, LF).
+fn header_value(value: &str) -> Option<reqwest::header::HeaderValue> {
+    let value = value.trim_matches([' ', '\t']);
+    let bytes = value.chars().map(|c| u8::try_from(u32::from(c)).ok()).collect::<Option<Vec<u8>>>()?;
+    if bytes.iter().any(|b| matches!(b, 0 | b'\r' | b'\n')) {
+        return None;
     }
-    let url = reqwest::Url::parse(target).map_err(|_| HandBack)?;
-    if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some() {
-        return Err(HandBack);
+    reqwest::header::HeaderValue::from_bytes(&bytes).ok()
+}
+
+/// Why a request got no answer, in bun's words where they are known (a
+/// refused connection, a name that does not resolve, a connection closed
+/// before the answer), else in the error's own.
+fn unreachable_reason(e: &reqwest::Error, host: &str) -> String {
+    let mut chain: Vec<String> = Vec::new();
+    let mut io_kind = None;
+    let mut src: Option<&dyn std::error::Error> = Some(e);
+    while let Some(s) = src {
+        chain.push(s.to_string());
+        if let Some(io) = s.downcast_ref::<std::io::Error>() {
+            io_kind = Some(io.kind());
+        }
+        src = s.source();
     }
-    let client = reqwest::blocking::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|_| HandBack)?;
-    let res = match client.get(url).header("authorization", format!("Bearer {token}")).send() {
+    let text = chain.join(": ").to_lowercase();
+    if io_kind == Some(std::io::ErrorKind::ConnectionRefused) || text.contains("connection refused") || text.contains("actively refused") {
+        return REFUSED.into();
+    }
+    if text.contains("dns error") || text.contains("failed to lookup address") || text.contains("no such host") || text.contains("name or service not known") || text.contains("nodename nor servname") {
+        return format!("getaddrinfo ENOTFOUND {host}");
+    }
+    if matches!(io_kind, Some(std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted | std::io::ErrorKind::UnexpectedEof))
+        || text.contains("connection closed before message completed")
+    {
+        return "The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()".into();
+    }
+    match chain.last() {
+        Some(last) => last.clone(),
+        None => "the request failed".into(),
+    }
+}
+
+/// GET <target> as bun's fetch does it here: redirects followed, the
+/// Authorization header as fetch sends it, credentials in the URL taken out
+/// of it (this request's own Authorization goes instead).
+fn get_health(env: &Env, target: &str, token: &str) -> Reply {
+    let Ok(mut url) = reqwest::Url::parse(target) else { return Reply::Failed("fetch() URL is invalid".into()) };
+    if !matches!(url.scheme(), "http" | "https") {
+        return Reply::Failed("the relay URL must be http:// or https://".into());
+    }
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    let Some(auth) = header_value(&format!("Bearer {token}")) else { return Reply::Failed("Header 'authorization' has invalid value".into()) };
+    let host = url.host_str().unwrap_or("").to_string();
+    if let Some(why) = netenv::proxy_problem(env, target) {
+        return Reply::Failed(why);
+    }
+    let limit = std::time::Duration::from_secs(10);
+    let _timers = netenv::timers();
+    let client = match netenv::client(env, limit, 20) {
+        Ok(c) => c,
+        Err(e) => return Reply::Failed(unreachable_reason(&e, &host)),
+    };
+    let res = match client.get(url).timeout(limit).header("authorization", auth).send() {
         Ok(r) => r,
-        Err(e) if e.is_timeout() => return Ok(Reply::TimedOut),
-        Err(_) => return Err(HandBack),
+        Err(e) if e.is_timeout() => return Reply::Failed("The operation timed out.".into()),
+        Err(e) => return Reply::Failed(unreachable_reason(&e, &host)),
     };
     let status = res.status().as_u16();
-    if res.status().is_redirection() || res.headers().get("content-encoding").is_some_and(|v| v.as_bytes() != b"identity") {
-        return Err(HandBack);
+    // This client asks for no compression (no Accept-Encoding), so a body
+    // sent compressed anyway is one it does not read.
+    if let Some(enc) = res.headers().get("content-encoding").map(|v| String::from_utf8_lossy(v.as_bytes()).trim().to_ascii_lowercase()) {
+        if !enc.is_empty() && enc != "identity" {
+            return Reply::Failed(format!("the answer is compressed ({enc}), which this slack does not decode"));
+        }
     }
     let bytes = match res.bytes() {
         Ok(b) => b,
-        Err(e) if e.is_timeout() => return Ok(Reply::TimedOut),
-        Err(_) => return Err(HandBack),
+        Err(e) if e.is_timeout() => return Reply::Failed("The operation timed out.".into()),
+        Err(e) => return Reply::Failed(unreachable_reason(&e, &host)),
     };
     let text = String::from_utf8_lossy(&bytes);
-    Ok(Reply::Got(status, text.strip_prefix('\u{FEFF}').unwrap_or(&text).to_string()))
+    Reply::Got(status, text.strip_prefix('\u{FEFF}').unwrap_or(&text).to_string())
 }
 
 /// `s.slice(0, n)` in UTF-16 code units; half a surrogate pair is written
@@ -381,45 +405,80 @@ fn utf16_prefix(s: &str, n: usize) -> String {
     String::from_utf16_lossy(&units)
 }
 
+/// A lone surrogate of the relay's JSON while it is held as a Rust string
+/// (JSON.stringify writes it back as `\udXXX`).
+fn lone_marker(unit: u16) -> String {
+    format!("\u{0}lone-{unit:04x}\u{0}")
+}
+
+/// `JSON.stringify(json, null, 2)`, lone surrogates written as JavaScript
+/// writes them.
+fn stringify(json: &Value) -> String {
+    let text = js::stringify_pretty(json);
+    if !text.contains("\\u0000lone-") {
+        return text;
+    }
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    while let Some(i) = rest.find("\\u0000lone-") {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + "\\u0000lone-".len()..];
+        match (after.get(..4), after.get(4..10)) {
+            (Some(hex), Some("\\u0000")) => {
+                out.push_str("\\u");
+                out.push_str(hex);
+                rest = &after[10..];
+            }
+            _ => {
+                out.push_str("\\u0000lone-");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// ts/relayInit.ts relayHealth: 0 ok, 1 unhealthy or unreachable, 2 not
 /// configured.
-fn cmd_health(cfg: &Config, o: HealthOpts) -> Result<i32, HandBack> {
-    cfg.check_workspace(o.workspace.as_deref())?;
-    let url = o.url.or_else(|| cfg.env.get("SLACK_RELAY_URL").map(str::to_string)).unwrap_or_default();
+fn cmd_health(cfg: &Config, o: HealthOpts) -> i32 {
     let token = o.token.or_else(|| cfg.env.get("SLACK_RELAY_TOKEN").map(str::to_string)).unwrap_or_default();
+    let env = cfg.relay_env(&token);
+    let url = o.url.or_else(|| env.get("SLACK_RELAY_URL").map(str::to_string)).unwrap_or_default();
     if url.is_empty() || token.is_empty() {
         out::err("slack relay health: set SLACK_RELAY_URL and SLACK_RELAY_TOKEN (or pass --url / --token)");
-        return Ok(2);
+        return 2;
+    }
+    if o.url_twice {
+        cli::fail("url.replace is not a function. (In 'url.replace(/\\/+$/, \"\")', 'url.replace' is undefined)");
     }
     let target = format!("{}/health", url.trim_end_matches('/'));
-    let (status, body) = match get_health(&target, &token)? {
+    let unreachable = |why: &str| -> i32 {
+        out::err(&format!("slack relay health: cannot reach {target}: {why}"));
+        1
+    };
+    let (status, body) = match get_health(&env, &target, &token) {
         Reply::Got(s, b) => (s, b),
-        Reply::TimedOut => {
-            out::err(&format!("slack relay health: cannot reach {target}: The operation timed out."));
-            return Ok(1);
-        }
+        Reply::Failed(why) => return unreachable(&why),
     };
     if status == 401 {
         out::err("slack relay health: 401 unauthorized — SLACK_RELAY_TOKEN does not match the relay's RELAY_TOKEN secret");
-        return Ok(1);
+        return 1;
     }
     if !(200..300).contains(&status) {
         let tail = if body.is_empty() { String::new() } else { format!(": {}", utf16_prefix(&body, 200)) };
         out::err(&format!("slack relay health: HTTP {status} from {target}{tail}"));
-        return Ok(1);
+        return 1;
     }
-    if !crate::api::js_json_parses(&body) {
+    let Some(json) = crate::browser::js_json_parse(&body, &lone_marker) else {
         out::err(&format!("slack relay health: not a slack-hub relay (non-JSON reply from {target})"));
-        return Ok(1);
-    }
-    // JSON that serde_json does not take as JSON.parse does (numbers out of
-    // range, lone surrogates, deep nesting), and `null`, whose `.ok` throws
-    // a TypeError, are the JavaScript's.
-    let json: Value = serde_json::from_str(&body).map_err(|_| HandBack)?;
+        return 1;
+    };
+    // `json.ok` of null throws, inside the try: its TypeError is the reason.
     if json.is_null() {
-        return Err(HandBack);
+        return unreachable("null is not an object (evaluating 'json.ok')");
     }
-    let text = js::stringify_pretty(&json);
+    let text = stringify(&json);
     let ok = js::get(Some(&json), "ok") == Some(&Value::Bool(true));
     if ok {
         out::out(&text);
@@ -430,7 +489,7 @@ fn cmd_health(cfg: &Config, o: HealthOpts) -> Result<i32, HandBack> {
     if let Some(note) = json.is_object().then(|| crate::relay::notice(&json, true)).flatten() {
         out::err(&format!("slack relay health: {note}"));
     }
-    Ok(if ok { 0 } else { 1 })
+    if ok { 0 } else { 1 }
 }
 
 #[cfg(test)]

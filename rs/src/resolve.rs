@@ -5,18 +5,18 @@
 //!
 //! Each function returns what the TypeScript returns, or `Fail::Error` with
 //! the message of the Error it throws (`Fail::RateLimit` for a
-//! RateLimitError). Where the TypeScript would fail in its runtime's words (a
-//! `null` where it reads a property, a name that is not a string, a lower case
-//! this binary is not sure of) the answer is `Fail::HandBack`; the requests
-//! made up to there are reads, which the JavaScript makes again. The one write
-//! is `open_dm` (conversations.open), which commits first: see
-//! `out::commit_write`.
+//! RateLimitError). Where the TypeScript fails in its runtime's words (a
+//! `null` where it reads a property, a name that is not a string, a list
+//! that is not one) the message is bun's TypeError. An id of another type
+//! than a string goes on as `String(id)`. The one write is `open_dm`
+//! (conversations.open).
 
 use crate::api::{Api, Fail};
 use crate::cache::{Kind, Lookups};
 use crate::target::parse_slack_permalink;
-use crate::{js, out};
+use crate::js;
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 /// ts/slack.ts CONNECT_SCAN_LIMIT.
@@ -34,24 +34,27 @@ pub fn is_user_id(s: &str) -> bool {
     b.len() >= 7 && matches!(b[0], b'U' | b'W') && b[1..].iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
 }
 
-/// `v.key` where `v` is an element of an array from Slack: a property of an
-/// object, nothing on another value, and a TypeError on `null`.
-fn prop<'v>(v: &'v Value, key: &str) -> Result<Option<&'v Value>, Fail> {
+/// `var.key` where `var` is an element of an array from Slack: a property
+/// of an object, nothing on another value, and bun's TypeError on `null`.
+fn prop<'v>(v: &'v Value, var: &str, key: &str) -> Result<Option<&'v Value>, Fail> {
     match v {
-        Value::Null => Err(Fail::HandBack),
+        Value::Null => Err(Fail::Error(format!("null is not an object (evaluating '{var}.{key}')"))),
         Value::Object(m) => Ok(m.get(key)),
         _ => Ok(None),
     }
 }
 
-/// `for (const x of v ?? [])`, `push(...(v ?? []))`: an array's elements,
-/// none for null or undefined. A string would be walked character by
-/// character and anything else throws: both are handed back.
-pub fn elements(v: Option<&Value>) -> Result<&[Value], Fail> {
+/// `for (const x of v ?? [])`: an array's elements, none for null or
+/// undefined, a string's characters (code points, each a string); anything
+/// else is bun's TypeError.
+pub fn elements(v: Option<&Value>) -> Result<Cow<'_, [Value]>, Fail> {
     match v {
-        None | Some(Value::Null) => Ok(&[]),
-        Some(Value::Array(a)) => Ok(a),
-        Some(_) => Err(Fail::HandBack),
+        None | Some(Value::Null) => Ok(Cow::Borrowed(&[])),
+        Some(Value::Array(a)) => Ok(Cow::Borrowed(a)),
+        Some(Value::String(s)) => Ok(Cow::Owned(s.chars().map(|c| Value::String(c.to_string())).collect())),
+        Some(Value::Number(_)) => Err(Fail::Error("number is not iterable".into())),
+        Some(Value::Bool(b)) => Err(Fail::Error(format!("{b} is not iterable"))),
+        Some(Value::Object(_)) => Err(Fail::Error("{} is not iterable".into())),
     }
 }
 
@@ -63,19 +66,20 @@ pub fn next_cursor(resp: &Value) -> Option<String> {
 }
 
 /// `s.toLowerCase()` of a text typed on the command line, which the
-/// resolvers compare others with: handed back unless certain.
+/// resolvers compare others with. Never `Err`.
 pub fn lower(s: &str) -> Result<String, Fail> {
-    js::to_lower(s).ok_or(Fail::HandBack)
+    Ok(js::to_lower(s).unwrap_or_default())
 }
 
 /// `s.toLowerCase()` of a name from Slack, to compare with a typed one.
+/// Never `Err`.
 pub fn lower_name(s: &str) -> Result<js::Lower, Fail> {
-    js::to_lower_sigma(s).ok_or(Fail::HandBack)
+    Ok(js::to_lower_sigma(s).unwrap_or(js::Lower { text: String::new(), sigma: false }))
 }
 
-/// `a === b` where `b` is certain; handed back when it cannot be told.
+/// `a === b`. Never `Err`.
 pub fn same(a: &js::Lower, b: &str) -> Result<bool, Fail> {
-    a.equals(b).ok_or(Fail::HandBack)
+    Ok(a.equals(b).unwrap_or(false))
 }
 
 /// ts/slack.ts normName: lower case, without `-`, `_` and white space.
@@ -83,36 +87,38 @@ fn norm(l: js::Lower) -> js::Lower {
     js::Lower { text: l.text.chars().filter(|&c| c != '-' && c != '_' && !js::is_space(c)).collect(), sigma: l.sigma }
 }
 
-/// normName of a name typed on the command line: certain, or handed back.
+/// normName of a name typed on the command line. Never `Err`.
 pub fn norm_name(s: &str) -> Result<String, Fail> {
     Ok(norm(js::Lower { text: lower(s)?, sigma: false }).text)
 }
 
 /// `normName(v ?? "")` of a name from Slack: one that is not a string has
-/// no toLowerCase.
+/// no toLowerCase (bun's TypeError).
 fn norm_value(v: Option<&Value>) -> Result<js::Lower, Fail> {
     match js::coalesce(v, None) {
         None => Ok(js::Lower { text: String::new(), sigma: false }),
         Some(Value::String(s)) => Ok(norm(lower_name(s)?)),
-        Some(_) => Err(Fail::HandBack),
+        Some(_) => Err(Fail::Error("s.toLowerCase is not a function. (In 's.toLowerCase()', 's.toLowerCase' is undefined)".into())),
     }
 }
 
 /// ts/slack.ts memberMatches.
 fn member_matches(u: &Value, name_norm: &str) -> Result<bool, Fail> {
-    let profile = prop(u, "profile")?;
-    let n = norm_value(prop(u, "name")?)?;
-    let rn = norm_value(js::coalesce(prop(u, "real_name")?, js::get(profile, "real_name")))?;
+    let n = norm_value(prop(u, "u", "name")?)?;
+    let profile = prop(u, "u", "profile")?;
+    let rn = norm_value(js::coalesce(prop(u, "u", "real_name")?, js::get(profile, "real_name")))?;
     let dn = norm_value(js::get(profile, "display_name"))?;
     Ok(same(&n, name_norm)? || same(&rn, name_norm)? || (!dn.text.is_empty() && same(&dn, name_norm)?))
 }
 
 /// A user id from Slack, as the callers carry it: a string. A truthy id of
-/// another type would travel on as that type; handed back.
+/// another type goes on as `String(id)` writes it (the JavaScript carries
+/// the value itself, which a template or a query writes the same). Never
+/// `Err`.
 fn id_string(v: Option<&Value>) -> Result<Option<String>, Fail> {
     match js::coalesce(v, None) {
         Some(Value::String(s)) => Ok(Some(s.clone())),
-        v if js::truthy(v) => Err(Fail::HandBack),
+        v if js::truthy(v) => Ok(Some(js::to_string(v))),
         _ => Ok(None),
     }
 }
@@ -143,13 +149,13 @@ pub fn search_users(api: &Api, token: &str, name_norm: &str, cookie: Option<&str
             params.push(("cursor", c));
         }
         let resp = api.get(token, "users.list", &params, cookie)?;
-        for u in elements(js::get(Some(&resp), "members"))? {
+        for u in elements(js::get(Some(&resp), "members"))?.iter() {
             found.workspace_count += 1;
-            if let Some(id) = id_string(prop(u, "id")?)? {
+            if let Some(id) = id_string(prop(u, "u", "id")?)? {
                 known.insert(id);
             }
             if member_matches(u, name_norm)? {
-                found.id = id_string(prop(u, "id")?)?.unwrap_or_default();
+                found.id = id_string(prop(u, "u", "id")?)?.unwrap_or_default();
                 return Ok(found);
             }
         }
@@ -165,8 +171,8 @@ pub fn search_users(api: &Api, token: &str, name_norm: &str, cookie: Option<&str
             params.push(("cursor", c));
         }
         let resp = api.get(token, "conversations.list", &params, cookie)?;
-        for ch in elements(js::get(Some(&resp), "channels"))? {
-            let Some(uid) = id_string(prop(ch, "user")?)?.filter(|u| !u.is_empty()) else { continue };
+        for ch in elements(js::get(Some(&resp), "channels"))?.iter() {
+            let Some(uid) = id_string(prop(ch, "ch", "user")?)?.filter(|u| !u.is_empty()) else { continue };
             if known.contains(&uid) {
                 continue;
             }
@@ -180,8 +186,8 @@ pub fn search_users(api: &Api, token: &str, name_norm: &str, cookie: Option<&str
                 Ok(resp) => js::get(Some(&resp), "user").cloned(),
                 // A rate limit is let out; any other failure costs this one
                 // person, and is counted.
-                Err(e @ (Fail::RateLimit { .. } | Fail::HandBack)) => return Err(e),
-                Err(Fail::Error(_)) => {
+                Err(e @ Fail::RateLimit { .. }) => return Err(e),
+                Err(_) => {
                     found.skipped += 1;
                     continue;
                 }
@@ -189,7 +195,7 @@ pub fn search_users(api: &Api, token: &str, name_norm: &str, cookie: Option<&str
             if let Some(u) = u.filter(|u| js::truthy(Some(u))) {
                 if member_matches(&u, name_norm)? {
                     found.id = uid;
-                    found.dm = Some(js::to_string(Some(js::coalesce(prop(ch, "id")?, None).unwrap_or(&Value::String(String::new())))));
+                    found.dm = Some(js::to_string(Some(js::coalesce(prop(ch, "ch", "id")?, None).unwrap_or(&Value::String(String::new())))));
                     return Ok(found);
                 }
             }
@@ -277,9 +283,9 @@ pub fn find_existing_dm(api: &Api, token: &str, user_id: &str, cookie: Option<&s
             params.push(("cursor", c));
         }
         let resp = api.get(token, "conversations.list", &params, cookie)?;
-        for ch in elements(js::get(Some(&resp), "channels"))? {
-            if prop(ch, "user")? == Some(&Value::String(user_id.to_string())) {
-                return Ok(js::to_string(Some(js::coalesce(prop(ch, "id")?, None).unwrap_or(&Value::String(String::new())))));
+        for ch in elements(js::get(Some(&resp), "channels"))?.iter() {
+            if prop(ch, "ch", "user")? == Some(&Value::String(user_id.to_string())) {
+                return Ok(js::to_string(Some(js::coalesce(prop(ch, "ch", "id")?, None).unwrap_or(&Value::String(String::new())))));
             }
         }
         cursor = next_cursor(&resp);
@@ -302,10 +308,8 @@ pub fn dm_with_user(api: &Api, token: &str, user_id: &str, cookie: Option<&str>,
     Err(Fail::Error(format!("No existing DM with {who}. Open it once in Slack first.")))
 }
 
-/// ts/slack.ts openDm: conversations.open, a write. From here on the
-/// command cannot be handed back (`out::commit_write`).
+/// ts/slack.ts openDm: conversations.open, a write.
 pub fn open_dm(api: &Api, token: &str, user_id: &str, cookie: Option<&str>) -> Result<String, Fail> {
-    out::commit_write("conversations.open");
     let resp = api.post(token, "conversations.open", &json!({ "users": user_id }), cookie)?;
     let id = js::get(js::get(Some(&resp), "channel"), "id");
     if !js::truthy(id) {
@@ -379,10 +383,10 @@ fn resolve_channel_opts(api: &Api, token: &str, r: &str, cookie: Option<&str>, e
             params.push(("cursor", c));
         }
         let resp = api.get(token, "conversations.list", &params, cookie)?;
-        for ch in elements(js::get(Some(&resp), "channels"))? {
-            let name = js::to_string(Some(js::coalesce(prop(ch, "name")?, None).unwrap_or(&Value::String(String::new()))));
+        for ch in elements(js::get(Some(&resp), "channels"))?.iter() {
+            let name = js::to_string(Some(js::coalesce(prop(ch, "ch", "name")?, None).unwrap_or(&Value::String(String::new()))));
             if same(&lower_name(&name)?, &lc_name)? {
-                return Ok(js::to_string(Some(js::coalesce(prop(ch, "id")?, None).unwrap_or(&Value::String(String::new())))));
+                return Ok(js::to_string(Some(js::coalesce(prop(ch, "ch", "id")?, None).unwrap_or(&Value::String(String::new())))));
             }
         }
         cursor = next_cursor(&resp);
@@ -418,11 +422,14 @@ mod tests {
         assert!(is_channel_id("C00000001") && is_channel_id("D12345678") && !is_channel_id("C0000001") && !is_channel_id("c00000001") && !is_channel_id("C0000000a"));
         assert!(is_user_id("U0000001") && is_user_id("W1234567") && is_user_id("U000001") && !is_user_id("U00001") && !is_user_id("u0000001"));
         assert_eq!(norm_name("Deploy-Bot_ x\u{3000}\u{feff}Y").ok(), Some("deploybotxy".into()));
-        assert!(norm_name("Σ").is_err());
+        assert_eq!(norm_name("ΟΔΟΣ Σ").ok(), Some("οδοςσ".into()));
         let greek = norm_value(Some(&Value::String("ΣΤΑΘΗΣ Π.".into()))).ok().unwrap();
         assert_eq!(same(&greek, "alice").ok(), Some(false));
-        assert!(same(&greek, "σταθησπ.").is_err());
-        assert!(norm_value(Some(&Value::from(5))).is_err());
+        assert_eq!(same(&greek, "σταθηςπ.").ok(), Some(true));
+        assert_eq!(norm_value(Some(&Value::from(5))).err().map(|e| e.message()), Some("s.toLowerCase is not a function. (In 's.toLowerCase()', 's.toLowerCase' is undefined)".into()));
+        assert_eq!(prop(&Value::Null, "ch", "name").err().map(|e| e.message()), Some("null is not an object (evaluating 'ch.name')".into()));
+        assert_eq!(elements(Some(&Value::from("a😀"))).ok().unwrap().len(), 2);
+        assert_eq!(elements(Some(&serde_json::json!({}))).err().map(|e| e.message()), Some("{} is not iterable".into()));
     }
 
     #[test]

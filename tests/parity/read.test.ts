@@ -10,8 +10,8 @@
 // (history, replies, every page of a thread).
 import { expect } from "../harness.ts";
 import {
-  AUTH, DEPLOY_MATCHES, PROFILES_FILE, USERS, all, exits, handedBack, has, nativeWithRoot, onATerminal, parity, user,
-  type Case, type InlineFixtures, type Outcome, type Route,
+  AUTH, DEPLOY_MATCHES, PROFILES_FILE, USERS, all, answers, exits, has, native, nativeWithRoot, onATerminal, parity, user,
+  type Case, type InlineFixtures, type Outcome,
 } from "./runner.ts";
 
 /** The mock's key for a GET fixture with these params (tests/mock.ts). */
@@ -379,7 +379,11 @@ const DUMP_CASES: Case[] = [
   { name: "dump: TZ=America/New_York", args: ["dump"], env: { TZ: "America/New_York" }, fixtures: DUMP },
   { name: "dump: TZ=Asia/Kolkata", args: ["dump"], env: { TZ: "Asia/Kolkata" }, fixtures: DUMP },
   { name: "dump: TZ unset (the system's zone)", args: ["dump"], env: { TZ: null }, fixtures: DUMP },
-  { name: "dump: TZ in POSIX form, America/New_York to bun's own ICU", args: ["dump"], env: { TZ: "EST5EDT" }, fixtures: DUMP, handback: { darwin: "Apple's ICU knows no EST5EDT" } },
+  { name: "dump: TZ in POSIX form, America/New_York to bun's own ICU (UTC to Apple's, which knows no EST5EDT)", args: ["dump"], env: { TZ: "EST5EDT" }, fixtures: DUMP },
+  { name: "dump: TZ naming no zone is UTC", args: ["dump"], env: { TZ: "Foo/Bar" }, fixtures: DUMP },
+  { name: "dump: a message from before 1970", args: ["dump", "-d", "30000"], fixtures: { ...DUMP, [hist("C00000002", "200")]: { ok: true, messages: [{ ts: "-86400.000000", text: "old" }] } } },
+  { name: "dump: TZ with a leading colon", args: ["dump"], env: { TZ: ":America/New_York" }, fixtures: DUMP },
+  { name: "dump: TZ from a dotenv file is never set", args: ["dump"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=UTC\n" }, fixtures: DUMP },
   { name: "dump -w: no cookie is passed", args: ["dump", "-w", "acme-alice", "-d", "1"], env: { SLACK_TOKEN: null }, files: PROFILES_FILE, fixtures: DUMP, check: (o) => expect(o.requests[0]?.cookie).toBeNull() },
   { name: "dump: xoxc- with SLACK_COOKIE", args: ["dump", "-d", "1"], env: { SLACK_TOKEN: "xoxc-session", SLACK_COOKIE: "xoxd-env" }, fixtures: DUMP },
   { name: "dump: no token", args: ["dump"], env: { SLACK_TOKEN: null }, check: all(exits(1), has("stderr", "No Slack token found"), noRequests) },
@@ -401,32 +405,62 @@ const WHO: Case[] = [
   { name: "@who: an unknown identity, before anything else", args: ["@nobody", "msgs"], files: ID_FILES, check: all(exits(2), noRequests) },
 ];
 
-// ─────────────────────────────── hand-back ───────────────────────────────
+// ─────────────────────────────── values given twice ───────────────────────────────
 
-const HANDED_BACK: Route[] = [
-  // Values given twice: the TypeScript gets an array.
-  ...[
-    ["read", "#general", "-n", "1", "-n", "2"], ["read", "#general", "--format", "text", "--format", "jsonl"],
-    ["thread", "C00000001", ROOT, "--since", "1", "--since", "2"], ["thread", "C00000001", ROOT, "--format", "jsonl", "--format", "tsv"],
-    ["dump", "-d", "1", "-d", "2"], ["dump", "-f", "a", "-f", "b"], ["dump", "-l", "1", "--limit", "2"],
-  ].map((args) => ({ name: `hand-back: ${args.join(" ")}`, args })),
-  // A lower case this binary is not sure of, before any request.
-  { name: "hand-back: dump -f with a capital sigma", args: ["dump", "-f", "Σ"] },
-  // What only the TypeScript's runtime can say.
-  { name: "hand-back: read, an `updated` that is not a number", args: ["read"], fixtures: { [ALL_TYPES]: page("channels", [{ id: "C1", is_member: true, updated: "soon" }, { id: "C2", is_member: true }]) }, requests: "some" },
-  { name: "hand-back: dump, an `updated` that is not a number", args: ["dump"], fixtures: { [ALL_TYPES]: page("channels", [{ id: "C1", is_member: true, updated: "soon" }, { id: "C2", is_member: true }]) }, requests: "some" },
-  { name: "hand-back: read, a mention id a RegExp cannot hold", args: ["read", "C00000001"], fixtures: { "conversations.history": { ok: true, messages: [{ text: "<@U1234567(8>" }] } }, requests: "some" },
-  { name: "hand-back: read (overview), a mention id a RegExp cannot hold", args: ["read"], fixtures: { ...OVERVIEW, [hist("C00000001", "5")]: { ok: true, messages: [{ user: "U00000001", text: "hi <@U1234567.8>" }] } }, requests: "some" },
-  { name: "hand-back: dump, a mention id a RegExp cannot hold", args: ["dump"], fixtures: { ...DUMP, [hist("C00000002", "200")]: { ok: true, messages: [{ ts: ago(HOUR), text: "<@U1234567+8>" }] } }, requests: "some" },
-  { name: "hand-back: read, a lone surrogate", args: ["read", "C00000001", "--json"], fixtures: { "conversations.history": { __raw: String.raw`{"ok":true,"messages":[{"text":"\ud800"}]}` } }, requests: "some" },
-  { name: "hand-back: thread --format tsv, a lone surrogate on page 2", args: [...T, "--format", "tsv"], fixtures: { ...THREAD_WORLD, [repl("C00000001", ROOT, "200", "page2")]: { __raw: String.raw`{"ok":true,"messages":[{"ts":"\ud800"}]}` } }, requests: "some" },
-  { name: "hand-back: dump, a message from before 1970", args: ["dump", "-d", "30000"], fixtures: { ...DUMP, [hist("C00000002", "200")]: { ok: true, messages: [{ ts: "-86400.000000", text: "old" }] } }, requests: "some" },
-  // The local clock bun would read otherwise.
-  { name: "hand-back: dump, TZ in POSIX form", args: ["dump"], env: { TZ: "EST5EDT" }, skip: { linux: "native: bun's ICU takes EST5EDT for America/New_York (a case of its own)", win32: "native: bun's ICU takes EST5EDT for America/New_York (a case of its own)" } },
-  { name: "hand-back: dump, TZ from a dotenv file", args: ["dump"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=UTC\n" } },
-  { name: "hand-back: read, SLACK_HUB_NO_NATIVE=1", args: ["read", "#general"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-  { name: "hand-back: dump, SLACK_HUB_NO_NATIVE=1", args: ["dump"], env: { SLACK_HUB_NO_NATIVE: "1" } },
-  { name: "hand-back: thread --json, SLACK_HUB_NO_NATIVE=1", args: [...T, "--json"], env: { SLACK_HUB_NO_NATIVE: "1" } },
+// Values given twice: the TypeScript carries on with the array yargs makes.
+// A limit is written as `String()` writes it ("1,2"), a format array is no
+// format it knows (text), a filter or --since array fails at the first
+// string method called on it, in JavaScriptCore's words.
+const TWICE: Case[] = [
+  { name: "twice: read #general -n 1 -n 2", args: ["read", "#general", "-n", "1", "-n", "2"], fixtures: WORLD, check: histParams("C00000001", "1,2") },
+  { name: "twice: read #general --format text --format jsonl", args: ["read", "#general", "--format", "text", "--format", "jsonl"], fixtures: WORLD },
+  { name: "twice: read <thread alias> -n 1 -n 2", args: ["read", "standup", "-n", "1", "-n", "2"], files: SCOPE, fixtures: WORLD },
+  { name: "twice: thread --since 1 --since 2", args: [...T, "--since", "1", "--since", "2"], fixtures: THREAD_WORLD, check: exits(1) },
+  { name: "twice: thread --since <ISO> --since x", args: [...T, "--since", "2026-05-11T06:01:04.000100", "--since", "x"], fixtures: THREAD_WORLD, check: exits(1) },
+  { name: "twice: thread --format jsonl --format tsv", args: [...T, "--format", "jsonl", "--format", "tsv"], fixtures: THREAD_WORLD },
+  { name: "twice: thread -n 1 -n 2", args: [...T, "-n", "1", "-n", "2"], fixtures: { ...THREAD_WORLD, [repl("C00000001", ROOT, "1,2")]: { ok: true, messages: [PARENT, R1] } } },
+  { name: "twice: dump -d 1 -d 2", args: ["dump", "-d", "1", "-d", "2"], fixtures: DUMP, check: has("stderr", "(cutoff: 1,2d)") },
+  { name: "twice: dump -f a -f b", args: ["dump", "-f", "a", "-f", "b"], fixtures: DUMP, check: exits(1) },
+  { name: "twice: dump -f a -f b, no channel to filter", args: ["dump", "-f", "a", "-f", "b"], fixtures: { [ALL_TYPES]: page("channels", [{ id: "D00000001", is_im: true, is_member: true }]) }, check: exits(0) },
+  { name: "twice: dump -l 1 --limit 2", args: ["dump", "-l", "1", "--limit", "2"], fixtures: { ...DUMP, ...dumpHistory("1,2") } },
+];
+
+// Shapes the TypeScript's runtime settles: an `updated` that is not a number
+// makes the comparator say NaN, and the order is JavaScriptCore's sort's
+// (seven conversations or fewer, which this binary sorts as JSC does); a
+// message from before 1970 is still a local date.
+const ODD_UPDATED = [
+  { id: "C00000001", name: "a", is_member: true, updated: 1 },
+  { id: "C00000002", name: "b", is_member: true, updated: "soon" },
+  { id: "C00000003", name: "c", is_member: true, updated: 3 },
+  { id: "C00000004", name: "d", is_member: true, updated: 2 },
+  { id: "C00000005", name: "e", is_member: true, updated: 5 },
+  { id: "C00000006", name: "f", is_member: true },
+  { id: "C00000007", name: "g", is_member: true, updated: 4 },
+];
+const SHAPES: Case[] = [
+  {
+    name: "read, an `updated` that is not a number", args: ["read"],
+    fixtures: { ...USERS, [ALL_TYPES]: page("channels", ODD_UPDATED), ...Object.assign({}, ...ODD_UPDATED.map((c) => recent(c.id, [{ user: "U00000001", ts: "1.0", text: `in ${c.name}` }]))) },
+  },
+  {
+    name: "dump, an `updated` that is not a number", args: ["dump"],
+    fixtures: { ...USERS, [ALL_TYPES]: page("channels", ODD_UPDATED), ...Object.assign({}, ...ODD_UPDATED.map((c) => ({ [hist(c.id, "200")]: { ok: true, messages: [{ user: "U00000001", ts: ago(HOUR), text: `in ${c.name}` }] } }))) },
+  },
+  { name: "dump, a message from before 1970", args: ["dump", "-d", "30000"], fixtures: { ...DUMP, [hist("C00000002", "200")]: { ok: true, messages: [{ ts: "-86400.000000", text: "old" }] } } },
+  { name: "dump, a message from 1965 in New York", args: ["dump", "-d", "30000"], env: { TZ: "America/New_York" }, fixtures: { ...DUMP, [hist("C00000002", "200")]: { ok: true, messages: [{ ts: "-157766400.000000", text: "old" }] } } },
+];
+
+
+// What JavaScript itself decides: a capital sigma's lower case, the RegExp a
+// mention id makes, JSON with a lone surrogate (printed as text: U+FFFD).
+const RUNTIME: Case[] = [
+  { name: "runtime: dump -f with a capital sigma", args: ["dump", "-f", "Σ"] },
+  { name: "runtime: read, a mention id a RegExp cannot hold", args: ["read", "C00000001"], fixtures: { "conversations.history": { ok: true, messages: [{ text: "<@U1234567(8>" }] } } },
+  { name: "runtime: read (overview), a mention id a RegExp cannot hold", args: ["read"], fixtures: { ...OVERVIEW, [hist("C00000001", "5")]: { ok: true, messages: [{ user: "U00000001", text: "hi <@U1234567.8>" }] } } },
+  { name: "runtime: dump, a mention id a RegExp cannot hold", args: ["dump"], fixtures: { ...DUMP, [hist("C00000002", "200")]: { ok: true, messages: [{ ts: ago(HOUR), text: "<@U1234567+8>" }] } } },
+  { name: "runtime: read, a lone surrogate", args: ["read", "C00000001", "--json"], fixtures: { "conversations.history": { __raw: String.raw`{"ok":true,"messages":[{"text":"\ud800"}]}` } } },
+  { name: "runtime: thread --format tsv, a lone surrogate on page 2", args: [...T, "--format", "tsv"], fixtures: { ...THREAD_WORLD, [repl("C00000001", ROOT, "200", "page2")]: { __raw: String.raw`{"ok":true,"messages":[{"ts":"\ud800"}]}` } } },
 ];
 
 // ─────────────────────────────── terminals, installs ───────────────────────────────
@@ -452,6 +486,18 @@ parity("parity: read, the overview", OVERVIEW_CASES);
 parity("parity: thread in every format", THREAD_FORMATS);
 parity("parity: dump", DUMP_CASES);
 parity("parity: read/thread/dump with @who", WHO);
-handedBack("parity: read/thread/dump shapes handed back", HANDED_BACK);
+parity("parity: read/thread/dump, what JavaScript itself decides", RUNTIME.filter((c) => c.name !== "runtime: read, a lone surrogate"));
+// JSON.stringify writes a lone surrogate as the escape `\ud800`; the binary
+// has read it as U+FFFD, and writes that character.
+native("native: read/thread/dump, JSON serde_json alone does not read", RUNTIME.filter((c) => c.name === "runtime: read, a lone surrogate").map((c) => ({
+  ...c, expect: answers({ stdout: '{"ts":null,"user":null,"username":null,"bot_id":null,"thread_ts":null,"text":"\ufffd"}\n', exit: 0 }),
+})));
+parity("parity: read/thread/dump, values given twice", TWICE);
+parity("parity: read/thread/dump, shapes the runtime settles", SHAPES);
 onATerminal("parity: read/dump on a terminal", TERMINAL);
 nativeWithRoot("parity: read/thread/dump installed from npm", INSTALLED);
+
+// bun has `"TZ" in process.env` always, so the CLI's own dotenv files never set it.
+parity("parity: a TZ in the CLI's dotenv files is never set", [
+  { name: "dump, TZ from a dotenv file", args: ["dump"], env: { TZ: null }, files: { ".config/slack-cli/.env": "TZ=UTC\n" } },
+]);

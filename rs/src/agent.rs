@@ -20,39 +20,40 @@ const STATUS: &str = "agents.sessions.setStatus";
 const RENAME: &str = "agents.sessions.rename";
 /// agentPost's `AbortSignal.timeout(10_000)`.
 const LIMIT_MS: u64 = 10_000;
+/// `ENOEXEC`: a file that may be run but is no program (a script without `#!`).
+const ENOEXEC: i32 = 8;
 
-/// What ends the handler: a thrown error (its message, exit 1), or the
-/// JavaScript's turn.
+/// What ends the handler: a thrown error (its message, exit 1).
 enum Stop {
-    HandBack,
     Error(String),
 }
 
 impl From<api::Fail> for Stop {
     fn from(f: api::Fail) -> Stop {
-        match f {
-            api::Fail::HandBack => Stop::HandBack,
-            e => Stop::Error(e.message()),
-        }
+        Stop::Error(f.message())
     }
 }
 
 fn finish(r: Result<i32, Stop>) -> ! {
     match r {
         Ok(code) => out::exit(code),
-        Err(Stop::HandBack) => out::hand_back(),
         Err(Stop::Error(m)) => cli::fail(&m),
     }
 }
 
-/// ts/agent.ts validateTitle.
-fn validate_title(title: Option<&str>) -> Result<(), Stop> {
-    if let Some(t) = title {
-        if js::trim(t).is_empty() || t.chars().count() > 200 {
-            return Err(Stop::Error("--title must contain 1–200 characters.".into()));
+/// ts/agent.ts validateTitle: the title, when there is one. Given twice it
+/// is an array, which has no `trim`.
+fn validate_title(title: Option<&Value>) -> Result<Option<String>, Stop> {
+    match title {
+        None => Ok(None),
+        Some(Value::String(t)) => {
+            if js::trim(t).is_empty() || t.chars().count() > 200 {
+                return Err(Stop::Error("--title must contain 1–200 characters.".into()));
+            }
+            Ok(Some(t.clone()))
         }
+        Some(_) => Err(Stop::Error("title.trim is not a function. (In 'title.trim()', 'title.trim' is undefined)".into())),
     }
-    Ok(())
 }
 
 /// ts/agent.ts botToken.
@@ -75,11 +76,7 @@ fn bot_token(ready: &Ready, env_name: Option<&str>) -> Result<String, Stop> {
 
 /// ts/agent.ts threadTarget: `{ channel_id, thread_ts }`.
 fn thread_target(ready: &Ready, api: &Api, token: &str, t: &str) -> Result<Value, Stop> {
-    let r = match target::parse_target_thread(&ready.cfg, t, true) {
-        Err(_) => return Err(Stop::HandBack),
-        Ok(Err(e)) => return Err(Stop::Error(e)),
-        Ok(Ok(r)) => r,
-    };
+    let r = target::parse_target_thread(&ready.cfg, t, true).map_err(Stop::Error)?;
     let Some(ts) = r.ts.filter(|ts| target::is_slack_ts(ts)) else {
         return Err(Stop::Error("Target must include a thread root: C00000001:1700000000.000100, #channel:ts, or a message permalink.".into()));
     };
@@ -97,31 +94,35 @@ fn with(thread: &Value, key: &str, value: &str) -> Value {
 }
 
 fn set_status(api: &Api, token: &str, thread: &Value, status: &str) -> Result<Value, api::Fail> {
-    out::commit_write(STATUS);
     api.post_within(token, STATUS, &with(thread, "status", status), LIMIT_MS)
 }
 
 fn rename(api: &Api, token: &str, thread: &Value, title: &str) -> Result<Value, api::Fail> {
-    out::commit_write(RENAME);
     api.post_within(token, RENAME, &with(thread, "title", title), LIMIT_MS)
 }
 
-/// The options both subcommands take: `--title` and `--bot-token-env`
-/// (`None`: given twice, which only the JavaScript answers).
-fn common(argv: &Argv) -> Option<(Option<String>, Option<String>)> {
-    Some((cli::opt_str(argv, "title")?, cli::opt_str(argv, "bot-token-env")?))
+/// The options both subcommands take: `--title` as given (an array when
+/// given twice) and `--bot-token-env` as its RegExp test reads it (`a,b`).
+fn common(argv: &Argv) -> (Option<Value>, Option<String>) {
+    let given = |k: &str| argv.get(k).filter(|v| !v.is_null()).cloned();
+    (given("title"), given("bot-token-env").map(|v| js::to_string(Some(&v))))
+}
+
+/// A positional as the handler passes it on.
+fn positional(argv: &Argv, key: &str) -> String {
+    js::to_string(argv.get(key))
 }
 
 /// `slack agent status <target> <status>`.
 pub fn status(ready: &Ready, argv: &Argv) -> ! {
-    let Some((title, env_name)) = common(argv) else { out::hand_back() };
-    let (Some(t), Some(status)) = (argv.str("target"), argv.str("status")) else { out::hand_back() };
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let (title, env_name) = common(argv);
+    let (t, status) = (positional(argv, "target"), positional(argv, "status"));
+    let api = Api::open(&ready.cfg);
     finish((|| {
-        validate_title(title.as_deref())?;
+        let title = validate_title(title.as_ref())?;
         let token = bot_token(ready, env_name.as_deref())?;
-        let thread = thread_target(ready, &api, &token, t)?;
-        set_status(&api, &token, &thread, status)?;
+        let thread = thread_target(ready, &api, &token, &t)?;
+        set_status(&api, &token, &thread, &status)?;
         if let Some(title) = &title {
             rename(&api, &token, &thread, title)?;
         }
@@ -131,23 +132,25 @@ pub fn status(ready: &Ready, argv: &Argv) -> ! {
 
 /// The command after the first `--` of the command line, as
 /// `process.argv.slice(process.argv.indexOf("--") + 1)` takes it.
-fn command_line() -> Option<Vec<String>> {
-    let args = std::env::args_os().skip(1).map(|a| a.into_string()).collect::<Result<Vec<String>, _>>().ok()?;
+/// An argument that is not UTF-8 reaches it with U+FFFD, as bun decodes it.
+fn command_line() -> Vec<String> {
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     // bun drops a `--` right after the script: process.argv never has it.
     let args = if args.first().is_some_and(|a| a == "--") { &args[1..] } else { &args[..] };
-    Some(args.iter().position(|a| a == "--").map_or_else(Vec::new, |i| args[i + 1..].to_vec()))
+    args.iter().position(|a| a == "--").map_or_else(Vec::new, |i| args[i + 1..].to_vec())
 }
 
 /// `slack agent run <target> -- <command…>`.
 pub fn run(ready: &Ready, argv: &Argv) -> ! {
-    let Some((title, env_name)) = common(argv) else { out::hand_back() };
-    let Some(t) = argv.str("target") else { out::hand_back() };
-    let Some(every) = argv.get("every").and_then(Value::as_f64) else { out::hand_back() };
+    let (title, env_name) = common(argv);
+    let t = positional(argv, "target");
+    // `Number(argv.every)`: NaN for an array (the option given twice).
+    let every = js::to_number(argv.get("every"));
     let close = cli::flag(argv, "close");
-    let Some(command) = command_line() else { out::hand_back() };
-    let Ok(api) = Api::new(&ready.cfg) else { out::hand_back() };
+    let command = command_line();
+    let api = Api::open(&ready.cfg);
     finish((|| {
-        validate_title(title.as_deref())?;
+        let title = validate_title(title.as_ref())?;
         if !every.is_finite() || every <= 0.0 || every >= 3600.0 {
             return Err(Stop::Error("--every must be greater than 0 and less than 3600 seconds.".into()));
         }
@@ -155,7 +158,7 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
             return Err(Stop::Error("agent run requires -- <command...>".into()));
         }
         let token = bot_token(ready, env_name.as_deref())?;
-        let thread = thread_target(ready, &api, &token, t)?;
+        let thread = thread_target(ready, &api, &token, &t)?;
         Ok(run_agent(&api, &token, &thread, &command, every, title.as_deref(), close))
     })())
 }
@@ -163,16 +166,14 @@ pub fn run(ready: &Ready, argv: &Argv) -> ! {
 /// `console.error(`agent: ${context}: …`)`: an Error's message, else
 /// "request failed".
 fn report(context: &str, e: &api::Fail) {
-    match e {
-        api::Fail::HandBack => out::err(&format!("agent: {context}: {}", out::write_failed(STATUS))),
-        e => out::err(&format!("agent: {context}: {}", e.message())),
-    }
+    out::err(&format!("agent: {context}: {}", e.message()))
 }
 
 #[cfg(unix)]
 mod child {
     //! The command, spawned as `spawn(cmd, args, { stdio: "inherit" })`
     //! spawns it, watched from a thread that rings the bell when it ends.
+    use crate::config::Config;
     use crate::realtime;
     use std::os::unix::process::ExitStatusExt;
     use std::sync::atomic::{AtomicI32, Ordering};
@@ -190,8 +191,11 @@ mod child {
     /// The running command's pid (0: none), for `pass_on`.
     static RUNNING: AtomicI32 = AtomicI32::new(0);
 
-    pub fn spawn(cmd: &[String]) -> Option<Child> {
-        let mut c = std::process::Command::new(&cmd[0]).args(&cmd[1..]).spawn().ok()?;
+    pub fn spawn(cfg: &Config, cmd: &[String]) -> std::io::Result<Child> {
+        // `process.env`: the .env files' values and the identity's token,
+        // not what this process was started with. A bare name is looked up
+        // in that PATH, as std does for an environment given.
+        let mut c = std::process::Command::new(&cmd[0]).args(&cmd[1..]).env_clear().envs(cfg.child_vars()).spawn()?;
         let pid = c.id() as i32;
         let done = Arc::new(Mutex::new(None));
         let d = done.clone();
@@ -203,7 +207,7 @@ mod child {
             *d.lock().unwrap_or_else(|p| p.into_inner()) = Some(code);
             realtime::ring();
         });
-        Some(Child { pid, done })
+        Ok(Child { pid, done })
     }
 
     impl Child {
@@ -244,6 +248,7 @@ mod child {
     //! spawns it, watched from a thread that rings the bell when it ends.
     //! Windows has no signals to send it: `child.kill(sig)` is libuv's
     //! TerminateProcess (exit code 1) for any of them, and so is `kill`.
+    use crate::config::Config;
     use crate::realtime::{self, win32};
     use std::os::windows::io::AsRawHandle;
     use std::path::{Path, PathBuf};
@@ -298,10 +303,10 @@ mod child {
         path.to_str()?.split(';').filter(|d| !d.is_empty()).find_map(|d| find(Path::new(d).join(bin)))
     }
 
-    pub fn spawn(cmd: &[String]) -> Option<Child> {
+    pub fn spawn(cfg: &Config, cmd: &[String]) -> std::io::Result<Child> {
         // std runs a .cmd or .bat through cmd.exe, its arguments escaped (or refused).
         let program = which(&cmd[0]).map_or_else(|| cmd[0].clone().into(), PathBuf::into_os_string);
-        let c = std::process::Command::new(program).args(&cmd[1..]).spawn().ok()?;
+        let c = std::process::Command::new(program).args(&cmd[1..]).env_clear().envs(cfg.child_vars()).spawn()?;
         let handle = c.as_raw_handle() as usize;
         let proc: Proc = Arc::new(Mutex::new(c));
         let done = Arc::new(Mutex::new(None));
@@ -321,7 +326,7 @@ mod child {
             *lock(&d) = Some(code);
             realtime::ring();
         });
-        Some(Child { proc, done })
+        Ok(Child { proc, done })
     }
 
     impl Child {
@@ -382,12 +387,16 @@ fn run_agent(api: &Api, token: &str, thread: &Value, command: &[String], every: 
     })();
     match started {
         Err(e) => report("could not start agent session", &e),
-        Ok(()) if realtime::stopped().is_none() => match child::spawn(command) {
-            None => {
+        Ok(()) if realtime::stopped().is_none() => match child::spawn(api.cfg(), command) {
+            // `spawn` throws there and then, before there is a child.
+            Err(e) if e.raw_os_error() == Some(ENOEXEC) => {
+                out::err(&format!("agent: could not start agent session: ENOEXEC: unknown error, posix_spawn '{}'", command[0]));
+            }
+            Err(_) => {
                 out::err("agent: could not start command");
                 code = 127;
             }
-            Some(c) => {
+            Ok(c) => {
                 c.adopt();
                 // A signal that came while it started found no child to pass it to.
                 if let Some(sig) = realtime::stopped() {

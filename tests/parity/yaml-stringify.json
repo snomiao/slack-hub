@@ -48633,6 +48633,646 @@
   {
    "doc": "- a\n - b\n",
    "yaml": "- a - b"
+  },
+  {
+   "doc": "a: &x [1, 2]\nb: *x\nc: *x\n",
+   "yaml": "a: \n  &a\n  - 1\n  - 2\nb: \n  *a\nc: \n  *a"
+  },
+  {
+   "doc": "a: &x {k: v}\nb:\n  <<: *x\n  k: w\n",
+   "yaml": "a: \n  k: v\nb: \n  k: w"
+  },
+  {
+   "doc": "a: &x {k: v, j: 1}\nb:\n  j: 2\n  <<: *x\n",
+   "yaml": "a: \n  k: v\n  j: 1\nb: \n  j: 2\n  k: v"
+  },
+  {
+   "doc": "a: &x {k: 1}\nb: &y {k: 2, m: 3}\nc:\n  <<: [*x, *y]\n",
+   "yaml": "a: \n  k: 1\nb: \n  k: 2\n  m: 3\nc: \n  k: 1\n  m: 3"
+  },
+  {
+   "doc": "\"<<\": {a: 1}\nb: 2\n",
+   "yaml": "a: 1\nb: 2"
+  },
+  {
+   "doc": "a: &x 1\n*x : y\n",
+   "yaml": "\"1\": \"y\"\na: 1"
+  },
+  {
+   "doc": "&a a: &b b\n*b : *a\n",
+   "yaml": "a: b\nb: a"
+  },
+  {
+   "doc": "a: &x\n  - 1\nb: *x\n",
+   "yaml": "a: \n  &a\n  - 1\nb: \n  *a"
+  },
+  {
+   "doc": "a: &x\nb: *x\n",
+   "yaml": "a: null\nb: null"
+  },
+  {
+   "doc": "&x\na: 1\n",
+   "yaml": "a: 1"
+  },
+  {
+   "doc": "a: &x 1\na2: &x 2\nb: *x\n",
+   "yaml": "a: 1\na2: 2\nb: 2"
+  },
+  {
+   "doc": "a: !!str &x 1\nb: *x\n",
+   "yaml": "a: \"1\"\nb: \"1\""
+  },
+  {
+   "doc": "a: &x !!str 1\nb: *x\n",
+   "yaml": "a: \"1\"\nb: \"1\""
+  },
+  {
+   "doc": "- &x a\n- *x\n",
+   "yaml": "- a\n- a"
+  },
+  {
+   "doc": "a: &x [1]\nb: {<<: *x}\n",
+   "yaml": "a: \n  - 1\nb: \n  {}"
+  },
+  {
+   "doc": "base: &b\n  x: 1\nd:\n  <<: *b\n  <<: {y: 2}\n",
+   "yaml": "base: \n  x: 1\nd: \n  x: 1\n  \"y\": 2"
+  },
+  {
+   "doc": "a: &anchor-with.dots 1\nb: *anchor-with.dots\n",
+   "yaml": "a: 1\nb: 1"
+  },
+  {
+   "doc": "a: &x [*x]\n",
+   "yaml": "a: \n  &a\n  - *a"
+  },
+  {
+   "doc": "a: &x {k: *x}\n",
+   "yaml": "a: \n  &a\n  k: \n    *a"
+  },
+  {
+   "doc": "&x [*x, 1]\n",
+   "yaml": "&root\n- *root\n- 1"
+  },
+  {
+   "doc": "a: !!str 1\n",
+   "yaml": "a: \"1\""
+  },
+  {
+   "doc": "a: !!int \"1\"\n",
+   "yaml": "a: \"1\""
+  },
+  {
+   "doc": "a: !!int 1\n",
+   "yaml": "a: 1"
+  },
+  {
+   "doc": "a: !!float 1\n",
+   "yaml": "a: 1"
+  },
+  {
+   "doc": "a: !!bool true\n",
+   "yaml": "a: true"
+  },
+  {
+   "doc": "a: !!bool 1\n",
+   "yaml": "a: \"1\""
+  },
+  {
+   "doc": "a: !!null ~\n",
+   "yaml": "a: null"
+  },
+  {
+   "doc": "a: !!null x\n",
+   "yaml": "a: x"
+  },
+  {
+   "doc": "a: !!str\n",
+   "yaml": "a: \"\""
+  },
+  {
+   "doc": "a: !\n",
+   "yaml": "a: \"\""
+  },
+  {
+   "doc": "a: ! 1\n",
+   "yaml": "a: \"1\""
+  },
+  {
+   "doc": "a: !custom x\n",
+   "yaml": "a: x"
+  },
+  {
+   "doc": "a: !<tag:yaml.org,2002:str> 1\n",
+   "yaml": "a: \"1\""
+  },
+  {
+   "doc": "a: !!str [1]\n",
+   "yaml": "a: \n  - 1"
+  },
+  {
+   "doc": "a: !!map {k: v}\n",
+   "yaml": "a: \n  k: v"
+  },
+  {
+   "doc": "%TAG !e! tag:example.com,2000:\n---\na: !e!x 1\n",
+   "yaml": "a: \"1\""
+  },
+  {
+   "doc": "a: !!str &x 1\n",
+   "yaml": "a: \"1\""
+  },
+  {
+   "doc": "! a: 1\n",
+   "yaml": "a: 1"
+  },
+  {
+   "doc": "!!str : x\n",
+   "yaml": "\"\": x"
+  },
+  {
+   "doc": "a: !!int 0x10\n",
+   "yaml": "a: 16"
+  },
+  {
+   "doc": "a: !!float .inf\n",
+   "yaml": "a: .inf"
+  },
+  {
+   "doc": "a: !!str true\n",
+   "yaml": "a: \"true\""
+  },
+  {
+   "doc": "a: !!str null\n",
+   "yaml": "a: \"null\""
+  },
+  {
+   "doc": "%YAML 1.2\n---\na: 1\n",
+   "yaml": "a: 1"
+  },
+  {
+   "doc": "%YAML 1.1\n---\na: 1\n",
+   "yaml": "a: 1"
+  },
+  {
+   "doc": "%FOO bar baz\n---\na: 1\n",
+   "yaml": "a: 1"
+  },
+  {
+   "doc": "a: 1\n...\n",
+   "yaml": "a: 1"
+  },
+  {
+   "doc": "a: 1\n...\n...\n",
+   "yaml": "a: 1"
+  },
+  {
+   "doc": "---\na: 1\n---\nb: 2\n",
+   "yaml": "- a: 1\n- b: 2"
+  },
+  {
+   "doc": "a: 1\n---\n",
+   "yaml": "- a: 1\n- null"
+  },
+  {
+   "doc": "--- |\n  x\n",
+   "yaml": "\"x\\n\""
+  },
+  {
+   "doc": "---\n---\n",
+   "yaml": "- null\n- null"
+  },
+  {
+   "doc": "--- 1\n--- 2\n",
+   "yaml": "- 1\n- 2"
+  },
+  {
+   "doc": "a: 1\n... # c\n---\nb: 2\n",
+   "yaml": "- a: 1\n- b: 2"
+  },
+  {
+   "doc": "...\n",
+   "yaml": "null"
+  },
+  {
+   "doc": "---\n- a\n",
+   "yaml": "- a"
+  },
+  {
+   "doc": "--- [a]\n",
+   "yaml": "- a"
+  },
+  {
+   "doc": "--- {a: 1}\n",
+   "yaml": "a: 1"
+  },
+  {
+   "doc": "--- \"x\"\n",
+   "yaml": "x"
+  },
+  {
+   "doc": "v: 0x10\n",
+   "yaml": "v: 16"
+  },
+  {
+   "doc": "v: -0x10\n",
+   "yaml": "v: -16"
+  },
+  {
+   "doc": "v: +0x10\n",
+   "yaml": "v: 16"
+  },
+  {
+   "doc": "v: 0X1F\n",
+   "yaml": "v: \"0X1F\""
+  },
+  {
+   "doc": "v: 0x1f\n",
+   "yaml": "v: 31"
+  },
+  {
+   "doc": "v: 0o17\n",
+   "yaml": "v: 15"
+  },
+  {
+   "doc": "v: 0O17\n",
+   "yaml": "v: \"0O17\""
+  },
+  {
+   "doc": "v: -0o17\n",
+   "yaml": "v: -15"
+  },
+  {
+   "doc": "v: 0o8\n",
+   "yaml": "v: \"0o8\""
+  },
+  {
+   "doc": "v: 0x\n",
+   "yaml": "v: 0x"
+  },
+  {
+   "doc": "v: 0xg\n",
+   "yaml": "v: 0xg"
+  },
+  {
+   "doc": "v: 0x7FFFFFFFFFFFFFFF\n",
+   "yaml": "v: 9223372036854776000"
+  },
+  {
+   "doc": "v: 0xFFFFFFFFFFFFFFFF\n",
+   "yaml": "v: 18446744073709552000"
+  },
+  {
+   "doc": "v: 0x10000000000000000\n",
+   "yaml": "v: \"0x10000000000000000\""
+  },
+  {
+   "doc": "v: 0o777777777777777777777777\n",
+   "yaml": "v: \"0o777777777777777777777777\""
+  },
+  {
+   "doc": "v: .inf\n",
+   "yaml": "v: .inf"
+  },
+  {
+   "doc": "v: .Inf\n",
+   "yaml": "v: .inf"
+  },
+  {
+   "doc": "v: .INF\n",
+   "yaml": "v: .inf"
+  },
+  {
+   "doc": "v: +.inf\n",
+   "yaml": "v: .inf"
+  },
+  {
+   "doc": "v: -.inf\n",
+   "yaml": "v: -.inf"
+  },
+  {
+   "doc": "v: -.Inf\n",
+   "yaml": "v: -.inf"
+  },
+  {
+   "doc": "v: .nan\n",
+   "yaml": "v: .nan"
+  },
+  {
+   "doc": "v: .NaN\n",
+   "yaml": "v: .nan"
+  },
+  {
+   "doc": "v: .NAN\n",
+   "yaml": "v: .nan"
+  },
+  {
+   "doc": "v: -.nan\n",
+   "yaml": "v: \"-.nan\""
+  },
+  {
+   "doc": "v: .inF\n",
+   "yaml": "v: .inF"
+  },
+  {
+   "doc": "v: 1234567890123456\n",
+   "yaml": "v: 1234567890123456"
+  },
+  {
+   "doc": "v: 9007199254740993\n",
+   "yaml": "v: 9007199254740992"
+  },
+  {
+   "doc": "v: 12345678901234567890\n",
+   "yaml": "v: 12345678901234567000"
+  },
+  {
+   "doc": "v: 1e400\n",
+   "yaml": "v: .inf"
+  },
+  {
+   "doc": "v: -1e400\n",
+   "yaml": "v: -.inf"
+  },
+  {
+   "doc": "v: 1e201\n",
+   "yaml": "v: 1e+201"
+  },
+  {
+   "doc": "v: 1.7976931348623157e309\n",
+   "yaml": "v: .inf"
+  },
+  {
+   "doc": "v: 1700000000.123456\n",
+   "yaml": "v: 1700000000.123456"
+  },
+  {
+   "doc": "v: 0.1e-400\n",
+   "yaml": "v: 0"
+  },
+  {
+   "doc": "v: 1e-400\n",
+   "yaml": "v: 0"
+  },
+  {
+   "doc": "v: +.5\n",
+   "yaml": "v: 0.5"
+  },
+  {
+   "doc": "v: -.5e1\n",
+   "yaml": "v: -5"
+  },
+  {
+   "doc": "v: 1e+\n",
+   "yaml": "v: \"1e+\""
+  },
+  {
+   "doc": "v: 1.5.5\n",
+   "yaml": "v: 1.5.5"
+  },
+  {
+   "doc": "v: 1e5e5\n",
+   "yaml": "v: 1e5e5"
+  },
+  {
+   "doc": "v: 0b101\n",
+   "yaml": "v: 0b101"
+  },
+  {
+   "doc": "v: 0e\n",
+   "yaml": "v: \"0e\""
+  },
+  {
+   "doc": "v: +\n",
+   "yaml": "v: +"
+  },
+  {
+   "doc": "v: -x\n",
+   "yaml": "v: \"-x\""
+  },
+  {
+   "doc": "v: +x\n",
+   "yaml": "v: +x"
+  },
+  {
+   "doc": "v: 1-1\n",
+   "yaml": "v: \"1-1\""
+  },
+  {
+   "doc": "v: 1+1\n",
+   "yaml": "v: \"1+1\""
+  },
+  {
+   "doc": "v: 0x1.5\n",
+   "yaml": "v: 0x1.5"
+  },
+  {
+   "doc": "v: 1abc\n",
+   "yaml": "v: 1abc"
+  },
+  {
+   "doc": "v: 12e3x\n",
+   "yaml": "v: 12e3x"
+  },
+  {
+   "doc": "[0x10, .inf, -0o7]\n",
+   "yaml": "- 16\n- .inf\n- -7"
+  },
+  {
+   "doc": "{a: .nan}\n",
+   "yaml": "a: .nan"
+  },
+  {
+   "doc": "0x10: hex key\n.inf: inf key\n-0: neg zero\n1e3: e key\n",
+   "yaml": "\"0\": neg zero\n\"16\": hex key\n\"1000\": e key\nInfinity: inf key"
+  },
+  {
+   "doc": "g: [\n  a,\n  b\n]\n",
+   "yaml": "g: \n  - a\n  - b"
+  },
+  {
+   "doc": "h: {\n  x: 1, # c\n  y: 2\n}\n",
+   "yaml": "h: \n  x: 1\n  \"y\": 2"
+  },
+  {
+   "doc": "a: [x, # c\n  y]\n",
+   "yaml": "a: \n  - x\n  - \"y\""
+  },
+  {
+   "doc": "a: [\n  x,   # c\n  y\n]\n",
+   "yaml": "a: \n  - x\n  - \"y\""
+  },
+  {
+   "doc": "[\na]\n",
+   "yaml": "- a"
+  },
+  {
+   "doc": "{\na: 1}\n",
+   "yaml": "a: 1"
+  },
+  {
+   "doc": "a: [b,\n  c]\nd: e\n",
+   "yaml": "a: \n  - b\n  - c\nd: e"
+  },
+  {
+   "doc": "a:\n  - [b,\n    c]\n",
+   "yaml": "a: \n  - - b\n    - c"
+  },
+  {
+   "doc": "a: x\t\nb:\ty\n",
+   "yaml": "a: x\nb: \"y\""
+  },
+  {
+   "doc": "a:\tb\n",
+   "yaml": "a: b"
+  },
+  {
+   "doc": "a: [\tx]\n",
+   "yaml": "a: \n  - x"
+  },
+  {
+   "doc": "- \ta\n",
+   "yaml": "- a"
+  },
+  {
+   "doc": "a: |\n",
+   "yaml": "a: \"\""
+  },
+  {
+   "doc": "a: >-\n\nb: 1\n",
+   "yaml": "a: \"\"\nb: 1"
+  },
+  {
+   "doc": "a: |+\n",
+   "yaml": "a: \"\""
+  },
+  {
+   "doc": "a: >\n\n\n",
+   "yaml": "a: \"\""
+  },
+  {
+   "doc": "a: |\nb: 1\n",
+   "yaml": "a: \"\"\nb: 1"
+  },
+  {
+   "doc": "a: |2\n  x\n",
+   "yaml": "a: \"x\\n\""
+  },
+  {
+   "doc": "a: |1\n x\n",
+   "yaml": "a: \"x\\n\""
+  },
+  {
+   "doc": "a: |-2\n   x\n",
+   "yaml": "a: \" x\""
+  },
+  {
+   "doc": "a: \"x\r\n  y\"\n",
+   "yaml": "a: \"x\\ny\""
+  },
+  {
+   "doc": "a: 'x\r\n  y'\n",
+   "yaml": "a: \"x\\ny\""
+  },
+  {
+   "doc": "a: x\r\n  y\r\n",
+   "yaml": "a: x y"
+  },
+  {
+   "doc": "[a]: b\n",
+   "yaml": "a: b"
+  },
+  {
+   "doc": "{a: 1}: b\n",
+   "yaml": "\"[object Object]\": b"
+  },
+  {
+   "doc": "[a, b]: c\n",
+   "yaml": "\"a,b\": c"
+  },
+  {
+   "doc": "[1, [2, 3]]: x\n",
+   "yaml": "\"1,2,3\": x"
+  },
+  {
+   "doc": "{}: x\n",
+   "yaml": "\"[object Object]\": x"
+  },
+  {
+   "doc": "[]: x\n",
+   "yaml": "\"\": x"
+  },
+  {
+   "doc": "? [a, b]\n: c\n",
+   "yaml": "\"a,b\": c"
+  },
+  {
+   "doc": "? {a: 1}\n: c\n",
+   "yaml": "\"[object Object]\": c"
+  },
+  {
+   "doc": ": x\n",
+   "yaml": "\"null\": x"
+  },
+  {
+   "doc": "? a\n",
+   "yaml": "a: null"
+  },
+  {
+   "doc": "? \n: x\n",
+   "yaml": "\"null\": x"
+  },
+  {
+   "doc": "[a]: 1\n[a]: 2\n",
+   "yaml": "a: 2"
+  },
+  {
+   "doc": "a: [b: c]\n",
+   "yaml": "a: \n  - b: c"
+  },
+  {
+   "doc": "a: \u0001\n",
+   "yaml": "a: \"\\x01\""
+  },
+  {
+   "doc": "a: x y\n",
+   "yaml": "a: \"x\\Ly\""
+  },
+  {
+   "doc": "a: ﻿\n",
+   "yaml": "a: ﻿"
+  },
+  {
+   "doc": "a: 1\rb: 2\n",
+   "yaml": "a: 1\nb: 2"
+  },
+  {
+   "doc": "a: \n",
+   "yaml": "a: \"\\N\""
+  },
+  {
+   "doc": "a: é\n",
+   "yaml": "a: é"
+  },
+  {
+   "doc": "é: ü\n",
+   "yaml": "é: ü"
+  },
+  {
+   "doc": "a: \"\\x80\"\n",
+   "yaml": "a: "
+  },
+  {
+   "doc": "a: \"\\ud83d\\ude00\"\n",
+   "yaml": "a: 😀"
+  },
+  {
+   "doc": "a: \"\\U0010ffff\"\n",
+   "yaml": "a: 􏿿"
+  },
+  {
+   "doc": "a: x\n",
+   "yaml": "a: \"x\\x7f\""
   }
  ]
 }

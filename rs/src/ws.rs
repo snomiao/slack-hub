@@ -9,6 +9,7 @@
 //! One thread drives a socket: `read` waits at most the time given, so the
 //! caller can keep timers (pings, acks, idleness) between reads.
 
+use crate::config::Env;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
@@ -100,25 +101,18 @@ fn random<const N: usize>() -> [u8; N] {
     b
 }
 
-fn tls(host: &str, tcp: TcpStream) -> Option<Box<dyn Stream>> {
-    use std::sync::Arc;
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let verifier = rustls_platform_verifier::Verifier::new(provider.clone()).ok()?;
-    let config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .ok()?
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(verifier))
-        .with_no_client_auth();
+fn tls(env: &Env, host: &str, tcp: TcpStream) -> Option<Box<dyn Stream>> {
+    let config = crate::netenv::tls_config(env)?;
     let name = rustls::pki_types::ServerName::try_from(host.to_string()).ok()?;
-    let conn = rustls::ClientConnection::new(Arc::new(config), name).ok()?;
+    let conn = rustls::ClientConnection::new(std::sync::Arc::new(config), name).ok()?;
     Some(Box::new(rustls::StreamOwned::new(conn, tcp)))
 }
 
 impl Ws {
     /// `new WebSocket(url, protocols)` up to `onopen`, giving up after
-    /// `limit` (`None`: no limit of its own).
-    pub fn connect(url: &str, protocols: &[String], limit: Option<Duration>) -> Result<Ws, NotOpened> {
+    /// `limit`, however slowly the other side answers. `env` gives the
+    /// certificate settings (netenv.rs).
+    pub fn connect(env: &Env, url: &str, protocols: &[String], limit: Duration) -> Result<Ws, NotOpened> {
         let u = reqwest::Url::parse(url).map_err(|_| NotOpened::BadUrl)?;
         let secure = match u.scheme() {
             "ws" | "http" => false,
@@ -130,25 +124,21 @@ impl Ws {
         }
         let host = u.host_str().ok_or(NotOpened::BadUrl)?.to_string();
         let port = u.port().unwrap_or(if secure { 443 } else { 80 });
-        let deadline = limit.map(|l| Instant::now() + l);
-        let left = || deadline.map(|d| d.saturating_duration_since(Instant::now()).max(Duration::from_millis(1)));
+        let deadline = Instant::now() + limit;
+        let left = || deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
         let bare = host.trim_start_matches('[').trim_end_matches(']');
         let addrs: Vec<_> = (bare, port).to_socket_addrs().map_err(|_| NotOpened::Failed)?.collect();
         let mut tcp = None;
         for a in addrs {
-            let t = match left() {
-                Some(l) => TcpStream::connect_timeout(&a, l),
-                None => TcpStream::connect(a),
-            };
-            if let Ok(t) = t {
+            if let Ok(t) = TcpStream::connect_timeout(&a, left()) {
                 tcp = Some(t);
                 break;
             }
         }
         let tcp = tcp.ok_or(NotOpened::Failed)?;
         let _ = tcp.set_nodelay(true);
-        tcp.set_read_timeout(left()).map_err(|_| NotOpened::Failed)?;
-        let mut s: Box<dyn Stream> = if secure { tls(&host, tcp).ok_or(NotOpened::Failed)? } else { Box::new(tcp) };
+        tcp.set_read_timeout(Some(left())).map_err(|_| NotOpened::Failed)?;
+        let mut s: Box<dyn Stream> = if secure { tls(env, &host, tcp).ok_or(NotOpened::Failed)? } else { Box::new(tcp) };
         let key = base64(&random::<16>());
         let path = match u.query() {
             Some(q) => format!("{}?{q}", u.path()),
@@ -172,11 +162,11 @@ impl Ws {
             if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
                 break i;
             }
-            if buf.len() > 65536 {
+            if buf.len() > 65536 || Instant::now() >= deadline {
                 return Err(NotOpened::Failed);
             }
             let mut chunk = [0u8; 4096];
-            s.tcp().set_read_timeout(left()).map_err(|_| NotOpened::Failed)?;
+            s.tcp().set_read_timeout(Some(left())).map_err(|_| NotOpened::Failed)?;
             match s.read(&mut chunk) {
                 Ok(0) | Err(_) => return Err(NotOpened::Failed),
                 Ok(n) => buf.extend_from_slice(&chunk[..n]),
@@ -382,7 +372,20 @@ mod tests {
 
     #[test]
     fn bad_urls_throw() {
-        assert_eq!(Ws::connect("ftp://x/y", &[], None).err(), Some(NotOpened::BadUrl));
-        assert_eq!(Ws::connect("not a url", &[], None).err(), Some(NotOpened::BadUrl));
+        let env = crate::config::Config::for_tests(&[]).env;
+        let connect = |url: &str| Ws::connect(&env, url, &[], Duration::from_secs(1));
+        assert_eq!(connect("ftp://x/y").err(), Some(NotOpened::BadUrl));
+        assert_eq!(connect("not a url").err(), Some(NotOpened::BadUrl));
+    }
+
+    #[test]
+    fn a_server_that_never_answers_is_given_up_on() {
+        let env = crate::config::Config::for_tests(&[]).env;
+        // It accepts (the backlog does) and says nothing.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = Instant::now();
+        let r = Ws::connect(&env, &format!("ws://{}/", l.local_addr().unwrap()), &[], Duration::from_millis(300));
+        assert_eq!(r.err(), Some(NotOpened::Failed));
+        assert!(at.elapsed() < Duration::from_secs(20));
     }
 }

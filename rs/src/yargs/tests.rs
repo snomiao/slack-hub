@@ -13,7 +13,8 @@ fn tagged(v: &V) -> Value {
         V::Num(n) if n.is_infinite() => json!({ "$": if *n > 0.0 { "Infinity" } else { "-Infinity" } }),
         V::Num(n) if *n == 0.0 && n.is_sign_negative() => json!({ "$": "-0" }),
         V::Num(n) => num_json(*n),
-        V::Str(s) => json!(s),
+        V::Str(_) => json!(lossy(&v.to_js_string())),
+        V::Fn(_) => json!({ "$": "function" }),
         V::Arr(a) => Value::Array(a.iter().map(tagged).collect()),
         V::Obj(o) => {
             let mut m = Map::new();
@@ -25,44 +26,46 @@ fn tagged(v: &V) -> Value {
     }
 }
 
-fn help_index(text: &str) -> Value {
-    json!(HELP_TEXTS.iter().position(|t| *t == text).expect("a text from the table"))
-}
-
-/// This port's outcome, in the corpus' terms.
-fn outcome(args: &[String]) -> Value {
-    match parse(args) {
-        Outcome::Help(text) => json!({ "kind": "help", "help": help_index(text) }),
+/// This port's outcome, in the corpus' terms; messages in `locale`. A help
+/// that crashes is the corpus' `crash` (with the message printed before it).
+fn outcome(args: &[String], locale: Option<&str>) -> Value {
+    let text = Text::new(locale.unwrap_or("en_US"), Some(80));
+    let msg = |m: &Option<Msg>| m.as_ref().map(|m| text.message(m));
+    let help = |h: Help| match h {
+        Help::Page(p) if locale.is_none() => json!(p),
+        _ => Value::Null,
+    };
+    let fail = |message: &Option<Msg>, h: Help, mw: bool| match h {
+        Help::Crash => json!({ "kind": "crash", "msg": msg(message), "mw": mw }),
+        h => json!({ "kind": "fail", "msg": msg(message), "help": help(h), "mw": mw }),
+    };
+    let mut out = match parse(args) {
+        Outcome::Help(Help::Crash) => json!({ "kind": "crash" }),
+        Outcome::Help(h) => json!({ "kind": "help", "help": help(h) }),
         Outcome::Version => json!({ "kind": "version" }),
-        Outcome::Fail(f) => json!({ "kind": "fail", "msg": f.message, "help": help_index(f.help), "mw": false }),
-        Outcome::HandBack => json!({ "kind": "handback" }),
+        Outcome::Fail(f) => fail(&f.message, f.help, false),
         Outcome::Pending(p) => {
             let mw = tagged(&V::Obj(p.argv.clone()));
             let level = p.path();
             match p.finish() {
                 Finished::Run(argv) => json!({ "kind": "run", "level": level, "argv": tagged(&V::Obj(argv)), "mw": mw }),
-                Finished::Fail(msg, Some(help)) => json!({ "kind": "fail", "msg": msg, "help": help_index(help), "mw": true }),
-                Finished::Fail(_, None) | Finished::Crash => json!({ "kind": "handback" }),
+                Finished::Fail(m, h) => fail(&m, h, true),
+                Finished::Crash => json!({ "kind": "crash" }),
                 Finished::Nothing => json!({ "kind": "none" }),
             }
         }
+    };
+    if let Some(l) = locale {
+        out.as_object_mut().expect("an object").insert("locale".into(), json!(l));
     }
+    out
 }
 
-/// yargs' outcome, with what the binary hands back (yargs crashes, help the
-/// table does not hold) as a hand-back.
+/// yargs' outcome as the corpus has it.
 fn expected(case: &Value) -> Value {
     let mut c = case.clone();
     let m = c.as_object_mut().expect("an object");
     m.remove("args");
-    let handback = match m["kind"].as_str() {
-        Some("crash") => true,
-        Some("help" | "fail") => m["help"].is_null(),
-        _ => false,
-    };
-    if handback {
-        return json!({ "kind": "handback" });
-    }
     if m["kind"] == "none" {
         m.remove("mw");
     }
@@ -76,7 +79,7 @@ fn the_corpus_reads_as_yargs_reads_it() {
     for case in &corpus {
         let args: Vec<String> = case["args"].as_array().expect("args").iter().map(|a| a.as_str().expect("a string").to_string()).collect();
         let want = expected(case);
-        let got = outcome(&args);
+        let got = outcome(&args, case["locale"].as_str());
         if got != want {
             differ.push(format!("slack {args:?}\n  yargs: {want}\n  rust:  {got}"));
         }
@@ -87,9 +90,30 @@ fn the_corpus_reads_as_yargs_reads_it() {
 #[test]
 fn help_is_sorted_for_binary_search() {
     assert!(HELP.windows(2).all(|w| w[0].0 < w[1].0));
-    assert_eq!(help_text(&[]).map(|t| t.starts_with("slack <command>")), Some(true));
-    assert_eq!(help_text(&["ch".into(), "list".into()]).map(|t| t.starts_with("slack ch ls")), Some(true));
-    assert_eq!(help_text(&["nope".into()]), None);
+    assert!(HELP_HIDDEN.windows(2).all(|w| w[0].0 < w[1].0));
+    let en = Text::new("en_US", Some(80));
+    assert_eq!(help_page(&[], false).map(|p| en.help(p).starts_with("slack <command>")), Some(true));
+    assert_eq!(help_page(&["ch".into(), "list".into()], false).map(|p| en.help(p).starts_with("slack ch ls")), Some(true));
+    assert_eq!(help_page(&["nope".into()], false), None);
+}
+
+/// yargs' help pages in other languages and at other widths
+/// (rs/src/cli_help_corpus.json, by their sha256), laid out again here.
+#[test]
+fn help_is_laid_out_as_yargs_lays_it_out() {
+    let corpus: Vec<Value> = serde_json::from_str(include_str!("../cli_help_corpus.json")).expect("cli_help_corpus.json");
+    let mut differ = Vec::new();
+    for case in &corpus {
+        let path: Vec<String> = case["path"].as_str().expect("path").split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect();
+        let page = help_page(&path, case["hidden"] == true).expect("a page");
+        let text = Text::new(case["locale"].as_str().expect("locale"), case["wrap"].as_u64().map(|w| w as usize)).help(page);
+        let digest = ring::digest::digest(&ring::digest::SHA256, text.as_bytes());
+        let hex: String = digest.as_ref().iter().take(8).map(|b| format!("{b:02x}")).collect();
+        if hex != case["sha"].as_str().expect("sha") {
+            differ.push(format!("{case}\n{text}"));
+        }
+    }
+    assert!(differ.is_empty(), "{} of {} help pages differ:\n{}", differ.len(), corpus.len(), differ.iter().take(3).cloned().collect::<Vec<_>>().join("\n\n"));
 }
 
 #[test]
@@ -116,8 +140,14 @@ fn numbers_as_yargs_parser() {
 }
 
 #[test]
-fn locales() {
-    assert!(english("en_US") && english("en") && english("C") && english("POSIX") && english(""));
-    assert!(!english("ja_JP") && !english("ja") && !english("pt_BR") && !english("zh_CN") && !english("pirate") && !english("../x"));
-    assert!(english("EN_us") && english("en_US@euro") && english("de@euro") && !english("JA_jp"));
+fn lone_surrogates_and_inherited_members() {
+    // `-😀`: yargs-parser splits the word into its two UTF-16 halves.
+    let args: Vec<String> = ["search", "q", "-😀"].iter().map(|s| s.to_string()).collect();
+    let Outcome::Pending(p) = parse(&args) else { panic!("pending") };
+    let Validated::Fail(f) = p.validate() else { panic!("a usage error") };
+    assert_eq!(Text::new("en_US", None).message(&f.message.expect("a message")), "Unknown arguments: \u{FFFD}, \u{FFFD}");
+    // `--a.toString x`: `a` inherits Object.prototype.toString.
+    let args: Vec<String> = ["search", "q", "--a.toString", "x"].iter().map(|s| s.to_string()).collect();
+    let Outcome::Pending(p) = parse(&args) else { panic!("pending") };
+    assert_eq!(p.argv().get("a"), Some(&json!({ "toString": ["function toString() {\n    [native code]\n}", "x"] })));
 }

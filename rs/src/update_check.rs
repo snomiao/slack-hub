@@ -6,7 +6,7 @@
 //!
 //! The native binary never talks to the network. It reads the state that
 //! updates.mjs writes (`<cache>/<tool>/update-check-<copyId>.txt`, key=value lines),
-//! prints the notice, and when a check is due starts `node updates.mjs check
+//! prints the notice, and when a check is due starts `node update-guard.mjs check
 //! …` (or bun, whichever is on PATH) in the background, without waiting:
 //!
 //! ```ignore
@@ -14,7 +14,7 @@
 //!     tool: "slack-hub",
 //!     package: "slack-hub",
 //!     current: env!("CARGO_PKG_VERSION"),
-//!     root: js_fallback::package_root(),
+//!     root: package::package_root(),
 //!     level: update_check::Level::Notify,
 //!     interval: update_check::DAY,
 //! };
@@ -80,7 +80,7 @@ pub struct Config<'a> {
     pub package: &'a str,
     /// This binary's version: `env!("CARGO_PKG_VERSION")`, which the pipeline stamps with the npm version.
     pub current: &'a str,
-    /// The package's directory, `js_fallback::package_root()`.
+    /// The package's directory, `package::package_root()`.
     pub root: Option<PathBuf>,
     /// The project's default level; `<TOOL>_UPDATES` may choose another.
     pub level: Level,
@@ -201,7 +201,7 @@ fn version_on_disk(root: &Path) -> Option<String> {
     parse_version(v).map(|_| v.to_string())
 }
 
-/// `<tool> upgrade [--check] [--to <version>]`: runs `updates.mjs upgrade`
+/// `<tool> upgrade [--check] [--to <version>]`: runs `update-guard.mjs upgrade`
 /// with node or bun and returns its exit code.
 pub fn upgrade(config: &Config, args: &[String]) -> i32 {
     // updates.mjs does not see what this process was started with.
@@ -612,6 +612,12 @@ fn started_as(mut vars: Vars, dir: Option<&Path>) -> Started {
 #[allow(dead_code)]
 pub fn mark() -> Option<(&'static str, String)> {
     mark_of(started(), std::env::vars_os()).map(|value| (MARK, value))
+}
+
+/// `mark` for an environment that is not the process's own (slack-hub keeps
+/// what its .env files hold in `config::Env`, and hands that to its children).
+pub fn mark_vars(vars: impl Iterator<Item = (OsString, OsString)>) -> Option<(&'static str, String)> {
+    mark_of(started(), vars).map(|value| (MARK, value))
 }
 
 fn mark_of(started: &Started, now: impl Iterator<Item = (OsString, OsString)>) -> Option<String> {

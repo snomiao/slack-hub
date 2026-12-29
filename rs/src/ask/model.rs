@@ -7,13 +7,14 @@
 //!
 //! Pure functions over text: no request is made here. Where the
 //! TypeScript's answer depends on its runtime's Unicode tables (NFKC and
-//! `toLowerCase` in `ask_match_choice`), a character this binary cannot vouch
-//! for is `HandBack`.
+//! `toLowerCase` in `ask_match_choice`), they are read as bun's ICU reads
+//! them: a code point bun's Unicode leaves unassigned stays as it is.
 
-use crate::config::HandBack;
 use crate::jsre::{self, Re};
 use crate::js;
 use crate::locales::{fill, Packs};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// ASK_KEYCAPS: answer order, by Slack name and glyph.
 pub const ASK_KEYCAPS: [(&str, &str); 10] = [
@@ -99,7 +100,8 @@ impl LangSource {
 }
 
 /// One language's copy (AskCopy), as askCopyOf reads it from the packs.
-/// The functions of AskCopy keep their templates and fill them when called.
+/// The functions of AskCopy keep their templates and fill them when called:
+/// a template the packs do not hold is an error only then, as there.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AskCopy {
     pub instruction_reaction_thread: String,
@@ -112,19 +114,36 @@ pub struct AskCopy {
     pub explain_line: String,
     pub explain_note: String,
     pub invalid_prefix: String,
-    answered_via: String,
-    how_reaction: String,
+    answered_via: Result<String, String>,
+    how_reaction: Result<String, String>,
     pub how_reply: String,
-    how_reply_n: String,
-    void_stamp: String,
-    superseded_by: String,
+    how_reply_n: Result<String, String>,
+    void_stamp: Result<String, String>,
+    superseded_by: Result<String, String>,
+}
+
+/// A template the packs could not give: the TypeScript throws where it is
+/// filled; this port says so plainly and stops.
+fn template(t: &Result<String, String>) -> &str {
+    match t {
+        Ok(t) => t,
+        Err(e) => broken_pack(e),
+    }
+}
+
+/// A language pack the copy cannot be read from: `slack: <why>`, exit 1.
+pub fn broken_pack(why: &str) -> ! {
+    crate::out::err(&format!("slack: {why}"));
+    crate::out::exit(1)
 }
 
 impl AskCopy {
-    fn load(packs: &Packs, lang: Lang) -> Result<AskCopy, HandBack> {
-        let raw = |key: &str| packs.ask_raw(lang.as_str(), key).map_err(|_| HandBack);
-        let s = |key: &str| fill(&raw(key)?, &[]);
-        let c = AskCopy {
+    /// askCopyOf: the strings now (an error when one cannot be read, which
+    /// the TypeScript meets as it loads), the templates when filled.
+    fn load(packs: &Packs, lang: Lang) -> Result<AskCopy, String> {
+        let raw = |key: &str| packs.ask_raw(lang.as_str(), key);
+        let s = |key: &str| raw(key).map(|r| fill(&r, &[]));
+        Ok(AskCopy {
             instruction_reaction_thread: s("instructionReactionThread")?,
             instruction_reaction_here: s("instructionReactionHere")?,
             instruction_text_thread: s("instructionTextThread")?,
@@ -135,21 +154,13 @@ impl AskCopy {
             explain_line: format!("{ASK_EXPLAIN_PREFIX}{}", s("explainLine")?),
             explain_note: format!("{ASK_EXPLAIN_PREFIX}{}", s("explainNote")?),
             invalid_prefix: s("invalidPrefix")?,
-            answered_via: raw("answeredVia")?,
-            how_reaction: raw("howReaction")?,
+            answered_via: raw("answeredVia"),
+            how_reaction: raw("howReaction"),
             how_reply: s("howReply")?,
-            how_reply_n: raw("howReplyN")?,
-            void_stamp: raw("voidStamp")?,
-            superseded_by: raw("supersededBy")?,
-        };
-        // The templates filled later are checked now, while the command can
-        // still hand back: after a post it could not.
-        c.answered_via("", "")?;
-        c.how_reaction("")?;
-        c.how_reply_n(0)?;
-        c.void_stamp("")?;
-        c.superseded_by("")?;
-        Ok(c)
+            how_reply_n: raw("howReplyN"),
+            void_stamp: raw("voidStamp"),
+            superseded_by: raw("supersededBy"),
+        })
     }
 
     /// The four instruction lines, in the order the TypeScript lists them.
@@ -158,64 +169,89 @@ impl AskCopy {
     }
 
     /// `answeredVia(how, who)`.
-    pub fn answered_via(&self, how: &str, who: &str) -> Result<String, HandBack> {
+    pub fn answered_via(&self, how: &str, who: &str) -> String {
         let who = if who.is_empty() { String::new() } else { format!(" ({who})") };
-        fill(&self.answered_via, &[("how", how.to_string()), ("who", who)])
+        fill(template(&self.answered_via), &[("how", how.to_string()), ("who", who)])
     }
 
     /// `howReaction(glyph)`.
-    pub fn how_reaction(&self, glyph: &str) -> Result<String, HandBack> {
-        fill(&self.how_reaction, &[("glyph", glyph.to_string())])
+    pub fn how_reaction(&self, glyph: &str) -> String {
+        fill(template(&self.how_reaction), &[("glyph", glyph.to_string())])
     }
 
     /// `howReplyN(n)`.
-    pub fn how_reply_n(&self, n: usize) -> Result<String, HandBack> {
-        fill(&self.how_reply_n, &[("n", n.to_string())])
+    pub fn how_reply_n(&self, n: usize) -> String {
+        fill(template(&self.how_reply_n), &[("n", n.to_string())])
     }
 
     /// `voidStamp(reason)`.
-    pub fn void_stamp(&self, reason: &str) -> Result<String, HandBack> {
+    pub fn void_stamp(&self, reason: &str) -> String {
         let reason = if reason.is_empty() { String::new() } else { format!(": {reason}") };
-        fill(&self.void_stamp, &[("reason", reason)])
+        fill(template(&self.void_stamp), &[("reason", reason)])
     }
 
     /// `supersededBy(link)`.
-    pub fn superseded_by(&self, link: &str) -> Result<String, HandBack> {
-        fill(&self.superseded_by, &[("link", link.to_string())])
+    pub fn superseded_by(&self, link: &str) -> String {
+        fill(template(&self.superseded_by), &[("link", link.to_string())])
     }
 }
 
-/// ASK_COPY: every language's copy. A pack this binary cannot read as the
-/// TypeScript reads it (no package, a key missing everywhere, an entry that
-/// is not a string, a placeholder only the runtime fills) is `HandBack`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Copies {
-    pub ja: AskCopy,
-    pub en: AskCopy,
+/// Both languages' copy, and when their packs were read.
+struct Loaded {
+    stamp: Vec<Option<f64>>,
+    ja: Rc<AskCopy>,
+    en: Rc<AskCopy>,
 }
 
+/// ASK_COPY: every language's copy, read from the packs again whenever one
+/// of their files changed (ts/locales.ts caches a pack by its mtime, and
+/// ASK_COPY's getters read it on every access), so a pack edited during a
+/// long `--wait` or `--watch` takes effect on the next look.
+pub struct Copies {
+    packs: Packs,
+    loaded: RefCell<Loaded>,
+    /// ASK_LEGACY_OTHER_LINES, which the TypeScript computes once, as it loads.
+    legacy: Vec<String>,
+}
+
+const LANGS: [&str; 2] = ["ja", "en"];
+
 impl Copies {
-    pub fn load(packs: &Packs) -> Result<Copies, HandBack> {
-        Ok(Copies { ja: AskCopy::load(packs, Lang::Ja)?, en: AskCopy::load(packs, Lang::En)? })
+    /// The copy as the packs have it now; `Err` is why a pack cannot give it.
+    pub fn read(packs: &Packs) -> Result<Copies, String> {
+        let stamp = packs.stamp(&LANGS);
+        let (ja, en) = (Rc::new(AskCopy::load(packs, Lang::Ja)?), Rc::new(AskCopy::load(packs, Lang::En)?));
+        let legacy = [&ja, &en]
+            .iter()
+            .flat_map(|c| [&c.other_thread, &c.other_here].map(|s| format!("{ASK_MARKER_PREFIX}{}", &s[ASK_OTHER_PREFIX.len()..])))
+            .collect();
+        Ok(Copies { packs: packs.clone(), loaded: RefCell::new(Loaded { stamp, ja, en }), legacy })
+    }
+
+    /// `read`, a pack that cannot give the copy ending the command as the
+    /// TypeScript's load does (in plain words).
+    pub fn new(packs: &Packs) -> Copies {
+        Copies::read(packs).unwrap_or_else(|e| broken_pack(&e))
     }
 
     /// `ASK_COPY[lang]`.
-    pub fn of(&self, lang: Lang) -> &AskCopy {
+    pub fn of(&self, lang: Lang) -> Rc<AskCopy> {
+        let stamp = self.packs.stamp(&LANGS);
+        if stamp != self.loaded.borrow().stamp {
+            let ja = AskCopy::load(&self.packs, Lang::Ja).unwrap_or_else(|e| broken_pack(&e));
+            let en = AskCopy::load(&self.packs, Lang::En).unwrap_or_else(|e| broken_pack(&e));
+            *self.loaded.borrow_mut() = Loaded { stamp, ja: Rc::new(ja), en: Rc::new(en) };
+        }
+        let l = self.loaded.borrow();
         match lang {
-            Lang::Ja => &self.ja,
-            Lang::En => &self.en,
+            Lang::Ja => l.ja.clone(),
+            Lang::En => l.en.clone(),
         }
     }
 
     /// ASK_LEGACY_OTHER_LINES: the other lines pills posted before ➕ carried.
     fn legacy_other_lines(&self) -> Vec<String> {
-        ASK_LANGS
-            .iter()
-            .flat_map(|&l| {
-                let c = self.of(l);
-                [&c.other_thread, &c.other_here].map(|s| format!("{ASK_MARKER_PREFIX}{}", &s[ASK_OTHER_PREFIX.len()..]))
-            })
-            .collect()
+        self.legacy.clone()
     }
 }
 
@@ -469,9 +505,9 @@ pub struct Keep {
 }
 
 /// askBuildResolvedText.
-pub fn ask_build_resolved_text(copies: &Copies, question: &str, found: &AskFound, who: &str, lang: Lang, keep: Option<&Keep>) -> Result<String, HandBack> {
+pub fn ask_build_resolved_text(copies: &Copies, question: &str, found: &AskFound, who: &str, lang: Lang, keep: Option<&Keep>) -> String {
     let quoted: Vec<String> = found.answer.split('\n').map(|l| format!("> {l}")).collect();
-    let mut out = format!("{ASK_RESOLVED_PREFIX}*{question}*\n{}\n\n{}", copies.of(lang).answered_via(&found.how, who)?, quoted.join("\n"));
+    let mut out = format!("{ASK_RESOLVED_PREFIX}*{question}*\n{}\n\n{}", copies.of(lang).answered_via(&found.how, who), quoted.join("\n"));
     if let Some(k) = keep {
         if let Some(b) = k.body.as_deref().filter(|b| !b.is_empty()) {
             out.push_str(&format!("\n\n{b}"));
@@ -480,7 +516,7 @@ pub fn ask_build_resolved_text(copies: &Copies, question: &str, found: &AskFound
             out.push_str(&format!("\n\n{l}"));
         }
     }
-    Ok(out)
+    out
 }
 
 /// askResolvedKeep: the open message's body and the chosen option's line.
@@ -501,26 +537,26 @@ pub fn ask_resolved_keep(copies: &Copies, open_text: &str, choice: Option<usize>
 }
 
 /// askBuildVoidText.
-pub fn ask_build_void_text(copies: &Copies, question: &str, reason: &str, lang: Lang, body: Option<&str>, superseded_by: Option<&str>) -> Result<String, HandBack> {
+pub fn ask_build_void_text(copies: &Copies, question: &str, reason: &str, lang: Lang, body: Option<&str>, superseded_by: Option<&str>) -> String {
     let c = copies.of(lang);
-    let mut out = format!("{ASK_VOID_PREFIX}*{question}*\n{}", c.void_stamp(&ask_flatten(js::trim(reason)))?);
+    let mut out = format!("{ASK_VOID_PREFIX}*{question}*\n{}", c.void_stamp(&ask_flatten(js::trim(reason))));
     if let Some(s) = superseded_by.filter(|s| !s.is_empty()) {
-        out.push_str(&format!("\n{}", c.superseded_by(s)?));
+        out.push_str(&format!("\n{}", c.superseded_by(s)));
     }
     if let Some(b) = body.filter(|b| !b.is_empty()) {
         out.push_str(&format!("\n\n{b}"));
     }
-    Ok(out)
+    out
 }
 
 /// askSalvageUnreadable: the question and the rest of an ask whose layout no
 /// longer parses, when it still carries one of the instructions verbatim.
-/// A pack line that is empty (`split("")` splits every code unit) is
-/// `HandBack`.
-pub fn ask_salvage_unreadable(copies: &Copies, text: &str) -> Result<Option<(String, String)>, HandBack> {
-    let Some(rest) = text.strip_prefix(ASK_MARKER_PREFIX) else { return Ok(None) };
+/// A pack line that is empty splits every UTF-16 code unit apart
+/// (`split("")`), as there.
+pub fn ask_salvage_unreadable(copies: &Copies, text: &str) -> Option<(String, String)> {
+    let Some(rest) = text.strip_prefix(ASK_MARKER_PREFIX) else { return None };
     let u = jsre::utf16(rest);
-    let Some(m) = re(r"^\*([\s\S]+?)\*(?=\s|$)", "").exec(&u, 0) else { return Ok(None) };
+    let Some(m) = re(r"^\*([\s\S]+?)\*(?=\s|$)", "").exec(&u, 0) else { return None };
     let question = m.text(&u, 1).unwrap_or_default();
     let mut body = String::from_utf16_lossy(&u[m.end..]);
     let legacy = copies.legacy_other_lines();
@@ -537,10 +573,15 @@ pub fn ask_salvage_unreadable(copies: &Copies, text: &str) -> Result<Option<(Str
         fixed.extend(legacy.iter().map(String::as_str));
         fixed.push(&c.explain_line);
         for f in fixed {
-            if f.is_empty() {
-                return Err(HandBack);
-            }
-            body = body.split(f).collect::<Vec<_>>().join(" ");
+            body = if f.is_empty() {
+                // `split("").join(" ")`: every code unit, a lone surrogate
+                // half read back as U+FFFD.
+                let units: Vec<u16> = body.encode_utf16().collect();
+                let spaced: Vec<u16> = units.iter().enumerate().flat_map(|(i, u)| if i == 0 { vec![*u] } else { vec![0x20, *u] }).collect();
+                String::from_utf16_lossy(&spaced)
+            } else {
+                body.split(f).collect::<Vec<_>>().join(" ")
+            };
         }
         if let Some(at) = body.find(&c.invalid_prefix) {
             let from = at + c.invalid_prefix.len();
@@ -552,10 +593,10 @@ pub fn ask_salvage_unreadable(copies: &Copies, text: &str) -> Result<Option<(Str
         }
     }
     if !was_ask {
-        return Ok(None);
+        return None;
     }
     let body = re(r"[ \t]{3,}", "g").replace_all_str(&body, "  ");
-    Ok(Some((question, js::trim(&body).to_string())))
+    Some((question, js::trim(&body).to_string()))
 }
 
 /// askResolvedStampIndex: the ✅ body's stamp line, found by its shape.
@@ -793,7 +834,7 @@ pub fn ask_parse_message(copies: &Copies, text: &str) -> AskParsed {
                 return AskParsed::Other;
             }
         }
-    } else if line(body_end - 1) == Some("") && ask_is_explain_copy(line(body_end - 2), c) && line(body_end - 3) == Some("") && body_end - 3 >= end as isize {
+    } else if line(body_end - 1) == Some("") && ask_is_explain_copy(line(body_end - 2), &c) && line(body_end - 3) == Some("") && body_end - 3 >= end as isize {
         explain = true;
         body_end -= 2;
     }
@@ -831,19 +872,34 @@ pub enum ChoiceMatch {
     Ambiguous(Vec<usize>),
 }
 
-/// `s.normalize("NFKC")`, where bun's ICU and this binary's agree: on the
-/// code points bun's Unicode assigns (rs/src/unicode.rs).
-fn nfkc(s: &str) -> Result<String, HandBack> {
-    if s.chars().any(|c| !js::assigned(c)) {
-        return Err(HandBack);
+/// `s.normalize("NFKC")` as bun's ICU gives it: a code point bun's Unicode
+/// leaves unassigned (rs/src/unicode.rs) is a starter that nothing
+/// decomposes or composes with, so it stays as it is and the runs between
+/// such code points are normalized on their own.
+pub fn nfkc(s: &str) -> String {
+    let n = icu_normalizer::ComposingNormalizerBorrowed::new_nfkc();
+    if s.chars().all(js::assigned) {
+        return n.normalize(s).into_owned();
     }
-    Ok(icu_normalizer::ComposingNormalizerBorrowed::new_nfkc().normalize(s).into_owned())
+    let mut out = String::with_capacity(s.len());
+    let mut run = String::new();
+    for c in s.chars() {
+        if js::assigned(c) {
+            run.push(c);
+        } else {
+            out.push_str(&n.normalize(&run));
+            run.clear();
+            out.push(c);
+        }
+    }
+    out.push_str(&n.normalize(&run));
+    out
 }
 
 /// askNormalizeChoice: NFKC, decoration off, brackets and one sentence mark
 /// off each end, runs of space as one, lower case.
-fn ask_normalize_choice(s: &str) -> Result<String, HandBack> {
-    let s = nfkc(s)?;
+fn ask_normalize_choice(s: &str) -> String {
+    let s = nfkc(s);
     let s: String = s.chars().filter(|c| !matches!(c, '*' | '_' | '`' | '~')).collect();
     let s = js::trim(&s);
     let open = |c: char| js::is_space(c) || matches!(c, '"' | '\'' | '`' | '「' | '『' | '（' | '(' | '[');
@@ -862,24 +918,34 @@ fn ask_normalize_choice(s: &str) -> Result<String, HandBack> {
             in_space = false;
         }
     }
-    js::to_lower(js::trim(&collapsed)).ok_or(HandBack)
+    let t = js::trim(&collapsed);
+    js::to_lower(t).unwrap_or_else(|| t.to_lowercase())
 }
 
-/// askReplyPicked: whether `reply` is the one that picked choice `n`.
-pub fn ask_reply_picked(reply: &str, answer: &str, n: usize) -> Result<bool, HandBack> {
-    let choices: Vec<String> = (0..n).map(|i| if i == n - 1 { answer.to_string() } else { String::new() }).collect();
-    Ok(ask_match_choice(reply, &choices)? == ChoiceMatch::Chosen(n))
+/// askReplyPicked: whether `reply` is the one that picked choice `n`:
+/// askMatchChoice against `n` choices of which only the last is known. The
+/// empty ones can be met only by a keycap or a number, both under 100, so
+/// past 101 the answer is the same with 101 choices, the known one last
+/// (the list the TypeScript makes is not made).
+pub fn ask_reply_picked(reply: &str, answer: &str, n: usize) -> bool {
+    let len = n.min(101);
+    if len == 0 {
+        return false;
+    }
+    let mut choices: Vec<String> = vec![String::new(); len];
+    choices[len - 1] = answer.to_string();
+    ask_match_choice(reply, &choices) == ChoiceMatch::Chosen(len)
 }
 
 /// askMatchChoice: did a reply pick one of `choices` (reactable and
 /// overflow, in order)? Only an exact choice, a bare number, a keycap, or a
 /// number introducing its own choice.
-pub fn ask_match_choice(reply: &str, choices: &[String]) -> Result<ChoiceMatch, HandBack> {
-    let norm = ask_normalize_choice(reply)?;
+pub fn ask_match_choice(reply: &str, choices: &[String]) -> ChoiceMatch {
+    let norm = ask_normalize_choice(reply);
     if norm.is_empty() {
-        return Ok(ChoiceMatch::None);
+        return ChoiceMatch::None;
     }
-    let norm_choices: Vec<String> = choices.iter().map(|c| ask_normalize_choice(c)).collect::<Result<_, _>>()?;
+    let norm_choices: Vec<String> = choices.iter().map(|c| ask_normalize_choice(c)).collect();
     let mut hits: Vec<usize> = Vec::new();
     let mut hit = |n: usize| {
         if !hits.contains(&n) {
@@ -905,12 +971,12 @@ pub fn ask_match_choice(reply: &str, choices: &[String]) -> Result<ChoiceMatch, 
         let u = jsre::utf16(&norm);
         if let Some(m) = re(r"^(\d{1,2})(?:\s*[.):：、。\-\]]\s*|\s+)(.*)$", "").exec(&u, 0) {
             n = m.text(&u, 1).unwrap_or_default().parse().unwrap_or(0);
-            rest = ask_normalize_choice(&m.text(&u, 2).unwrap_or_default())?;
+            rest = ask_normalize_choice(&m.text(&u, 2).unwrap_or_default());
             if rest.is_empty() {
-                return Ok(ChoiceMatch::None);
+                return ChoiceMatch::None;
             }
             if rest.bytes().all(|b| b.is_ascii_digit()) {
-                return Ok(ChoiceMatch::None);
+                return ChoiceMatch::None;
             }
         }
     }
@@ -918,11 +984,11 @@ pub fn ask_match_choice(reply: &str, choices: &[String]) -> Result<ChoiceMatch, 
         hit(n);
     }
     hits.sort_unstable();
-    Ok(match hits.len() {
+    match hits.len() {
         0 => ChoiceMatch::None,
         1 => ChoiceMatch::Chosen(hits[0]),
         _ => ChoiceMatch::Ambiguous(hits),
-    })
+    }
 }
 
 /// ASK_POLL and askNextPollDelay: the next poll delay, `elapsed_ms` into

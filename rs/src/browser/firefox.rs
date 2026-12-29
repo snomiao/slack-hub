@@ -34,16 +34,16 @@ fn profiles_dirs(cfg: &Config) -> Vec<String> {
 }
 
 /// firefoxProfileNames: profile folder → name, from the profiles.ini in the
-/// folder or the one above it. A name JavaScript objects already answer to
-/// (`__proto__`, `constructor`, …) is not read here.
-fn profile_names(profiles_dir: &str) -> Result<Vec<(String, String)>, Fault> {
+/// folder or the one above it. As in the TypeScript's `{}`, a `__proto__`
+/// path names nothing (assigning a string there does not set a key).
+fn profile_names(profiles_dir: &str) -> Vec<(String, String)> {
     let local = join(&[profiles_dir, "profiles.ini"]);
     let ini = if exists(Path::new(&local)) { local } else { join(&[&dirname(profiles_dir), "profiles.ini"]) };
     let mut map: Vec<(String, String)> = Vec::new();
     if !exists(Path::new(&ini)) {
-        return Ok(map);
+        return map;
     }
-    let Ok(bytes) = std::fs::read(&ini) else { return Ok(map) };
+    let Ok(bytes) = std::fs::read(&ini) else { return map };
     let text = String::from_utf8_lossy(&bytes);
     let (mut name, mut path) = (String::new(), String::new());
     for line in text.split('\n') {
@@ -65,18 +65,16 @@ fn profile_names(profiles_dir: &str) -> Result<Vec<(String, String)>, Fault> {
             path = val.rsplit(['\\', '/']).next().unwrap_or(val).to_string();
         }
         if !name.is_empty() && !path.is_empty() {
-            if crate::profiles_write::proto_key(&path) {
-                return Err(Fault::HandBack);
-            }
             match map.iter_mut().find(|(k, _)| *k == path) {
                 Some(slot) => slot.1 = name.clone(),
+                None if path == "__proto__" => {}
                 None => map.push((path.clone(), name.clone())),
             }
             name.clear();
             path.clear();
         }
     }
-    Ok(map)
+    map
 }
 
 const COOKIE_SQL: &str = "SELECT value FROM moz_cookies WHERE name='d' AND (host='slack.com' OR host LIKE '%.slack.com') LIMIT 1";
@@ -86,12 +84,8 @@ const COOKIE_SQL: &str = "SELECT value FROM moz_cookies WHERE name='d' AND (host
 pub fn discover_cookies(cfg: &Config) -> Result<Vec<Candidate>, Fault> {
     let mut candidates = Vec::new();
     for profiles_dir in profiles_dirs(cfg).into_iter().filter(|d| exists(Path::new(d))) {
-        let names = profile_names(&profiles_dir)?;
-        let dirs = match super::read_dir(Path::new(&profiles_dir)) {
-            Ok(d) => d,
-            Err(Fault::Throw(_)) => continue,
-            Err(Fault::HandBack) => return Err(Fault::HandBack),
-        };
+        let names = profile_names(&profiles_dir);
+        let Ok(dirs) = super::read_dir(Path::new(&profiles_dir)) else { continue };
         for profile_dir in dirs {
             let db = join(&[&profiles_dir, &profile_dir, "cookies.sqlite"]);
             if !exists(Path::new(&db)) {
@@ -107,10 +101,11 @@ pub fn discover_cookies(cfg: &Config) -> Result<Vec<Candidate>, Fault> {
             if !cookie.starts_with("xoxd-") {
                 continue;
             }
+            // `nameMap[profileDir] ?? profileDir`: a member every object has
+            // answers for a folder of its name, as a template writes it.
             let profile_name = match names.iter().find(|(k, _)| *k == profile_dir) {
                 Some((_, n)) => n.clone(),
-                None if crate::profiles_write::proto_key(&profile_dir) => return Err(Fault::HandBack),
-                None => profile_dir.clone(),
+                None => crate::profiles_write::inherited_member(&profile_dir).unwrap_or_else(|| profile_dir.clone()),
             };
             candidates.push(Candidate { profile_dir, profile_name, cookie: cookie.clone() });
         }

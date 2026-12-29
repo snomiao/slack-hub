@@ -12,6 +12,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pidAlive } from "./sentlog.ts";
 import { hubEnv } from "./brand.ts";
+import { programsIgnored } from "./projectEnv.ts";
 
 /** ay rejects messages over 1024 chars. */
 export const PUSH_MAX = 850;
@@ -49,6 +50,11 @@ export function askPushMessage(p: { link: string; answer: string; how: string; q
 type Run = (cmd: string, args: string[]) => Pick<SpawnSyncReturns<string>, "status" | "stdout" | "stderr" | "error">;
 const runSync: Run = (cmd, args) => spawnSync(cmd, args, { encoding: "utf8", timeout: 60_000 });
 
+function ay(): string {
+  programsIgnored();
+  return hubEnv("AY") || "ay";
+}
+
 /** Parent pid, or 0. */
 export function parentPid(pid: number): number {
   try {
@@ -77,7 +83,7 @@ export function notifyAgent(pid: number, msg: string, run: Run = runSync, parent
     if (delivery.length > PUSH_MAX) return undefined;
   }
   for (let i = 0; i < 4 && pid > 1; i++, pid = parent(pid)) {
-    const r = run(hubEnv("AY") || "ay", ["send", String(pid), "--force", delivery]);
+    const r = run(ay(), ["send", String(pid), "--force", delivery]);
     if (r.error) return undefined; // no ay on this machine
     const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
     if (/no agent matched/i.test(out)) continue;
@@ -88,7 +94,7 @@ export function notifyAgent(pid: number, msg: string, run: Run = runSync, parent
 
 /** Agents ay knows, or none when ay is missing or says something else. */
 export function liveAgents(run: Run = runSync): { pid: number; cwd: string; started_at?: number }[] {
-  const r = run(hubEnv("AY") || "ay", ["ls", "--json"]);
+  const r = run(ay(), ["ls", "--json"]);
   try {
     const v = JSON.parse(r.stdout ?? "") as { pid?: unknown; cwd?: unknown; started_at?: unknown }[];
     return Array.isArray(v)
