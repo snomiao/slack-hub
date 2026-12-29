@@ -8,11 +8,11 @@
 //! words otherwise.
 
 use crate::cli;
-use crate::config::Config;
+use crate::config::{Config, Env};
 use crate::middleware::Ready;
 use crate::profiles_write as pw;
 use crate::yargs::Argv;
-use crate::{js, out};
+use crate::{js, netenv, out};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -358,7 +358,7 @@ fn unreachable_reason(e: &reqwest::Error, host: &str) -> String {
 /// GET <target> as bun's fetch does it here: redirects followed, the
 /// Authorization header as fetch sends it, credentials in the URL taken out
 /// of it (this request's own Authorization goes instead).
-fn get_health(target: &str, token: &str) -> Reply {
+fn get_health(env: &Env, target: &str, token: &str) -> Reply {
     let Ok(mut url) = reqwest::Url::parse(target) else { return Reply::Failed("fetch() URL is invalid".into()) };
     if !matches!(url.scheme(), "http" | "https") {
         return Reply::Failed("the relay URL must be http:// or https://".into());
@@ -367,14 +367,16 @@ fn get_health(target: &str, token: &str) -> Reply {
     let _ = url.set_password(None);
     let Some(auth) = header_value(&format!("Bearer {token}")) else { return Reply::Failed("Header 'authorization' has invalid value".into()) };
     let host = url.host_str().unwrap_or("").to_string();
-    let client = match reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-    {
+    if let Some(why) = netenv::proxy_problem(env, target) {
+        return Reply::Failed(why);
+    }
+    let limit = std::time::Duration::from_secs(10);
+    let _timers = netenv::timers();
+    let client = match netenv::client(env, limit, 20) {
         Ok(c) => c,
         Err(e) => return Reply::Failed(unreachable_reason(&e, &host)),
     };
-    let res = match client.get(url).header("authorization", auth).send() {
+    let res = match client.get(url).timeout(limit).header("authorization", auth).send() {
         Ok(r) => r,
         Err(e) if e.is_timeout() => return Reply::Failed("The operation timed out.".into()),
         Err(e) => return Reply::Failed(unreachable_reason(&e, &host)),
@@ -440,8 +442,9 @@ fn stringify(json: &Value) -> String {
 /// ts/relayInit.ts relayHealth: 0 ok, 1 unhealthy or unreachable, 2 not
 /// configured.
 fn cmd_health(cfg: &Config, o: HealthOpts) -> i32 {
-    let url = o.url.or_else(|| cfg.env.get("SLACK_RELAY_URL").map(str::to_string)).unwrap_or_default();
     let token = o.token.or_else(|| cfg.env.get("SLACK_RELAY_TOKEN").map(str::to_string)).unwrap_or_default();
+    let env = cfg.relay_env(&token);
+    let url = o.url.or_else(|| env.get("SLACK_RELAY_URL").map(str::to_string)).unwrap_or_default();
     if url.is_empty() || token.is_empty() {
         out::err("slack relay health: set SLACK_RELAY_URL and SLACK_RELAY_TOKEN (or pass --url / --token)");
         return 2;
@@ -454,7 +457,7 @@ fn cmd_health(cfg: &Config, o: HealthOpts) -> i32 {
         out::err(&format!("slack relay health: cannot reach {target}: {why}"));
         1
     };
-    let (status, body) = match get_health(&target, &token) {
+    let (status, body) = match get_health(&env, &target, &token) {
         Reply::Got(s, b) => (s, b),
         Reply::Failed(why) => return unreachable(&why),
     };

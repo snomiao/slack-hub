@@ -53,10 +53,15 @@ may be a better fit.
 
 ### npm (recommended)
 
-One package. Installing it gives you the native `slack` binary for your platform
-(Linux, macOS and Windows, x64 and arm64); no JavaScript runtime is needed to
-run it. node or bun is used only by `slack upgrade` and the background update
-check (see [Updates](#updates)), which run the package's `updates.mjs`.
+Installing `slack-hub` gives you the native `slack` binary on Linux, macOS and
+Windows on x64 and arm64. Enable optional dependencies so your package manager
+installs the platform package. The binary uses Node.js or Bun for
+[`slack upgrade` and background checks](#updates), which run
+`update-guard.mjs` and `updates.mjs`.
+
+If the platform package is unavailable on your system, stay on the last
+hybrid release with `npm install -g slack-hub@2.6.2` and set
+`SLACK_HUB_UPDATES=notify` in your shell. Its JavaScript fallback needs Bun.
 
 `slack --version` prints the package version and the build source, for
 example `2.1.0 (rust, release)`. A Git checkout includes its short commit ID
@@ -78,9 +83,9 @@ npm install -g slack-hub
 cargo install --path rs
 ```
 
-A binary built this way answers every command as the npm package's does. It
-has no package beside it, so it reads the language packs built into it, and
-`slack upgrade` tells you how to update it.
+The standalone binary uses its built-in language packs. To update it,
+check out the revision you want and run `cargo install --path rs` again.
+`slack upgrade` requires the updater scripts shipped with the npm package.
 
 ## Updates
 
@@ -96,9 +101,8 @@ slack-hub 2.4.0 is installed; it runs from the next start (this is 2.3.0).
 (SLACK_HUB_UPDATES=off turns these notices off.)
 ```
 
-Where it cannot install, for example into an npm prefix owned by root, the
-notice gives the command instead:
-`slack-hub 2.4.0 is available (this is 2.3.0). Update: npm install -g slack-hub@latest`.
+If the package manager cannot write to the install directory, the notice
+suggests running `slack upgrade` with an account that can.
 
 ```sh
 slack upgrade               # install the latest version now, with the manager that installed slack-hub
@@ -106,20 +110,17 @@ slack upgrade --check       # only report whether there is a newer version
 slack upgrade --to 2.3.0    # a version or a dist-tag
 ```
 
-Later versions run as the native program alone, without the JavaScript this one
-falls back to. Where the native program is missing (optional dependencies
-turned off, or a system there is no build for), such a version would not start,
-so it is not installed: the notice and `slack upgrade` say how to get the
-native program, and this version keeps working. `slack upgrade --to <version>`
-with that very version installs it all the same.
+Before installing a native-only release, the updater tries its binary in
+slack-hub's cache directory. If that fails, it leaves the current installation
+alone. It also checks `slack --version` after installation. If that fails, it
+tries to restore the previous version offline. After a rollback you can retry
+manually with `slack upgrade`.
 
-Where the native program is there, slack-hub first tries such a version in its
-cache directory, and installs it only when its native program could be fetched
-and starts. If `slack` does not start after the install, the version before is
-put back from a copy, without the registry. The background check tries each
-version once; the notice says what happened, and `slack upgrade` tries again.
+After an upgrade, restart any running `slack stream`, `slack watch`,
+`slack ask --pending --push --watch` or `slack tail` processes and the
+services that run them. Running commands keep using the version they started with.
 
-To change this, set one of these in the environment (not in a `.env` file):
+Set your update preference in your shell or service configuration.
 
 - `SLACK_HUB_UPDATES=notify`: check and tell, but never install.
 - `SLACK_HUB_UPDATES=off`: no checks and no notices. `slack upgrade` still works.
@@ -882,6 +883,13 @@ export SLACK_MCP_XOXP_TOKEN=xoxp-...
 ```
 
 Or place it in `~/.config/slack-cli/.env` or a local `.env` file.
+
+A `.env` file in the directory you run `slack` in does not decide where a saved
+token or cookie goes: an API base, relay address, proxy or certificate setting
+found there counts only for credentials from that same file, and only when it is
+written out in full (no `$NAME` in it). Otherwise it is left out, and one line on
+stderr says so. Nor does it choose a program that `slack` starts (`SLACK_HUB_AY`),
+or what is loaded into one (`PATH`, `NODE_OPTIONS`, `LD_…`). To use such a setting, put it in your environment or in `~/.config/slack-cli/.env`.
 
 See [`SKILL.md`](SKILL.md) for a full token-acquisition walkthrough.
 

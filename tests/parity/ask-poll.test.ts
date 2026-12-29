@@ -427,12 +427,12 @@ confirmed("ask: posting with the copy overridden", [
 // answered plainly by the binary: differences the ledger lists.
 native("ask and poll: answered natively", [
   { name: "packs: an ask entry that is not a string", args: ["ask", "#general", "@alice q"], env: QUIET, files: OVERRIDE("en", { otherThread: 5 }), fixtures: BASE, expect: answers({ stderr: "slack: language pack en: ask.otherThread is not a string\n", exit: 1 }) },
-  { name: "args: --body given twice", args: ["ask", "#general", "@alice q", "--body", "a", "--body", "b"], env: QUIET, fixtures: BASE, expect: answers({ stderr: "Error: --body was given more than once\n", exit: 1 }) },
-  { name: "args: --channel-id given twice", args: ["ask", "#general", "@alice q", "--channel-id", "C00000001", "--channel-id", "C00000002"], env: QUIET, fixtures: BASE, expect: answers({ stderr: "Error: --channel-id was given more than once\n", exit: 1 }) },
+  { name: "args: --body given twice", args: ["ask", "#general", "@alice q", "--body", "a", "--body", "b"], env: QUIET, fixtures: BASE, expect: answers({ stderr: "Error: --body was given more than once\n", exit: 3 }) },
+  { name: "args: --channel-id given twice", args: ["ask", "#general", "@alice q", "--channel-id", "C00000001", "--channel-id", "C00000002"], env: QUIET, fixtures: BASE, expect: answers({ stderr: "Error: --channel-id was given more than once\n", exit: 3 }) },
   // The TypeScript opens a group DM with both (conversations.open's users as a JSON array).
-  { name: "args: --user-id given twice", args: ["ask", "@alice", "@alice q", "--user-id", "U00000001", "--user-id", "U00000002"], env: QUIET, fixtures: BASE, expect: answers({ stderr: "Error: --user-id was given more than once\n", exit: 1 }) },
-  { name: "poll: --body given twice", args: ["poll", "#general", "q", "a", "b", "--body", "a", "--body", "b"], env: QUIET, fixtures: BASE, expect: answers({ stderr: "Error: --body was given more than once\n", exit: 1 }) },
-  { name: "poll: --channel-id given twice", args: ["poll", "#general", "q", "a", "b", "--channel-id", "C00000001", "--channel-id", "C00000002"], env: QUIET, fixtures: BASE, expect: answers({ stderr: "Error: --channel-id was given more than once\n", exit: 1 }) },
+  { name: "args: --user-id given twice", args: ["ask", "@alice", "@alice q", "--user-id", "U00000001", "--user-id", "U00000002"], env: QUIET, fixtures: BASE, expect: answers({ stderr: "Error: --user-id was given more than once\n", exit: 3 }) },
+  { name: "poll: --body given twice", args: ["poll", "#general", "q", "a", "b", "--body", "a", "--body", "b"], env: QUIET, fixtures: BASE, expect: answers({ stderr: "Error: --body was given more than once\n", exit: 3 }) },
+  { name: "poll: --channel-id given twice", args: ["poll", "#general", "q", "a", "b", "--channel-id", "C00000001", "--channel-id", "C00000002"], env: QUIET, fixtures: BASE, expect: answers({ stderr: "Error: --channel-id was given more than once\n", exit: 3 }) },
   { name: "results: message.reactions that is not a list", args: ["poll", "--results", LINK], env: QUIET, fixtures: { ...BASE, ...AT(msg(pollBuildText("Lunch?", "", ["ramen", "soba"]))), "reactions.get": { ok: true, message: { reactions: { one: 1 } } } }, expect: (o) => { expect(o.exit).toBe(3); expect(o.stderr).toContain("reactions.get answered with message.reactions that is not a list"); } },
 ]);
 

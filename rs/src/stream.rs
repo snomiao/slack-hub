@@ -562,11 +562,12 @@ fn watch_setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, O
     let once = cli::flag(argv, "once");
     // `argv.format === "jsonl"`: given twice (an array), it is not.
     let format = argv.get("format").and_then(Value::as_str).unwrap_or_default().to_string();
-    let relay_url = env("SLACK_RELAY_URL").filter(|s| !s.is_empty());
     let relay_token = env("SLACK_RELAY_TOKEN").filter(|s| !s.is_empty());
+    let relay_env = ready.cfg.relay_env(relay_token.as_deref().unwrap_or_default());
+    let relay_url = relay_env.get("SLACK_RELAY_URL").filter(|s| !s.is_empty()).map(str::to_string);
     let relay = match (&relay_url, &relay_token) {
         (Some(u), Some(t)) if !once => {
-            Some(RelayOpts { url: u.clone(), subscriber: Some(Subscriber::new(u, t, relay::transport(env("SLACK_RELAY_TRANSPORT").as_deref()))), reconcile_ms: 300_000.0 })
+            Some(RelayOpts { url: u.clone(), subscriber: Some(Subscriber::new(relay_env.clone(), u, t, relay::transport(env("SLACK_RELAY_TRANSPORT").as_deref()))), reconcile_ms: 300_000.0 })
         }
         _ => None,
     };
@@ -708,11 +709,12 @@ fn setup(ready: &Ready, argv: &Argv, api: &Api) -> Result<(Opts, String, Option<
     };
     let state_path = state_arg.unwrap_or_else(|| settings::join(&settings::join(&named_dir(&state_home), "stream"), &format!("{}.json", &hex[..16])));
     out::err(&format!("slack stream: as {} @{} ({}); state {state_path}", if as_user { "user" } else { "bot" }, me.user, me.user_id));
-    let relay_url = env("SLACK_RELAY_URL").filter(|s| !s.is_empty());
     let relay_token = env("SLACK_RELAY_TOKEN").filter(|s| !s.is_empty());
+    let relay_env = if use_relay { ready.cfg.relay_env(relay_token.as_deref().unwrap_or_default()) } else { ready.cfg.env.clone() };
+    let relay_url = relay_env.get("SLACK_RELAY_URL").filter(|s| !s.is_empty()).map(str::to_string);
     let relay = match (&relay_url, &relay_token) {
         (Some(u), Some(t)) if use_relay && !as_user && !once => {
-            Some(RelayOpts { url: u.clone(), subscriber: Some(Subscriber::new(u, t, relay::transport(env("SLACK_RELAY_TRANSPORT").as_deref()))), reconcile_ms })
+            Some(RelayOpts { url: u.clone(), subscriber: Some(Subscriber::new(relay_env.clone(), u, t, relay::transport(env("SLACK_RELAY_TRANSPORT").as_deref()))), reconcile_ms })
         }
         _ => None,
     };
@@ -1781,6 +1783,8 @@ impl<'a> Stream<'a> {
                         }
                         failures = 0.0;
                     }
+                    // Asked to stop while it waited for an answer.
+                    Err(_) if self.aborted() => break,
                     Err(e) => {
                         let text = e.text();
                         if matches!(e, E::Fatal(_)) || classify(&text) == "fatal" {
@@ -1923,7 +1927,7 @@ fn read_tracked_threads(path: &str) -> Result<HashMap<String, Vec<String>>, E> {
         .map_err(|_| E::Fatal(format!("--threads-file: cannot read {path}")))?;
     let mut tracked: HashMap<String, Vec<String>> = HashMap::new();
     for (i, line) in text.lines().enumerate() {
-        let line = line.trim();
+        let line = js::trim(line);
         if line.is_empty() || line.starts_with('#') {
             continue;
         }

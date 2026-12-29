@@ -216,7 +216,8 @@ describe.skipIf(!ENABLED || SELF || process.platform === "win32")("the binary's 
     writeFileSync(`${b}/.slack-cli/.env.local`, "npm_config_userconfig=/nowhere\n");
     const told = `${b}/told`;
     const args = ["sent", "--async", `--async-callback=printf %s "$UPDATES_ENV" > "${told}.part" && mv "${told}.part" "${told}"`];
-    expect((await runCommand(RUST_BIN, args, cleanEnv(b, registry.url, { SLACK_HUB_UPDATES: "off", SLACK_HUB_PACKAGE_ROOT: ROOT }), b)).status).toBe(0);
+    const r = await runCommand(RUST_BIN, args, cleanEnv(b, registry.url, { SLACK_HUB_UPDATES: "off", SLACK_HUB_PACKAGE_ROOT: ROOT }), b);
+    expect(r.status).toBe(0);
     expect(await until(() => existsSync(told))).toBe(true);
     expect(readFileSync(told, "utf8").split(" ")).toContain("-npm_config_userconfig");
   });
@@ -290,7 +291,7 @@ parity("cli: slack upgrade, the yargs way", [
 ]);
 
 // `upgrade --to` with no value reaches the handler, and updates.mjs refuses
-// it, in the TypeScript's words and exit code. The binary runs updates.mjs as
+// it, in the TypeScript's words and exit code. The binary runs the guard as
 // a child, in slack-hub's cache directory, as its `slack upgrade` always
 // does: that directory (and the runtime's own cache) is left in HOME, where
 // the TypeScript runs it in-process and leaves nothing.

@@ -3,16 +3,18 @@
 //! and the workspace lockfiles (ts/profiles.ts), and the `.slack-hub/` scope
 //! (ts/scope.ts).
 //!
-//! A state the TypeScript fails on (a profiles.json that is not JSON, a
-//! lockfile that is a directory) ends the command with the message its
+//! A state the TypeScript fails on (a profiles.json that is not JSON, once a
+//! profile is asked for; a lockfile that is a directory) ends the command with the message its
 //! runtime gives, exit 1. What only bun reads (bunfig.toml, BUN_OPTIONS) is
 //! not read here: it configures bun, which does not run. settings.yml is
 //! rs/src/settings.rs's.
 
 use crate::dotenv::{self, cli_line as env_line};
 use crate::js;
+use crate::project_env::{self, ProjectEnv};
 use serde_json::{Map, Value};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// `process.env`: the environment, then the dotenv files' values for keys it
@@ -23,6 +25,11 @@ pub struct Env {
 }
 
 impl Env {
+    /// Whether both hold the same variables.
+    pub fn equals(&self, other: &Env) -> bool {
+        self.vars == other.vars
+    }
+
     fn from_process() -> Env {
         Env {
             vars: std::env::vars_os()
@@ -93,6 +100,15 @@ pub struct Profile {
 /// won over, the profile's own name when it is one).
 type TokenSource = (String, bool, bool, Option<String>);
 
+/// profiles.json, as far as reading a token needs it.
+#[derive(Default)]
+struct Profiles {
+    /// Profiles in the order `Object.keys` lists them.
+    list: Vec<(String, Profile)>,
+    /// `users`: identity → shared cookie.
+    users: Map<String, Value>,
+}
+
 pub struct Config {
     /// `process.env` as the script starts: the environment, and what bun read
     /// from the working directory's .env files (before ts/cli.ts's own).
@@ -105,10 +121,12 @@ pub struct Config {
     dotenv_source: Vec<(String, String)>,
     /// ts/cli.ts globalDotenvValue: every value a global dotenv file holds.
     global_dotenv_values: Vec<(String, String, String)>,
-    /// Profiles in the order `Object.keys` lists them.
-    profiles: Vec<(String, Profile)>,
-    /// profiles.json's `users`: identity → shared cookie.
-    users: Map<String, Value>,
+    /// Where the working directory's .env files would send requests: kept
+    /// apart, never in `env`.
+    project: ProjectEnv,
+    /// profiles.json, read when something first asks for a profile: a file
+    /// that cannot be used stops only the commands that need it.
+    profiles: OnceCell<Result<Profiles, String>>,
     warned: Cell<bool>,
     /// ts/profiles.ts tokenSource(): where resolveToken's last answer came from.
     token_source: RefCell<Option<TokenSource>>,
@@ -146,35 +164,6 @@ pub fn read_error(path: &Path, e: &std::io::Error) -> String {
 fn fatal(message: &str) -> ! {
     crate::out::err(message);
     crate::out::exit(1)
-}
-
-/// The message of JavaScriptCore's `JSON.parse` error for `text`, for the
-/// forms people meet (a word that is not JSON, a file cut short), else a
-/// description of where it fails.
-pub fn json_parse_error(text: &str, e: &serde_json::Error) -> String {
-    let t = text.trim_start_matches([' ', '\t', '\n', '\r']);
-    let word: String = t.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$').collect();
-    if !word.is_empty() && !t.starts_with(|c: char| c.is_ascii_digit()) && !["true", "false", "null"].contains(&word.as_str()) {
-        return format!("JSON Parse error: Unexpected identifier \"{word}\"");
-    }
-    if t.is_empty() {
-        return "JSON Parse error: Unexpected EOF".into();
-    }
-    if let Some(after) = t.strip_prefix('{') {
-        let after = after.trim_start_matches([' ', '\t', '\n', '\r']);
-        if !after.is_empty() && !after.starts_with(['"', '}']) {
-            return "JSON Parse error: Expected '}'".into();
-        }
-    }
-    if e.is_eof() {
-        return match t.chars().next() {
-            Some('{') => "JSON Parse error: Expected '}'".into(),
-            Some('[') => "JSON Parse error: Expected ']'".into(),
-            Some('"') => "JSON Parse error: Unterminated string".into(),
-            _ => "JSON Parse error: Unexpected EOF".into(),
-        };
-    }
-    format!("JSON Parse error: {}", e)
 }
 
 /// libuv's uv_os_homedir without HOME: the user's record in the system.
@@ -226,6 +215,12 @@ fn first_value(vars: &[(String, String)], keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|key| vars.iter().find(|(k, v)| k == key && !v.is_empty()).map(|(_, v)| v.clone()))
 }
 
+/// Whether `path` is one of `paths`, however either is spelled.
+fn same_path(paths: &[PathBuf], path: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    paths.iter().any(|p| p == path || matches!((real(p), real(path)), (Some(a), Some(b)) if a == b))
+}
+
 /// ts/brand.ts preferExisting.
 fn prefer_existing(path: PathBuf, legacy: PathBuf) -> PathBuf {
     if !exists(&path) && exists(&legacy) { legacy } else { path }
@@ -234,20 +229,6 @@ fn prefer_existing(path: PathBuf, legacy: PathBuf) -> PathBuf {
 /// `String(path)` of a dotenv path as ts/cli.ts builds it.
 fn path_text(p: &Path) -> String {
     p.to_string_lossy().into_owned()
-}
-
-/// ts/cli.ts markEnv(), for the slack that is started with `env`: which of its
-/// variables are not the user's own, for its update check. Those from `loaded`
-/// on came from dotenv files; what this process was started with is
-/// update_check.rs's to say.
-fn mark_loaded(env: &mut Env, loaded: usize) {
-    let mut words: Vec<String> = crate::update_check::mark().map(|(_, words)| words).into_iter().collect();
-    words.extend(env.vars[loaded..].iter().filter(|(k, _)| !k.contains(char::is_whitespace)).map(|(k, _)| format!("-{k}")));
-    if words.is_empty() {
-        env.remove("UPDATES_ENV");
-    } else {
-        env.set("UPDATES_ENV", &words.join(" "));
-    }
 }
 
 impl Config {
@@ -265,13 +246,22 @@ impl Config {
             Ok(cwd) => cwd,
             Err(e) => fatal(&format!("ENOENT: no such file or directory, uv_cwd ({e})")),
         };
-        let from_bun = dotenv::bun_env(&cwd, &start_env.vars);
-        let given = start_env.vars.len();
-        start_env.vars.extend(from_bun);
-        let mut env = Env { vars: start_env.vars.clone() };
         // ts/cli.ts loadDotenvFiles: the global files, then the project's; the
         // first value of a key wins, and the process's own value beats them all.
         let global = [homedir.join(".slack-cli").join(".env.local"), homedir.join(".config").join("slack-cli").join(".env")];
+        let mut project = ProjectEnv::default();
+        for v in dotenv::bun_env_by_file(&cwd, &start_env.vars) {
+            let path = cwd.join(v.file);
+            let own = same_path(&global, &path);
+            if project_env::routes(&v.key) && !own {
+                project.add(&path, &v.key, v.literal.then_some(&v.value));
+            } else if project_env::programs(&v.key) && !own {
+                project.add_program(&path, &v.key);
+            } else if v.literal || own || !project_env::labels(&v.key) {
+                start_env.vars.push((v.key, v.value));
+            }
+        }
+        let mut env = Env { vars: start_env.vars.clone() };
         let dotenvs = [global[0].clone(), global[1].clone(), cwd.join(".slack-cli").join(".env.local"), cwd.join(".env.local"), cwd.join(".env")];
         let mut dotenv_source = Vec::new();
         let mut global_dotenv_values = Vec::new();
@@ -285,32 +275,37 @@ impl Config {
                     if global.contains(path) {
                         global_dotenv_values.push((k.to_string(), path_text(path), v.to_string()));
                     }
-                    if !env.has(k) {
+                    if project_env::routes(k) && !same_path(&global, path) {
+                        if !env.has(k) && !project.has(k) {
+                            project.add(path, k, Some(v));
+                        }
+                    } else if project_env::programs(k) && !same_path(&global, path) {
+                        if !env.has(k) && !project.has_program(k) {
+                            project.add_program(path, k);
+                        }
+                    } else if !env.has(k) {
                         env.vars.push((k.to_string(), v.to_string()));
                         dotenv_source.push((k.to_string(), path_text(path)));
                     }
                 }
             }
         }
-        mark_loaded(&mut env, given);
-        let mut cfg = Config {
+        Config {
             start_env,
             env,
             cwd,
             homedir,
             dotenv_source,
             global_dotenv_values,
-            profiles: Vec::new(),
-            users: Map::new(),
+            project,
+            profiles: OnceCell::new(),
             warned: Cell::new(false),
             token_source: RefCell::new(None),
             auth_source: RefCell::new(None),
             token_note_shown: Cell::new(false),
             cookie_memo: RefCell::new(None),
             unread_lockfile: RefCell::new(None),
-        };
-        cfg.load_profiles();
-        cfg
+        }
     }
 
     /// A configuration with exactly these environment variables and nothing
@@ -326,8 +321,8 @@ impl Config {
             homedir: nowhere,
             dotenv_source: Vec::new(),
             global_dotenv_values: Vec::new(),
-            profiles: Vec::new(),
-            users: Map::new(),
+            project: ProjectEnv::default(),
+            profiles: OnceCell::new(),
             warned: Cell::new(false),
             token_source: RefCell::new(None),
             auth_source: RefCell::new(None),
@@ -376,66 +371,91 @@ impl Config {
         self.home().join(".slack-cli").join("workspace")
     }
 
-    /// profiles.json as ts/profiles.ts reads it: what is not JSON ends the
-    /// command with JSON.parse's message, a store with no profiles object
-    /// with the TypeError the TypeScript meets. Inside it, a value of another
-    /// type reads as JavaScript reads it: a token is `String(token)`, a
-    /// cookie or identity that is not a string is none.
-    fn load_profiles(&mut self) {
-        let path = self.profiles_path();
-        if !exists(&path) {
-            return;
+    /// The environment for a request to the Slack API that carries these
+    /// credentials (ts/projectEnv.ts): `env`, and what a .env file of the
+    /// working directory says about routes when it holds them all itself.
+    pub fn api_env(&self, credentials: &[&str]) -> Env {
+        self.project.env_for(&self.env, credentials, |k| k != "SLACK_RELAY_URL")
+    }
+
+    /// `api_env` for the relay, whose credential is its own token.
+    pub fn relay_env(&self, token: &str) -> Env {
+        self.project.env_for(&self.env, &[token], |k| k != "SLACK_API_BASE")
+    }
+
+    /// Before `ay` is started: says, once, that a name for it in a .env file of
+    /// the working directory was left out.
+    pub fn programs_ignored(&self) {
+        self.project.programs_ignored();
+    }
+
+    /// The environment of a process this one starts: `process.env`, marked
+    /// (update_check::mark_vars) with what in it is not the user's own.
+    pub fn child_vars(&self) -> Vec<(OsString, OsString)> {
+        let mut vars: Vec<(OsString, OsString)> = self.env.vars().filter(|(k, _)| *k != "UPDATES_ENV").map(|(k, v)| (k.into(), v.into())).collect();
+        if let Some((name, value)) = crate::update_check::mark_vars(vars.iter().cloned()) {
+            vars.push((name.into(), value.into()));
         }
-        let text = read_or_message(&path).unwrap_or_else(|m| fatal(&m));
-        let store: Value = serde_json::from_str(&text).unwrap_or_else(|e| fatal(&json_parse_error(&text, &e)));
-        let profiles: Vec<(String, &Value)> = match &store {
-            Value::Null => fatal("null is not an object (evaluating 'load().profiles')"),
-            Value::Object(top) => match top.get("profiles") {
-                Some(Value::Object(m)) => js::key_order(m).into_iter().map(|k| (k.clone(), &m[k.as_str()])).collect(),
-                Some(Value::Array(a)) => a.iter().enumerate().map(|(i, v)| (i.to_string(), v)).collect(),
-                Some(Value::Null) => fatal("null is not an object (evaluating 'Object.keys(profiles)')"),
-                None => fatal("undefined is not an object (evaluating 'Object.keys(profiles)')"),
-                Some(_) => Vec::new(),
-            },
-            _ => fatal("undefined is not an object (evaluating 'Object.keys(profiles)')"),
-        };
-        let string = |p: &Value, k: &str| match p.get(k) {
-            Some(Value::String(s)) => Some(s.clone()),
-            _ => None,
-        };
-        for (name, p) in profiles {
-            let token = match p.get("token") {
-                Some(Value::String(s)) => s.clone(),
-                Some(v) => js::to_string(Some(v)),
-                None => "undefined".into(),
-            };
-            let readonly = !matches!(p.get("readonly"), None | Some(Value::Null) | Some(Value::Bool(false)));
-            let profile = Profile { token, cookie: string(p, "cookie"), identity: string(p, "identity"), team_id: p.get("teamId").cloned(), readonly };
-            self.profiles.push((name, profile));
-        }
-        if let Value::Object(top) = &store {
-            if let Some(Value::Object(users)) = top.get("users") {
-                let mut kept = users.clone();
-                for v in kept.values_mut() {
-                    if let Value::Object(u) = v {
-                        if !matches!(u.get("cookie"), None | Some(Value::String(_))) {
-                            u.remove("cookie");
+        vars
+    }
+
+    /// profiles.json as ts/profiles.ts load() reads it, once; `Err` is the
+    /// message it throws. A token is `String(token)`, a cookie or identity
+    /// that is not a string is none.
+    fn read_profiles(&self) -> Result<&Profiles, String> {
+        self.profiles
+            .get_or_init(|| {
+                let path = self.profiles_path();
+                if !exists(&path) {
+                    return Ok(Profiles::default());
+                }
+                let store = crate::profiles_write::parse_store(&path, &read_or_message(&path)?)?;
+                let string = |p: &Value, k: &str| match p.get(k) {
+                    Some(Value::String(s)) => Some(s.clone()),
+                    _ => None,
+                };
+                let mut out = Profiles::default();
+                if let Some(Value::Object(m)) = store.get("profiles") {
+                    for name in js::key_order(m) {
+                        let p = &m[name.as_str()];
+                        let token = match p.get("token") {
+                            Some(Value::String(s)) => s.clone(),
+                            Some(v) => js::to_string(Some(v)),
+                            None => "undefined".into(),
+                        };
+                        let readonly = !matches!(p.get("readonly"), None | Some(Value::Null) | Some(Value::Bool(false)));
+                        out.list.push((name.clone(), Profile { token, cookie: string(p, "cookie"), identity: string(p, "identity"), team_id: p.get("teamId").cloned(), readonly }));
+                    }
+                }
+                if let Some(Value::Object(users)) = store.get("users") {
+                    out.users = users.clone();
+                    for v in out.users.values_mut() {
+                        if let Value::Object(u) = v {
+                            if !matches!(u.get("cookie"), None | Some(Value::String(_))) {
+                                u.remove("cookie");
+                            }
                         }
                     }
                 }
-                self.users = kept;
-            }
-        }
+                Ok(out)
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// `load()` where its error ends the command.
+    fn profiles(&self) -> &Profiles {
+        self.read_profiles().unwrap_or_else(|m| fatal(&m))
     }
 
     /// `profiles[name]`. A name only an inherited member answers to (`constructor`)
     /// is no profile here.
     fn lookup(&self, name: &str) -> Option<&Profile> {
-        self.profiles.iter().find(|(n, _)| n == name).map(|(_, p)| p)
+        self.profiles().list.iter().find(|(n, _)| n == name).map(|(_, p)| p)
     }
 
     fn names(&self) -> String {
-        self.profiles.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")
+        self.profiles().list.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")
     }
 
     /// ts/profiles.ts readLockfile. One that cannot be read (a directory)
@@ -491,13 +511,14 @@ impl Config {
     /// ts/profiles.ts readonlyProfileFor: the read-only profile the token
     /// resolveToken would pick belongs to — the selected profile itself, or
     /// for a token from the environment a read-only profile holding that same
-    /// token. Prints nothing; no token is `None`.
+    /// token. Prints nothing; no token (or a profiles.json that cannot be
+    /// read, which stops every command that needs a token) is `None`.
     pub fn readonly_profile_for(&self, workspace: Option<&str>) -> Option<String> {
         let token = self.resolve_token_with(workspace, true).ok()?;
         let own = self.token_source.borrow().as_ref().and_then(|s| s.3.clone());
         match own {
             Some(name) => self.lookup(&name).filter(|p| p.readonly).map(|_| name),
-            None => self.profiles.iter().find(|(_, p)| p.readonly && p.token == token).map(|(n, _)| n.clone()),
+            None => self.profiles().list.iter().find(|(_, p)| p.readonly && p.token == token).map(|(n, _)| n.clone()),
         }
     }
 
@@ -508,7 +529,8 @@ impl Config {
 
     /// resolveToken(workspace, { quiet }): `quiet` leaves out the legacy-variable warning.
     fn resolve_token_with(&self, workspace: Option<&str>, quiet: bool) -> Result<String, String> {
-        let not_found = |w: &str| format!("Workspace \"{w}\" not found. Available: {}", if self.profiles.is_empty() { "(none)".into() } else { self.names() });
+        self.read_profiles()?;
+        let not_found = |w: &str| format!("Workspace \"{w}\" not found. Available: {}", if self.profiles().list.is_empty() { "(none)".into() } else { self.names() });
         // srcd(): the answer, with where it came from.
         let src = |t: String, name: String, env: bool, shadowed: bool| -> String {
             *self.token_source.borrow_mut() = Some((name, env, shadowed, None));
@@ -518,11 +540,11 @@ impl Config {
             *self.token_source.borrow_mut() = Some((name, false, false, Some(profile.to_string())));
             t
         };
-        let has_profiles = !self.profiles.is_empty();
+        let has_profiles = !self.profiles().list.is_empty();
         if let Some(w) = workspace.filter(|w| !w.is_empty()) {
             // profiles["constructor"] is a function: its `token` is undefined,
             // which the middleware then calls startsWith on.
-            if PROTO_KEYS.contains(&w) && self.profiles.iter().all(|(n, _)| n != w) {
+            if PROTO_KEYS.contains(&w) && self.profiles().list.iter().all(|(n, _)| n != w) {
                 return Err("undefined is not an object (evaluating 'active.startsWith')".into());
             }
             return self.lookup(w).map(|p| profile_src(p.token.clone(), format!("profile \"{w}\" (--workspace)"), w)).ok_or_else(|| not_found(w));
@@ -625,12 +647,12 @@ impl Config {
         if name.is_empty() {
             return None;
         }
-        let (_, p) = self.profiles.iter().find(|(n, _)| n == name)?;
+        let (_, p) = self.profiles().list.iter().find(|(n, _)| n == name)?;
         if let Some(c) = p.cookie.as_ref().filter(|c| !c.is_empty()) {
             return Some(c.clone());
         }
         let identity = p.identity.as_ref().filter(|i| !i.is_empty())?;
-        match self.users.get(identity.as_str()) {
+        match self.profiles().users.get(identity.as_str()) {
             Some(Value::Object(u)) => u.get("cookie").and_then(Value::as_str).map(str::to_string),
             _ => None,
         }
@@ -647,7 +669,7 @@ impl Config {
         if let Some(c) = self.env.truthy("SLACK_MCP_XOXD_COOKIE") {
             return Some(c.to_string());
         }
-        if self.env.truthy("SLACK_MCP_XOXP_TOKEN").is_some() && self.profiles.is_empty() {
+        if self.env.truthy("SLACK_MCP_XOXP_TOKEN").is_some() && self.profiles().list.is_empty() {
             return self.env.get("SLACK_MCP_XOXD_COOKIE").map(str::to_string);
         }
         if let Some(c) = self.walk_dir_env(&["SLACK_COOKIE"]) {
@@ -676,7 +698,8 @@ impl Config {
     /// the bot-token profile in use.
     pub fn user_token_profile(&self, current_token: &str) -> Option<(String, Profile)> {
         let listed: Vec<(String, Profile)> = self
-            .profiles
+            .profiles()
+            .list
             .iter()
             .map(|(n, p)| {
                 let mut p = p.clone();

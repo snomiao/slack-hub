@@ -92,6 +92,7 @@ mod postat_zones;
 #[cfg(any(test, target_os = "macos"))]
 mod postat_zones_macos;
 mod profiles_write;
+mod project_env;
 mod quiet;
 #[cfg(any(test, not(target_os = "macos")))]
 mod quiet_zones;
@@ -116,7 +117,6 @@ mod sent;
 mod sentlog;
 mod session;
 mod settings;
-mod slack;
 mod stream;
 mod tail;
 mod target;
@@ -316,6 +316,11 @@ fn upgrade_args(args: &[String]) -> Option<&[String]> {
 
 fn main() {
     out::start_clock();
+    package::remember_exe();
+    // What steers an update is the user's environment, not a .env file's.
+    // The .env files' values are kept in `config::Env`, never in the
+    // process's own environment; what they add is marked for the processes
+    // started with them (`Config::child_vars`).
     update_check::remember_environment();
     // An argument that is not Unicode reaches the script with U+FFFD in place
     // of what cannot be read, as bun decodes it.

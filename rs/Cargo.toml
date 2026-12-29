@@ -19,6 +19,8 @@ hyper = { version = "1", default-features = false, features = ["http1", "client"
 ring = "0.17"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
+# --grep patterns without lookaround or backreferences: linear in the text.
+regex = { version = "1", default-features = false, features = ["std", "perf"] }
 regress = { version = "0.12", features = ["utf16"] }
 jiff = { version = "1", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always"] }
 # NFKC for ask's reply matching (already in the tree through reqwest's url).
@@ -32,6 +34,9 @@ unicode-segmentation = "1.12"
 # aws-lc-rs and the platform's verifier (both already in the tree through it).
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws-lc-rs"] }
 rustls-platform-verifier = "0.6"
+# Mozilla's roots, for a system without a certificate store (already in the
+# tree through the verifier).
+webpki-root-certs = "1"
 # What fetch decodes in a download (Content-Encoding gzip, deflate, br, zstd).
 flate2 = "1"
 brotli-decompressor = "6"

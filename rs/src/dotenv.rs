@@ -20,8 +20,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// The files bun loads from the working directory, highest precedence first.
-pub fn bun_files(node_env: Option<&str>) -> &'static [&'static str] {
-    match node_env {
+pub fn bun_files(mode: Option<&str>) -> &'static [&'static str] {
+    match mode {
         Some("production") => &[".env.production.local", ".env.local", ".env.production", ".env"],
         Some("test") => &[".env.test.local", ".env.test", ".env"],
         _ => &[".env.development.local", ".env.local", ".env.development", ".env"],
@@ -33,6 +33,9 @@ pub fn bun_files(node_env: Option<&str>) -> &'static [&'static str] {
 struct Map {
     entries: Vec<(Vec<u8>, Vec<u8>)>,
     index: HashMap<Vec<u8>, usize>,
+    /// The entries whose value is not as written in the file: a `$` in it
+    /// was expanded.
+    expanded: Vec<usize>,
 }
 
 impl Map {
@@ -321,6 +324,7 @@ impl<'a> Parser<'a> {
         for i in count..map.entries.len() {
             if let Some(expanded) = Parser::expand(map, &map.entries[i].1) {
                 map.entries[i].1 = expanded;
+                map.expanded.push(i);
             }
         }
     }
@@ -330,16 +334,35 @@ impl<'a> Parser<'a> {
 /// as bun 1.4 reads them. `start` is the environment bun started with. A file
 /// that is not a regular one (a directory, a socket) is skipped; one bun
 /// cannot read is reported as bun reports it, and skipped.
+#[cfg(test)]
 pub fn bun_env(cwd: &Path, start: &[(String, String)]) -> Vec<(String, String)> {
-    let mut map = Map { entries: Vec::new(), index: HashMap::new() };
+    bun_env_by_file(cwd, start).into_iter().map(|v| (v.key, v.value)).collect()
+}
+
+/// One variable of a .env file, as bun reads it.
+pub struct Added {
+    pub key: String,
+    pub value: String,
+    /// The name of the file it came from.
+    pub file: &'static str,
+    /// Whether the value stands in the file as it is; not so when it was put
+    /// together from other variables (`$NAME`).
+    pub literal: bool,
+}
+
+/// `bun_env`, each variable with where it came from.
+pub fn bun_env_by_file(cwd: &Path, start: &[(String, String)]) -> Vec<Added> {
+    let mut map = Map { entries: Vec::new(), index: HashMap::new(), expanded: Vec::new() };
     for (k, v) in start {
         if !k.is_empty() {
             map.put(k.as_bytes(), v.as_bytes().to_vec());
         }
     }
     let first = map.entries.len();
-    let node_env = start.iter().find(|(k, _)| k == "NODE_ENV").map(|(_, v)| v.as_str());
-    for name in bun_files(node_env) {
+    // Up to which entry each file added: (the count after it, its name).
+    let mut added: Vec<(usize, &'static str)> = Vec::new();
+    let var = |name: &str| start.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+    for name in bun_files(var("BUN_ENV").or_else(|| var("NODE_ENV"))) {
         let path = cwd.join(name);
         match std::fs::metadata(&path) {
             Ok(m) if m.is_file() => {}
@@ -356,10 +379,21 @@ pub fn bun_env(cwd: &Path, start: &[(String, String)]) -> Vec<(String, String)> 
                 crate::out::err(&format!("{name_of} error loading {name} file"));
             }
         }
+        added.push((map.entries.len(), name));
     }
-    map.entries[first..]
+    map.entries
         .iter()
-        .map(|(k, v)| (String::from_utf8_lossy(k).into_owned(), String::from_utf8_lossy(v).into_owned()))
+        .enumerate()
+        .skip(first)
+        .map(|(i, (k, v))| {
+            let file = added.iter().find(|(count, _)| i < *count).map_or(".env", |(_, name)| *name);
+            Added {
+                key: String::from_utf8_lossy(k).into_owned(),
+                value: String::from_utf8_lossy(v).into_owned(),
+                file,
+                literal: !map.expanded.contains(&i),
+            }
+        })
         .collect()
 }
 

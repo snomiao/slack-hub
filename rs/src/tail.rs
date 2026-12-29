@@ -447,12 +447,15 @@ mod rtm {
     use crate::{js, out, realtime};
     use serde_json::{json, Value};
 
+    /// How long bun's WebSocket waits for a connection to open.
+    const HANDSHAKE: std::time::Duration = std::time::Duration::from_secs(120);
+
     pub fn tail(api: &Api, fmt: &mut Fmt, token: &str, cookie: &str, channel: &str, f: &Filter, seen: &mut Seen) {
         for attempt in 0..3 {
             if let Ok(resp) = api.post_session(token, "client.boot", &[], Some(cookie)) {
                 if let Some(Value::String(url)) = js::get(Some(&resp), "url") {
                     if !url.is_empty() {
-                        stream(fmt, token, url, channel, f, seen);
+                        stream(api, fmt, (token, cookie), url, channel, f, seen);
                     }
                 }
             }
@@ -463,8 +466,8 @@ mod rtm {
     }
 
     /// connectAndStream: until the socket closes (or fails to open).
-    fn stream(fmt: &mut Fmt, token: &str, url: &str, channel: &str, f: &Filter, seen: &mut Seen) {
-        let Ok(mut ws) = Ws::connect(url, &[], None) else { return };
+    fn stream(api: &Api, fmt: &mut Fmt, (token, cookie): (&str, &str), url: &str, channel: &str, f: &Filter, seen: &mut Seen) {
+        let Ok(mut ws) = Ws::connect(&api.cfg().api_env(&[token, cookie]), url, &[], HANDSHAKE) else { return };
         out::err_plain("Connected via RTM (experimental).");
         loop {
             let data = match ws.read(std::time::Duration::from_secs(3600)) {

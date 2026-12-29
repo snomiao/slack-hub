@@ -18,16 +18,6 @@ use crate::{js, msgfmt, settings, tz};
 use crate::profiles_write::fs_message;
 use serde_json::Value;
 use std::ffi::OsStr;
-use std::path::PathBuf;
-use std::sync::OnceLock;
-
-/// This program's file, as it was when first asked for. `--watch` asks as it
-/// starts: an update replaces the file under it, and Linux then names a path
-/// that is gone, where this one leads to what took its place.
-pub fn own_program() -> Option<&'static PathBuf> {
-    static EXE: OnceLock<Option<PathBuf>> = OnceLock::new();
-    EXE.get_or_init(|| std::env::current_exe().ok()).as_ref()
-}
 
 /// PUSH_MAX: ay rejects messages over 1024 chars.
 const PUSH_MAX: usize = 850;
@@ -90,8 +80,10 @@ pub fn push_message(p: &PushMessage) -> String {
     format!("{head} {}{tail}. Q: {q}", p.answer)
 }
 
-/// `hubEnv("AY") || "ay"`.
+/// `hubEnv("AY") || "ay"`. SLACK_HUB_AY never comes from a .env file of the
+/// working directory (project_env.rs).
 fn ay(cfg: &Config) -> String {
+    cfg.programs_ignored();
     hub_env(cfg, "AY").filter(|a| !a.is_empty()).unwrap_or("ay").to_string()
 }
 
@@ -410,9 +402,9 @@ fn push_each(cfg: &Config, items: &mut [Item], self_args: &[String], problems: &
             if let Some(after) = r.delivered_cursor.as_deref().filter(|a| !a.is_empty()) {
                 args.push(format!("--after={after}"));
             }
-            let status = match own_program() {
-                Some(exe) => spawn_sync(cfg, exe.as_os_str(), &args, 120_000, true).status,
-                None => None,
+            let status = match crate::package::exe() {
+                Ok(exe) => spawn_sync(cfg, exe.as_os_str(), &args, 120_000, true).status,
+                Err(_) => None,
             };
             collected = status == Some(0);
             if !collected {

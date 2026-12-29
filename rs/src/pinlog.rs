@@ -381,11 +381,20 @@ fn check_size(what: &str, text: &str) {
 }
 
 /// pinlogWriteRejected: did this failed write DEFINITELY not land?
-fn write_rejected(e: &Fail) -> bool {
+pub(crate) fn write_rejected(e: &Fail) -> bool {
     if matches!(e, Fail::RateLimit { .. }) {
         return true;
     }
     let raw = e.message();
+    // It never went out (api.rs `proxied`).
+    if raw.ends_with(", and nothing was sent") {
+        return true;
+    }
+    // An answer that is not Slack's (a gateway's error page) says nothing
+    // about the write.
+    if raw.contains(": the answer (HTTP ") {
+        return false;
+    }
     let Ok(re) = Re::new(r"Slack error on \S+: (\w+)", "") else { return false };
     let u = crate::jsre::utf16(&raw);
     match re.exec(&u, 0).and_then(|m| m.text(&u, 1)) {

@@ -1,6 +1,7 @@
 // Slack Web API client (user token, Authorization: Bearer)
 import { hubEnv } from "./brand.ts";
 import { resolveCookie } from "./profiles.ts";
+import { apiBase, apiInit } from "./projectEnv.ts";
 import { linkifyRichText } from "./urlGuard.ts";
 import { repairMessageText } from "./newlines.ts";
 import { guardMethod, guardWrite } from "./readonly.ts";
@@ -39,8 +40,9 @@ export type Json =
   | Json[]
   | { [k: string]: Json };
 
-function base(): string {
-  return (process.env.SLACK_API_BASE ?? "https://slack.com/api").replace(/\/$/, "");
+/** The API's base for a request with these credentials (ts/projectEnv.ts). */
+function base(token: string, cookie: string | undefined): string {
+  return (apiBase(token, cookie) ?? "https://slack.com/api").replace(/\/$/, "");
 }
 
 /** Where a request went, for an error message: the URL's origin, or the text
@@ -111,14 +113,21 @@ function call(token: string, method: string, init: RequestInit, cookie?: string)
   return withRateLimitWait(() => callOnce(token, method, init, cookie));
 }
 
+/** The cookie a request with this token carries: a desktop token's own, and
+ *  none beside any other token. */
+export const publicCookie = (token: string, cookie?: string): string | undefined =>
+  token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
+
 async function callOnce(token: string, method: string, init: RequestInit, cookie?: string): Promise<Json> {
   guardMethod(method); // a read-only workspace: only READ_METHODS go out
-  cookie = token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
+  cookie = publicCookie(token, cookie);
   const extraHeaders: Record<string, string> = {};
   if (cookie) extraHeaders["Cookie"] = `d=${cookie}`;
   const started = performance.now();
-  const res = await fetchOrSay(method, `${base()}/${method}`, {
+  const url = `${base(token, cookie)}/${method}`;
+  const res = await fetchOrSay(method, url, {
     ...init,
+    ...apiInit(url, token, cookie),
     headers: {
       ...(init.headers ?? {}),
       Authorization: `Bearer ${token}`,
@@ -190,8 +199,10 @@ async function callSessionOnce(token: string, method: string, init: RequestInit,
   const extraHeaders: Record<string, string> = {};
   if (cookie) extraHeaders["Cookie"] = `d=${cookie}`;
   const started = performance.now();
-  const res = await fetchOrSay(method, `${base()}/${method}`, {
+  const url = `${base(token, cookie)}/${method}`;
+  const res = await fetchOrSay(method, url, {
     ...init,
+    ...apiInit(url, token, cookie),
     headers: {
       ...(init.headers ?? {}),
       Authorization: `Bearer ${token}`,
@@ -250,8 +261,8 @@ export function enableReadCache(on = true): void {
 }
 
 function readCacheKey(token: string, method: string, qs: string, cookie?: string): string {
-  const effectiveCookie = token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
-  return JSON.stringify([base(), token, effectiveCookie, method, qs]);
+  const effectiveCookie = publicCookie(token, cookie);
+  return JSON.stringify([base(token, effectiveCookie), token, effectiveCookie, method, qs]);
 }
 
 function cachedGet(key: string, method: string, load: () => Promise<Json>): Promise<Json> {
@@ -333,11 +344,12 @@ export async function authScopes(token: string, cookie?: string): Promise<{
   userId: string; user: string; botId: string; team: string; url: string; scopes: string[];
 }> {
   guardMethod("auth.test");
-  cookie = token.startsWith("xoxc-") ? (cookie ?? resolveCookie()) : undefined;
+  cookie = publicCookie(token, cookie);
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   if (cookie) headers["Cookie"] = `d=${cookie}`;
   const started = performance.now();
-  const res = await fetchOrSay("auth.test", `${base()}/auth.test`, { method: "GET", headers });
+  const url = `${base(token, cookie)}/auth.test`;
+  const res = await fetchOrSay("auth.test", url, { method: "GET", ...apiInit(url, token, cookie), headers });
   timing("auth.test", res.status, performance.now() - started);
   if (res.status === 429) {
     const retryAfter = parseInt(res.headers.get("retry-after") ?? "60", 10);
@@ -1422,6 +1434,7 @@ export async function uploadFile(
   guardWrite("the upload");
   const putResp = await fetchOrSay("the upload", uploadUrl, {
     method: "POST",
+    ...apiInit(uploadUrl, token, cookie),
     headers: { "Content-Type": "application/octet-stream" },
     body: fileData,
   });

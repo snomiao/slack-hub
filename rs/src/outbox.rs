@@ -328,6 +328,9 @@ fn plan_flush(ready: &Ready, argv: &Argv) -> Result<Next, Fail> {
     Ok(Next::Send(Box::new(Batch { scope, plan, token: send_tok, cookie: send_ck })))
 }
 
+/// ts/cli.ts OUTBOX_MAYBE_POSTED.
+const MAYBE_POSTED: &str = " — it may have been posted: read the thread before you flush it again";
+
 /// Past the gate: each reply posted, then recorded (or its failure).
 fn send_batch(ready: &Ready, batch: Batch) -> ! {
     let api = Api::open(&ready.cfg);
@@ -335,13 +338,18 @@ fn send_batch(ready: &Ready, batch: Batch) -> ! {
     let mut failed = 0;
     for p in plan {
         let post = Post { channel: &p.channel, text: &p.text, thread_ts: Some(&p.thread_ts), broadcast: false, metadata: None };
+        // A failure Slack did not name may have come after the post.
+        let mut unsure = true;
         let sent = match send::post_message(&api, &token, post, cookie.as_deref()) {
             Ok(ts) => {
                 // The ts is what matters: a permalink that cannot be had is "".
                 let link = send::get_permalink(&api, &token, &p.channel, &js::to_string(Some(&ts)), cookie.as_deref()).unwrap_or_else(|_| Value::String(String::new()));
                 record_sent(&scope, &p, &ts, &link).map(|to| (ts, link, to))
             }
-            Err(e) => Err(Fail::Error(e.message())),
+            Err(e) => {
+                unsure = !crate::pinlog::write_rejected(&e);
+                Err(Fail::Error(e.message()))
+            }
         };
         match sent {
             Ok((ts, link, to)) => {
@@ -349,7 +357,7 @@ fn send_batch(ready: &Ready, batch: Batch) -> ! {
                 out::out(&format!("✓ {shown}  ({to})"));
             }
             Err(Fail::Error(m) | Fail::Restricted(m)) => {
-                let why = gate::friendly_slack_error(&m);
+                let why = format!("{}{}", gate::friendly_slack_error(&m), if unsure { MAYBE_POSTED } else { "" });
                 if let Err(Fail::Error(m) | Fail::Restricted(m)) = record_failure(&p.item, &why) {
                     // Thrown from the catch: the handler's error.
                     out::err(&m);

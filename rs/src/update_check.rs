@@ -6,7 +6,7 @@
 //!
 //! The native binary never talks to the network. It reads the state that
 //! updates.mjs writes (`<cache>/<tool>/update-check-<copyId>.txt`, key=value lines),
-//! prints the notice, and when a check is due starts `node updates.mjs check
+//! prints the notice, and when a check is due starts `node update-guard.mjs check
 //! …` (or bun, whichever is on PATH) in the background, without waiting:
 //!
 //! ```ignore
@@ -48,9 +48,11 @@
 //! Skip `start` for `upgrade` (`is_upgrade`): it checks for itself, and its
 //! install must not meet one a background check would start.
 //!
-//! A server that ends by a signal calls `finish` right after its startup
-//! line (v5). Long-running processes (level U2) call `poll` now and then and
-//! log what it returns.
+//! A command handed back to the JavaScript never reaches `finish`; the
+//! JavaScript's `onStart` prints the notice there instead. A server that ends
+//! by a signal calls `finish` right after its startup line, as its JavaScript
+//! calls the `finish` that `onStart` returns (v5). Long-running processes
+//! (level U2) call `poll` now and then and log what it returns.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -199,7 +201,7 @@ fn version_on_disk(root: &Path) -> Option<String> {
     parse_version(v).map(|_| v.to_string())
 }
 
-/// `<tool> upgrade [--check] [--to <version>]`: runs `updates.mjs upgrade`
+/// `<tool> upgrade [--check] [--to <version>]`: runs `update-guard.mjs upgrade`
 /// with node or bun and returns its exit code.
 pub fn upgrade(config: &Config, args: &[String]) -> i32 {
     // updates.mjs does not see what this process was started with.
@@ -610,6 +612,12 @@ fn started_as(mut vars: Vars, dir: Option<&Path>) -> Started {
 #[allow(dead_code)]
 pub fn mark() -> Option<(&'static str, String)> {
     mark_of(started(), std::env::vars_os()).map(|value| (MARK, value))
+}
+
+/// `mark` for an environment that is not the process's own (slack-hub keeps
+/// what its .env files hold in `config::Env`, and hands that to its children).
+pub fn mark_vars(vars: impl Iterator<Item = (OsString, OsString)>) -> Option<(&'static str, String)> {
+    mark_of(started(), vars).map(|value| (MARK, value))
 }
 
 fn mark_of(started: &Started, now: impl Iterator<Item = (OsString, OsString)>) -> Option<String> {

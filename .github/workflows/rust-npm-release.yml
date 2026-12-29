@@ -1,5 +1,5 @@
 # Builds the Rust `slack` binary for every platform, packs it together with
-# the files the package ships (the SDK, the locale packs, updates.mjs), and
+# the files the package ships (the SDK, locale packs and both updater scripts), and
 # checks on Linux, macOS and Windows (x64 and arm64) that `bun i -g` /
 # `npm i -g` gives a working command.
 #
@@ -14,6 +14,11 @@ on:
     paths:
       - "rs/**"
       - "package.json"
+      - "scripts/test-packed.mjs"
+      - "sdk/**"
+      - "locales/**"
+      - "updates.mjs"
+      - "update-guard.mjs"
       - ".github/workflows/rust-npm-release.yml"
       # The proof that the binary behaves like the TypeScript, and what it runs on.
       # A change to the TypeScript can break parity as well as one to the Rust.
@@ -71,6 +76,25 @@ jobs:
         slack news --help => slack news
         slack auth ls => No workspaces configured
         slack sent => No sent messages match
+
+  # Check the actual npm tarball before merging. Both updater scripts,
+  # the SDK entry points and the locale packs must ship together.
+  packed:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-dist
+          path: npm-dist
+      - run: node scripts/test-packed.mjs npm-dist/main
 
   # The parity suites run on darwin-arm64 in the build above, against the
   # binary that ships (parity-platforms). The Rust's own unit tests have

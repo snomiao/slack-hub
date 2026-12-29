@@ -182,7 +182,7 @@ fn prop<'a>(j: &'a Value, key: &str) -> Option<&'a Value> {
 /// A child's environment: `process.env` as the TypeScript has it by then.
 fn command(cfg: &Config, program: &std::path::Path) -> std::process::Command {
     let mut c = std::process::Command::new(program);
-    c.current_dir(&cfg.cwd).env_clear().envs(cfg.env.vars());
+    c.current_dir(&cfg.cwd).env_clear().envs(cfg.child_vars());
     c
 }
 
@@ -242,10 +242,10 @@ pub fn queue(cfg: &Config, who: Option<&str>, q: Queued) -> ! {
     if let Some(s) = &stdin {
         job.insert("stdin".into(), json!(s));
     }
-    if let Err(e) = write_private(&job_file, &js::stringify_pretty(&Value::Object(job))) {
+    if let Err(e) = write_private(&job_file, &js::stringify_pretty(&Value::Object(job.clone()))) {
         cli::fail(&fs_fail(&e, "open", &job_file))
     }
-    if let Ok(exe) = std::env::current_exe() {
+    let started = crate::package::exe().and_then(|exe| {
         let mut c = command(cfg, &exe);
         c.args(["_post-worker", &job_file]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
         // `detached: true`: a session of its own, so it outlives this one.
@@ -257,7 +257,20 @@ pub fn queue(cfg: &Config, who: Option<&str>, q: Queued) -> ! {
                 Ok(())
             });
         }
-        let _ = c.spawn();
+        c.spawn().map(drop)
+    });
+    if let Err(e) = started {
+        // Nobody will run it: said here, and kept where the next `--async`
+        // and `slack jobs` look.
+        let error = format!("the worker could not be started: {e}");
+        job.shift_remove("stdin");
+        job.insert("status".into(), json!("failed"));
+        job.insert("finishedAt".into(), json!(scope::now_iso()));
+        job.insert("error".into(), json!(error));
+        let _ = write_private(&job_file, &js::stringify_pretty(&Value::Object(job)));
+        let failed = json!({ "jobId": id, "target": q.args.join(" "), "error": error, "finishedAt": scope::now_iso() });
+        let _ = write_private(&last_failed_file, &js::stringify_pretty(&failed));
+        cli::fail(&format!("Error: not queued, nothing was sent (job: {id}): {error}"));
     }
     if q.args.iter().any(|a| a == "--json") {
         let mut o = Map::new();
@@ -323,10 +336,11 @@ pub fn worker(ready: &Ready, argv: &Argv) -> ! {
     // spawnSync(process.execPath, [script, @who?, ...forwardArgs]): this binary.
     let mut args: Vec<String> = who.iter().map(|w| format!("@{w}")).collect();
     args.extend(forward);
-    let ran = std::env::current_exe().ok().and_then(|exe| {
+    let mut unstarted = None;
+    let ran = crate::package::exe().map_err(|e| unstarted = Some(e.to_string())).ok().and_then(|exe| {
         let mut c = command(cfg, &exe);
         c.args(&args).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
-        let mut child = c.spawn().ok()?;
+        let mut child = c.spawn().map_err(|e| unstarted = Some(e.to_string())).ok()?;
         let mut pipe = child.stdin.take()?;
         let text = input.clone().unwrap_or_default();
         let feeder = std::thread::spawn(move || {
@@ -338,7 +352,7 @@ pub fn worker(ready: &Ready, argv: &Argv) -> ! {
     });
     let (status, stdout, stderr) = match &ran {
         Some(o) => (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned()),
-        None => (None, String::new(), String::new()),
+        None => (None, String::new(), unstarted.map_or_else(String::new, |e| format!("the command could not be started: {e}"))),
     };
     job.shift_remove("stdin"); // the message is not kept once it is sent
     job.insert("finishedAt".into(), json!(scope::now_iso()));

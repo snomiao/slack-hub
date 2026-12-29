@@ -15,6 +15,8 @@
 //! slack-hub's version and relay protocol; the relay's hello and /health
 //! carry its own, and `notice` compares them as sdk/client.ts relayNotice.
 
+use crate::config::Env;
+use crate::netenv;
 use crate::package;
 use crate::realtime;
 use crate::ws::{base64url, Frame, Ws};
@@ -266,6 +268,8 @@ fn fetch_error(e: &reqwest::Error, url: &str) -> String {
 }
 
 pub struct Subscriber {
+    /// Proxies and certificates (netenv.rs).
+    env: Env,
     base: String,
     token: String,
     idle: Duration,
@@ -276,8 +280,9 @@ pub struct Subscriber {
 
 impl Subscriber {
     /// ts/relay.ts relaySubscriber(baseUrl, token, 70 s): trailing slashes off.
-    pub fn new(base_url: &str, token: &str, transport: Transport) -> Subscriber {
+    pub fn new(env: Env, base_url: &str, token: &str, transport: Transport) -> Subscriber {
         Subscriber {
+            env,
             base: base_url.trim_end_matches('/').to_string(),
             token: token.to_string(),
             idle: Duration::from_millis(70_000),
@@ -320,7 +325,7 @@ impl Subscriber {
         let base = if self.base.get(..4).is_some_and(|h| h.eq_ignore_ascii_case("http")) { format!("ws{}", &self.base[4..]) } else { self.base.clone() };
         let url = format!("{base}/ws{}", resume_query(after));
         let protocols = [WS_PROTOCOL.to_string(), LEGACY_WS_PROTOCOL.to_string(), format!("bearer.{}", base64url(&self.token))];
-        let Ok(mut ws) = Ws::connect(&url, &protocols, Some(self.idle)) else { return Ok(false) };
+        let Ok(mut ws) = Ws::connect(&self.env, &url, &protocols, self.idle) else { return Ok(false) };
         let now = realtime::now_ms;
         let ms = |d: Duration| d.as_millis() as f64;
         let mut idle_at = now() + ms(self.idle);
@@ -411,7 +416,11 @@ impl Subscriber {
             Ok("http" | "https") => {}
             Ok(_) => return Err(Failed::Other("protocol must be http:, https: or s3:".into())),
         }
-        let client = reqwest::blocking::Client::builder().timeout(self.idle).build().map_err(|e| Failed::Other(e.to_string()))?;
+        if let Some(why) = netenv::proxy_problem(&self.env, &url) {
+            return Err(Failed::Other(format!("relay: {why}")));
+        }
+        let _timers = netenv::timers();
+        let client = netenv::client(&self.env, self.idle, 20).map_err(|e| Failed::Other(e.to_string()))?;
         let res = client
             .get(&url)
             .header("authorization", format!("Bearer {}", self.token))

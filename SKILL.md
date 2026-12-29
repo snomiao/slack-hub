@@ -40,9 +40,9 @@ A global install updates itself in the background, at most once a day, and
 the new version runs from the next command on. `slack upgrade` updates it at
 once, `slack upgrade --check` only reports, and `SLACK_HUB_UPDATES=notify` (or
 `off`) stops the automatic installs. A project's `.env` cannot start
-or steer one. A version that needs the native program is
-not installed where that is missing, and one that does not start after the
-install is taken back. See README "Updates".
+or steer one. The updater tests each new native binary before installation
+and tries to restore the previous version if the new command fails to start.
+Restart running watchers after an upgrade. See README "Updates".
 
 From source:
 
@@ -457,6 +457,11 @@ echo 'SLACK_MCP_XOXP_TOKEN=xoxp-...' >> ~/.config/slack-cli/.env
 # Option C — project-local
 echo 'SLACK_MCP_XOXP_TOKEN=xoxp-...' >> .env
 ```
+
+An API base, relay address, proxy or certificate setting in a working-directory
+`.env` counts only for a token from that same file, and only when it is written
+out there, without `$NAME` (`slack: ignored …` on stderr otherwise). `SLACK_HUB_AY` there never counts. For a saved token, set it in the environment or in
+`~/.config/slack-cli/.env`.
 
 Verify:
 

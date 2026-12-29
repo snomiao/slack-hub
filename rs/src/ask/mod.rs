@@ -256,10 +256,11 @@ pub fn list_of(v: Option<&Value>) -> Vec<String> {
 
 /// An option the TypeScript uses as a string where a repeated one (an
 /// array) is a TypeError in its runtime's words: here, the plain refusal
-/// every command gives (`send::given_twice`).
+/// every command gives (`send::given_twice`), with the exit code `ask` and
+/// `poll` promise for an error (EXIT_ERROR).
 pub fn once(argv: &Argv, key: &str) {
     if let Some(Value::Array(_)) = argv.get(key) {
-        crate::send::given_twice(key)
+        die(&crate::send::given_twice_text(key), EXIT_ERROR)
     }
 }
 

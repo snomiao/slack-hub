@@ -1,10 +1,7 @@
-// The last 2.6.x: what follows it runs as the native program alone, without
-// the JavaScript this version falls back to. So a version whose registry
-// manifest says that (rustify.mode "native") is installed by this file, which
-// the JavaScript and the native binary (rs/src/update_check.rs) both go
-// through. The template's onStart takes a checkScript here. What
-// counts as the user's own setting is updates.mjs's to say (`updateEnv`,
-// `level`): everything here is read from, and started with, what it leaves.
+// Both the native binary (rs/src/update_check.rs) and the JavaScript
+// reference use this guard to install versions marked rustify.mode "native".
+// The template's onStart takes a checkScript here. Its updateEnv and level
+// decide which settings can apply to checks and installs.
 //
 // - Without the native program here, such a version is not installed.
 // - With it, it is first installed on trial into a directory of its own, and

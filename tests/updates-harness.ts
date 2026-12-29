@@ -194,8 +194,7 @@ export function nativeInstall(base: string, root: string, bin: string, { onTrial
   const program = (version: string): string => `#!/bin/sh\necho '${version} (rust, release)'\n`;
   platformPackage(root);
   writeFileSync(join(dirname(root), `slack-hub-${PLATFORM}`, "bin", "slack"), program(VERSION));
-  // As the packer writes it: in "native" mode the commands are its launchers
-  // (rustify/<command>), which package.json in the repository does not name.
+  // As the packer writes it.
   const commands = Object.fromEntries(Object.keys(pkgJson.rustify.bins).map((name) => [name, `rustify/${name}`]));
   writeFileSync(join(root, "package.json"), JSON.stringify({ ...pkgJson, bin: commands, optionalDependencies: { [`slack-hub-${PLATFORM}`]: VERSION } }));
   // The command a package manager links: here it starts the program at once.
